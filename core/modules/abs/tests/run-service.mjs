@@ -7,12 +7,7 @@ import { createState } from '../core.js'
 import { sanitizeAbsConfig, mergeAbsConfig } from '../config.js'
 
 const start = Date.parse('2026-11-07T00:00:00Z')
-const noDecay = { drives: { social: { decayPerHour: 0 }, curiosity: { decayPerHour: 0 } } }
-
-async function armCuriosity(f) {
-  // gap >= 0.65: (0.7 - s)/0.7 >= 0.65 => s <= 0.245
-  f.state.drives.curiosity.satisfaction = 0.2
-}
+const noDecay = { drives: { social: { decayPerHour: 0 } } }
 
 async function setup(overrides = {}, seed, options = {}) {
   let clock = options.realStart ?? start, cfg = sanitizeAbsConfig(overrides), saved = seed ? structuredClone(seed) : null, callback
@@ -27,6 +22,8 @@ async function setup(overrides = {}, seed, options = {}) {
   const actionSelections = new Map()
   // Mirrors the repository: only an enqueued review_pending moves the review signal.
   let reviewPendingAt = options.lastReviewPendingAt === undefined ? new Date(clock).toISOString() : options.lastReviewPendingAt
+  const enqueuedAt = { review_pending: reviewPendingAt, study: new Date(clock).toISOString(), browse: new Date(clock).toISOString(), ...(options.lastEnqueuedAt ?? {}) }
+  const enqueuedScore = { ...(options.lastEnqueuedScore ?? {}) }
   const activityStore = {
     recoverOpen() {}, startRuntime() { return 'runtime-test' }, touchRuntime() {}, closeRuntime() {}, prune() {}, close() {},
     recordWake(row) { activityRows.set(row.episodeId, structuredClone(row)); return true },
@@ -43,11 +40,18 @@ async function setup(overrides = {}, seed, options = {}) {
       const prior = actionSelections.get(selectionId) ?? { selectionId }
       const resolved = { ...prior, dispatchStatus, at, ...(reason != null ? { reason } : {}) }
       actionSelections.set(selectionId, resolved)
-      if (dispatchStatus === 'enqueued' && prior.intent === 'review_pending') reviewPendingAt = at
+      if (dispatchStatus === 'enqueued' && prior.intent) {
+        enqueuedAt[prior.intent] = at
+        enqueuedScore[prior.intent] = prior.score ?? null
+      }
       return structuredClone(resolved)
     },
     actionContext() { return { remindedWorkStreakIds: [] } },
-    lastEnqueuedAt(intent) { return intent === 'review_pending' ? reviewPendingAt : null },
+    lastEnqueued(intent) {
+      if (!Object.hasOwn(enqueuedAt, intent)) return { at: null, score: null }
+      const at = enqueuedAt[intent]
+      return { at, score: at == null ? null : (Object.hasOwn(enqueuedScore, intent) ? enqueuedScore[intent] : 1) }
+    },
     lastIntentAmong(intents) {
       const rows = [...actionSelections.values()].filter((row) => intents.includes(row.intent))
       return rows.at(-1)?.intent ?? null
@@ -104,22 +108,20 @@ await test('rest blocks timer/manual/activation at 120x and resumes once at 08:0
   const g = await setup({ mode: 'active', timeScale: 120, activationCooldownMinutes: 0 }, seed, { realStart: realStart + 8 * 3600000 })
   assert.equal((await g.service.wake('manual')).reason, 'REST_HOURS')
   g.advanceMinutes(60)
-  await armCuriosity(g)
-  assert.equal((await g.service.wake('timer')).delivered, true)
+assert.equal((await g.service.wake('timer')).delivered, true)
   assert.equal((await g.service.wake('timer')).reason, 'NOT_DUE')
   assert.equal(g.deliveries.length, 1)
   await g.close()
 })
 
 await test('future deadlines inside rest are shown at morning and disabling rest takes effect', async () => {
-  const f = await setup({ mode: 'active', activationCooldownMinutes: 0, drives: { curiosity: { initialSatisfaction: 0.2 } } }, null, { realStart: Date.parse('2026-11-07T22:00:00+08:00') })
+  const f = await setup({ mode: 'active', activationCooldownMinutes: 0 }, null, { realStart: Date.parse('2026-11-07T22:00:00+08:00'), lastEnqueuedAt: { study: null } })
   assert.equal((await f.service.wake('timer')).delivered, true)
   assert.equal(f.service.inspect().clockView.nextWakeRealAt, '2026-11-08T00:00:00.000Z')
   f.advanceMinutes(120)
   assert.equal((await f.service.wake('manual')).reason, 'REST_HOURS')
   f.configure({ restHours: { enabled: false } })
-  await armCuriosity(f)
-  assert.equal((await f.service.wake('timer')).delivered, true)
+assert.equal((await f.service.wake('timer')).delivered, true)
   await f.close()
 })
 
@@ -139,7 +141,7 @@ await test('rest timer polls configuration without repeated wakes or audit write
 })
 
 await test('shadow computes and previews without delivering anything', async () => {
-  const f = await setup({ drives: { curiosity: { initialSatisfaction: 0.2 } } })
+  const f = await setup({}, null, { lastEnqueuedAt: { study: null } })
   const result = await f.service.wake('timer')
   assert.equal(result.delivered, false)
   assert.equal(result.reason, 'SHADOW_PREVIEW_ONLY')
@@ -153,15 +155,30 @@ await test('shadow computes and previews without delivering anything', async () 
   await f.close()
 })
 
+await test('shadow keeps previewing review_pending without resetting its signal', async () => {
+  const f = await setup({ drives: { social: { decayPerHour: 0 } } }, null, { lastReviewPendingAt: null })
+  const first = await f.service.wake('timer')
+  assert.equal(first.actionSelection.intent, 'review_pending')
+  assert.equal(first.actionSelection.dispatchStatus, 'preview')
+  f.advanceMinutes(30)
+  const second = await f.service.wake('manual')
+  assert.equal(second.actionSelection.intent, 'review_pending', 'a preview is not an enqueued review, so the review stays due')
+  assert.equal(second.actionSelection.dispatchStatus, 'preview')
+  assert.equal(f.deliveries.length, 0)
+  const view = f.service.inspect().actionSignals.find(row => row.intent === 'review_pending')
+  assert.equal(view.value, 1)
+  await f.close()
+})
+
 await test('active delivers one review only after activation cooldown', async () => {
-  const f = await setup({ mode: 'active', drives: { curiosity: { initialSatisfaction: 0.2 } } })
+  const later = new Date(start + 3 * 3600000).toISOString()
+  const f = await setup({ mode: 'active' }, null, { lastEnqueuedAt: { review_pending: later, browse: later } })
   const first = await f.service.wake('manual')
   assert.equal(first.delivered, false)
   assert.equal(first.reason, 'ACTIVATION_COOLDOWN')
   assert.equal(f.deliveries.length, 0)
   f.advanceMinutes(121)
-  await armCuriosity(f)
-  const second = await f.service.wake('timer')
+const second = await f.service.wake('timer')
   assert.equal(second.delivered, true)
   assert.equal(f.deliveries.length, 1)
   const review = f.deliveries[0]
@@ -175,24 +192,23 @@ await test('active delivers one review only after activation cooldown', async ()
 })
 
 await test('scheduled reviews respect the interval; manual review bypasses the schedule', async () => {
-  const f = await setup({ mode: 'active', drives: { curiosity: { initialSatisfaction: 0.2 } } })
-  await f.service.wake('timer'); f.advanceMinutes(121); await armCuriosity(f); await f.service.wake('timer')
+  const f = await setup({ mode: 'active', drives: { } })
+  await f.service.wake('timer'); f.advanceMinutes(121); await f.service.wake('timer')
   assert.equal(f.deliveries.length, 1)
   f.advanceMinutes(5)
   assert.equal((await f.service.wake('timer')).reason, 'NOT_DUE')
   assert.equal(f.deliveries.length, 1)
-  await armCuriosity(f)
-  assert.equal((await f.service.wake('manual')).delivered, true)
+assert.equal((await f.service.wake('manual')).delivered, true)
   assert.equal(f.deliveries.length, 2)
   await f.close()
 })
 
 await test('real-time minimum gap prevents flooding under acceleration', async () => {
-  const f = await setup({ mode: 'active', timeScale: 60, reviewIntervalMinutes: 10, drives: { curiosity: { initialSatisfaction: 0.2 } } })
+  const f = await setup({ mode: 'active', timeScale: 60, reviewIntervalMinutes: 10, drives: { social: { decayPerHour: 0, initialSatisfaction: 0 } } }, null, { lastEnqueuedAt: { study: new Date(start - 39 * 60000).toISOString() } })
+  f.observe({ kind: 'owner_message', sessionId: 'fish', seq: 1, at: new Date(f.now()).toISOString() })
   await f.service.wake('timer')
   f.advanceMinutes(1) // 60 ABS minutes, past activation
-  await armCuriosity(f)
-  assert.equal((await f.service.wake('timer')).delivered, true)
+assert.equal((await f.service.wake('timer')).delivered, true)
   assert.equal(f.deliveries.length, 1)
   const next = Date.parse(f.state.nextWakeAt)
   f.advanceMs(10000) // 10 real seconds = 10 ABS minutes, but the real gap is 10 real minutes
@@ -200,13 +216,12 @@ await test('real-time minimum gap prevents flooding under acceleration', async (
   assert.equal((await f.service.wake('timer')).reason, 'NOT_DUE')
   assert.equal(f.deliveries.length, 1)
   f.advanceMinutes(10)
-  await armCuriosity(f)
-  assert.equal((await f.service.wake('timer')).delivered, true)
+assert.equal((await f.service.wake('timer')).delivered, true)
   await f.close()
 })
 
 await test('pause blocks delivery and keeps state frozen', async () => {
-  const f = await setup({ mode: 'active', drives: { curiosity: { initialSatisfaction: 0.2 } } })
+  const f = await setup({ mode: 'active', drives: { } })
   await f.service.wake('timer'); f.advanceMinutes(121)
   f.configure({ timeScale: 0 }); await f.service.syncClock()
   const frozen = f.service.inspect().clockView.virtualNow
@@ -218,11 +233,10 @@ await test('pause blocks delivery and keeps state frozen', async () => {
 })
 
 await test('delivery failure is recorded without inventing success', async () => {
-  const f = await setup({ mode: 'active', drives: { curiosity: { initialSatisfaction: 0.2 } } })
+  const f = await setup({ mode: 'active', drives: { } })
   f.setAcceptance(() => ({ accepted: false, status: 'rejected', reason: 'agent-busy', definitive: true }))
   await f.service.wake('timer'); f.advanceMinutes(121)
-  await armCuriosity(f)
-  const result = await f.service.wake('timer')
+const result = await f.service.wake('timer')
   assert.equal(result.delivered, false)
   assert.equal(result.reason, 'agent-busy')
   assert.equal(f.state.lastReview.status, 'failed')
@@ -245,72 +259,45 @@ await test('owner messages raise social satisfaction once per record', async () 
   await f.close()
 })
 
-await test('verified exploration raises curiosity; empty results do not', async () => {
+await test('verified exploration updates the chat hook and does not move social satisfaction', async () => {
   const f = await setup(noDecay)
-  const before = f.state.drives.curiosity.satisfaction
+  const before = f.state.drives.social.satisfaction
   f.observe({ kind: 'exploration', result: 'explore_no_usable_content', sessionId: 'fish', seq: 20, at: new Date(f.now()).toISOString(), sources: 0 })
   await f.service.syncClock()
-  assert.equal(f.state.drives.curiosity.satisfaction, before)
+  assert.equal(f.state.drives.social.satisfaction, before)
   assert.equal(f.state.lastExploration.resultKind, 'explore_no_usable_content')
   f.observe({ kind: 'exploration', result: 'explore_content_found', sessionId: 'fish', seq: 21, at: new Date(f.now()).toISOString(), sources: 3 })
   await f.service.syncClock()
-  assert.ok(Math.abs(f.state.drives.curiosity.satisfaction - before - .15) < 1e-12)
+  assert.equal(f.state.drives.social.satisfaction, before)
   assert.equal(f.state.lastExploration.sources, 3)
-  assert.ok(f.records.some((row) => row.type === 'FeedbackApplied' && row.driveId === 'curiosity'))
+  assert.equal(f.records.some((row) => row.type === 'FeedbackApplied'), false)
   await f.close()
 })
 
-await test('local feedback is capped per turn, content deduped across restart, and ledger explains zero gain', async () => {
-  const f = await setup(noDecay)
-  const observation = (seq, turn, evidenceKey) => ({ kind: 'exploration', result: 'local_content_found', activity: 'read', sessionId: 'fish', seq, turn, evidenceKey, at: new Date(f.now()).toISOString() })
-  f.observe(observation(1, 1, 'a'.repeat(64))); await f.service.syncClock()
-  assert.ok(Math.abs(f.state.drives.curiosity.satisfaction - .5) < 1e-12)
-  f.observe(observation(2, 1, 'b'.repeat(64))); await f.service.syncClock()
-  assert.equal(f.state.changeLedger.at(-1).reason, 'local_turn_limit')
-  assert.equal(f.state.changeLedger.at(-1).delta, 0)
-  const seed = f.state; await f.close()
-  const g = await setup(noDecay, seed)
-  g.observe(observation(3, 2, 'a'.repeat(64))); await g.service.syncClock()
-  assert.equal(g.state.changeLedger.at(-1).reason, 'duplicate_evidence')
-  g.observe(observation(4, 2, 'c'.repeat(64))); await g.service.syncClock()
-  assert.ok(Math.abs(g.state.drives.curiosity.satisfaction - .65) < 1e-12)
-  assert.ok(Math.abs(g.state.changeLedger.at(-1).delta - .15) < 1e-12)
-  const length = g.state.changeLedger.length
-  g.observe(observation(4, 2, 'c'.repeat(64))); await g.service.syncClock()
-  assert.equal(g.state.changeLedger.length, length)
-  for (let seq = 10; seq < 215; seq++) g.observe({ ...observation(seq, 3, ''), result: 'unverified_activity' })
-  await g.service.syncClock()
-  assert.equal(g.state.changeLedger.length, 200)
-  assert.equal(g.state.changeLedger.at(-1).delta, 0)
-  await g.close()
-})
-
-await test('ledger records actual clamped gain and accelerated decay with real timestamps', async () => {
-  const f = await setup({ timeScale: 120, drives: { curiosity: { initialSatisfaction: .98 } } })
-  f.observe({ kind: 'exploration', result: 'explore_content_found', sessionId: 'fish', seq: 1, at: new Date(f.now()).toISOString(), sources: 1 })
-  await f.service.syncClock()
-  assert.ok(Math.abs(f.state.changeLedger.at(-1).delta - .02) < 1e-12)
+await test('ledger records social decay with real timestamps', async () => {
+  const f = await setup({ timeScale: 120, drives: { social: { initialSatisfaction: .98, decayPerHour: 0.008 } } })
   f.advanceMinutes(10); await f.service.wake('timer')
-  const row = f.state.changeLedger.filter((row) => row.reason === 'natural_decay' && row.driveId === 'curiosity').at(-1)
-  assert.ok(Math.abs(row.delta + .08) < 1e-12)
+  const row = f.state.changeLedger.filter((row) => row.reason === 'natural_decay' && row.driveId === 'social').at(-1)
+  assert.ok(row)
   assert.equal(row.realAt, new Date(f.now()).toISOString())
   await f.close()
 })
 
-await test('a review turn that yields a search result feeds back through observation', async () => {
-  const f = await setup({ mode: 'active', drives: { curiosity: { initialSatisfaction: 0.2 } } })
-  await f.service.wake('timer'); f.advanceMinutes(121); await armCuriosity(f); await f.service.wake('timer')
-  const before = f.state.drives.curiosity.satisfaction
+await test('a search result updates the chat hook without moving social satisfaction', async () => {
+  const f = await setup({ mode: 'active' }, null, { lastEnqueuedAt: { review_pending: new Date(start + 3 * 3600000).toISOString(), browse: new Date(start + 3 * 3600000).toISOString() } })
+  await f.service.wake('timer'); f.advanceMinutes(121); await f.service.wake('timer')
+  const before = f.state.drives.social.satisfaction
   f.observe({ kind: 'exploration', result: 'explore_content_found', sessionId: 'fish', seq: 30, at: new Date(f.now()).toISOString(), sources: 2 })
   await f.service.syncClock()
-  assert.ok(f.state.drives.curiosity.satisfaction > before)
+  assert.equal(f.state.drives.social.satisfaction, before)
+  assert.equal(f.state.lastExploration.sources, 2)
   assert.equal(f.deliveries.length, 1)
   await f.close()
 })
 
 await test('restart keeps state and does not replay missed reviews', async () => {
-  const f = await setup({ mode: 'active', drives: { curiosity: { initialSatisfaction: 0.2 } } })
-  await f.service.wake('timer'); f.advanceMinutes(121); await armCuriosity(f); await f.service.wake('timer')
+  const f = await setup({ mode: 'active', drives: { } })
+  await f.service.wake('timer'); f.advanceMinutes(121); await f.service.wake('timer')
   const snapshot = structuredClone(f.state)
   await f.close()
   const g = await setup({ mode: 'active' }, snapshot, { realStart: start + 600000 })
@@ -337,9 +324,9 @@ await test('fields from retired ABS versions are dropped on startup, drives and 
 })
 
 await test('60x and 1x produce identical internal state for the same ABS elapsed time', async () => {
-  const curiosityLow = { drives: { social: { decayPerHour: 0 }, curiosity: { decayPerHour: 0, initialSatisfaction: 0.2 } } }
-  const normal = await setup(curiosityLow)
-  const fast = await setup({ ...curiosityLow, timeScale: 60 })
+  const flatSocial = { drives: { social: { decayPerHour: 0 } } }
+  const normal = await setup(flatSocial)
+  const fast = await setup({ ...flatSocial, timeScale: 60 })
   await normal.service.wake('timer')
   await fast.service.wake('timer')
   normal.advanceMinutes(120)
@@ -353,8 +340,8 @@ await test('60x and 1x produce identical internal state for the same ABS elapsed
 })
 
 await test('clock scale changes are persisted without delivering', async () => {
-  const f = await setup({ mode: 'active', drives: { curiosity: { initialSatisfaction: 0.2 } } })
-  await f.service.wake('timer'); f.advanceMinutes(121); await armCuriosity(f); await f.service.wake('timer')
+  const f = await setup({ mode: 'active', drives: { } })
+  await f.service.wake('timer'); f.advanceMinutes(121); await f.service.wake('timer')
   const deliveries = f.deliveries.length
   f.configure({ timeScale: 60 })
   await f.service.syncClock()
@@ -364,42 +351,54 @@ await test('clock scale changes are persisted without delivering', async () => {
   await f.close()
 })
 
-await test('review_pending is selected when never reviewed, then waits for its own twelve-hour gate', async () => {
-  const f = await setup({ mode: 'active', activationCooldownMinutes: 0, drives: { social: { decayPerHour: 0 }, curiosity: { initialSatisfaction: 0.2, decayPerHour: 0 } } }, null, { lastReviewPendingAt: null })
+await test('review_pending wins when never reviewed, and study uses its own clock afterwards', async () => {
+  const f = await setup({ mode: 'active', activationCooldownMinutes: 0, drives: { social: { decayPerHour: 0 } } }, null, { lastReviewPendingAt: null, lastEnqueuedAt: { study: null } })
   const first = await f.service.wake('timer')
   assert.equal(first.delivered, true)
   assert.equal(first.actionSelection.intent, 'review_pending')
-  assert.match(f.deliveries[0].text, /代码或日程/)
+  assert.match(f.deliveries[0].text, /日程和待办/)
   f.advanceMinutes(60)
-  await armCuriosity(f)
-  const before = f.state.drives.curiosity.satisfaction
+  const before = f.state.drives.social.satisfaction
   const second = await f.service.wake('manual')
-  assert.equal(second.actionSelection.intent, 'study', 'one hour after review is far below the twelve-hour gate; curiosity takes the slot')
+  assert.equal(second.actionSelection.intent, 'study', 'study was never run, so its own clock is saturated while review is inside two hours')
   assert.match(f.deliveries[1].text, /学习线/)
-  assert.equal(f.state.drives.curiosity.satisfaction, before, 'selection alone never changes curiosity')
+  assert.equal(f.state.drives.social.satisfaction, before, 'selection alone never changes social satisfaction')
   await f.close()
 })
 
-await test('study and browse alternate on equal curiosity ties across wakes', async () => {
-  const f = await setup({ drives: { curiosity: { initialSatisfaction: 0.2 } } })
+await test('review_pending waits for its two-hour minimum interval, then takes the slot when nothing else is ready', async () => {
+  const f = await setup({ mode: 'active', activationCooldownMinutes: 0, drives: { social: { decayPerHour: 0 } } }, null, { lastReviewPendingAt: null, lastEnqueuedAt: { study: new Date(start + 100 * 60000).toISOString(), browse: new Date(start + 30 * 60000).toISOString() } })
+  const first = await f.service.wake('timer')
+  assert.equal(first.actionSelection.intent, 'review_pending')
+  f.advanceMinutes(15)
+  const early = await f.service.wake('manual')
+  assert.equal(early.actionSelection.intent, null, 'fifteen minutes after a review nothing is ready, and review_pending is inside its interval')
+  f.advanceMinutes(106)
+  const later = await f.service.wake('manual')
+  assert.equal(later.actionSelection.intent, 'review_pending', 'two hours after the last review it fills the idle slot')
+  assert.ok(later.actionSelection.score < 0.1, 'at a low score, so any ready action would outrank it')
+  await f.close()
+})
+
+await test('study and browse are chosen from their own clocks', async () => {
+  const f = await setup({ mode: 'active', activationCooldownMinutes: 0 }, null, { lastEnqueuedAt: { study: null, browse: null } })
   const first = await f.service.wake('manual')
+  f.advanceMinutes(10)
   const second = await f.service.wake('manual')
-  assert.equal(first.actionSelection.intent, 'study')
-  assert.equal(second.actionSelection.intent, 'browse')
+  assert.equal(first.actionSelection.intent, 'study', 'equal saturated scores keep registry order')
+  assert.equal(second.actionSelection.intent, 'browse', 'after study is enqueued, browse still has its own saturated clock')
   await f.close()
 })
 
-await test('memory writes earn learning gain each time, with dedupe but no daily limit', async () => {
-  const f = await setup({ drives: { social: { decayPerHour: 0 }, curiosity: { decayPerHour: 0, initialSatisfaction: 0 } } })
+await test('memory writes update the chat hook and do not change social satisfaction', async () => {
+  const f = await setup({ drives: { social: { decayPerHour: 0 } } })
+  const before = f.state.drives.social.satisfaction
   const key = (n) => n.toString(16).padStart(64, '0')
   const memoryWrite = (n, at) => ({ kind: 'exploration', result: 'local_content_found', activity: 'write', sessionId: 'fish', seq: n, turn: n, evidenceKey: key(n), at })
   const day1 = '2026-11-07T10:00:00.000Z'
   for (let n = 1; n <= 4; n++) { f.observe(memoryWrite(n, day1)); await f.service.syncClock() }
-  assert.ok(Math.abs(f.state.drives.curiosity.satisfaction - 0.6) < 1e-12, 'four distinct writes on one day each earn the gain')
-  f.observe({ ...memoryWrite(4, day1), seq: 5, turn: 5 }); await f.service.syncClock()
-  assert.equal(f.state.changeLedger.at(-1).reason, 'duplicate_evidence', 'the same content stays deduped')
-  f.observe(memoryWrite(6, '2026-11-08T01:00:00.000Z')); await f.service.syncClock()
-  assert.ok(Math.abs(f.state.drives.curiosity.satisfaction - 0.75) < 1e-12)
+  assert.equal(f.state.drives.social.satisfaction, before)
+  assert.equal(f.state.lastExploration.activity, 'write')
   assert.equal(f.state.dailyEvidence, undefined, 'no daily counter is kept')
   await f.close()
 })
@@ -540,14 +539,55 @@ await test('service start schedules the ABS deadline in real time', async () => 
   assert.equal(scheduled.at(-1).cleared, true)
 })
 
+await test('immunity signals follow real time and the score stored on that enqueued row', async () => {
+  const realStart = start
+  const ahead = createState(new Date(realStart + 10 * 86400000).toISOString(), { timeScale: 60 })
+  const hourAgo = new Date(realStart - 3_600_000).toISOString()
+  const saturated = await setup({ timeScale: 60, drives: { social: { decayPerHour: 0 } } }, ahead, {
+    realStart,
+    lastEnqueuedAt: { review_pending: hourAgo },
+    lastEnqueuedScore: { review_pending: 1 },
+  })
+  const paced = await setup({ timeScale: 1, drives: { social: { decayPerHour: 0 } } }, null, {
+    realStart,
+    lastEnqueuedAt: { review_pending: hourAgo },
+    lastEnqueuedScore: { review_pending: 1 },
+  })
+  const fast = saturated.service.inspect().actionSignals.find(row => row.intent === 'review_pending')
+  const plain = paced.service.inspect().actionSignals.find(row => row.intent === 'review_pending')
+  assert.ok(Math.abs(fast.value - 0.0005208333333333333) < 1e-12, '60x does not shorten a real hour of immunity')
+  assert.ok(Math.abs(plain.value - fast.value) < 1e-12)
+  assert.equal(saturated.service.inspect().clockView.timeScale, 60)
+  await saturated.close()
+  await paced.close()
+
+  const twoHoursAgo = new Date(realStart - 2 * 3_600_000).toISOString()
+  const recordedZero = await setup({ timeScale: 60 }, ahead, {
+    realStart,
+    lastEnqueuedAt: { review_pending: twoHoursAgo },
+    lastEnqueuedScore: { review_pending: 0 },
+  })
+  const gentle = await setup({ timeScale: 60 }, ahead, {
+    realStart,
+    lastEnqueuedAt: { review_pending: twoHoursAgo },
+    lastEnqueuedScore: { review_pending: 0.08 },
+  })
+  const zeroSignal = recordedZero.service.inspect().actionSignals.find(row => row.intent === 'review_pending')
+  const gentleSignal = gentle.service.inspect().actionSignals.find(row => row.intent === 'review_pending')
+  assert.ok(Math.abs(zeroSignal.value - 1 / 24) < 1e-12, 'a stored score of 0 is the trigger gap')
+  assert.ok(Math.abs(gentleSignal.value - 0.03720238095238095) < 1e-12)
+  await recordedZero.close()
+  await gentle.close()
+})
+
 await test('inspect exposes read-only split action signals without recording anything', async () => {
-  const f = await setup({ drives: { social: { decayPerHour: 0 }, curiosity: { decayPerHour: 0, initialSatisfaction: 0 } } }, null, { lastReviewPendingAt: null })
+  const f = await setup({ drives: { social: { decayPerHour: 0 } } }, null, { lastReviewPendingAt: null })
   const before = f.records.length
   const signals = f.service.inspect().actionSignals
   assert.deepEqual(signals.map(row => row.intent), ['review_pending', 'study', 'browse'])
   assert.equal(signals[0].value, 1, 'never reviewed saturates')
   assert.equal(signals[0].ready, true)
-  assert.ok(signals[1].value > 0 && signals[1].value === signals[2].value, 'study and browse share the curiosity gap')
+  assert.deepEqual(signals.slice(1).map(row => row.ready), [false, false], 'study and browse keep their own clocks')
   assert.equal(f.records.length, before)
   await f.close()
 })

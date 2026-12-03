@@ -1,17 +1,8 @@
-import { ABS_ACTIONS, ABS_ACTION_BY_INTENT, ABS_CURIOSITY_INTENTS, resolveActionPolicy } from './actions.js'
+import { ABS_ACTIONS, ABS_ACTION_BY_INTENT, resolveActionPolicy } from './actions.js'
 
 export { ABS_ACTION_POLICY } from './actions.js'
 
-const CURIOSITY_INTENTS = new Set(ABS_CURIOSITY_INTENTS)
 const result = (intent, score, reason, extra = {}) => ({ intent, score, reason, ...extra })
-
-/** Equal-score ties between curiosity-family actions alternate; otherwise the earlier-listed action wins. */
-function curiosityTieBreak(a, b, lastCuriosityIntent) {
-  if (!CURIOSITY_INTENTS.has(a.intent) || !CURIOSITY_INTENTS.has(b.intent) || a.intent === b.intent) return 0
-  if (a.intent === lastCuriosityIntent) return 1
-  if (b.intent === lastCuriosityIntent) return -1
-  return 0
-}
 
 /**
  * Pure single-intent selector. Every action in the registry (actions.js) answers the same
@@ -21,10 +12,10 @@ function curiosityTieBreak(a, b, lastCuriosityIntent) {
  *
  * @param {{now:number, mode:string, currentSessionId:string|null,
  *   ownerInteraction:{sessionId:string,realAt:string,sourceKind:'user'}|null, socialGap:number|null,
- *   curiosityGap:number|null, lastEnqueuedAt?:Record<string,string|null>, lastCuriosityIntent?:string|null,
+ *   lastEnqueued?:Record<string,{at:string|null,score:number|null}|null>,
  *   workStreak:{id:string,startedAt:string,observedThrough:string,workMinutes:number}|null,
  *   remindedWorkStreakIds:string[],
- *   policy?:{minimumGap?:number, explorationScoreFactor?:number, reviewMinGap?:number}}} input
+ *   policy?:{minimumGap?:number}}} input
  */
 export function selectAbsAction(input) {
   if (!input || !Number.isFinite(input.now) || !['off','shadow','active'].includes(input.mode)) throw new TypeError('Invalid ABS selector input')
@@ -44,8 +35,7 @@ export function selectAbsAction(input) {
     const difference = b.score - a.score
     if (Math.abs(difference) > Number.EPSILON * 4) return difference
     const priority = ABS_ACTION_BY_INTENT.get(b.intent).priority - ABS_ACTION_BY_INTENT.get(a.intent).priority
-    if (priority !== 0) return priority
-    return curiosityTieBreak(a, b, input.lastCuriosityIntent ?? null)
+    return priority
   })
   if (!candidates.length) return { ...result(null, null, 'no_candidate'), blocked }
   const { intent, score, ...extra } = candidates[0]

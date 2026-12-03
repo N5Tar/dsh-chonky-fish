@@ -69,7 +69,7 @@ export function createAbsActivityRepository({ dbPath, DatabaseSync }) {
   let closed = false
   try {
     const version = db.prepare('PRAGMA user_version').get().user_version
-    if (version > 5) throw new Error('Unsupported ABS activity database schema')
+    if (version > 6) throw new Error('Unsupported ABS activity database schema')
     db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=1000; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS activity_episodes (
         activity_order INTEGER PRIMARY KEY AUTOINCREMENT, episode_id TEXT NOT NULL UNIQUE, wake_at TEXT NOT NULL, cause TEXT NOT NULL,
@@ -82,8 +82,7 @@ export function createAbsActivityRepository({ dbPath, DatabaseSync }) {
         turn_status TEXT NOT NULL DEFAULT 'unknown' CHECK (turn_status IN ('pending','completed','failed','unknown')),
         turn_diagnostic_phase TEXT, turn_diagnostic_code TEXT,
         attribution TEXT NOT NULL DEFAULT 'unlinked' CHECK (attribution IN ('self_review','mixed','unlinked')),
-        social_satisfaction REAL CHECK (social_satisfaction IS NULL OR (social_satisfaction>=0 AND social_satisfaction<=1)),
-        curiosity_satisfaction REAL CHECK (curiosity_satisfaction IS NULL OR (curiosity_satisfaction>=0 AND curiosity_satisfaction<=1))
+        social_satisfaction REAL CHECK (social_satisfaction IS NULL OR (social_satisfaction>=0 AND social_satisfaction<=1))
       );
       CREATE INDEX IF NOT EXISTS abs_activity_episodes_wake ON activity_episodes(wake_at DESC);
       CREATE TABLE IF NOT EXISTS activity_evidence (
@@ -122,6 +121,11 @@ export function createAbsActivityRepository({ dbPath, DatabaseSync }) {
       db.exec('BEGIN IMMEDIATE; DROP TABLE IF EXISTS interest_updates; DROP TABLE IF EXISTS interest_lines;')
       for (const column of RETIRED_EPISODE_COLUMNS) if (columns.has(column)) db.exec(`ALTER TABLE activity_episodes DROP COLUMN ${column};`)
       db.exec('PRAGMA user_version=5; COMMIT;')
+    }
+    if (version < 6) {
+      const episodeColumns = new Set(db.prepare('PRAGMA table_info(activity_episodes)').all().map(row => row.name))
+      if (episodeColumns.has('curiosity_satisfaction')) db.exec('ALTER TABLE activity_episodes DROP COLUMN curiosity_satisfaction')
+      db.exec('PRAGMA user_version=6')
     }
   } catch (error) { db.close(); throw error }
   const assertOpen = () => { if (closed) throw new Error('ABS activity repository is closed') }
@@ -200,13 +204,14 @@ export function createAbsActivityRepository({ dbPath, DatabaseSync }) {
             AND dispatch_status IN ('reserved','enqueued','unknown')`).all().map(row => row.work_streak_id),
       }
     },
-    /** Real time of the latest selection of `intent` that the host actually enqueued; null when never. */
-    lastEnqueuedAt(intent) {
+    /** Latest enqueued selection of `intent`: its real time and the score recorded then. */
+    lastEnqueued(intent) {
       assertOpen()
       if (!ACTION_INTENTS.has(intent)) throw new TypeError('Invalid ABS action intent')
-      const row = db.prepare(`SELECT MAX(COALESCE(resolved_at, selected_at)) AS at FROM activity_action_selections
-        WHERE intent=? AND dispatch_status='enqueued'`).get(intent)
-      return row?.at ?? null
+      const row = db.prepare(`SELECT COALESCE(resolved_at, selected_at) AS at, score FROM activity_action_selections
+        WHERE intent=? AND dispatch_status='enqueued'
+        ORDER BY COALESCE(resolved_at, selected_at) DESC, rowid DESC LIMIT 1`).get(intent)
+      return { at: row?.at ?? null, score: row?.score ?? null }
     },
     /** The latest selected intent (any status) among `intents`; null when none. */
     lastIntentAmong(intents) {
@@ -222,19 +227,19 @@ export function createAbsActivityRepository({ dbPath, DatabaseSync }) {
       if (!['not_due','skipped','pending','accepted','failed','reconcile'].includes(reviewStatus)) throw new TypeError('Invalid review status')
       const state = episode.stateAtWake ?? {}
       const run = db.prepare(`INSERT INTO activity_episodes
-        (episode_id,wake_at,cause,mode,gate_reason,review_id,review_status,session_id,message_id,turn_status,claimed_status,input_status,attribution,social_satisfaction,curiosity_satisfaction)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(episode_id) DO UPDATE SET
+        (episode_id,wake_at,cause,mode,gate_reason,review_id,review_status,session_id,message_id,turn_status,claimed_status,input_status,attribution,social_satisfaction)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(episode_id) DO UPDATE SET
           gate_reason=excluded.gate_reason,review_status=excluded.review_status,session_id=excluded.session_id,message_id=excluded.message_id,
           turn_status=CASE WHEN activity_episodes.turn_status IN ('unknown','pending') THEN excluded.turn_status ELSE activity_episodes.turn_status END,
           claimed_status=CASE WHEN activity_episodes.claimed_status IN ('unknown','pending','not_claimed') THEN excluded.claimed_status ELSE activity_episodes.claimed_status END,
           input_status=CASE WHEN activity_episodes.input_status IN ('unknown','pending','not_appended') THEN excluded.input_status ELSE activity_episodes.input_status END,
           attribution=CASE WHEN activity_episodes.attribution='mixed' OR excluded.attribution='mixed' THEN 'mixed'
             WHEN excluded.attribution='unlinked' THEN activity_episodes.attribution ELSE excluded.attribution END,
-          social_satisfaction=excluded.social_satisfaction,curiosity_satisfaction=excluded.curiosity_satisfaction`)
+          social_satisfaction=excluded.social_satisfaction`)
       return Number(run.run(episodeId, wakeAt, text(episode.cause, 64, 'wake cause'), episode.mode,
         text(episode.gateReason, 64, 'gate reason'), episode.reviewId ?? null, reviewStatus,
         episode.sessionId ?? null, episode.messageId ?? null, episode.turnStatus ?? 'unknown', episode.claimedStatus ?? 'not_claimed',
-        episode.inputStatus ?? 'not_appended', episode.attribution ?? 'unlinked', state.social ?? null, state.curiosity ?? null).changes) > 0
+        episode.inputStatus ?? 'not_appended', episode.attribution ?? 'unlinked', state.social ?? null).changes) > 0
     },
     recordEvidence(evidence) {
       assertOpen()
@@ -323,7 +328,7 @@ export function createAbsActivityRepository({ dbPath, DatabaseSync }) {
           reviewId: row.review_id, messageId: row.message_id, sessionId: row.session_id, turn: row.turn_number,
           reviewStatus: row.review_status, claimedStatus: row.claimed_status, inputStatus: row.input_status, turnStatus: row.turn_status,
           turnDiagnostic: row.turn_diagnostic_code ? { phase: row.turn_diagnostic_phase, code: row.turn_diagnostic_code } : null, attribution: row.attribution,
-          stateAtWake: { socialSatisfaction: row.social_satisfaction, curiositySatisfaction: row.curiosity_satisfaction },
+          stateAtWake: { socialSatisfaction: row.social_satisfaction },
           actionSelection: row.action_dispatch_status ? { intent: row.action_intent, reason: row.action_reason, score: row.action_score,
             dispatchStatus: row.action_dispatch_status, selectedAt: row.action_selected_at,
             visibleAt: row.attribution === 'self_review' && row.action_visible_turn === row.turn_number ? row.action_visible_at ?? null : null,

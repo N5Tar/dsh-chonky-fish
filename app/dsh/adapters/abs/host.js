@@ -226,7 +226,7 @@ export function createAbsHost({ ctx, resources }) {
 
   /**
    * Actions flagged `feedback: false` in the registry (review_pending) only re-read the fish's own state.
-   * Their results are recorded as activity evidence but never move curiosity or the explanation hook.
+   * Their results are recorded as activity evidence but never move social satisfaction or the explanation hook.
    */
   function emitLocal(turn, observation) {
     if (NO_FEEDBACK_INTENTS.has(turn.action?.intent)) emitActivity(observation)

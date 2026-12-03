@@ -12,7 +12,7 @@
 **文件：** [config.js](/Users/jinyan/workspace/chonkyFish/core/modules/abs/config.js)、[selector.js](/Users/jinyan/workspace/chonkyFish/core/modules/abs/selector.js)、[run-selector.mjs](/Users/jinyan/workspace/chonkyFish/core/modules/abs/tests/run-selector.mjs)
 
 1. 测试（失败）：
-   - `study`、`browse` 的分数为 `explorationScoreFactor × curiosityGap`，门槛为 `minimumGap`。
+   - `study`、`browse`、`review_pending` 各自按距自己上次派发的时间计分。
    - `review_pending` 的信号为 `min(1, h / 24)`，门槛为 `reviewMinGap`（默认 0.5），分数等于信号。
    - 从未回看过时信号饱和为 1，可以立即选中。
    - `reviewMinGap` 非法值回落默认 0.5。

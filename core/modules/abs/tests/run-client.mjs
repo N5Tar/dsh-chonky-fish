@@ -118,7 +118,7 @@ assert.equal(display.describeAbsAudit({ type: 'ReviewFailed', acceptance: { reas
 assert.equal(display.describeAbsAudit({ type: 'ReviewSkipped', reason: 'TIME_PAUSED' }).title, '本次状态审查没有投递')
 assert.match(display.describeAbsAudit({ type: 'Observation', observation: { kind: 'owner_message', sessionId: 'fish', seq: 3 } }).summary, /真实发言/)
 assert.match(display.describeAbsAudit({ type: 'Observation', observation: { kind: 'exploration', result: 'explore_content_found', sessionId: 'fish', seq: 4 } }).summary, /取得可用资料/)
-assert.match(JSON.stringify(display.describeAbsAudit({ type: 'FeedbackApplied', driveId: 'curiosity', delta: .15, source: 'exploration' })), /\+0\.150/)
+assert.match(JSON.stringify(display.describeAbsAudit({ type: 'FeedbackApplied', driveId: 'social', delta: .15, source: 'owner_message' })), /\+0\.150/)
 assert.equal(display.describeAbsAudit({ type: 'ModeChanged', previous: 'shadow', mode: 'active' }).summary, '观察模式 → 投递模式')
 assert.equal(display.describeAbsAudit({ type: 'StateMigrated', archived: { motivations: 2, executions: 1 } }).title, '系统记录', 'retired audit types fall back to the generic record')
 assert.match(display.describeAbsAudit({ type: 'ClockScaleChanged', previous: 1, timeScale: 60, at: '2026-11-07T03:00:00Z', realAt: '2026-11-07T03:00:00Z' }).summary, /不重置已累计的变化/)
@@ -127,11 +127,9 @@ assert.equal(display.absAuditWord('__proto__'), '__proto__')
 
 const needs = display.describeAbsNeeds({ drives: {
   social: { satisfaction: .55, setpoint: .75, decayPerHour: .008, updatedAt: '2026-11-07T03:00:00Z' },
-  curiosity: { satisfaction: .35, setpoint: .7, decayPerHour: .004, updatedAt: '2026-11-07T03:00:00Z' },
 } })
 assert.ok(Math.abs(needs[0].demand - .2666666666666666) < 1e-12)
-assert.equal(needs[1].demand, .5)
-assert.match(needs[1].level, /缺口/)
+assert.equal(needs.length, 1)
 assert.equal(display.describeAbsNeeds({})[0].demand, null)
 assert.equal(display.describeAbsNeeds({ drives: { social: { satisfaction: .8, setpoint: .75 } } })[0].demand, 0)
 
@@ -139,7 +137,7 @@ display.h = (type, props, ...children) => ({ type, props: props || {}, children:
 const panelState = {
   mode: 'shadow',
   clockView: { timeScale: 1, paused: false },
-  drives: { social: { satisfaction: .55, setpoint: .75 }, curiosity: { satisfaction: .35, setpoint: .7 } },
+  drives: { social: { satisfaction: .55, setpoint: .75 } },
   config: { timeScale: 1 },
   observations: [{ kind: 'owner_message', realAt: '2026-11-07T03:00:00Z', at: '2026-11-07T03:00:00Z' }, { kind: 'exploration', resultKind: 'explore_content_found', realAt: '2026-11-07T02:00:00Z' }],
 }
@@ -150,13 +148,13 @@ const needsTree = JSON.stringify(display.AbsNeedsPanel({ state: panelState }))
 assert.match(needsTree, /不代表真实情绪/)
 assert.match(needsTree, /不构成行动命令/)
 assert.ok(!needsTree.includes('动机'))
-assert.ok(needsTree.includes('好奇满足度') && !needsTree.includes('探索'), 'an old Host without actionSignals keeps the curiosity card, worded 好奇')
+assert.ok(needsTree.includes('社交满足度') && !needsTree.includes('好奇'), 'the panel has no curiosity card')
 assert.ok(!needsTree.includes('代办回看'))
 assert.equal(display.describeAbsActionSignals({}).length, 0)
 const signalState = { ...panelState, actionSignals: [
-  { intent: 'review_pending', label: '代办回看', basis: '距上次回看（时间信号）', value: 1, min: 0.5, score: 1, ready: true },
-  { intent: 'study', label: '学习', basis: '好奇缺口', value: 0.4, min: 0.65, score: null, ready: false },
-  { intent: 'browse', label: '逛网站', basis: '好奇缺口', value: 0.8, min: 0.65, score: 0.64, ready: true },
+  { intent: 'review_pending', label: '代办回看', basis: '距上次回看（时间信号）', value: 1, min: 2 / 24, score: 1, ready: true },
+  { intent: 'study', label: '学习', basis: '距上次学习（时间信号）', value: 0.4, min: 2 / 24, score: null, ready: false },
+  { intent: 'browse', label: '逛网站', basis: '距上次逛网站（时间信号）', value: 0.8, min: 2 / 24, score: 0.64, ready: true },
   { intent: 'continue_interest', value: 1, min: 0, score: 1, ready: true },
 ] }
 assert.equal(display.describeAbsActionSignals(signalState).map(row => row.title).join(','), '代办回看,学习,逛网站', 'rows the Host sent without a label are not shown')
@@ -181,9 +179,9 @@ assert.doesNotMatch(clockTree, /2030|ABS 时间|下次审查（ABS）/)
 assert.equal(display.describeAbsAudit({ type: 'Recovery', at: '2030-01-01T00:00:00Z', realAt: '2026-11-07T03:00:00Z' }).time, '2026-11-07 11:00:00 UTC+8')
 assert.equal(display.describeAbsAudit({ type: 'Recovery', at: '2030-01-01T00:00:00Z' }).time, '—')
 const ledgerTree = JSON.stringify(display.AbsChangeLedger({ state: { changeLedger: [
-  { realAt: '2026-11-07T03:00:00Z', driveId: 'curiosity', before: 0, after: .15, delta: .15, reason: 'local_content_found', activity: 'read' },
-  { realAt: '2026-11-07T03:10:00Z', driveId: 'curiosity', before: .15, after: .07, delta: -.08, reason: 'natural_decay', timeScale: 120 },
-  { realAt: '2026-11-07T03:11:00Z', driveId: 'curiosity', before: .07, after: .07, delta: 0, reason: 'duplicate_evidence' },
+  { realAt: '2026-11-07T03:00:00Z', driveId: 'social', before: 0, after: .15, delta: .15, reason: 'owner_message' },
+  { realAt: '2026-11-07T03:10:00Z', driveId: 'social', before: .15, after: .07, delta: -.08, reason: 'natural_decay', timeScale: 120 },
+  { realAt: '2026-11-07T03:11:00Z', driveId: 'social', before: .07, after: .07, delta: 0, reason: 'duplicate_evidence' },
 ] } }))
 assert.match(ledgerTree, /\+15\.00 个百分点/)
 assert.match(ledgerTree, /-8\.00 个百分点/)

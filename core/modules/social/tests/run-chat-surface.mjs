@@ -66,6 +66,24 @@ assert.deepEqual(Array.from(peerMessages, row => row.text), ['访客自己的正
 assert.equal(JSON.stringify(peerMessages).includes('主人'), false)
 assert.equal(JSON.stringify(getMessages()).includes('访客'), false)
 for (const row of [...getMessages(), ...peerMessages]) assert.deepEqual(Object.keys(row).sort(), ['role', 'text', 'time'])
+const ownerCall = (callId, text) => ({ event: { type: 'tool/call', time: stamp + 2000, data: { callId: callId, name: 'social_send_owner_message', arguments: JSON.stringify({ operationId: 'op-' + callId, text: text }) } } })
+const ownerResult = (callId, body, isError) => ({ event: { type: 'tool/result', time: stamp + 3000, surfaceOp: 'append', data: { message: { toolCallId: callId, isError: isError === true, content: [{ type: 'text', text: body }] } } } })
+snapshot = { revision: 20, entries: [
+  user('owner-direct', '在吗'),
+  ownerCall('send-ok', '月底了，小结放笔记里了'),
+  ownerResult('send-ok', '{"ok":true,"status":"accepted"}'),
+  reply('发给你了', 9),
+  ownerCall('send-fail', '这条没有发出去'),
+  ownerResult('send-fail', '{"ok":false,"status":"failed","error":"SOCIAL_SEND_FAILED"}'),
+  ownerCall('send-unknown', '结果不确定'),
+  ownerResult('send-unknown', '{"ok":false,"status":"unknown"}'),
+  { event: { type: 'tool/result', time: stamp, surfaceOp: 'append', data: { message: { toolCallId: 'other', content: [{ type: 'text', text: '{"ok":true,"status":"accepted"}' }] } } } },
+] }
+assert.deepEqual(Array.from(getMessages(), row => ({ role: row.role, text: row.text })), [
+  { role: 'user', text: '在吗' },
+  { role: 'fish', text: '月底了，小结放笔记里了' },
+  { role: 'fish', text: '发给你了' },
+], 'an accepted owner send is shown as the fish, and failed or unknown sends stay hidden')
 context.binding = null
 assert.equal(getMessages().length, 0)
 console.log('social-chat-surface: PASS (actual getMessages projection; ordinary user 喂, final text, no source/notice/channel labels, legacy filtering, cache)')

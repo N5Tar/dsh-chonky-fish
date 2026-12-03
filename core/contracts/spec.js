@@ -26,6 +26,9 @@ export const DIARY_DIR = '日记'
 /** 人格页默认个人档案目录，独立于日记与会话工作区。 */
 export const PERSONAL_PROFILE_DIR = '个人资料'
 
+/** 相对当前个人档案目录，组装人格 prompt 时读取。 */
+export const PERSONAL_PROFILE_OVERVIEW_FILE = '常驻速览.md'
+
 /** browser-cdp 技能的客户端脚本，相对个人资料目录。ABS 浏览证据据此识别。 */
 export const PERSONAL_PROFILE_CDP_TOOL = Object.freeze(['tools', 'cdp.py'])
 
