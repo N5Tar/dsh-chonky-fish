@@ -64,7 +64,8 @@ try {
   const patch = await readFile(new URL('../../../../app/dsh/packaging/cordis.patch.yml', import.meta.url), 'utf8')
   const visitorPreset = patch.split('    - id: preset-chonkyfish\n')[0]
   assert.doesNotMatch(visitorPreset, /不调用工具|不包含通用工具|社交受限会话/)
-  for (const tool of ['bash', 'pwsh', 'fs', 'fs-search', 'jobs', 'todo', 'schedule', 'web']) assert.ok(visitorPreset.includes("name: '@deepseek-ai/dsh-tool-" + tool + "'"), 'visitor preset includes ' + tool)
+  for (const tool of ['bash', 'pwsh', 'fs', 'fs-search', 'jobs', 'todo', 'web']) assert.ok(visitorPreset.includes("name: '@deepseek-ai/dsh-tool-" + tool + "'"), 'visitor preset includes ' + tool)
+  assert.doesNotMatch(visitorPreset, /@deepseek-ai\/dsh-tool-schedule/, 'visitor preset excludes the retired DSH schedule tool')
   const request = (path, method, body) => new Promise(resolve => {
     const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]); req.method = method
     const response = { writeHead(status) { this.status = status }, end(body) { resolve({ status: this.status, body: body ? JSON.parse(body) : null }) } }
