@@ -8,11 +8,13 @@ const clone = (value) => structuredClone(value);
 const writers = new Set();
 function validate(state) {
   if (!state || state.schemaVersion !== 1 || !Number.isSafeInteger(state.revision) || state.revision < 0) throw new Error('ABS state schema invalid; refusing reset');
+  if (state.drives) state.drives = { social: state.drives.social };
+  if (Array.isArray(state.changeLedger)) state.changeLedger = state.changeLedger.filter((row) => row?.driveId === 'social');
   if (Object.hasOwn(state, 'clock')) validateClockSnapshot(state.clock);
   if (Object.hasOwn(state, 'changeLedger')) {
-    if (!Array.isArray(state.changeLedger) || state.changeLedger.length > 200 || state.changeLedger.some((row) => !row || !['social', 'curiosity'].includes(row.driveId) || !Number.isFinite(Date.parse(row.realAt)) || typeof row.reason !== 'string' || ![row.before, row.after].every((n) => Number.isFinite(n) && n >= 0 && n <= 1) || !Number.isFinite(row.delta) || Math.abs(row.after - row.before - row.delta) > 1e-10)) throw new Error('ABS change ledger invalid');
+    if (!Array.isArray(state.changeLedger) || state.changeLedger.length > 200 || state.changeLedger.some((row) => !row || row.driveId !== 'social' || !Number.isFinite(Date.parse(row.realAt)) || typeof row.reason !== 'string' || ![row.before, row.after].every((n) => Number.isFinite(n) && n >= 0 && n <= 1) || !Number.isFinite(row.delta) || Math.abs(row.after - row.before - row.delta) > 1e-10)) throw new Error('ABS change ledger invalid');
   }
-  for (const id of ['social', 'curiosity']) {
+  for (const id of ['social']) {
     const d = state.drives?.[id];
     if (!d || !Number.isFinite(d.satisfaction) || d.satisfaction < 0 || d.satisfaction > 1 || !(d.setpoint > 0 && d.setpoint <= 1) || !Number.isFinite(d.decayPerHour) || d.decayPerHour < 0 || !Number.isFinite(Date.parse(d.updatedAt))) throw new Error('ABS drive state invalid');
   }

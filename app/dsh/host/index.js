@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url'
 
 import { createPanelSupplement } from '../../../core/modules/persona/supplement.js'
 import { createModulePrompt } from '../../../core/modules/persona/modules.js'
+import { readProfileOverview } from '../../shared/resources/profile-overview.js'
 import { normalizeProfileDirectory } from '../../../core/modules/persona/profile-directory.js'
 import { createResources } from '../../shared/resources/index.js'
 import { installSocial } from '../adapters/social/index.js'
@@ -235,7 +236,19 @@ export function apply(ctx, config = {}) {
   // {{chonkyfish_supplement}} 引用它，所以人格不再混进用户消息。
   ctx.effect(() => {
     const supplement = createPanelSupplement({ statePath: resources.paths.state, defaultProfileDirectory: resources.paths.personalProfile, logger: ctx.logger, isMigrationBusy: resources.isMigrationBusy })
-    const modules = createModulePrompt({ readContext: context => ({ ...supplement.readState(), ...socialCapabilities(), voiceExpression: activeVoiceSourcePolicy?.render(context) || '', memoryRoot: resolve(resources.paths.memory), memoryEnabled: resources.getConfig().memory.enabled }) })
+    const modules = createModulePrompt({
+      readContext: context => {
+        const panel = supplement.readState()
+        return {
+          ...panel,
+          profileOverview: resources.isMigrationBusy() ? '' : readProfileOverview(panel.profileDirectory, warn),
+          ...socialCapabilities(),
+          voiceExpression: activeVoiceSourcePolicy?.render(context) || '',
+          memoryRoot: resolve(resources.paths.memory),
+          memoryEnabled: resources.getConfig().memory.enabled,
+        }
+      },
+    })
     const disposeSupplement = ctx.systemPrompt.variable(supplement.variableName, supplement.provider)
     const phoneTaskPolicy = createPhoneTaskPolicy({
       isOwnerAgent: agent => isFishAgent(ctx, agent, spec.PRESET) && !isSocialHeader(agent.session?.header),

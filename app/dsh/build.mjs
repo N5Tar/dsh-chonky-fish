@@ -15,7 +15,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
-import { ABS_ACTION_VIEWS, ASSETS, DEFAULT_PANEL_PROMPT, PRESET, ROUTES, STORAGE_KEYS, WORKSPACE_DIR } from '../../core/contracts/spec.js'
+import { ABS_ACTION_VIEWS, ASSETS, DEFAULT_PANEL_PROMPT, PERSONAL_PROFILE_OVERVIEW_FILE, PRESET, ROUTES, STORAGE_KEYS, WORKSPACE_DIR } from '../../core/contracts/spec.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -42,6 +42,7 @@ const clientResources = {
   storageKeys: STORAGE_KEYS,
   absActions: ABS_ACTION_VIEWS,
   defaultPanelPrompt: DEFAULT_PANEL_PROMPT,
+  profileOverviewFile: PERSONAL_PROFILE_OVERVIEW_FILE,
   assets: { avatar: assets.avatar, poses: assets.poses },
 }
 const moduleSurface = readFileSync(join(ui, 'module-surface.css'), 'utf8')
@@ -683,12 +684,33 @@ ${avatarWidget}
           return ''
         }
       }
+      // The DingTalk body lives only in the tool arguments. Remember it until the result says the send was accepted.
+      function ownerSendCall(event) {
+        var data = event && event.data
+        if (!event || event.type !== 'tool/call' || !data || data.name !== 'social_send_owner_message' || typeof data.callId !== 'string') return null
+        var args = data.arguments
+        if (typeof args === 'string') {
+          try { args = JSON.parse(args) } catch (error) { return null }
+        }
+        if (!args || typeof args.text !== 'string' || !args.text) return null
+        return { callId: data.callId, text: args.text }
+      }
+      function ownerSendAccepted(event) {
+        var message = event && event.type === 'tool/result' && event.data && event.data.message
+        if (!message || typeof message.toolCallId !== 'string' || message.isError === true) return null
+        var raw = textOfBlocks(message.content)
+        var parsed
+        try { parsed = JSON.parse(raw) } catch (error) { return null }
+        if (!parsed || parsed.ok !== true || parsed.status !== 'accepted') return null
+        return message.toolCallId
+      }
       function getMessages() {
         if (!binding) return []
         var windowSnapshot = binding.eventSource.getSnapshot()
         if (!windowSnapshot || !Array.isArray(windowSnapshot.entries)) return []
         if (windowSnapshot.revision === messageCache.revision) return messageCache.list
         var out = []
+        var ownerSends = {}
         for (var i = 0; i < windowSnapshot.entries.length; i += 1) {
           var entry = windowSnapshot.entries[i]
           var event = entry && entry.event
@@ -710,7 +732,12 @@ ${avatarWidget}
             role = 'fish'
             raw = textOfBlocks(event.data && event.data.message && event.data.message.content)
           } else {
-            continue
+            var called = ownerSendCall(event)
+            if (called) ownerSends[called.callId] = called.text
+            var accepted = ownerSendAccepted(event)
+            if (!accepted || typeof ownerSends[accepted] !== 'string') continue
+            role = 'fish'
+            raw = ownerSends[accepted]
           }
           if (!raw) continue
           if (event.surfaceOp !== undefined && event.surfaceOp !== 'append' && !surfaceReplacement) continue

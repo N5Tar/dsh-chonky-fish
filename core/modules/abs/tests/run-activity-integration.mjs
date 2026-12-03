@@ -68,7 +68,7 @@ const activityStore = createAbsActivityRepository({ dbPath: join(root, 'activiti
 const cfg = sanitizeAbsConfig({
   mode: 'active', activationCooldownMinutes: 0, reviewMinRealGapMinutes: 0,
   restHours: { enabled: false, start: '23:00', end: '08:00' },
-  drives: { curiosity: { initialSatisfaction: 0.2 } },
+  drives: { },
   feedback: { explorationGain: 0, ownerMessageGain: 0 },
 })
 let clock = at

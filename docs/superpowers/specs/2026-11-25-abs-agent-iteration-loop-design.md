@@ -29,7 +29,7 @@
 
 ABS 现状（见 [core/modules/abs/README.md](../../../core/modules/abs/README.md)、[selector.js](../../../core/modules/abs/selector.js)、[review.js](../../../core/modules/abs/review.js)）：
 
-- 驱动：`social`、`curiosity`；审查到期后由选择器挑单一 intent 并派发行动提示。
+- 驱动：`social`。学习、逛网站、代办回看各自按距自己上次派发的时间计分。审查到期后由选择器挑单一 intent 并派发行动提示。
 - `chat_owner` 当前提示基本是「很想说话 + 上次交流时间」，由头弱。
 - `timeScale` 同时加快衰减与审查节奏；`reviewMinRealGapMinutes`（默认 10）与休息时段按**现实墙钟**。
 - 观测：`/chonkyfish/abs`、`/chonkyfish/abs/activities`；满足度不等于体验质量。

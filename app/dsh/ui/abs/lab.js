@@ -61,7 +61,7 @@ var ABS_AUDIT_WORDS = {
   'search-capability-unavailable': '搜索能力当前不可用',
   owner_message: '主人消息', exploration: '探索', explore_content_found: '取得可用资料',
   explore_no_usable_content: '没有可用内容', failed: '执行失败',
-  social: '社交满足度', curiosity: '好奇满足度',
+  social: '社交满足度',
 }
 function absAuditWord(value) { return Object.prototype.hasOwnProperty.call(ABS_AUDIT_WORDS, value) ? ABS_AUDIT_WORDS[value] : String(value == null ? '未记录' : value) }
 function describeAbsAudit(record) {
@@ -139,12 +139,12 @@ function AbsAuditTimeline(props) {
 function describeAbsNeeds(state) {
   var data = state || {}, drives = data.drives || {}
   var valid = function (value) { return typeof value === 'number' && Number.isFinite(value) }
-  return ['social', 'curiosity'].map(function (id) {
+  return ['social'].map(function (id) {
     var drive = drives[id] || {}
     var available = valid(drive.satisfaction) && drive.satisfaction >= 0 && drive.satisfaction <= 1 && valid(drive.setpoint) && drive.setpoint > 0 && drive.setpoint <= 1
     var demand = available ? Math.max(0, Math.min(1, (drive.setpoint - drive.satisfaction) / drive.setpoint)) : null
     return {
-      id: id, title: id === 'social' ? '社交满足程度' : '好奇满足程度', available: available, demand: demand,
+      id: id, title: '社交满足程度', available: available, demand: demand,
       satisfaction: available ? drive.satisfaction : null, setpoint: available ? drive.setpoint : null,
       level: !available ? '暂无有效数据' : demand === 0 ? '处于平常的满足水平' : demand < .35 ? '缺口较小' : demand < .7 ? '缺口中等' : '缺口较大',
       decay: valid(drive.decayPerHour) && drive.decayPerHour >= 0 ? drive.decayPerHour : null,
@@ -166,17 +166,15 @@ function AbsNeedsPanel(props) {
   var percent = function(value) { return value === null ? '暂无数据' : (value*100).toFixed(1)+'%' }
   return h('section',{className:'abs-panel','aria-label':'大肥鱼状态'},
     h('div',{className:'abs-panel-heading'},h('h2',null,'大肥鱼状态'),h('span',{className:'abs-muted'},props.stale?'非实时状态':'内部满足度')),
-    // Exploration is split into 代办回看 / 学习 / 逛网站, so there is no standalone exploration card.
-    // An older Host without actionSignals keeps the curiosity card as a fallback.
     h('div',{className:'abs-drives',style:{gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))'}},
-      rows.filter(function(row){return !actions.length||row.id==='social'}).map(function(row){return h('article',{key:row.id,className:'abs-drive'},
-        h('h3',null,row.id==='social'?'社交满足度':'好奇满足度'),h('div',{className:'abs-value'},percent(row.satisfaction)),
+      rows.map(function(row){return h('article',{key:row.id,className:'abs-drive'},
+        h('h3',null,'社交满足度'),h('div',{className:'abs-value'},percent(row.satisfaction)),
         row.available?h('meter',{min:0,max:1,value:row.satisfaction,'aria-label':row.title},percent(row.satisfaction)):null,
         h('p',{className:'abs-muted'},'需求缺口 '+percent(row.demand)+' · '+row.level))}),
       actions.map(function(row){return h('article',{key:row.id,className:'abs-drive'},
         h('h3',null,row.title),h('div',{className:'abs-value'},row.ready?percent(row.score):'未达门槛'),
         row.value!==null?h('meter',{min:0,max:1,value:row.value,'aria-label':row.title},percent(row.value)):null,
-        h('p',{className:'abs-muted'},row.basis+' '+percent(row.value)+' · 门槛 '+percent(row.min)))})),
+        h('p',{className:'abs-muted'},row.basis+' '+percent(row.value)+(row.min!==null?' · 门槛 '+percent(row.min):'')))})),
     h('div',{className:'abs-panel-footer'},h('span',null,'内部数值不代表真实情绪，也不构成行动命令。'),h('span',null,state.mode?absAuditWord(state.mode):'模式未知')))
 }
 function parseAbsTimeScale(value) {

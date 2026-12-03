@@ -19,7 +19,7 @@ const iso = (numeric) => new Date(numeric).toISOString()
 export function createState(now, config = {}) {
   const at = iso(time(now))
   const drives = {}
-  for (const id of ['social', 'curiosity']) {
+  for (const id of ['social']) {
     const source = { ...DEFAULT_CONFIG.drives[id], ...config.drives?.[id] }
     if (!(source.setpoint > 0 && source.setpoint <= 1) || !(source.decayPerHour >= 0) || !Number.isFinite(source.decayPerHour) || !(source.initialSatisfaction >= 0 && source.initialSatisfaction <= 1)) throw new TypeError('Invalid drive configuration')
     drives[id] = { id, satisfaction: source.initialSatisfaction, setpoint: source.setpoint, decayPerHour: source.decayPerHour, updatedAt: at }

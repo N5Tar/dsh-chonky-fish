@@ -40,7 +40,7 @@ export function projectPreferences(config) {
   const feedback = group(rawAbs, 'feedback', ABS_DEFAULTS.feedback)
   const rawDrives = group(rawAbs, 'drives', ABS_DEFAULTS.drives)
   const drives = {}
-  for (const id of ['social', 'curiosity']) {
+  for (const id of ['social']) {
     const drive = group(rawDrives, id, ABS_DEFAULTS.drives[id])
     drives[id] = {
       initialSatisfaction: number(drive, 'initialSatisfaction', ABS_DEFAULTS.drives[id].initialSatisfaction, 0, 1),
@@ -128,14 +128,10 @@ export function validatePreferences(value) {
   const restHours = object(abs.restHours)
   if (!exact(restHours, ['enabled', 'start', 'end']) || typeof restHours.enabled !== 'boolean' || !validRestTime(restHours.start) || !validRestTime(restHours.end) || restHours.start === restHours.end) fail('INVALID_DATA')
   const feedback = object(abs.feedback)
-  if (!exact(feedback, ['ownerMessageGain', 'explorationGain']) || !numberIn(feedback.ownerMessageGain, 0, 0.3) || !numberIn(feedback.explorationGain, 0, 0.3)) fail('INVALID_DATA')
-  const drives = object(abs.drives)
-  if (!exact(drives, ['social', 'curiosity'])) fail('INVALID_DATA')
-  for (const id of ['social', 'curiosity']) {
-    const drive = object(drives[id])
-    if (!exact(drive, ['initialSatisfaction', 'setpoint', 'decayPerHour']) || !numberIn(drive.initialSatisfaction, 0, 1) || !numberIn(drive.setpoint, 0.01, 1) || !numberIn(drive.decayPerHour, 0, 1)) fail('INVALID_DATA')
-  }
-  return projectPreferences({ ...data, abs })
+  if (!numberIn(feedback.ownerMessageGain, 0, 0.3)) fail('INVALID_DATA')
+  const social = object(object(abs.drives).social)
+  if (!exact(social, ['initialSatisfaction', 'setpoint', 'decayPerHour']) || !numberIn(social.initialSatisfaction, 0, 1) || !numberIn(social.setpoint, 0.01, 1) || !numberIn(social.decayPerHour, 0, 1)) fail('INVALID_DATA')
+  return projectPreferences({ ...data, abs: { ...abs, feedback: { ownerMessageGain: feedback.ownerMessageGain }, drives: { social } } })
 }
 
 export function mergeMigrationPreferences(current, incoming) {

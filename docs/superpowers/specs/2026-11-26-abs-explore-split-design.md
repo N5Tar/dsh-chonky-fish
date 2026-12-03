@@ -8,7 +8,7 @@
 
 把单一的「探索」（`continue_interest`）拆成三类：**代办回看**、**学习**、**逛网站**。
 
-- 学习、逛网站驱动好奇满足度（探索）。
+- 学习、逛网站、代办回看各自按距自己上次派发的时间计算，互不影响。
 - 代办回看由自己的信号触发，**不计满足度**。
 - 整理类删除。
 
@@ -16,7 +16,7 @@
 
 | intent | 中文 | ABS 做什么 | 鱼鱼自己做什么 | 计分 |
 |---|---|---|---|---|
-| `review_pending` | 代办回看 | 算法选中后派发「回看一下我的代码或日程」 | 用已有工具（读文件、bash、`fish_schedule`）回看 | 不计 |
+| `review_pending` | 代办回看 | 算法选中后派发「回看一下我的日程和待办」 | 用已有工具（读文件、bash、`fish_schedule`）回看 | 不计 |
 | `study` | 学习 | 算法选中后派发「看看前面记下的学习线，接着想想」 | 用 `fish_skill` 或文件工具读记忆，自己决定学什么 | 有来源的搜索；或对记忆目录的去重写入 |
 | `browse` | 逛网站 | 算法选中后派发「去网上逛逛，看看有没有新鲜的东西」 | 用 `browser-cdp` 技能（贴吧用 `tieba-browsing`）自己操作浏览器 | 浏览器页面内容的 `eval` 非空输出 |
 
@@ -33,8 +33,7 @@
 ## 3. 选择器
 
 - `PRIORITY`（[selector.js](/Users/jinyan/workspace/chonkyFish/core/modules/abs/selector.js)）：`remind_rest: 3`，`study: 2`，`browse: 2`，`review_pending: 2`，`chat_owner: 1`。
-- **学习、逛网站**：好奇缺口 `curiosityGap`，门槛 `actionPolicy.minimumGap`（默认 0.65），分数 `actionPolicy.explorationScoreFactor × curiosityGap`（现有参数，默认 0.8）。
-- **代办回看**使用独立信号，不依赖好奇满足度：
+- **学习、逛网站、代办回看**各自使用距自己上次派发的时间，不共享一个满足度：
   - 距上次代办回看的小时数 `h`（取最近一次 `review_pending` 且派发为 `enqueued` 的真实时间；从未回看过则 `h` 视为饱和）。
   - 信号 `s = min(1, h / 24)`。
   - 门槛 `actionPolicy.reviewMinGap`（默认 0.5，即约 12 小时后才可选中），分数 `s`。
@@ -83,7 +82,7 @@
 
 ## 8. 验证
 
-- `npm run test:abs`：新增 selector（学习、逛网站按好奇缺口；代办按时间信号与门槛）、review（三类提示与由头、禁用词）、host（记忆写入计分、`cdp.py` 只认非空 `eval`、`goto` 不计分、`review_pending` 不计分）、activity（迁移后三个新 intent 可写入，旧行保留）的用例。
+- `npm run test:abs`：selector 覆盖学习、逛网站、代办各自的时间信号；review 覆盖三类提示与由头、禁用词；host 覆盖记忆写入记录、`cdp.py` 只认非空 `eval`、`goto` 不计、`review_pending` 不加分；activity 覆盖迁移后三个新 intent 可写入、旧行保留。
 - `npm run test:abs-iteration`：若汇总脚本的 intent 列表需要更新，同步更新并测试。
 - 上线前用 shadow 模式观察选中分布，确认代办确实会被选中。
 - 实验按协议走 R03：60× 内容窗，`study`、`browse` 各至少 3 条有效样本，`review_pending` 检查是否刷屏。过关线沿用 [scorecard.md](/Users/jinyan/workspace/chonkyFish/docs/abs-iteration/scorecard.md)，并把三类都纳入评分。
@@ -92,7 +91,7 @@
 
 以下是实现中做出的具体决定，已与代码和测试对齐：
 
-- **study / browse 同分交替。** 两者共用好奇缺口，分数相同时按上一次学习/逛网站的选择轮换（`lastCuriosityIntent`，来自仓库的 `actionContext` 之外的独立方法）。否则其中一类永远不会被选中。
+- **study / browse 各自计时。** 分数只看自己上次派发过去了多久。两者不会因为共用一个分数而互相卡住。
 - **学习写入无每日上限。** 决定于主人。去重键仍然生效，同一内容不重复计分。
 - **浏览证据的命令形状。** 仅接受单条命令：`python3 <cdp.py> <ws://127.0.0.1 或 localhost ...> eval "<表达式>"`。管道、`;`、`&&`、命令替换和未闭合引号一律不计。带 `cd … &&` 前缀的命令同样不计，这是有意的保守选择。cdp.py 的位置由 `resources.paths.personalProfile` 与 `PERSONAL_PROFILE_CDP_TOOL`（`spec.js`）拼出。
 - **shadow 下代办信号饱和。** 只有 `enqueued` 的代办才会更新 `lastReviewPendingAt`；shadow 只产生 `preview`，因此 shadow 中代办会一直处于饱和状态、每次都被选中。这会让 shadow 的选中分布失去对 study/browse 的参考意义。是否改为把 `preview` 也计入节律，需要主人决定。

@@ -389,7 +389,7 @@ await test('browsing counts only a successful cdp eval with non-empty output, re
   assert.equal(bash(`python3 ${cdp} ws://example.com/devtools eval "document.title"`, '大肥鱼').result, 'unverified_activity', 'only a loopback browser counts')
   assert.equal(bash(`python3 ${cdp} ${ws} eval "document.title" | head -1`, '大肥鱼').result, 'unverified_activity', 'piped commands do not count')
   assert.equal(bash(`python3 ${cdp} ${ws} eval "document.title"; rm -f x`, '大肥鱼').result, 'unverified_activity')
-  // A verified browse result is evidence for curiosity, not a file-path artifact: the meta path is absent.
+  // A verified browse result is recorded evidence, not a file-path artifact: the meta path is absent.
   const repeated = bash(`python3 ${cdp} ${ws} eval "document.title"`, '大肥鱼 - 首页')
   assert.equal(repeated.result, 'local_content_found')
   assert.equal(repeated.evidenceKey, verified.evidenceKey, 'the same expression and output dedupe by key')
@@ -418,7 +418,7 @@ await test('memory directory writes count as learning evidence; other workspace-
   f.cleanup()
 })
 
-await test('review_pending turns record evidence but never move curiosity', async () => {
+await test('review_pending turns record evidence but never move social satisfaction', async () => {
   const f = fixture()
   await surface(f.host, { intent: 'review_pending', selectionId: 'selection-review', reviewId: 'review-pending', messageId: 'msg-review-pending' })
   f.emit('turn/start', { turn: 80 })
@@ -429,9 +429,38 @@ await test('review_pending turns record evidence but never move curiosity', asyn
   const call = f.emit('tool/call', { turn: 80, step: 1, callId: 'pending-search', name: 'web_search', arguments: '{}' })
   f.emit('tool/result', { turn: 80, step: 1, message: { role: 'tool', toolCallId: 'pending-search', source: { kind: 'tool', callId: 'pending-search' }, isError: false },
     meta: { sources: [{ url: 'https://example.org', title: 'source' }], truncated: false } }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
-  assert.equal(f.observations.length, observations, 'a review turn never feeds curiosity or the explanation hook')
+  assert.equal(f.observations.length, observations, 'a review turn never feeds social satisfaction or the explanation hook')
   assert.equal(f.activities.at(-1).kind, 'exploration')
   assert.equal(f.activities.at(-1).result, 'explore_content_found')
+  f.cleanup()
+})
+
+await test('review_pending evidence never feeds the explanation hook, while the same evidence in a study turn does', async () => {
+  const f = fixture()
+  function localWrite(turn, step, name) {
+    const memoryFile = join(f.directory, 'memory', 'sessions', 'turn-' + turn + '.md')
+    const callId = 'hook-' + turn + '-' + name
+    const call = f.emit('tool/call', { turn, step, callId, name, arguments: JSON.stringify({ content: '内容' }) })
+    f.emit('tool/result', { turn, step, meta: { path: memoryFile, operation: 'create' },
+      message: { role: 'tool', toolCallId: callId, source: { kind: 'tool', callId }, isError: false, content: [] } }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+  }
+  async function claim(turn, intent, ids) {
+    await surface(f.host, { intent, ...ids })
+    f.emit('turn/start', { turn })
+    f.callbacks.get('agent/inbox/claimed')?.({ agent: f.agent, message: f.messages.at(-1), turn })
+    f.emit('step/start', { turn, step: 1 })
+    f.emit('user/message', { turn, id: f.messages.at(-1).id, source: f.messages.at(-1).source })
+  }
+  await claim(90, 'review_pending', { selectionId: 'selection-hook-review', reviewId: 'review-hook-review', messageId: 'msg-hook-review' })
+  const before = f.observations.length
+  localWrite(90, 1, 'write')
+  assert.equal(f.observations.length, before, 'a review turn leaves no observation for the hook')
+  assert.equal(f.activities.at(-1).kind, 'exploration', 'but the evidence is still recorded')
+  f.emit('turn/end', { turn: 90, reason: { kind: 'completed' } })
+  await claim(91, 'study', { selectionId: 'selection-hook-study', reviewId: 'review-hook-study', messageId: 'msg-hook-study' })
+  localWrite(91, 1, 'write')
+  assert.equal(f.observations.length, before + 1, 'the same evidence in a study turn is an observation')
+  assert.equal(f.observations.at(-1).result, 'local_content_found')
   f.cleanup()
 })
 

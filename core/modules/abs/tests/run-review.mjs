@@ -66,7 +66,7 @@ test('remind_rest requires a measured work streak of at least 60 minutes', () =>
 
 test('review_pending, study and browse are fixed first-person prompts without banned words', () => {
   const prompts = {
-    review_pending: '我想回头看一下自己的代码或日程，看看有没有还没收尾的地方。',
+    review_pending: '我想回头看一下自己的日程和待办，看看有没有还没收尾的地方。',
     study: '我想看看前面记下的学习线，接着想想。',
     browse: '我想去网上逛逛，看看有没有新鲜的东西。',
   }

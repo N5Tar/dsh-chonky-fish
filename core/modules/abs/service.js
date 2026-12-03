@@ -5,7 +5,7 @@ import { sanitizeAbsConfig } from './config.js'
 import { createAbsClock } from './clock.js'
 import { restWindow, nextAwakeTime } from './rest.js'
 import { driveDemand } from './review.js'
-import { ABS_CURIOSITY_INTENTS, ABS_HISTORY_INTENTS, actionSignals as describeActionSignals, renderActionPrompt } from './actions.js'
+import { ABS_HISTORY_INTENTS, actionSignals as describeActionSignals, renderActionPrompt } from './actions.js'
 import { selectAbsAction } from './selector.js'
 
 const clone = (value) => structuredClone(value)
@@ -22,7 +22,7 @@ const RETIRED_STATE_KEYS = ['motivations', 'executions', 'history', 'proposalIds
  * conversation. The fish decides what to do; feedback comes only from observed facts.
  */
 export async function createAbsService({ store, activityStore, host, getConfig, readWorkStreak = () => null, now = Date.now, logger = console, timers = { setTimeout, clearTimeout } }) {
-  if (!activityStore || ['recordWake','recordEvidence','recordTurn','query','startRuntime','touchRuntime','closeRuntime','recoverOpen','prune','setAnnotation','recordActionSelection','resolveActionSelection','actionContext','lastEnqueuedAt','lastIntentAmong','markActionVisible','close'].some(name => typeof activityStore[name] !== 'function')) throw new TypeError('ABS activity repository is required')
+  if (!activityStore || ['recordWake','recordEvidence','recordTurn','query','startRuntime','touchRuntime','closeRuntime','recoverOpen','prune','setAnnotation','recordActionSelection','resolveActionSelection','actionContext','lastEnqueued','lastIntentAmong','markActionVisible','close'].some(name => typeof activityStore[name] !== 'function')) throw new TypeError('ABS activity repository is required')
   if (typeof host.subscribeActivity !== 'function' || typeof host.subscribeObservation !== 'function' || typeof host.boundSessionId !== 'function' || typeof host.surfaceAction !== 'function' || typeof host.setActionSelectionLookup !== 'function') throw new TypeError('ABS host action contract is required')
   const restored = store.read()
   const initialReal = now()
@@ -141,7 +141,7 @@ export async function createAbsService({ store, activityStore, host, getConfig, 
     return true
   }
   function reviewDemand() {
-    return { social: driveDemand(state.drives.social), curiosity: driveDemand(state.drives.curiosity) }
+    return { social: driveDemand(state.drives.social) }
   }
   function computeNextWake(at, cfg) {
     let next = Date.parse(nextReviewAt(state, at, cfg))
@@ -191,20 +191,19 @@ export async function createAbsService({ store, activityStore, host, getConfig, 
     return selectAbsAction({ now: realAt, mode,
       currentSessionId: sessionId,
       ownerInteraction: state.lastOwnerMessage?.sourceKind === 'user' ? state.lastOwnerMessage : null,
-      socialGap: reviewDemand().social, curiosityGap: reviewDemand().curiosity,
+      socialGap: reviewDemand().social,
       workStreak, remindedWorkStreakIds: context.remindedWorkStreakIds,
-      lastEnqueuedAt: lastEnqueuedAt(),
-      lastCuriosityIntent: activityStore.lastIntentAmong(ABS_CURIOSITY_INTENTS),
+      lastEnqueued: lastEnqueued(),
       policy: actionPolicy })
   }
-  /** Real time each history-based action was last enqueued by the host. */
-  function lastEnqueuedAt() {
-    return Object.fromEntries(ABS_HISTORY_INTENTS.map(intent => [intent, activityStore.lastEnqueuedAt(intent)]))
+  /** Latest enqueued row for each history action: real time and the score recorded then. */
+  function lastEnqueued() {
+    return Object.fromEntries(ABS_HISTORY_INTENTS.map(intent => [intent, activityStore.lastEnqueued(intent)]))
   }
   /** Read-only view of the signals the lab shows; never selects or records anything. */
   function actionSignals() {
     try {
-      return describeActionSignals({ now: clock.realNow(), curiosityGap: reviewDemand().curiosity, lastEnqueuedAt: lastEnqueuedAt() }, config().actionPolicy)
+      return describeActionSignals({ now: clock.realNow(), lastEnqueued: lastEnqueued() }, config().actionPolicy)
     } catch (error) {
       logger.warn?.('[abs] action signals unavailable', error)
       return []
@@ -219,35 +218,21 @@ export async function createAbsService({ store, activityStore, host, getConfig, 
       if (state.feedbackKeys.includes(key)) return false
       const records = [{ type: 'Observation', at, realAt, observation: clone(observation) }]
       updateWithLedger(at, cfg)
-      const driveId = observation.kind === 'owner_message' ? 'social' : 'curiosity'
-      const before = state.drives[driveId].satisfaction
+      const driveId = observation.kind === 'owner_message' ? 'social' : null
+      const before = driveId ? state.drives[driveId].satisfaction : null
       let feedback = null, reason = observation.result ?? observation.kind
       if (observation.kind === 'owner_message') {
         state.lastOwnerMessage = { at, realAt, sessionId: observation.sessionId, seq: observation.seq, sourceKind: 'user' }
         feedback = applyFeedback(state, { driveId: 'social', delta: cfg.feedback.ownerMessageGain, key, at, config: cfg })
       } else if (observation.kind === 'exploration') {
         if (observation.result !== 'unverified_activity') state.lastExploration = { resultKind: observation.result, at, realAt, sources: observation.sources ?? 0, activity: observation.activity }
-        if (observation.result === 'explore_content_found') {
-          feedback = applyFeedback(state, { driveId: 'curiosity', delta: cfg.feedback.explorationGain, key, at, config: cfg })
-        } else if (observation.result === 'local_content_found') {
-          const evidenceKey = `evidence:${observation.evidenceKey}`
-          const turnKey = `local-turn:${observation.sessionId}:${observation.turn}`
-          if (!/^[a-f0-9]{64}$/.test(observation.evidenceKey ?? '') || !Number.isSafeInteger(observation.turn)) reason = 'unverified_activity'
-          else if (state.feedbackKeys.includes(evidenceKey)) reason = 'duplicate_evidence'
-          else if (state.feedbackKeys.includes(turnKey)) reason = 'local_turn_limit'
-          else if (state.feedbackKeys.length + 3 > CORE_LIMITS.maxDedupeIds) reason = 'feedback_capacity'
-          else {
-            feedback = applyFeedback(state, { driveId: 'curiosity', delta: cfg.feedback.explorationGain, key, at, config: cfg })
-            if (feedback) state.feedbackKeys.push(evidenceKey, turnKey)
-          }
-        }
       }
       if (!feedback && state.feedbackKeys.length < CORE_LIMITS.maxDedupeIds) state.feedbackKeys.push(key)
       if (feedback) state.drives[feedback.driveId].lastFeedbackRealAt = realAt
-      const after = state.drives[driveId].satisfaction
+      const after = driveId ? state.drives[driveId].satisfaction : before
       if (!feedback && state.feedbackKeys.length >= CORE_LIMITS.maxDedupeIds) reason = 'feedback_capacity'
-      ledger({ realAt, reason, driveId, before, after, delta: after - before, activity: observation.activity, observationId: key })
-      state.observations.push({ id: key, kind: observation.kind, resultKind: observation.result ?? null, at, realAt, sources: observation.sources ?? 0, activity: observation.activity, feedbackDelta: after - before, feedbackReason: reason })
+      if (driveId) ledger({ realAt, reason, driveId, before, after, delta: after - before, activity: observation.activity, observationId: key })
+      state.observations.push({ id: key, kind: observation.kind, resultKind: observation.result ?? null, at, realAt, sources: observation.sources ?? 0, activity: observation.activity, feedbackDelta: driveId ? after - before : 0, feedbackReason: reason })
       state.observations = state.observations.slice(-CORE_LIMITS.maxObservations)
       if (feedback) records.push({ type: 'FeedbackApplied', at, driveId: feedback.driveId, delta: after - before, requestedDelta: feedback.delta, effectKey: feedback.effectKey, source: observation.kind })
       await save(records)
@@ -310,12 +295,12 @@ export async function createAbsService({ store, activityStore, host, getConfig, 
         await syncMode(at, cfg)
         if (cfg.mode === 'off') {
           await activityStore.recordWake({ episodeId: wakeId, wakeAt: realAt, cause, mode: 'off', gateReason: 'ABS_OFF', reviewStatus: 'not_due',
-            stateAtWake: { social: state.drives.social.satisfaction, curiosity: state.drives.curiosity.satisfaction } })
+            stateAtWake: { social: state.drives.social.satisfaction } })
           return { wakeId, mode: 'off', reason: 'ABS_OFF' }
         }
         if (paused()) {
           await activityStore.recordWake({ episodeId: wakeId, wakeAt: realAt, cause, mode: cfg.mode, gateReason: 'TIME_PAUSED', reviewStatus: 'skipped',
-            stateAtWake: { social: state.drives.social.satisfaction, curiosity: state.drives.curiosity.satisfaction } })
+            stateAtWake: { social: state.drives.social.satisfaction } })
           return { wakeId, mode: cfg.mode, reason: 'TIME_PAUSED' }
         }
         updateWithLedger(at, cfg)
@@ -327,7 +312,7 @@ export async function createAbsService({ store, activityStore, host, getConfig, 
         let activityEpisode = { episodeId: wakeId, wakeAt: realAt, cause, mode: cfg.mode, gateReason: gate.reason,
           reviewStatus: gate.due ? 'pending' : 'not_due', turnStatus: 'unknown', claimedStatus: gate.due ? 'pending' : 'not_claimed',
           inputStatus: gate.due ? 'pending' : 'not_appended', attribution: 'unlinked',
-          stateAtWake: { social: state.drives.social.satisfaction, curiosity: state.drives.curiosity.satisfaction } }
+          stateAtWake: { social: state.drives.social.satisfaction } }
         if (gate.due || gate.previewDue) {
           const selectionId = id(), sessionId = host.boundSessionId()
           const selection = selectAction({ mode: cfg.mode, realAt: clock.realNow(), sessionId })

@@ -8,13 +8,17 @@ import { memoryPrompt } from '../memory/persona.js'
 import { skillsPrompt } from '../skills/persona.js'
 
 export const MODULES_VARIABLE = 'chonkyfish_modules'
+const profileOverviewPrompt = Object.freeze({
+  id: 'profile-overview', title: '常驻速览', order: 11,
+  render: context => context.profileOverview,
+})
 const voiceExpressionPrompt = Object.freeze({
   id: 'voice-expression', title: '本次语音表达', order: 60,
   render: context => context.voiceExpression || '',
 })
 // Add new module contributions here. ABS intentionally contributes no persona prose.
 export const DEFAULT_PROMPT_MODULES = Object.freeze([
-  profilePrompt, perceptionPrompt, diaryPrompt, schedulePrompt, memoryPrompt, socialPrompt, skillsPrompt, voiceExpressionPrompt,
+  profilePrompt, profileOverviewPrompt, perceptionPrompt, diaryPrompt, schedulePrompt, memoryPrompt, socialPrompt, skillsPrompt, voiceExpressionPrompt,
 ])
 
 const INTRO = '## 能力说明\n\n我不只是等主人说话、再回答的鱼。我也有自己留意的事情、经历过的日子、想去逛的地方，还有一点点摸索出来的本事。下面这些都是我平时会用到的能力，不用等主人每次提醒，想起来、用得上，就可以自己去看看、做做。'

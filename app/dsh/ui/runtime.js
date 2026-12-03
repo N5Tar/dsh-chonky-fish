@@ -52,6 +52,7 @@ function mountChonkyFishPage(wrap, chat, options) {
   }
   var fileSaveTimer = null
   var stateGeneration = 0
+  var fileWriteQueue = Promise.resolve()
 
   // 存储 key 与素材目录都由资源管理模块在构建时注入（app/dsh/build.mjs ← core/contracts/spec.js），
   // 这里不再硬编码，避免 Host / Client 两端各写一份。
@@ -146,19 +147,25 @@ function mountChonkyFishPage(wrap, chat, options) {
     }
     fileSaveTimer = later(function () {
       fileSaveTimer = null
-      fetch(stateBridge.endpoint, {
-        method: 'PUT',
-        headers: {
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({ version: 1, generation: stateGeneration, savedAt: new Date().toISOString(), state: state }),
-      }).then(function (response) {
-        if (response.status === 204) stateGeneration += 1
-        else if (response.status === 409) hydrateFromFile()
+      fileWriteQueue = fileWriteQueue.then(function () {
+        return putPanelState(state).then(function (response) {
+          if (response.status === 409) return hydrateFromFile()
+        })
       }).catch(function () {
         /* the file may be unavailable; localStorage remains the cache */
       })
     }, delay === undefined ? 250 : delay)
+  }
+
+  function putPanelState(payload) {
+    return fetch(stateBridge.endpoint, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ version: 1, generation: stateGeneration, savedAt: new Date().toISOString(), state: payload }),
+    }).then(function (response) {
+      if (response.status === 204) stateGeneration += 1
+      return response
+    })
   }
 
   function save() {
@@ -168,7 +175,7 @@ function mountChonkyFishPage(wrap, chat, options) {
 
   function hydrateFromFile() {
     if (!stateBridge || typeof fetch !== 'function') return
-    fetch(stateBridge.endpoint, {
+    return fetch(stateBridge.endpoint, {
       cache: 'no-store',
     }).then(function (response) {
       return response.ok ? response.json() : null
@@ -1820,6 +1827,8 @@ function mountChonkyFishPage(wrap, chat, options) {
     var defaultDirectory = defaults().profileDirectory
     if (directory) directory.value = typeof state.profileDirectory === 'string' && state.profileDirectory.trim() ? state.profileDirectory : defaultDirectory
     if (directoryHint) directoryHint.textContent = '默认目录：' + (defaultDirectory || '大肥鱼 home 下的「个人资料」') + '。保存时自动创建，不移动已有资料。'
+    var overviewFile = $('fish-profile-overview-file')
+    if (overviewFile) overviewFile.textContent = RESOURCES.profileOverviewFile
   }
 
   function persistPersona(next, successMessage) {
@@ -1828,14 +1837,17 @@ function mountChonkyFishPage(wrap, chat, options) {
     var saveButton = $('save-persona'), resetButton = $('reset-persona')
     if (saveButton) saveButton.disabled = true
     if (resetButton) resetButton.disabled = true
-    var payload = Object.assign({}, state, next)
-    fetch(stateBridge.endpoint, {
-      method: 'PUT', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ version: 1, savedAt: new Date().toISOString(), state: payload }),
+    fileWriteQueue = fileWriteQueue.then(function () {
+      return putPanelState(Object.assign({}, state, next))
     }).then(function (response) {
       if (!response.ok) return response.text().then(function (text) {
         var message = '保存失败：请检查目录格式、目录权限或 Host 状态。'
-        try { var result = JSON.parse(text); if (typeof result.error === 'string') message = result.error } catch (ignored) {}
+        try {
+          var result = JSON.parse(text)
+          if (typeof result.error === 'string') message = result.error
+          else if (result.error && result.error.code === 'STALE_TARGET') message = '面板状态已更新，请刷新后重新保存人格设定。'
+          else if (result.error && result.error.code === 'MIGRATION_BUSY') message = '数据迁移进行中，请稍后保存人格设定。'
+        } catch (ignored) {}
         throw new Error(message)
       })
       Object.assign(state, next)

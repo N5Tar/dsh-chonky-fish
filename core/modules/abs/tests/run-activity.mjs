@@ -15,7 +15,7 @@ const day = { from: '2026-11-18T00:00:00.000Z', to: '2026-11-19T00:00:00.000Z' }
 function episode(id, time, reviewId = 'review-' + id) {
   return { episodeId: id, wakeAt: time, cause: 'timer', mode: 'active', gateReason: 'DUE', reviewId,
     reviewStatus: 'pending', sessionId: 'fish', messageId: 'message-' + id, turnStatus: 'pending', claimedStatus: 'pending',
-    inputStatus: 'pending', attribution: 'unlinked', stateAtWake: { social: .45, curiosity: .32 } }
+    inputStatus: 'pending', attribution: 'unlinked', stateAtWake: { social: .45 } }
 }
 
 let checks = 0
@@ -104,7 +104,8 @@ try {
   let page = repo.query({ ...day, limit: 1, now: Date.parse(at) + 6 * 60000 })
   assert.ok(page.page.total >= 3)
   assert.equal(page.page.hasMore, true)
-  assert.equal(page.episodes[0].stateAtWake.curiositySatisfaction, .32)
+  assert.equal(page.episodes[0].stateAtWake.socialSatisfaction, .45)
+  assert.equal('curiositySatisfaction' in page.episodes[0].stateAtWake, false)
   const snapshotSeq = page.page.snapshotSeq
   const snapshotAt = page.page.snapshotAt
   assert.ok(Number.isSafeInteger(snapshotSeq))
@@ -157,19 +158,33 @@ try {
   assert.ok(page.window.gaps.length >= 1, 'restart gap is exposed rather than filled')
   assert.equal(page.window.runtimeWindows[0].endReason, 'recovered')
   assert.equal(repo.recordAttempt({ evidenceId: 'unlinked:1', reviewId: 'missing', sessionId: 'fish', turn: 9, seq: 1, callId: 'unlinked-call', activity: 'read', at: iso(32), attribution: 'unlinked' }), false)
-  test('review and curiosity history count only what the host actually dispatched', () => {
-    assert.equal(repo.lastEnqueuedAt('review_pending'), null)
+  test('review history counts only what the host actually dispatched', () => {
+    assert.deepEqual(repo.lastEnqueued('review_pending'), { at: null, score: null })
     repo.recordWake(episode('review-a', iso(12), 'review-a'))
     repo.recordActionSelection({ selectionId: 'sel-review-a', episodeId: 'review-a', reviewId: 'review-a', sessionId: 'fish',
       messageId: 'message-review-a', intent: 'review_pending', reason: 'selected', score: 1, mode: 'active', at: iso(12) })
-    assert.equal(repo.lastEnqueuedAt('review_pending'), null, 'a reserved selection is not yet an enqueued review')
+    assert.deepEqual(repo.lastEnqueued('review_pending'), { at: null, score: null }, 'a reserved selection is not yet an enqueued review')
     repo.resolveActionSelection({ selectionId: 'sel-review-a', dispatchStatus: 'enqueued', at: iso(12.1) })
-    assert.equal(repo.lastEnqueuedAt('review_pending'), iso(12.1))
+    assert.deepEqual(repo.lastEnqueued('review_pending'), { at: iso(12.1), score: 1 })
     repo.recordWake(episode('review-b', iso(13), 'review-b'))
     repo.recordActionSelection({ selectionId: 'sel-review-b', episodeId: 'review-b', reviewId: 'review-b', sessionId: 'fish',
       messageId: 'message-review-b', intent: 'review_pending', reason: 'selected', score: 1, mode: 'active', at: iso(13) })
     repo.resolveActionSelection({ selectionId: 'sel-review-b', dispatchStatus: 'released', at: iso(13.1), reason: 'test' })
-    assert.equal(repo.lastEnqueuedAt('review_pending'), iso(12.1), 'a released review does not reset the signal')
+    assert.deepEqual(repo.lastEnqueued('review_pending'), { at: iso(12.1), score: 1 }, 'a released review does not reset the signal')
+    repo.recordWake(episode('review-tie-low', iso(15), 'review-tie-low'))
+    repo.recordActionSelection({ selectionId: 'sel-tie-low', episodeId: 'review-tie-low', reviewId: 'review-tie-low', sessionId: 'fish',
+      messageId: 'message-tie-low', intent: 'review_pending', reason: 'selected', score: 0.2, mode: 'active', at: iso(15) })
+    repo.resolveActionSelection({ selectionId: 'sel-tie-low', dispatchStatus: 'enqueued', at: iso(15) })
+    repo.recordWake(episode('review-tie-high', iso(15), 'review-tie-high'))
+    repo.recordActionSelection({ selectionId: 'sel-tie-high', episodeId: 'review-tie-high', reviewId: 'review-tie-high', sessionId: 'fish',
+      messageId: 'message-tie-high', intent: 'review_pending', reason: 'selected', score: 0.9, mode: 'active', at: iso(15) })
+    repo.resolveActionSelection({ selectionId: 'sel-tie-high', dispatchStatus: 'enqueued', at: iso(15) })
+    assert.equal(repo.lastEnqueued('review_pending').score, 0.9, 'equal timestamps keep the newer row')
+    repo.recordWake(episode('review-zero', iso(16), 'review-zero'))
+    repo.recordActionSelection({ selectionId: 'sel-zero', episodeId: 'review-zero', reviewId: 'review-zero', sessionId: 'fish',
+      messageId: 'message-zero', intent: 'review_pending', reason: 'selected', score: 0, mode: 'active', at: iso(16) })
+    repo.resolveActionSelection({ selectionId: 'sel-zero', dispatchStatus: 'enqueued', at: iso(16) })
+    assert.equal(repo.lastEnqueued('review_pending').score, 0, 'a stored score of 0 stays 0')
     repo.recordWake(episode('browse-a', iso(14), 'review-browse-a'))
     repo.recordActionSelection({ selectionId: 'sel-browse-a', episodeId: 'browse-a', reviewId: 'review-browse-a', sessionId: 'fish',
       messageId: 'message-browse-a', intent: 'browse', reason: 'selected', score: 0.5, mode: 'active', at: iso(14) })
@@ -227,7 +242,7 @@ try {
   assert.equal(migrated.episodes.find(item => item.id === 'model-failed').result, 'unknown', 'v1 turn failures are not inferred as confirmed model failures')
   assert.equal(migrated.episodes.find(item => item.id === 'verified-before-failure').result, 'verified')
   const migratedDb = new DatabaseSync(migrationPath)
-  assert.equal(migratedDb.prepare('PRAGMA user_version').get().user_version, 5)
+  assert.equal(migratedDb.prepare('PRAGMA user_version').get().user_version, 6)
   assert.ok(migratedDb.prepare('PRAGMA table_info(activity_episodes)').all().some(column => column.name === 'turn_diagnostic_code'))
   assert.ok(migratedDb.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='activity_action_selections'").get())
   migratedDb.close()
@@ -264,10 +279,10 @@ try {
   assert.equal(repo.recordActionSelection({ selectionId: 'sel-study', episodeId: 'post-study', reviewId: 'review-post-study', sessionId: 'fish',
     messageId: 'message-post-study', intent: 'study', reason: 'selected', score: 0.5, mode: 'shadow', at: iso(21) }).intent, 'study', 'new study intent is accepted by the schema')
   assert.throws(() => repo.recordActionSelection({ selectionId: 'sel-bad', episodeId: 'post-migration', intent: 'organize', reason: 'selected', mode: 'active', at: iso(20) }), /Invalid ABS action intent/)
-  assert.equal(repo.lastEnqueuedAt('review_pending'), null)
+  assert.deepEqual(repo.lastEnqueued('review_pending'), { at: null, score: null })
   repo.close()
   const v3Check = new DatabaseSync(v3Path)
-  assert.equal(v3Check.prepare('PRAGMA user_version').get().user_version, 5)
+  assert.equal(v3Check.prepare('PRAGMA user_version').get().user_version, 6)
   v3Check.close()
 
   // v4 databases still carry the retired model-report tables and columns; v5 drops them and keeps the episodes.
@@ -293,7 +308,8 @@ try {
   assert.equal(v4Page.episodes.some(item => 'choice' in item || 'interests' in item), false)
   repo.close()
   const v4Check = new DatabaseSync(v4Path)
-  assert.equal(v4Check.prepare('PRAGMA user_version').get().user_version, 5)
+  assert.equal(v4Check.prepare('PRAGMA user_version').get().user_version, 6)
+  assert.equal(v4Check.prepare('PRAGMA table_info(activity_episodes)').all().some(column => column.name === 'curiosity_satisfaction'), false)
   assert.equal(v4Check.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('interest_lines','interest_updates')").get().n, 0)
   assert.equal(v4Check.prepare('PRAGMA table_info(activity_episodes)').all().some(column => column.name.startsWith('choice_')), false)
   assert.ok(v4Check.prepare("SELECT COUNT(*) AS n FROM activity_episodes").get().n > 0)

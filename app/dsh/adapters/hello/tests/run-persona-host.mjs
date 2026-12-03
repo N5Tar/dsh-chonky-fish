@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_PANEL_PROMPT } from '../../../../../core/contracts/spec.js'
+import { DEFAULT_PANEL_PROMPT, HOME_DIR, PERSONAL_PROFILE_DIR, PERSONAL_PROFILE_OVERVIEW_FILE } from '../../../../../core/contracts/spec.js'
 import { apply } from '../../../host/index.js'
 const home = await mkdtemp(join(tmpdir(), 'hello-persona-host-'))
 const priorHome = process.env.DSH_HOME
@@ -50,8 +50,25 @@ try {
  assert.ok(patch.includes('{{chonkyfish_supplement}}'))
  assert.ok(!patch.includes('{{chonkyfish_persona}}'))
  // Saving the default through the existing panel path keeps the static base persona.
- await request('/chonkyfish/state','PUT',{generation:0,state:{prompt:DEFAULT_PANEL_PROMPT}})
+ assert.equal((await request('/chonkyfish/state','PUT',{generation:0,state:{prompt:DEFAULT_PANEL_PROMPT}})).status, 204)
  assert.equal(variables.get('chonkyfish_supplement')(),'')
+ const modules = variables.get('chonkyfish_modules')
+ const overviewHeading = '### 常驻速览\n\n'
+ const defaultOverview = join(home, HOME_DIR, PERSONAL_PROFILE_DIR, PERSONAL_PROFILE_OVERVIEW_FILE)
+ assert.ok(!modules().includes(overviewHeading))
+ await writeFile(defaultOverview, '默认档案的近况')
+ assert.ok(modules().includes(overviewHeading + '默认档案的近况'))
+ const profileDirectory = join(home, '自定义档案')
+ assert.equal((await request('/chonkyfish/state','PUT',{generation:1,state:{profileDirectory}})).status, 204)
+ assert.ok(!modules().includes(overviewHeading))
+ const customOverview = join(profileDirectory, PERSONAL_PROFILE_OVERVIEW_FILE)
+ await writeFile(customOverview, '## 近况\n\n正在一起学习。')
+ assert.ok(modules().includes(overviewHeading + '## 近况\n\n正在一起学习。'))
+ assert.ok(!modules().includes('默认档案的近况'))
+ await writeFile(customOverview, '今天已完成复习。')
+ assert.ok(modules().includes(overviewHeading + '今天已完成复习。'))
+ await writeFile(customOverview, ' \n ')
+ assert.ok(!modules().includes(overviewHeading))
  // Another clean installation exercises a custom first-use supplement via Hello.
  for(const dispose of effects.splice(0).reverse())await dispose()
  process.env.DSH_HOME=await mkdtemp(join(tmpdir(),'hello-custom-persona-'))
@@ -70,7 +87,7 @@ try {
  assert.equal(blocked.status,409,JSON.stringify(blocked))
  assert.equal((await request('/chonkyfish/state','GET')).body.state.prompt,custom)
  assert.ok(variables.get('chonkyfish_supplement')().includes(custom))
- console.log('hello persona Host: PASS (static default, existing supplement provider, custom newcomer prompt, existing prompt protected)')
+ console.log('hello persona Host: PASS (default and custom persona, profile overview refresh, existing prompt protected)')
 } finally {
  for(const dispose of effects.reverse())await dispose()
  if(priorHome===undefined)delete process.env.DSH_HOME;else process.env.DSH_HOME=priorHome
