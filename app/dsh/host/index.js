@@ -34,6 +34,7 @@ import { createModulePrompt } from '../../../core/modules/persona/modules.js'
 import { readProfileOverview } from '../../shared/resources/profile-overview.js'
 import { normalizeProfileDirectory } from '../../../core/modules/persona/profile-directory.js'
 import { createResources } from '../../shared/resources/index.js'
+import { createConnectionHandler } from '../../shared/connections/http.js'
 import { installSocial } from '../adapters/social/index.js'
 import { installAbs } from '../adapters/abs/index.js'
 import { installSkills } from '../adapters/skills/index.js'
@@ -525,6 +526,7 @@ export function apply(ctx, config = {}) {
   const diaryConfig = resources.getConfig().diary
   if (diaryConfig.enabled) {
     ctx.effect(() => startDiary(ctx, { resources, ready: layoutReady, warn }), 'chonkyfish: diary')
+    ctx.effect(() => startConnections(ctx, resources), 'chonkyfish: connections')
   }
 
   // 内部日程：工具可写、面板只读 GET、到点投会话；不挂 DSH schedule。
@@ -667,6 +669,29 @@ function service(ctx, name) {
  * 这样 WebServer 路由不会因 layout/import Promise 的时序而漏注册。
  * @returns {() => void}
  */
+function startConnections(ctx, resources) {
+  const handle = createConnectionHandler({
+    modelsFile: resources.paths.models,
+    mcpFile: resources.paths.mcp,
+  })
+  const paths = [
+    resources.routes.models,
+    resources.routes.modelsProbe,
+    resources.routes.modelsPage,
+    resources.routes.mcp,
+    resources.routes.mcpTools,
+    resources.routes.mcpPage,
+    resources.routes.mcpGoogleClient,
+    resources.routes.mcpGoogleAuth,
+  ]
+  const dispose = paths.map(path => ctx.webServer.register({ kind: 'exact', path, handler: handle }))
+  return () => {
+    for (const stop of dispose) {
+      try { if (typeof stop === 'function') stop() } catch { /* already gone */ }
+    }
+  }
+}
+
 function startDiary(ctx, { resources, ready, warn }) {
   let disposed = false
   let disposeTool = () => {}

@@ -67,6 +67,8 @@ export const FILES = Object.freeze({
   migration: 'migration',
   memory: 'memory',
   schedule: 'schedule.json',
+  models: 'models.json',
+  mcp: 'mcp.json',
 })
 
 /** Bundled native collector locations, relative to plugin package root. */
@@ -109,6 +111,53 @@ export const ROUTES = Object.freeze({
   voiceSynthesis: '/chonkyfish/voice/synthesis',
   voiceCancel: '/chonkyfish/voice/cancel',
   voiceAssets: '/chonkyfish/voice/assets/',
+  models: '/chonkyfish/models',
+  modelsProbe: '/chonkyfish/models/probe',
+  modelsCatalog: '/chonkyfish/models/catalog',
+  modelsPage: '/chonkyfish/models/page',
+  mcp: '/chonkyfish/mcp',
+  mcpTools: '/chonkyfish/mcp/tools',
+  mcpPage: '/chonkyfish/mcp/page',
+  mcpGoogleClient: '/chonkyfish/mcp/google/client',
+  mcpGoogleAuth: '/chonkyfish/mcp/google/auth',
+})
+
+/**
+ * 桌面宿主自己的路由、文件与对话参数。桌面会话日志不落在 DSH home：
+ * 与 DSH 共用数据目录时放到 ~/.chonkyfish/desktop/，独立数据时放到 home 下的 desktop/。
+ */
+export const DESKTOP = Object.freeze({
+  sessionId: 'desktop',
+  sharedDataDir: Object.freeze(['.chonkyfish', 'desktop']),
+  dataDir: 'desktop',
+  files: Object.freeze({
+    session: 'chat-session.json',
+    archive: 'chat-archive',
+    proactive: 'proactive.json',
+    workspace: 'workspace',
+  }),
+  routes: Object.freeze({
+    page: '/page',
+    hostStatus: '/desktop/host-status',
+    runtime: '/runtime.js',
+    voiceBundle: '/desktop/voice-bundle.js',
+    turn: '/desktop/turn',
+    chat: '/desktop/chat',
+    chatSend: '/desktop/chat/send',
+    chatStream: '/desktop/chat/stream',
+    chatReset: '/desktop/chat/reset',
+    chatStop: '/desktop/chat/stop',
+    schedulePage: '/desktop/schedule',
+    skillsPage: '/desktop/skills',
+    settingsPage: '/desktop/settings',
+  }),
+  chat: Object.freeze({
+    maxToolSteps: 12,
+    contextEntries: 80,
+    maxEntries: 2000,
+    maxToolResultChars: 16000,
+    maxBodyBytes: 64 * 1024,
+  }),
 })
 
 /** 请求体上限（字节）。state 是整份面板状态，其它是小型控制 JSON。 */

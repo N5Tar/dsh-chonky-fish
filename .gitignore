@@ -1,4 +1,5 @@
 node_modules/
+app/macos/.build/
 preset/
 .DS_Store
 *.log

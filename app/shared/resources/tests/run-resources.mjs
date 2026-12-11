@@ -110,6 +110,8 @@ await test('paths: 所有文件都在 home 下，工作区在 home/小鱼塘', (
     diary: join(home, '日记'),
     memory: join(home, FILES.memory),
     schedule: join(home, FILES.schedule),
+    models: join(home, FILES.models),
+    mcp: join(home, FILES.mcp),
     personalProfile: join(home, '个人资料'),
     workspace: join(home, WORKSPACE_DIR),
     social: join(home, 'social'),

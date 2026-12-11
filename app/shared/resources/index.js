@@ -234,6 +234,8 @@ export function createResources({ env = process.env, homeRoot } = {}) {
     diary: join(home, DIARY_DIR),
     memory: join(home, FILES.memory),
     schedule: join(home, FILES.schedule),
+    models: join(home, FILES.models),
+    mcp: join(home, FILES.mcp),
     personalProfile: join(home, PERSONAL_PROFILE_DIR),
     workspace: join(home, WORKSPACE_DIR),
     social: join(home, SOCIAL.directory),

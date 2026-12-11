@@ -63,13 +63,14 @@ const text = (value, max, label, optional = false) => {
 }
 
 /** Normalized, bounded storage for ABS activity observations and user labels. */
-export function createAbsActivityRepository({ dbPath, DatabaseSync }) {
+export function createAbsActivityRepository({ dbPath, DatabaseSync, readOnly = false }) {
   if (typeof DatabaseSync !== 'function') throw new TypeError('SQLite DatabaseSync adapter required')
-  const db = new DatabaseSync(dbPath)
+  const db = readOnly ? new DatabaseSync(dbPath, { readOnly: true }) : new DatabaseSync(dbPath)
   let closed = false
   try {
     const version = db.prepare('PRAGMA user_version').get().user_version
     if (version > 6) throw new Error('Unsupported ABS activity database schema')
+    if (!readOnly) {
     db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=1000; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS activity_episodes (
         activity_order INTEGER PRIMARY KEY AUTOINCREMENT, episode_id TEXT NOT NULL UNIQUE, wake_at TEXT NOT NULL, cause TEXT NOT NULL,
@@ -127,10 +128,13 @@ export function createAbsActivityRepository({ dbPath, DatabaseSync }) {
       if (episodeColumns.has('curiosity_satisfaction')) db.exec('ALTER TABLE activity_episodes DROP COLUMN curiosity_satisfaction')
       db.exec('PRAGMA user_version=6')
     }
+    }
   } catch (error) { db.close(); throw error }
   const assertOpen = () => { if (closed) throw new Error('ABS activity repository is closed') }
   const transaction = fn => {
-    assertOpen(); db.exec('BEGIN IMMEDIATE')
+    assertOpen()
+    if (readOnly) throw new Error('ABS_ACTIVITY_READ_ONLY')
+    db.exec('BEGIN IMMEDIATE')
     try { const result = fn(); db.exec('COMMIT'); return result }
     catch (error) { try { db.exec('ROLLBACK') } catch {} throw error }
   }
@@ -412,6 +416,6 @@ export function createAbsActivityRepository({ dbPath, DatabaseSync }) {
         return removed
       })
     },
-    close() { if (closed) return; try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)') } finally { closed = true; db.close() } },
+    close() { if (closed) return; try { if (!readOnly) db.exec('PRAGMA wal_checkpoint(TRUNCATE)') } finally { closed = true; db.close() } },
   }
 }

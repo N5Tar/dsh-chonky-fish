@@ -19,16 +19,24 @@ function createAvatarComponent(t) {
       return function () { active = false; images.forEach(function (image) { image.onload = null; image.onerror = null }) }
     }, [])
     React.useEffect(function () {
-      var player = createAvatarPlayer({ asset: AVATAR_ASSET, onFrame: setFrame })
+      var player = ChonkyFishAvatar.createAvatarPlayer({ asset: AVATAR_ASSET })
       var reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+      var timer = null
+      function clear() { if (timer !== null) clearTimeout(timer); timer = null }
+      function arm(view) {
+        setFrame(view.frame)
+        clear()
+        if (view.dueAt == null) return
+        timer = setTimeout(function () { timer = null; arm(player.tick(Date.now())) }, Math.max(0, view.dueAt - Date.now()))
+      }
       function sync() {
-        if (hidden || !ready || reduced.matches || document.visibilityState === 'hidden') player.pause()
-        else player.resume()
+        if (hidden || !ready || reduced.matches || document.visibilityState === 'hidden') arm(player.pause(Date.now()))
+        else arm(player.resume(Date.now()))
       }
       document.addEventListener('visibilitychange', sync)
       reduced.addEventListener('change', sync)
       sync()
-      return function () { player.dispose(); document.removeEventListener('visibilitychange', sync); reduced.removeEventListener('change', sync) }
+      return function () { clear(); player.pause(Date.now()); document.removeEventListener('visibilitychange', sync); reduced.removeEventListener('change', sync) }
     }, [hidden, ready])
     return h('div', { className: 'cf-avatar' + (hidden ? ' is-hidden' : ''), 'data-avatar-frame': hidden ? 'hidden' : frame },
       h('style', null, AVATAR_CSS),

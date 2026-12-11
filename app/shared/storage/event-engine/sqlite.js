@@ -11,8 +11,11 @@ import { fileURLToPath } from 'node:url'
 
 const SCHEMA_PATH = join(dirname(fileURLToPath(import.meta.url)), 'schema.sql')
 
-/** 打开（并迁移到当前 schema 的）事件库。 */
-export function openEventDatabase(file) {
+/** 打开（并迁移到当前 schema 的）事件库；readOnly=true 时仅以只读方式打开，不触发写锁或建表。 */
+export function openEventDatabase(file, { readOnly = false } = {}) {
+  if (readOnly) {
+    return new DatabaseSync(file, { readOnly: true })
+  }
   const db = new DatabaseSync(file)
   db.exec(readFileSync(SCHEMA_PATH, 'utf8'))
   return db

@@ -139,7 +139,16 @@ const helloPanel = readFileSync(join(ui, 'hello/panel.js'), 'utf8')
 const skillsPanel = readFileSync(join(ui, 'skills/panel.js'), 'utf8')
 const perceptionPanel = readFileSync(join(ui, 'perception/client.js'), 'utf8')
 const settingsPanel = readFileSync(join(ui, 'settings/panel.js'), 'utf8')
-const avatarPlayer = readFileSync(join(ui, 'avatar/player.js'), 'utf8')
+const avatarPlayer = buildSync({
+  entryPoints: [join(root, 'core/modules/avatar/algorithms/player.js')],
+  bundle: true,
+  format: 'iife',
+  globalName: 'ChonkyFishAvatar',
+  platform: 'browser',
+  target: ['chrome120'],
+  legalComments: 'none',
+  write: false,
+}).outputFiles[0].text
 const avatarWidget = readFileSync(join(ui, 'avatar/widget.js'), 'utf8')
 const voiceBundleResult = buildSync({
   entryPoints: [join(here, 'client/voice/bootstrap.js')],
@@ -196,6 +205,8 @@ window.__ModuleLoader__.load({
       navSense: '感知',
       navDiary: '日记',
       navSocial: '社交',
+      navModels: '模型厂商',
+      navMcp: '外部 MCP',
       navAbs: 'ABS 实验台',
       title: '大肥鱼 · 小鱼塘管理台',
     }
@@ -206,6 +217,8 @@ window.__ModuleLoader__.load({
       navSense: 'Senses',
       navDiary: 'Diary',
       navSocial: 'Social',
+      navModels: 'Models',
+      navMcp: 'External MCP',
       navAbs: 'ABS Lab',
       title: 'ChonkyFish · Little Fish Pond',
     }
@@ -1037,6 +1050,16 @@ ${avatarWidget}
      * entries mount their standalone page (wallet / persona / senses / diary /
      * social) inside the same shell and pass no bridge.
      */
+    function createExternalPage(url) {
+      return function ExternalPage() {
+        return h('iframe', {
+          src: url,
+          title: url,
+          style: { display: 'block', width: '100%', height: '100%', border: '0', background: '#fff' },
+        })
+      }
+    }
+
     function createPanelPage(view) {
       return function FishPanelPage() {
         var hostRef = React.useRef(null)
@@ -1185,6 +1208,8 @@ ${avatarWidget}
       { id: 'chonkyfish-skills', view: 'skills', label: 'navSkills', icon: ICON_SKILLS, order: 25.5 },
       { id: 'abs-lab', view: 'abs', label: 'navAbs', icon: ICON_SENSE, order: 26 },
       { id: 'chonkyfish-settings', view: 'preferences', label: 'navSettings', icon: ICON_SETTINGS, order: 27 },
+      { id: 'chonkyfish-models', view: 'models', label: 'navModels', icon: ICON_SETTINGS, order: 28 },
+      { id: 'chonkyfish-mcp', view: 'mcp', label: 'navMcp', icon: ICON_SKILLS, order: 29 },
     ]
 
     function apply(ctx) {
@@ -1229,7 +1254,7 @@ ${avatarWidget}
             name: 'main',
             key: panel.id,
             locale: NS,
-          }, createHelloGate(panel.view === 'abs' ? AbsLabPage : panel.view === 'skills' ? createSafeSkillsPage(t) : panel.view === 'preferences' ? createMigrationSettings(t) : createPanelPage(panel.view), t))
+          }, createHelloGate(panel.view === 'abs' ? AbsLabPage : panel.view === 'skills' ? createSafeSkillsPage(t) : panel.view === 'preferences' ? createMigrationSettings(t) : panel.view === 'models' ? createExternalPage(RESOURCES.routes.modelsPage) : panel.view === 'mcp' ? createExternalPage(RESOURCES.routes.mcpPage) : createPanelPage(panel.view), t))
         })
       })
 

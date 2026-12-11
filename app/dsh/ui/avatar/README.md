@@ -33,9 +33,10 @@
 
 ## 代码与验证
 
-- `player.js`：可注入时钟与随机源的播放器。
+- `core/modules/avatar/algorithms/player.js`：状态机。调用方传入时钟，按 `dueAt` 推进。
 - `widget.js`：React 全局挂件，资源预加载、可见性处理和隐藏控制。
-- `tests/run-player.mjs`：覆盖七种动作、循环上下界、原始帧时长、相邻动作去重、暂停恢复、销毁与资源完整性。
+- `core/modules/avatar/tests/run-player.mjs`：动作、循环、半速、晚到只走一帧、`hold` / `release`、素材哈希。
+- `tests/run-widget.mjs`：挂件把播放器挂到 overlay，并在隐藏或后台时暂停。
 - `build.mjs` 构建 Client；`npm run test:avatar` 验证此模块。
 
 素材来源为用户提供，仅在此插件中使用；未引入第三方图片。
