@@ -32,6 +32,38 @@ function timeLabel(iso) {
   }
 }
 
+function hasToolCalls(entry) {
+  return Array.isArray(entry?.tool_calls) && entry.tool_calls.length > 0
+}
+
+/**
+ * 清理模型异常泄漏的内部工具调用标记（如 DeepSeek 偶发把嵌套的
+ * `<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke ...><｜｜DSML｜｜ parameter ...>...</｜｜DSML｜｜ calls>`
+ * 吐进 content 正文的情况）。流式阶段同时隐藏末尾尚未闭合的 DSML 前缀。
+ */
+export function sanitizeAssistantText(text, { streaming = false } = {}) {
+  let out = String(text || '')
+  if (!out) return ''
+  const before = out
+  // 1. 先按容器标签名剥离嵌套 DSML 块（兼容半角 `|` 与全角 `｜`）
+  out = out.replace(/<[|｜]{1,3}\s*DSML\s*[|｜]{1,3}\s*(function_calls|calls|invoke)\b[\s\S]*?(?:<\/[|｜]{1,3}\s*DSML\s*[|｜]{1,3}\s*\1\s*>|$)/gi, '')
+  // 2. 再剥离其余独立/未闭合 DSML 块与孤立闭合标签
+  out = out.replace(/<[|｜]{1,3}\s*DSML\s*[|｜]{1,3}[^>]*>[\s\S]*?(?:<\/[|｜]{1,3}\s*DSML\s*[|｜]{1,3}[^>]*>|$)/gi, '')
+  out = out.replace(/<\/[|｜]{1,3}\s*DSML\s*[|｜]{1,3}[^>]*>/gi, '')
+  if (streaming) {
+    // 防止流式刚开始吐 `<｜` / `<｜｜DSML` 时在气泡里闪出半截标签
+    out = out.replace(/<[|｜]{1,3}(?:\s*D(?:S(?:M(?:L(?:\s*[|｜]*)?)?)?)?)?$/i, '')
+    // 流式阶段保留正常正文末尾空白避免抖动；仅在剥离了 DSML 时清理残留尾空白
+    return out !== before ? out.trim() : out.trimStart()
+  }
+  return out.trim()
+}
+
+export function visibleAssistantText(entry) {
+  if (!entry || entry.role !== 'assistant' || !entry.visible || entry.error || hasToolCalls(entry)) return ''
+  return sanitizeAssistantText(textOf(entry.content))
+}
+
 function textOf(content) {
   if (typeof content === 'string') return content
   if (Array.isArray(content)) {
@@ -321,6 +353,7 @@ export function createFishRuntime({
     }
     controller = new AbortController()
     streaming = ''
+    let stepHasToolCalls = false
     await runToolLoop({
       baseUrl: provider.baseUrl,
       apiKey: provider.apiKey,
@@ -332,14 +365,26 @@ export function createFishRuntime({
       fetchImpl,
       signal: controller.signal,
       onDelta: (_chunk, full) => {
-        streaming = full
+        if (stepHasToolCalls) return
+        const next = sanitizeAssistantText(full, { streaming: true })
+        if (next === streaming) return
+        streaming = next
         changed()
+      },
+      onToolCallStart: () => {
+        stepHasToolCalls = true
+        if (streaming) {
+          streaming = ''
+          changed()
+        }
       },
       onToolCall: call => emit('tool/call', call, session),
       onToolResult: (call, text) => emit('tool/result', call, text, session),
       onMessage: message => {
         streaming = ''
-        const visible = message.role === 'assistant' && Boolean(textOf(message.content).trim())
+        stepHasToolCalls = false
+        const cleanText = message.role === 'assistant' ? sanitizeAssistantText(textOf(message.content)) : ''
+        const visible = message.role === 'assistant' && !hasToolCalls(message) && Boolean(cleanText)
         append({ ...message, visible })
       },
     })
@@ -445,11 +490,19 @@ export function createFishRuntime({
       return { phase: status.phase, error: status.error }
     },
 
-    /** 页面看到的消息：主人发言与鱼鱼的可见回复；跑的时候带一条流式草稿。 */
+    /** 页面看到的消息：主人发言与鱼鱼的最终可见回复（排除中间 tool_calls 步骤与泄漏标记）；跑的时候带一条流式草稿。 */
     getMessages() {
-      const list = session.entries
-        .filter(entry => entry.visible && (entry.role === 'user' || entry.role === 'assistant'))
-        .map(entry => ({ id: entry.id, role: entry.role === 'user' ? 'user' : 'fish', text: textOf(entry.content), time: timeLabel(entry.at), at: entry.at }))
+      const list = []
+      for (const entry of session.entries) {
+        if (!entry.visible) continue
+        if (entry.role === 'user') {
+          list.push({ id: entry.id, role: 'user', text: textOf(entry.content), time: timeLabel(entry.at), at: entry.at })
+        } else if (entry.role === 'assistant') {
+          const clean = entry.error ? textOf(entry.content).trim() : visibleAssistantText(entry)
+          if (!clean) continue
+          list.push({ id: entry.id, role: 'fish', text: clean, time: timeLabel(entry.at), at: entry.at })
+        }
+      }
       if (running && streaming) list.push({ id: 'streaming', role: 'fish', text: streaming, time: timeLabel(new Date().toISOString()), streaming: true })
       return list
     },

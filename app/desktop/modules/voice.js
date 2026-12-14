@@ -13,17 +13,10 @@ import { DEFAULT_VOICE_CONFIG, validateVoiceConfig } from '../../../core/modules
 import { registerVoiceRoutes } from '../../dsh/adapters/voice/http.js'
 import { runtimeInfo, voiceTtsTarget } from '../../shared/platform/index.js'
 import { createVoiceProviders } from '../../shared/voice/providers/index.js'
+import { visibleAssistantText } from '../fish-runtime.js'
 import { buildVoiceBundle } from '../voice-bundle.js'
 
 const digest = value => createHash('sha256').update(String(value || '')).digest('hex')
-
-function textOf(content) {
-  if (typeof content === 'string') return content
-  if (Array.isArray(content)) {
-    return content.filter(part => part && part.type === 'text' && typeof part.text === 'string').map(part => part.text).join('')
-  }
-  return ''
-}
 
 function replyJson(res, status, body, head = false) {
   res.writeHead(status, {
@@ -94,8 +87,9 @@ function createDesktopSourcePolicy({ runtime, maxEntries = 512, now = Date.now }
       if (event?.type !== 'assistant/message' || event.seq !== source.seq) return false
       if (event.surfaceOp !== undefined && event.surfaceOp !== 'append') return false
       const entry = runtime.getEntries()[source.seq]
-      if (!entry || entry.role !== 'assistant' || entry.error) return false
-      return digest(textOf(entry.content)) === digest(messageText(event.data?.message?.content))
+      const clean = visibleAssistantText(entry)
+      if (!clean) return false
+      return digest(clean) === digest(messageText(event.data?.message?.content))
     },
     authorizeSession({ sessionId } = {}) {
       return sessionId === runtime.sessionId
@@ -196,7 +190,7 @@ function createDesktopSessionQuery({ runtime } = {}) {
       const out = []
       for (let seq = 0; seq < entries.length; seq += 1) {
         const entry = entries[seq]
-        if (!entry || entry.role !== 'assistant' || entry.error || !textOf(entry.content).trim()) continue
+        if (!visibleAssistantText(entry)) continue
         out.push({ seq, type: 'assistant/message', surface: 'current' })
       }
       return out
@@ -204,8 +198,8 @@ function createDesktopSessionQuery({ runtime } = {}) {
     async readEvent({ sessionId, seq } = {}) {
       if (sessionId !== runtime.sessionId || !Number.isSafeInteger(seq) || seq < 0) return { target: null }
       const entry = runtime.getEntries()[seq]
-      const text = entry && entry.role === 'assistant' && !entry.error ? textOf(entry.content) : ''
-      if (!text.trim()) return { target: null }
+      const text = visibleAssistantText(entry)
+      if (!text) return { target: null }
       return {
         target: {
           seq,

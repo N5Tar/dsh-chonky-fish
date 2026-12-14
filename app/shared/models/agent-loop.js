@@ -21,7 +21,7 @@ function cleanToolCalls(map) {
  * 发一次流式请求，返回 { content, toolCalls, finishReason }。
  * 若在收到任何内容/工具调用前发生瞬断（如 UND_ERR_SOCKET: other side closed），自动换新连接重试。
  */
-export async function streamCompletion({ baseUrl, apiKey, model, messages, tools, fetchImpl = fetch, signal, onDelta, retries = 2, retryDelayMs = 300 }) {
+export async function streamCompletion({ baseUrl, apiKey, model, messages, tools, fetchImpl = fetch, signal, onDelta, onToolCallStart, retries = 2, retryDelayMs = 300 }) {
   const root = String(baseUrl || '').replace(/\/$/, '')
   const body = { model, messages, stream: true }
   if (Array.isArray(tools) && tools.length) body.tools = tools
@@ -47,17 +47,18 @@ export async function streamCompletion({ baseUrl, apiKey, model, messages, tools
     }
     let content = ''
     let finishReason = ''
+    let notifiedToolStart = false
     const calls = new Map()
     try {
       for await (const record of readSseRecords(response.body)) {
         const choice = record?.choices?.[0]
         if (!choice) continue
         const delta = choice.delta || {}
-        if (typeof delta.content === 'string' && delta.content) {
-          content += delta.content
-          try { onDelta?.(delta.content, content) } catch { /* listener must not break the stream */ }
-        }
-        if (Array.isArray(delta.tool_calls)) {
+        if (Array.isArray(delta.tool_calls) && delta.tool_calls.length) {
+          if (!notifiedToolStart) {
+            notifiedToolStart = true
+            try { onToolCallStart?.() } catch { /* listener must not break the stream */ }
+          }
           for (const part of delta.tool_calls) {
             const key = Number.isInteger(part.index) ? part.index : calls.size
             const current = calls.get(key) || { id: '', type: 'function', function: { name: '', arguments: '' } }
@@ -65,6 +66,12 @@ export async function streamCompletion({ baseUrl, apiKey, model, messages, tools
             if (part.function?.name) current.function.name += part.function.name
             if (typeof part.function?.arguments === 'string') current.function.arguments += part.function.arguments
             calls.set(key, current)
+          }
+        }
+        if (typeof delta.content === 'string' && delta.content) {
+          content += delta.content
+          if (!notifiedToolStart) {
+            try { onDelta?.(delta.content, content) } catch { /* listener must not break the stream */ }
           }
         }
         if (choice.finish_reason) finishReason = choice.finish_reason
@@ -105,7 +112,7 @@ function toolsUnsupported(error) {
  */
 export async function runToolLoop({
   baseUrl, apiKey, model, messages, tools = [], executeTool, maxSteps = 8,
-  onDelta, onToolCall, onToolResult, onMessage, fetchImpl = fetch, signal,
+  onDelta, onToolCallStart, onToolCall, onToolResult, onMessage, fetchImpl = fetch, signal,
 }) {
   const history = [...messages]
   const appended = []
@@ -121,7 +128,7 @@ export async function runToolLoop({
     steps += 1
     let result
     try {
-      result = await streamCompletion({ baseUrl, apiKey, model, messages: history, tools: activeTools, fetchImpl, signal, onDelta })
+      result = await streamCompletion({ baseUrl, apiKey, model, messages: history, tools: activeTools, fetchImpl, signal, onDelta, onToolCallStart })
     } catch (error) {
       if (activeTools.length && toolsUnsupported(error)) {
         activeTools = []

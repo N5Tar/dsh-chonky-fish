@@ -60,6 +60,9 @@ writeFileSync(join(here, '.build/PetBuildConfig.h'), `#define CHONKYFISH_NODE ${
 #define CHONKYFISH_PAGE_SERVER ${JSON.stringify(join(root, 'app/desktop/page-server.js'))}
 #define CHONKYFISH_ROUTE_PAGE ${JSON.stringify(DESKTOP.routes.page)}
 #define CHONKYFISH_ROUTE_PREFERENCES ${JSON.stringify(DESKTOP.routes.preferences)}
+#define CHONKYFISH_ROUTE_CHAT_SEND ${JSON.stringify(DESKTOP.routes.chatSend)}
+#define CHONKYFISH_ROUTE_CHAT_STREAM ${JSON.stringify(DESKTOP.routes.chatStream)}
+#define CHONKYFISH_ROUTE_CHAT_STOP ${JSON.stringify(DESKTOP.routes.chatStop)}
 `)
 
 writeFileSync(join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
@@ -82,10 +85,24 @@ const compiled = spawnSync('clang', [
   '-framework', 'Cocoa',
   '-framework', 'IOKit',
   '-framework', 'JavaScriptCore',
+  '-framework', 'QuartzCore',
   '-framework', 'WebKit',
   '-I', join(here, '.build'),
   '-o', join(macos, 'ChonkyFishPet'),
-  ...['PetPowerGuard.m', 'PetHostProcess.m', 'PetActions.m', 'PetWindow.m', 'PetView.m', 'PetMenu.m', 'PetApp.m'].map(file => join(here, 'Sources/Pet', file)),
+  ...[
+    'PetPowerGuard.m',
+    'PetHostProcess.m',
+    'PetChatClient.m',
+    'PetOverlayLayout.m',
+    'PetSpeechBubbleView.m',
+    'PetQuickInputView.m',
+    'PetBubbleController.m',
+    'PetActions.m',
+    'PetWindow.m',
+    'PetView.m',
+    'PetMenu.m',
+    'PetApp.m',
+  ].map(file => join(here, 'Sources/Pet', file)),
 ], { encoding: 'utf8' })
 if (compiled.status !== 0) throw new Error(compiled.stderr || compiled.stdout)
 console.log(app)

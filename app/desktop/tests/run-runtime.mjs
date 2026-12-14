@@ -5,10 +5,10 @@
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { contextWindow, createFishRuntime, repairToolPairs } from '../fish-runtime.js'
+import { contextWindow, createFishRuntime, repairToolPairs, sanitizeAssistantText } from '../fish-runtime.js'
 import { startPageServer } from '../page-server.js'
 
 const results = []
@@ -35,6 +35,9 @@ async function fakeModel(script) {
       index += 1
       res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' })
       if (step.tool) {
+        if (step.text) {
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: step.text } }] })}\n\n`)
+        }
         const args = JSON.stringify(step.tool.arguments)
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: step.tool.name, arguments: args.slice(0, 10) } }] } }] })}\n\n`)
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(10) } }] }, finish_reason: 'tool_calls' }] })}\n\n`)
@@ -236,6 +239,73 @@ await test('页面宿主：鱼鱼用 fish_schedule 排日程，日程页接口�
     await server.close()
     await model.close()
     rmSync(home, { recursive: true, force: true })
+  }
+})
+
+await test('中间带 tool_calls 的自述与泄漏的 DSML 标记不展示在对话框中（含历史会话兼容）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-runtime-filter-'))
+  const model = await fakeModel([
+    { text: '我向主人说明原因：先查一下日志再回复。', tool: { name: 'echo', arguments: { word: 'ok' } } },
+    { text: '真正的最终回答\n\n<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="bash"></｜｜DSML｜｜ calls>' },
+    { text: '\n\n<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="bash">\n</｜｜DSML｜｜ calls>' },
+  ])
+  try {
+    assert.equal(sanitizeAssistantText('你好<｜DSML', { streaming: true }), '你好')
+    assert.equal(sanitizeAssistantText('Hello ', { streaming: true }), 'Hello ')
+    assert.equal(sanitizeAssistantText('<｜｜DSML｜｜ calls>foo</｜｜DSML｜｜ calls>'), '')
+    assert.equal(
+      sanitizeAssistantText('\n\n<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="bash">\n<｜｜DSML｜｜ parameter name="command" string="true">echo hi</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>'),
+      '',
+    )
+    assert.equal(sanitizeAssistantText('正文\n<｜DSML｜invoke name="x">bar</｜DSML｜invoke>'), '正文')
+
+    const sessionFile = join(dir, 'chat-session.json')
+    // 预置旧会话里已落盘的污染记录（带 tool_calls 且 visible=true，以及纯 DSML 泄漏）
+    writeFileSync(sessionFile, JSON.stringify({
+      version: 1,
+      sessionId: 'desktop',
+      epoch: 'ep-1',
+      createdAt: '2026-12-14T00:00:00.000Z',
+      entries: [
+        { id: 'old-u', at: '2026-12-14T03:00:00.000Z', role: 'user', content: '历史提问', visible: true },
+        { id: 'old-leak-tc', at: '2026-12-14T03:00:01.000Z', role: 'assistant', content: '我向主人说明原因：草稿', tool_calls: [{ id: 'c0', type: 'function', function: { name: 'bash', arguments: '{}' } }], visible: true },
+        { id: 'old-tool', at: '2026-12-14T03:00:02.000Z', role: 'tool', tool_call_id: 'c0', content: 'ok', visible: false },
+        { id: 'old-dsml', at: '2026-12-14T03:00:03.000Z', role: 'assistant', content: '<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke name="bash"></｜｜DSML｜｜ calls>', visible: true },
+        { id: 'old-ok', at: '2026-12-14T03:00:04.000Z', role: 'assistant', content: '历史真正回复', visible: true },
+      ],
+    }))
+
+    const runtime = createFishRuntime({ sessionFile, getProvider: () => ({ baseUrl: model.baseUrl, model: 'm' }) })
+    // 历史污染记录在 getMessages() 中被立即过滤
+    assert.deepEqual(runtime.getMessages().map(m => [m.role, m.text]), [
+      ['user', '历史提问'],
+      ['fish', '历史真正回复'],
+    ])
+
+    runtime.tools.register({
+      name: 'echo',
+      description: 'echo',
+      parameters: { type: 'object', properties: { word: { type: 'string' } } },
+      execute: async args => String(args.word || ''),
+    })
+
+    await runtime.send('怎么回事？')
+    const msgsAfterFirst = runtime.getMessages()
+    assert.equal(msgsAfterFirst.some(m => m.text.includes('我向主人说明原因')), false, '中间 tool_calls 自述不应展示')
+    assert.equal(msgsAfterFirst.at(-1).text, '真正的最终回答', '尾部 DSML 应被剥离')
+    const rawIntermediate = runtime.getEntries().find(e => typeof e.content === 'string' && e.content.includes('先查一下日志再回复'))
+    assert.ok(rawIntermediate, '中间步骤仍保留在 entries 供上下文配对')
+    assert.equal(rawIntermediate.visible, false, '中间步骤 visible 应为 false')
+
+    await runtime.send('再试一次')
+    const msgsAfterSecond = runtime.getMessages()
+    assert.equal(msgsAfterSecond.some(m => m.text.includes('DSML')), false, '纯 DSML 泄漏不应出现在可见消息')
+    const rawDsmlOnly = runtime.getEntries().at(-1)
+    assert.equal(rawDsmlOnly.visible, false, '纯 DSML 泄漏 visible 应为 false')
+    runtime.close()
+  } finally {
+    await model.close()
+    rmSync(dir, { recursive: true, force: true })
   }
 })
 

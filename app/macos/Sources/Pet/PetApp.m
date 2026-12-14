@@ -1,15 +1,11 @@
 #import <Cocoa/Cocoa.h>
 #import "PetHostProcess.h"
 #import "PetPowerGuard.h"
+#import "PetBubbleController.h"
+#import "PetView.h"
 
 extern NSRect PetFrame(NSRect visible, BOOL hidden);
 extern id PetPanelCreate(NSRect frame);
-
-@interface PetView : NSView
-- (void)showPet;
-@end
-
-extern PetView *PetViewCreate(NSRect frame, NSURL *root);
 
 @interface PetApp : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @end
@@ -49,6 +45,7 @@ static void PetInstallMainMenu(void) {
 @implementation PetApp {
     id _panel;
     PetView *_view;
+    PetBubbleController *_bubbleController;
     NSStatusItem *_status;
     NSMenuItem *_preventSleepItem;
 }
@@ -71,6 +68,9 @@ static void PetInstallMainMenu(void) {
     NSMenuItem *show = [[NSMenuItem alloc] initWithTitle:@"显示大肥鱼" action:@selector(showPetFromMenu:) keyEquivalent:@""];
     show.target = self;
     [menu addItem:show];
+    NSMenuItem *quickChat = [[NSMenuItem alloc] initWithTitle:@"快速对话…" action:@selector(openQuickChatFromMenu:) keyEquivalent:@""];
+    quickChat.target = self;
+    [menu addItem:quickChat];
     _preventSleepItem = [[NSMenuItem alloc] initWithTitle:@"锁屏保持运行（不休眠）" action:@selector(togglePreventSleepFromMenu:) keyEquivalent:@""];
     _preventSleepItem.target = self;
     _preventSleepItem.toolTip = @"阻止 macOS 空闲系统睡眠，仅锁屏/熄屏时日程与后台陪伴继续运行（合盖仍休眠）";
@@ -95,6 +95,16 @@ static void PetInstallMainMenu(void) {
     _panel = panel;
     _view = view;
 
+    PetBubbleController *bubble = [[PetBubbleController alloc] initWithPetWindow:panel];
+    _bubbleController = bubble;
+    __weak PetBubbleController *weakBubble = bubble;
+    view.onQuickChatTap = ^{
+        [weakBubble toggleQuickInput];
+    };
+    view.onAnchorChanged = ^(NSRect petFrame, BOOL hidden) {
+        [weakBubble updatePetFrame:petFrame hidden:hidden];
+    };
+    [bubble start];
     [PetHostProcess.shared startInBackground];
 }
 
@@ -113,6 +123,12 @@ static void PetInstallMainMenu(void) {
     [_view showPet];
 }
 
+- (void)openQuickChatFromMenu:(id)sender {
+    (void)sender;
+    [_view showPet];
+    [_bubbleController openQuickInput];
+}
+
 - (void)togglePreventSleepFromMenu:(id)sender {
     (void)sender;
     BOOL next = ![PetPowerGuard.shared preventIdleSleep];
@@ -122,6 +138,7 @@ static void PetInstallMainMenu(void) {
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
+    [_bubbleController shutdown];
     [PetHostProcess.shared shutdown];
 }
 

@@ -1,13 +1,9 @@
-#import <Cocoa/Cocoa.h>
+#import "PetView.h"
+#import "PetTheme.h"
 #import <JavaScriptCore/JavaScriptCore.h>
 
 extern void PetOpenMenu(NSView *view);
 extern NSRect PetFrame(NSRect visible, BOOL hidden);
-
-@interface PetView : NSView
-- (instancetype)initWithFrame:(NSRect)frame root:(NSURL *)root;
-- (void)resumeIfAllowed;
-@end
 
 @implementation PetView {
     JSContext *_context;
@@ -24,6 +20,7 @@ extern NSRect PetFrame(NSRect visible, BOOL hidden);
     NSPoint _pressScreen;
     NSPoint _pressOrigin;
     NSButton *_hideButton;
+    NSButton *_chatButton;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame root:(NSURL *)root {
@@ -48,6 +45,22 @@ extern NSRect PetFrame(NSRect visible, BOOL hidden);
     _hideButton.bezelStyle = NSBezelStyleCircular;
     _hideButton.font = [NSFont systemFontOfSize:14];
     [self addSubview:_hideButton];
+
+    _chatButton = [NSButton buttonWithTitle:@"" target:self action:@selector(openQuickChat:)];
+    _chatButton.bordered = NO;
+    _chatButton.bezelStyle = NSBezelStyleCircular;
+    _chatButton.imagePosition = NSImageOnly;
+    _chatButton.wantsLayer = YES;
+    _chatButton.layer.cornerRadius = 12.0;
+    _chatButton.layer.backgroundColor = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.86].CGColor;
+    _chatButton.layer.borderWidth = 1.0;
+    _chatButton.layer.borderColor = [PetAccentBlue() colorWithAlphaComponent:0.24].CGColor;
+    NSImage *chatIcon = [NSImage imageWithSystemSymbolName:@"bubble.left.fill" accessibilityDescription:@"快速对话"];
+    NSImageSymbolConfiguration *chatCfg = [NSImageSymbolConfiguration configurationWithPointSize:11 weight:NSFontWeightSemibold];
+    _chatButton.image = [chatIcon imageWithSymbolConfiguration:chatCfg];
+    _chatButton.contentTintColor = PetAccentBlue();
+    _chatButton.toolTip = @"和大肥鱼快速交流";
+    [self addSubview:_chatButton];
     _motionPaused = YES;
     _pointer = [NSTimer scheduledTimerWithTimeInterval:1.0 / 30.0 target:self selector:@selector(trackPointer) userInfo:nil repeats:YES];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(resumeIfAllowed) name:NSWindowDidChangeOcclusionStateNotification object:nil];
@@ -83,6 +96,11 @@ extern NSRect PetFrame(NSRect visible, BOOL hidden);
     [self setHidden:NO];
 }
 
+- (void)openQuickChat:(id)sender {
+    (void)sender;
+    if (self.onQuickChatTap) self.onQuickChatTap();
+}
+
 - (void)toggleHidden:(id)sender {
     [self setHidden:!_hidden];
 }
@@ -90,6 +108,7 @@ extern NSRect PetFrame(NSRect visible, BOOL hidden);
 - (void)setHidden:(BOOL)hidden {
     _hidden = hidden;
     _hideButton.title = hidden ? @"◉" : @"×";
+    _chatButton.hidden = hidden;
     NSRect frame = self.window.frame;
     CGFloat side = hidden ? 30 : 144;
     [self.window setFrame:NSMakeRect(NSMaxX(frame) - side, NSMaxY(frame) - side, side, side) display:YES];
@@ -97,6 +116,7 @@ extern NSRect PetFrame(NSRect visible, BOOL hidden);
     self.window.ignoresMouseEvents = NO;
     [self.window orderFrontRegardless];
     [self resumeIfAllowed];
+    if (self.onAnchorChanged) self.onAnchorChanged(self.window.frame, _hidden);
 }
 
 - (void)setFrameSize:(NSSize)newSize {
@@ -108,6 +128,7 @@ extern NSRect PetFrame(NSRect visible, BOOL hidden);
     [super viewDidMoveToWindow];
     [self layoutButton];
     [self resumeIfAllowed];
+    if (self.window && self.onAnchorChanged) self.onAnchorChanged(self.window.frame, _hidden);
 }
 
 - (void)resizeWithOldSuperviewSize:(NSSize)oldSize {
@@ -129,6 +150,7 @@ extern NSRect PetFrame(NSRect visible, BOOL hidden);
     CGFloat dx = now.x - _pressScreen.x, dy = now.y - _pressScreen.y;
     if (hypot(dx, dy) >= 3) _dragged = YES;
     [self.window setFrameOrigin:[self clampedOrigin:NSMakePoint(_pressOrigin.x + dx, _pressOrigin.y + dy)]];
+    if (self.onAnchorChanged) self.onAnchorChanged(self.window.frame, _hidden);
 }
 
 - (void)mouseUp:(NSEvent *)event {
@@ -157,6 +179,8 @@ extern NSRect PetFrame(NSRect visible, BOOL hidden);
 - (void)layoutButton {
     CGFloat side = _hidden ? NSWidth(self.bounds) : 26;
     _hideButton.frame = NSMakeRect(NSMaxX(self.bounds) - side, NSMaxY(self.bounds) - side, side, side);
+    _chatButton.frame = NSMakeRect(4, NSMaxY(self.bounds) - 28, 24, 24);
+    _chatButton.hidden = _hidden;
 }
 
 - (NSRect)fittedRect {
@@ -170,8 +194,9 @@ extern NSRect PetFrame(NSRect visible, BOOL hidden);
     if (_dragging || _hidden) { self.window.ignoresMouseEvents = NO; return; }
     NSPoint mouse = [self convertPoint:[self.window convertPointFromScreen:NSEvent.mouseLocation] fromView:nil];
     BOOL insideButton = NSPointInRect(mouse, _hideButton.frame);
+    BOOL insideChat = !_hidden && NSPointInRect(mouse, _chatButton.frame);
     BOOL onFish = !_hidden && [self opaqueAt:mouse];
-    self.window.ignoresMouseEvents = !(insideButton || onFish);
+    self.window.ignoresMouseEvents = !(insideButton || insideChat || onFish);
 }
 
 - (BOOL)opaqueAt:(NSPoint)point {

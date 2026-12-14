@@ -2,6 +2,8 @@
 #import "PetPowerGuard.h"
 #import "PetBuildConfig.h"
 
+NSNotificationName const ChonkyFishHostReadyNotification = @"ChonkyFishHostReadyNotification";
+
 @implementation PetHostProcess {
     dispatch_queue_t _lifecycleQueue;
     NSObject *_stateLock;
@@ -156,7 +158,19 @@
     if (shouldFlushOverride) {
         [self sendPreferencePut:overrideValue port:resolvedPort];
     }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:ChonkyFishHostReadyNotification
+                                                            object:self
+                                                          userInfo:@{ @"port": @(resolvedPort) }];
+    });
     return resolvedPort;
+}
+
+- (NSInteger)currentPort {
+    @synchronized (_stateLock) {
+        if (_shuttingDown || !_task || !_task.running) return 0;
+        return _port;
+    }
 }
 
 - (void)startInBackground {
