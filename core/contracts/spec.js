@@ -134,11 +134,16 @@ export const DESKTOP = Object.freeze({
     session: 'chat-session.json',
     archive: 'chat-archive',
     proactive: 'proactive.json',
+    preferences: 'preferences.json',
     workspace: 'workspace',
+  }),
+  preferences: Object.freeze({
+    preventIdleSleep: true,
   }),
   routes: Object.freeze({
     page: '/page',
     hostStatus: '/desktop/host-status',
+    preferences: '/desktop/preferences',
     runtime: '/runtime.js',
     voiceBundle: '/desktop/voice-bundle.js',
     turn: '/desktop/turn',
@@ -150,6 +155,10 @@ export const DESKTOP = Object.freeze({
     schedulePage: '/desktop/schedule',
     skillsPage: '/desktop/skills',
     settingsPage: '/desktop/settings',
+    uiKitPage: '/desktop/ui-kit',
+    uiTokens: '/desktop/ui/tokens.css',
+    uiComponentsCss: '/desktop/ui/components.css',
+    uiComponentsJs: '/desktop/ui/components.js',
   }),
   chat: Object.freeze({
     maxToolSteps: 12,

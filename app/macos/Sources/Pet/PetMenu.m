@@ -1,54 +1,13 @@
-#import <Cocoa/Cocoa.h>
-#import <WebKit/WebKit.h>
+#import "PetMenu.h"
+#import "PetHostProcess.h"
 #import "PetBuildConfig.h"
+#import <WebKit/WebKit.h>
 
-static NSTask *ServerTask;
-static NSInteger ServerPort;
 static NSMutableDictionary<NSString *, NSWindow *> *PageWindows;
 
-@interface PetMenuTarget : NSObject
-+ (instancetype)shared;
-- (void)openHome;
-@end
-
-@implementation PetMenuTarget
-
-+ (instancetype)shared {
-    static PetMenuTarget *target;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ target = [PetMenuTarget new]; });
-    return target;
-}
-
-- (void)ensureServer {
-    if (ServerPort > 0 && ServerTask.running) return;
-    ServerTask = [[NSTask alloc] init];
-    ServerTask.executableURL = [NSURL fileURLWithPath:@CHONKYFISH_NODE];
-    ServerTask.arguments = @[@CHONKYFISH_PAGE_SERVER];
-    NSPipe *pipe = [NSPipe pipe];
-    ServerTask.standardOutput = pipe;
-    NSError *error = nil;
-    if (![ServerTask launchAndReturnError:&error]) {
-        ServerPort = 0;
-        return;
-    }
-    NSMutableData *buffer = [NSMutableData data];
-    NSFileHandle *handle = pipe.fileHandleForReading;
-    while (ServerPort <= 0) {
-        NSData *chunk = handle.availableData;
-        if (chunk.length == 0) break;
-        [buffer appendData:chunk];
-        NSString *text = [[NSString alloc] initWithData:buffer encoding:NSUTF8StringEncoding];
-        NSRange marker = [text rangeOfString:@"PORT="];
-        if (marker.location != NSNotFound) {
-            ServerPort = [[text substringFromIndex:NSMaxRange(marker)] integerValue];
-        }
-    }
-}
-
-- (void)openHome {
-    [self ensureServer];
-    if (ServerPort <= 0) {
+static void openHome(void) {
+    NSInteger port = [PetHostProcess.shared ensureRunningPort];
+    if (port <= 0) {
         NSAlert *alert = [[NSAlert alloc] init];
         alert.messageText = @"页面没打开";
         alert.informativeText = @"桌面页面宿主没有启动。";
@@ -73,16 +32,14 @@ static NSMutableDictionary<NSString *, NSWindow *> *PageWindows;
         PageWindows[@"home"] = window;
     }
     WKWebView *web = (WKWebView *)window.contentView;
-    NSString *address = [NSString stringWithFormat:@"http://127.0.0.1:%ld/page", (long)ServerPort];
+    NSString *address = [NSString stringWithFormat:@"http://127.0.0.1:%ld%@", (long)port, @CHONKYFISH_ROUTE_PAGE];
     [web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:address]]];
     [window center];
     [window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
 }
 
-@end
-
 void PetOpenMenu(NSView *view) {
     (void)view;
-    [PetMenuTarget.shared openHome];
+    openHome();
 }

@@ -13,12 +13,20 @@ export const MENUS = [
   ['social', '社交', '钉钉、Discord 与访客会话', 'social'],
   ['schedule', '日程', '鱼鱼给自己排的提醒与到点安排', 'schedule', DESKTOP.routes.schedulePage],
   ['skills', '技能', '鱼鱼学会的技能与经验', 'skills', DESKTOP.routes.skillsPage],
-  ['abs', 'ABS 实验台', '内部驱动、行动倾向与时间节律', 'abs', '/page?view=abs'],
+  ['abs', 'ABS 实验台', '内部驱动、行动倾向与时间节律', 'abs', `${DESKTOP.routes.page}?view=abs`],
   ['preferences', '设置', '语音、通用开关与导入导出', 'preferences', DESKTOP.routes.settingsPage],
   ['models', '模型厂商', 'OpenAI 兼容接口，流式 stream 回复', 'models', ROUTES.modelsPage],
   ['mcp', '外部 MCP', 'Google OAuth 与自定义远程/本地工具', 'mcp', ROUTES.mcpPage],
+  ['ui-kit', '组件库', 'Apple 桌面设计规范与交互组件预览', 'uikit', DESKTOP.routes.uiKitPage],
 ]
 export const VIEWS = ['chat', 'wallet', 'settings', 'sense', 'diary', 'social', 'abs']
+
+export const SIDEBAR_GROUPS = [
+  { label: '概览', ids: ['home'] },
+  { label: '日常陪伴', ids: ['chat', 'wallet', 'settings', 'sense', 'diary', 'social'] },
+  { label: '驱动与日程', ids: ['schedule', 'skills', 'abs'] },
+  { label: '系统与接入', ids: ['models', 'mcp', 'preferences', 'ui-kit'] },
+]
 
 export const MENU_ICONS = {
   chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7A8.4 8.4 0 0 1 4 11.5a8.5 8.5 0 0 1 4.7-7.6A8.4 8.4 0 0 1 12.5 3h.5a8.5 8.5 0 0 1 8 8v.5Z"/></svg>',
@@ -33,13 +41,34 @@ export const MENU_ICONS = {
   abs: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6.5 4 13L16.5 12H21"/></svg>',
   models: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.2"/><path d="M12 4v4.8M12 15.2V20M4 12h4.8M15.2 12H20"/></svg>',
   mcp: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 19.5 7.3v9.4L12 21l-7.5-4.3V7.3L12 3Z"/><path d="M12 12 19.5 7.3M12 12v9M12 12 4.5 7.3"/></svg>',
+  uikit: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><circle cx="17" cy="17" r="3.5"/></svg>',
+  home: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/></svg>',
 }
 
 export function renderNavItems(activeView) {
   return MENUS.map(([id, title, _detail, _icon, href]) => {
-    const target = href || `/page?view=${id}`
+    const target = href || `${DESKTOP.routes.page}?view=${id}`
     const current = id === activeView ? ' aria-current="page"' : ''
     return `<a class="desktop-nav-pill${id === activeView ? ' is-active' : ''}" href="${target}"${current}>${title}</a>`
+  }).join('')
+}
+
+export function renderSidebarGroups(activeView) {
+  const byId = new Map(MENUS.map(item => [item[0], item]))
+  return SIDEBAR_GROUPS.map(group => {
+    const items = group.ids.map(id => {
+      if (id === 'home') {
+        const active = activeView === 'home'
+        return `<a class="cf-sidebar-item${active ? ' is-active' : ''}" href="${DESKTOP.routes.page}"${active ? ' aria-current="page"' : ''}>${MENU_ICONS.home}<span>概览主页</span></a>`
+      }
+      const row = byId.get(id)
+      if (!row) return ''
+      const [, title, , iconKey, href] = row
+      const target = href || `${DESKTOP.routes.page}?view=${id}`
+      const active = id === activeView
+      return `<a class="cf-sidebar-item${active ? ' is-active' : ''}" href="${target}"${active ? ' aria-current="page"' : ''}>${MENU_ICONS[iconKey] || ''}<span>${title}</span></a>`
+    }).join('')
+    return `<div class="cf-sidebar-group"><div class="cf-sidebar-label">${group.label}</div>${items}</div>`
   }).join('')
 }
 

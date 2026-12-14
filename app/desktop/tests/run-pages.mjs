@@ -88,12 +88,19 @@ await test('三张桌面独立页返回 200、包含标题、顶栏导航且脚�
         title: '设置',
         markers: [
           '通用开关', '主动搭话', '事件引擎', '日记', '技能', '感知', '记忆',
+          '锁屏保持运行（不休眠）', 'desktop-sleep-switch', DESKTOP.routes.preferences,
           '语音设置', '鱼鱼的日程', '资料导入 / 导出',
           ROUTES.config, ROUTES.voiceSettings, ROUTES.voiceCapabilities,
           ROUTES.migrationExport, ROUTES.migrationImportInspect,
           ROUTES.migrationImportCommit, ROUTES.migrationImportCancel, ROUTES.migrationStatus,
           'application/zip',
         ],
+      },
+      {
+        path: DESKTOP.routes.uiKitPage,
+        navId: 'ui-kit',
+        title: '自定义组件库',
+        markers: ['cf-sidebar', 'cf-segmented', 'cf-sheet', 'ChonkyFishUI', 'kit-open-sheet'],
       },
     ]
 
@@ -104,6 +111,7 @@ await test('三张桌面独立页返回 200、包含标题、顶栏导航且脚�
       const html = await res.text()
       assert.equal(html.includes(spec.title), true, `${spec.path} title`)
       assert.equal(html.includes('id="desktop-access-notice"'), true, `${spec.path} topbar`)
+      assert.equal(html.includes('class="cf-window"'), true, `${spec.path} cf-window`)
       assert.equal(html.includes('href="/page"'), true, `${spec.path} back home`)
       assert.equal(html.includes('全权限'), true, `${spec.path} full access notice`)
       assert.equal(
@@ -242,6 +250,55 @@ await test('DSH 只读观察模式下三页均显示只读提示并禁用写操�
     assert.equal(settingsHtml.includes('id="migration-import-btn" disabled'), true)
   } finally {
     await ro.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+await test('组件库 CSS Token 完整定义，且 /desktop/ui-kit 等待 defer 脚本后正确挂载', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'chonkyfish-uikit-'))
+  const server = await startPageServer({
+    homeRoot: home,
+    dshRunning: false,
+    sendTurn: async () => ({ text: '好' }),
+  })
+  try {
+    const base = `http://127.0.0.1:${server.port}`
+    const tokensCss = await (await fetch(`${base}${DESKTOP.routes.uiTokens}`)).text()
+    const componentsCss = await (await fetch(`${base}${DESKTOP.routes.uiComponentsCss}`)).text()
+    const defined = new Set([...tokensCss.matchAll(/(--cf-[a-z0-9-]+)\s*:/g)].map(m => m[1]))
+    const missing = [...new Set([...componentsCss.matchAll(/var\((--cf-[a-z0-9-]+)\s*\)/g)].map(m => m[1]))]
+      .filter(token => !defined.has(token))
+    assert.deepEqual(missing, [], `undefined tokens in components.css: ${missing.join(', ')}`)
+
+    const kitHtml = await (await fetch(`${base}${DESKTOP.routes.uiKitPage}`)).text()
+    const script = extractInlineScript(kitHtml)
+    const domListeners = new Map()
+    const calls = []
+    const sandbox = {
+      window: {},
+      document: {
+        readyState: 'loading',
+        addEventListener(type, fn) {
+          if (!domListeners.has(type)) domListeners.set(type, [])
+          domListeners.get(type).push(fn)
+        },
+        getElementById(id) { return createFakeElement(id) },
+        querySelectorAll() { return [] },
+      },
+    }
+    sandbox.window = sandbox
+    vm.runInNewContext(script, sandbox)
+    assert.equal(calls.length, 0, 'defer 期间不应同步执行挂载')
+    sandbox.ChonkyFishUI = {
+      attachSegmented() { calls.push('segmented') },
+      attachSheet() { calls.push('sheet'); return { open() {}, close() {} } },
+      toast() {},
+      dialog: async () => true,
+    }
+    for (const fn of domListeners.get('DOMContentLoaded') || []) fn()
+    assert.deepEqual(calls, ['segmented', 'sheet'])
+  } finally {
+    await server.close()
     rmSync(home, { recursive: true, force: true })
   }
 })

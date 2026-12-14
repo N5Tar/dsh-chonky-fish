@@ -15,6 +15,7 @@ export const SCHEDULE_LIMITS = Object.freeze({
   maxFireRecords: 200,
   maxBackoffAccumMs: 30 * 60 * 1000,
   backoffStepsMs: Object.freeze([60e3, 120e3, 300e3, 600e3, 900e3]),
+  timerSliceMs: 30 * 1000,
   maxTimerMs: 2 ** 31 - 1,
 })
 

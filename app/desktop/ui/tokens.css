@@ -1,0 +1,110 @@
+/* ChonkyFish Desktop · Apple Design Tokens (Single Source of Truth) */
+:root {
+  /* Fluid easing & spring timing */
+  --cf-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --cf-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --cf-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Ink hierarchy */
+  --cf-ink: #14263f;
+  --cf-ink-secondary: #4c6480;
+  --cf-ink-tertiary: #7a91ab;
+
+  /* Apple System Blue + Little Pond blend */
+  --cf-accent: #0a66d6;
+  --cf-accent-hover: #0855b6;
+  --cf-accent-soft: rgba(10, 102, 214, 0.11);
+  --cf-pond: #2c6db2;
+
+  /* Semantic feedback */
+  --cf-success: #1c7a4e;
+  --cf-success-bg: rgba(34, 150, 96, 0.11);
+  --cf-warn: #925b0b;
+  --cf-warn-bg: rgba(196, 136, 32, 0.13);
+  --cf-danger: #c9343f;
+  --cf-danger-bg: rgba(201, 52, 63, 0.10);
+
+  /* Translucent macOS materials & surfaces */
+  --cf-bg-canvas: #f5f8fc;
+  --cf-bg-sidebar: rgba(240, 245, 252, 0.78);
+  --cf-bg-toolbar: rgba(249, 252, 255, 0.78);
+  --cf-surface: rgba(255, 255, 255, 0.94);
+  --cf-surface-elevated: rgba(255, 255, 255, 0.96);
+  --cf-surface-solid: #ffffff;
+  --cf-surface-subtle: rgba(20, 38, 63, 0.042);
+
+  /* Hairlines, specular edges & depth shadows */
+  --cf-ring: rgba(20, 38, 63, 0.08);
+  --cf-ring-strong: rgba(20, 38, 63, 0.14);
+  --cf-ring-hover: rgba(10, 102, 214, 0.24);
+  --cf-focus-ring: rgba(10, 102, 214, 0.24);
+  --cf-specular: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --cf-shadow-card: 0 0 0 1px var(--cf-ring), 0 1px 2px rgba(20, 38, 63, 0.04), 0 10px 26px -10px rgba(34, 72, 118, 0.09);
+  --cf-shadow-card-hover: 0 0 0 1px var(--cf-ring-hover), 0 4px 12px rgba(20, 38, 63, 0.06), 0 16px 34px -12px rgba(34, 72, 118, 0.14);
+  --cf-shadow-floating: 0 0 0 1px var(--cf-ring), 0 14px 36px -8px rgba(20, 38, 63, 0.16);
+  --cf-shadow-modal: 0 0 0 1px var(--cf-ring), 0 24px 64px -12px rgba(15, 30, 52, 0.28);
+
+  /* Radii & layout */
+  --cf-radius-xs: 8px;
+  --cf-radius-sm: 10px;
+  --cf-radius-md: 14px;
+  --cf-radius-lg: 18px;
+  --cf-radius-xl: 22px;
+  --cf-sidebar-w: 228px;
+  --cf-toolbar-h: 50px;
+
+  /* Typography */
+  --cf-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", Inter, system-ui, sans-serif;
+  --cf-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Legacy alias bridge so existing modules keep picking up unified tokens */
+  --ease-out: var(--cf-ease-out);
+  --ease-in-out: var(--cf-ease-in-out);
+  --ink: var(--cf-ink);
+  --ink-secondary: var(--cf-ink-secondary);
+  --ink-tertiary: var(--cf-ink-tertiary);
+  --accent: var(--cf-accent);
+  --accent-strong: var(--cf-accent-hover);
+  --accent-soft: var(--cf-accent-soft);
+  --success: var(--cf-success);
+  --success-bg: var(--cf-success-bg);
+  --warn: var(--cf-warn);
+  --warn-bg: var(--cf-warn-bg);
+  --danger: var(--cf-danger);
+  --danger-bg: var(--cf-danger-bg);
+  --surface: var(--cf-surface);
+  --surface-solid: var(--cf-surface-solid);
+  --surface-subtle: var(--cf-surface-subtle);
+  --ring: var(--cf-ring);
+  --ring-strong: var(--cf-ring-strong);
+  --ring-hover: var(--cf-ring-hover);
+  --ring-focus: var(--cf-focus-ring);
+  --shadow-card: var(--cf-shadow-card);
+  --shadow-card-hover: var(--cf-shadow-card-hover);
+  --mono: var(--cf-mono);
+
+  color: var(--cf-ink);
+  font-family: var(--cf-font);
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --cf-ring: rgba(20, 38, 63, 0.28);
+    --cf-ring-strong: rgba(20, 38, 63, 0.44);
+    --cf-ink-secondary: #2b415c;
+    --cf-ink-tertiary: #425a75;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --cf-bg-sidebar: #eef3f9;
+    --cf-bg-toolbar: #fbfdff;
+    --cf-surface: #ffffff;
+    --cf-surface-elevated: #ffffff;
+  }
+}

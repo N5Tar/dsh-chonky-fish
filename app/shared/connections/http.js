@@ -8,7 +8,7 @@ import { listServers, readGoogleClient, readSession, saveGoogleClient, saveServe
 import { listMcpTools } from '../mcp/client.js'
 import { beginGoogleLogin, refreshAccess } from '../mcp/google-oauth.js'
 import { GOOGLE_MCP } from './presets.js'
-import { connectionPage } from './pages.js'
+import { connectionPage, connectionPageParts } from './pages.js'
 
 function send(response, status, body, type = 'application/json; charset=utf-8') {
   response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' })
@@ -40,16 +40,17 @@ function sentWith(baseUrl, apiKey) {
   return `\n本次发送：${baseUrl}，密钥 ${apiKey ? maskApiKey(apiKey) + '（' + apiKey.length + ' 位）' : '（空）'}`
 }
 
-export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnImpl, openImpl, back = '' }) {
+export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnImpl, openImpl, back = '', wrapPage = null }) {
+  const renderPage = kind => (typeof wrapPage === 'function' ? wrapPage(connectionPageParts({ kind, back })) : connectionPage({ kind, back }))
   return async function handle(request, response) {
     const url = new URL(request.url || '/', 'http://127.0.0.1')
     try {
       if (url.pathname === ROUTES.modelsPage && request.method === 'GET') {
-        send(response, 200, connectionPage({ kind: 'models', back }), 'text/html; charset=utf-8')
+        send(response, 200, renderPage('models'), 'text/html; charset=utf-8')
         return
       }
       if (url.pathname === ROUTES.mcpPage && request.method === 'GET') {
-        send(response, 200, connectionPage({ kind: 'mcp', back }), 'text/html; charset=utf-8')
+        send(response, 200, renderPage('mcp'), 'text/html; charset=utf-8')
         return
       }
       if (url.pathname === ROUTES.models && request.method === 'GET') {

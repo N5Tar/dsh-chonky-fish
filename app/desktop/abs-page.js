@@ -4,16 +4,9 @@
  * 视觉与动效遵循桌面端统一设计系统。
  */
 
-function escapeHtml(text) {
-  return String(text || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
+import { desktopUiHeadTags, renderDesktopWindow } from './ui/shell.js'
 
-export function absPageHtml({ navItems, notice, routes, actionViews = {} }) {
-  const safeNotice = escapeHtml(notice)
+export function absPageHtml({ notice, hostMode = null, routes, actionViews = {} }) {
   const absEndpoint = routes?.abs || '/chonkyfish/abs'
   const activitiesEndpoint = routes?.absActivities || '/chonkyfish/abs/activities'
   return `<!doctype html>
@@ -22,127 +15,14 @@ export function absPageHtml({ navItems, notice, routes, actionViews = {} }) {
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>ABS 实验台 · 大肥鱼</title>
+${desktopUiHeadTags()}
 <style>
-  :root {
-    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-    --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-    --ink: #172b46;
-    --ink-secondary: #516a87;
-    --ink-tertiary: #7b93ae;
-    --accent: #2c6db2;
-    --accent-strong: #235a96;
-    --success: #1f744c;
-    --success-bg: rgba(34, 150, 96, 0.10);
-    --warn: #8a5a10;
-    --warn-bg: rgba(196, 136, 32, 0.12);
-    --danger: #b43c44;
-    --danger-bg: rgba(196, 67, 77, 0.09);
-    --surface: #ffffff;
-    --surface-subtle: #f7faff;
-    --ring: rgba(23, 43, 70, 0.08);
-    --ring-strong: rgba(23, 43, 70, 0.14);
-    --ring-focus: rgba(44, 109, 178, 0.22);
-    --shadow-card: 0 0 0 1px var(--ring), 0 1px 2px rgba(23, 43, 70, 0.04), 0 10px 26px -10px rgba(34, 72, 118, 0.09);
-    --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    color: var(--ink);
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", Inter, system-ui, sans-serif;
-    font-optical-sizing: auto;
-    -webkit-font-smoothing: antialiased;
-    text-rendering: optimizeLegibility;
-    font-variant-numeric: tabular-nums;
-  }
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
-  html, body { margin: 0; min-height: 100%; }
-  body {
-    min-height: 100vh;
-    background:
-      radial-gradient(60% 42% at 88% 0%, rgba(186, 224, 255, 0.36) 0%, rgba(224, 241, 255, 0.14) 44%, transparent 74%),
-      linear-gradient(180deg, #fbfdff 0%, #f3f7fc 100%);
-  }
-
-  /* Translucent desktop top bar (shared language with pageHtml) */
-  #desktop-access-notice {
-    position: sticky;
-    top: 0;
-    z-index: 90;
-    height: 46px;
-    padding: 0 16px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    background: rgba(251, 253, 255, 0.82);
-    backdrop-filter: blur(20px) saturate(180%);
-    -webkit-backdrop-filter: blur(20px) saturate(180%);
-    box-shadow: inset 0 -1px 0 rgba(23, 43, 70, 0.07);
-    font-size: 12.5px;
-    color: var(--ink);
-  }
-  .desktop-back {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 30px;
-    padding: 0 10px 0 7px;
-    border-radius: 9px;
-    color: #24456b;
-    font-weight: 600;
-    text-decoration: none;
-    background: rgba(23, 43, 70, 0.045);
-    transition: transform 160ms var(--ease-out), background-color 150ms ease, color 150ms ease;
-  }
-  .desktop-back svg {
-    width: 15px; height: 15px; fill: none; stroke: currentColor;
-    stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
-  }
-  .desktop-back:active { transform: scale(0.97); }
-  .desktop-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .desktop-nav {
-    display: flex; align-items: center; gap: 3px; padding: 3px;
-    border-radius: 11px; background: rgba(23, 43, 70, 0.045);
-    overflow-x: auto; scrollbar-width: none; max-width: 100%;
-  }
-  .desktop-nav::-webkit-scrollbar { display: none; }
-  .desktop-nav-pill {
-    flex: none; padding: 4px 10px; border-radius: 8px;
-    color: var(--ink-secondary); text-decoration: none;
-    font-size: 12px; font-weight: 560; white-space: nowrap;
-    transition: transform 140ms var(--ease-out), background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
-  }
-  .desktop-nav-pill.is-active {
-    background: #ffffff; color: var(--ink); font-weight: 640;
-    box-shadow: 0 1px 2px rgba(23, 43, 70, 0.08), 0 0 0 1px rgba(23, 43, 70, 0.04);
-  }
-  .desktop-nav-pill:active { transform: scale(0.97); }
-  .desktop-nav-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .desktop-notice-wrap { position: relative; flex: none; }
-  .desktop-notice-wrap > summary {
-    list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
-    height: 28px; padding: 0 10px; border-radius: 999px;
-    background: var(--warn-bg); color: var(--warn);
-    font-size: 11.5px; font-weight: 640; user-select: none;
-    transition: transform 160ms var(--ease-out), background-color 150ms ease;
-  }
-  .desktop-notice-wrap > summary::-webkit-details-marker { display: none; }
-  .desktop-notice-wrap > summary:active { transform: scale(0.97); }
-  .desktop-notice-dot { width: 6px; height: 6px; border-radius: 50%; background: #c7881f; }
-  .desktop-notice-pop {
-    position: absolute; top: calc(100% + 8px); right: 0; width: min(340px, 82vw);
-    padding: 13px 15px; border-radius: 14px;
-    background: rgba(255, 255, 255, 0.96);
-    backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
-    box-shadow: 0 0 0 1px rgba(23, 43, 70, 0.08), 0 16px 36px -8px rgba(23, 43, 70, 0.18);
-    color: #4b3510; font-size: 12.5px; line-height: 1.6;
-    transform-origin: top right; animation: popIn 180ms var(--ease-out) both;
-  }
-  @keyframes popIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
   @keyframes riseIn { from { opacity: 0; transform: translateY(var(--rise, 7px)); } to { opacity: 1; transform: translateY(0); } }
 
   main {
-    width: min(1000px, calc(100% - 44px));
-    margin: 24px auto 60px;
+    width: min(1040px, 100%);
+    margin: 0 auto;
+    padding: 24px 28px 60px;
     display: grid;
     gap: 18px;
   }
@@ -411,39 +291,35 @@ export function absPageHtml({ navItems, notice, routes, actionViews = {} }) {
   .toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
 
   @media (hover: hover) and (pointer: fine) {
-    .desktop-back:hover { background: rgba(23, 43, 70, 0.085); color: var(--ink); }
-    .desktop-nav-pill:not(.is-active):hover { color: var(--ink); background: rgba(255, 255, 255, 0.55); }
-    .desktop-notice-wrap > summary:hover { background: rgba(196, 136, 32, 0.20); }
-    .btn-primary:hover { background: var(--accent-strong); }
+    .btn-primary:hover { background: var(--cf-accent-hover); }
     .btn-ghost:hover { background: #f4f8fd; color: var(--ink); }
-    .preset-chip:hover, .tag-btn:hover { background: #f4f8fd; border-color: rgba(44, 109, 178, 0.28); color: var(--ink); }
-    details.settings-card > summary:hover { background: rgba(23, 43, 70, 0.025); }
+    .preset-chip:hover, .tag-btn:hover { background: #f4f8fd; border-color: rgba(10, 102, 214, 0.28); color: var(--ink); }
+    details.settings-card > summary:hover { background: rgba(20, 38, 63, 0.025); }
+  }
+  .card {
+    border-radius: var(--cf-radius-lg);
+    background: var(--cf-surface);
+    box-shadow: var(--cf-specular), var(--cf-shadow-card);
+    padding: 20px 22px;
   }
   @media (max-width: 780px) {
     .settings-grid, .summary-strip { grid-template-columns: 1fr; }
-    main { width: calc(100% - 28px); margin-top: 16px; }
+    main { padding: 18px 16px 48px; }
   }
   @media (prefers-reduced-motion: reduce) {
     .page-head, .section-states, .section-lower, .desktop-notice-pop, .confirm-card { animation: none; }
     button:active, .desktop-back:active, .desktop-nav-pill:active, .mode-btn:active, .tab-btn:active, .preset-chip:active, .tag-btn:active { transform: none !important; }
     .toast { transform: translate(-50%, 0); transition: opacity 200ms ease; }
   }
-  @media (prefers-reduced-transparency: reduce) {
-    #desktop-access-notice, .desktop-notice-pop { background: #fbfdff; backdrop-filter: none; -webkit-backdrop-filter: none; }
-  }
 </style>
 </head>
-<body>
-<header id="desktop-access-notice">
-  <a class="desktop-back" href="/page"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg><span>主页</span></a>
-  <nav class="desktop-nav" aria-label="快捷切换">${navItems}</nav>
-  <details class="desktop-notice-wrap">
-    <summary title="${safeNotice}"><span class="desktop-notice-dot" aria-hidden="true"></span><span>全权限</span></summary>
-    <div class="desktop-notice-pop" role="note">${safeNotice}</div>
-  </details>
-</header>
-
-<main>
+<body class="cf-app-body">
+${renderDesktopWindow({
+  activeId: 'abs',
+  title: 'ABS 实验台',
+  notice,
+  hostMode,
+  bodyHtml: `<main class="cf-page-shell">
   <header class="page-head">
     <div>
       <div class="eyebrow">Autonomous Behavior System</div>
@@ -548,7 +424,8 @@ export function absPageHtml({ navItems, notice, routes, actionViews = {} }) {
       </div>
     </section>
   </div>
-</main>
+</main>`
+})}
 
 <div id="abs-confirm" class="confirm-backdrop" hidden>
   <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="abs-confirm-title">
@@ -625,9 +502,14 @@ export function absPageHtml({ navItems, notice, routes, actionViews = {} }) {
     var sec = Math.ceil(clock.realWaitMs / 1000)
     return sec <= 0 ? '已到期' : sec < 60 ? '约 ' + sec + ' 秒' : '约 ' + (sec / 60).toFixed(1) + ' 分钟'
   }
-  function showToast(text) {
+  function showToast(text, kind) {
+    if (!text) return
+    if (window.ChonkyFishUI && typeof window.ChonkyFishUI.toast === 'function') {
+      window.ChonkyFishUI.toast(text, kind)
+      return
+    }
     var el = document.getElementById('toast')
-    if (!el || !text) return
+    if (!el) return
     el.textContent = text
     el.classList.add('is-visible')
     clearTimeout(toastTimer)
@@ -909,12 +791,6 @@ export function absPageHtml({ navItems, notice, routes, actionViews = {} }) {
       showToast('已导出审计记录')
     }).catch(function (error) { setError(error.message || '导出失败') })
   })
-
-  var pop = document.querySelector('.desktop-notice-wrap')
-  if (pop) {
-    document.addEventListener('click', function (event) { if (pop.open && !pop.contains(event.target)) pop.open = false })
-    document.addEventListener('keydown', function (event) { if (event.key === 'Escape' && pop.open) pop.open = false })
-  }
 
   refreshAll()
   setInterval(refreshAll, 15000)

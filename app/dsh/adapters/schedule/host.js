@@ -14,6 +14,7 @@ import { SCHEDULE_LIMITS } from '../../../../core/modules/schedule/schema.js'
  *   logger?: { warn?: Function, info?: Function },
  *   setTimeoutFn?: typeof setTimeout,
  *   clearTimeoutFn?: typeof clearTimeout,
+ *   now?: () => number,
  * }} options
  */
 export function createScheduleHost({
@@ -23,12 +24,14 @@ export function createScheduleHost({
   logger,
   setTimeoutFn = setTimeout,
   clearTimeoutFn = clearTimeout,
+  now = Date.now,
 } = {}) {
   let scanGeneration = 0
   let timer = null
   let closed = false
   let arming = false
   let pendingScan = false
+  let activeScan = null
 
   function warn(...args) {
     try {
@@ -53,15 +56,22 @@ export function createScheduleHost({
   function arm(targetMs) {
     clearTimer()
     if (closed) return
-    const now = Date.now()
-    let delay = typeof targetMs === 'number' ? targetMs - now : 0
+    const currentMs = now()
+    let delay = typeof targetMs === 'number' ? targetMs - currentMs : 0
     if (!Number.isFinite(delay)) delay = SCHEDULE_LIMITS.scanContinueMs
     if (delay < 0) delay = 0
     if (delay > SCHEDULE_LIMITS.maxTimerMs) delay = SCHEDULE_LIMITS.maxTimerMs
+    // macOS 等系统休眠期间单调定时器停走；按 30s 切片唤醒核对真实墙钟，确保醒后及时触发。
+    const slice = Math.min(delay, SCHEDULE_LIMITS.timerSliceMs)
     timer = setTimeoutFn(() => {
       timer = null
+      if (closed) return
+      if (typeof targetMs === 'number' && Number.isFinite(targetMs) && now() < targetMs) {
+        arm(targetMs)
+        return
+      }
       void scan()
-    }, delay)
+    }, slice)
   }
 
   async function rearmFromDoc() {
@@ -69,7 +79,7 @@ export function createScheduleHost({
     bumpGeneration()
     try {
       const doc = await service.load()
-      const wake = service.nextWakeAt(doc, Date.now())
+      const wake = service.nextWakeAt(doc, now())
       if (wake == null) {
         clearTimer()
         return
@@ -80,25 +90,19 @@ export function createScheduleHost({
     }
   }
 
-  async function scan() {
-    if (closed) return
-    if (arming) {
-      // 扫描中又被定时器/rearm 叫醒：记一笔，本轮结束后补扫，避免停摆
-      pendingScan = true
-      return
-    }
-    arming = true
-    pendingScan = false
+  async function runScanBody() {
     const gen = bumpGeneration()
     try {
       await service.missSkipBoot()
+      if (closed) return
       const doc = await service.load()
-      const due = service.listDue(doc, Date.now())
+      if (closed) return
+      const due = service.listDue(doc, now())
       let delivered = 0
       let hitCap = false
 
       for (const itemRef of due) {
-        if (gen !== scanGeneration) break
+        if (closed || gen !== scanGeneration) break
         if (delivered >= SCHEDULE_LIMITS.maxScanDeliveries) {
           hitCap = true
           break
@@ -111,16 +115,19 @@ export function createScheduleHost({
 
       if (closed) return
       if (gen !== scanGeneration) return // CRUD/rearm 已接管装甲（或其 pendingScan 会补扫）
-      if (hitCap) arm(Date.now() + SCHEDULE_LIMITS.scanContinueMs)
+      if (hitCap) arm(now() + SCHEDULE_LIMITS.scanContinueMs)
       else {
         const latest = await service.load()
-        const wake = service.nextWakeAt(latest, Date.now())
+        if (closed) return
+        const wake = service.nextWakeAt(latest, now())
         if (wake == null) clearTimer()
         else arm(wake)
       }
     } catch (error) {
-      warn('scan failed', error)
-      if (!closed && gen === scanGeneration) arm(Date.now() + SCHEDULE_LIMITS.scanContinueMs)
+      if (!closed) {
+        warn('scan failed', error)
+        if (gen === scanGeneration) arm(now() + SCHEDULE_LIMITS.scanContinueMs)
+      }
     } finally {
       arming = false
       if (pendingScan && !closed) {
@@ -128,6 +135,22 @@ export function createScheduleHost({
         void scan()
       }
     }
+  }
+
+  function scan() {
+    if (closed) return Promise.resolve()
+    if (arming) {
+      // 扫描中又被定时器/rearm 叫醒：记一笔，本轮结束后补扫，避免停摆
+      pendingScan = true
+      return activeScan || Promise.resolve()
+    }
+    arming = true
+    pendingScan = false
+    const run = runScanBody().finally(() => {
+      if (activeScan === run) activeScan = null
+    })
+    activeScan = run
+    return run
   }
 
   /**
@@ -202,6 +225,7 @@ export function createScheduleHost({
     bumpGeneration()
     clearTimer()
     pendingScan = false
+    return activeScan ? activeScan.catch(() => {}) : Promise.resolve()
   }
 
   return {

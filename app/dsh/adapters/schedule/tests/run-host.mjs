@@ -28,11 +28,12 @@ const proactive = join(dir, 'proactive.json')
 await writeFile(proactive, JSON.stringify({ version: 2, activeSessionId: 'fish-session' }), 'utf8')
 
 let nowMs = Date.parse('2026-11-23T04:00:00.000Z')
+let nextId = 0
 const repository = createScheduleRepository({ path })
 const service = createScheduleService({
   repository,
   now: () => nowMs,
-  idFactory: () => 'fixed-id',
+  idFactory: () => `fixed-id-${++nextId}`,
 })
 
 await service.create({
@@ -55,6 +56,7 @@ const deliveries = []
 let timers = []
 const host = createScheduleHost({
   service,
+  now: () => nowMs,
   getActiveSessionId: () => 'fish-session',
   deliver: async (sessionId, text, options) => {
     deliveries.push({ sessionId, text, source: options?.source })
@@ -74,6 +76,53 @@ const host = createScheduleHost({
 await host.scan()
 assert.equal(deliveries.length, 0)
 
+// 长等待时定时器按 30s 切片，且系统休眠后墙钟跳过目标时刻时醒来立刻补发（不 missSkip）
+{
+  const dueAt = new Date(nowMs + 8 * 3600 * 1000).toISOString()
+  await repository.update((doc) => {
+    doc.items[0] = {
+      ...doc.items[0],
+      at: dueAt,
+      nextFireAt: dueAt,
+      enabled: true,
+    }
+    return doc
+  })
+  await host.rearm()
+  assert.equal(timers.length, 1)
+  assert.equal(timers[0].ms, 30_000, '长间隔必须切片不超过 30s')
+
+  // 只过 30s 墙钟：未到点，继续续下一个切片而不误发
+  nowMs += 30_000
+  timers.shift().fn()
+  await Promise.resolve()
+  assert.equal(deliveries.length, 0)
+  assert.equal(timers.length, 1)
+  assert.equal(timers[0].ms, 30_000)
+
+  // 模拟电脑休眠 10 小时醒来，切片到期时核对墙钟已过点并立刻投递
+  nowMs += 10 * 3600 * 1000
+  timers.shift().fn()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(deliveries.length, 1)
+  assert.equal(deliveries[0].text, '该喝水了')
+
+  // 为后续测试用例恢复一条未来 once 日程
+  await service.create({
+    title: '提醒',
+    prompt: '该喝水了',
+    recurrence: 'once',
+    at: '2099-01-01T12:00',
+    timezone: 'Asia/Shanghai',
+  })
+  const createdList = await service.list()
+  const latestItem = createdList.items[createdList.items.length - 1]
+  await repository.update((doc) => {
+    doc.items = [latestItem]
+    return doc
+  })
+}
+
 // 之后再变 due，常规扫描应投递（不再 missSkip）
 await repository.update((doc) => {
   doc.items[0] = {
@@ -86,10 +135,10 @@ await repository.update((doc) => {
 })
 
 await host.scan()
-assert.equal(deliveries.length, 1)
-assert.equal(deliveries[0].text, '该喝水了')
-assert.equal(deliveries[0].source.kind, 'chonkyfish-schedule')
-assert.equal(deliveries[0].source.form, 'notice')
+assert.equal(deliveries.length, 2)
+assert.equal(deliveries[1].text, '该喝水了')
+assert.equal(deliveries[1].source.kind, 'chonkyfish-schedule')
+assert.equal(deliveries[1].source.form, 'notice')
 
 const after = (await service.list()).items[0]
 assert.equal(after.enabled, false)

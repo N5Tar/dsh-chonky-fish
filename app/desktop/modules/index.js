@@ -87,6 +87,7 @@ const OPTIONAL_MODULES = [
   'memory',
   'events',
   'config',
+  'preferences',
   'hello',
   'voice',
   'tasks',
@@ -103,6 +104,9 @@ export async function installDesktopModules(runtime, context) {
   const ctx = runtime.shim()
   const installed = {}
   const warn = (...args) => { try { context.logger?.warn?.(...args) } catch { /* best effort */ } }
+  let resolveModulesReady
+  const modulesReady = new Promise(resolve => { resolveModulesReady = resolve })
+  const bootReady = Promise.resolve(ready).then(() => modulesReady)
 
   // 日记：读由 page-server 的只读路由负责；这里只给鱼鱼写日记的工具。
   if (!hostMode.readOnly) {
@@ -121,7 +125,7 @@ export async function installDesktopModules(runtime, context) {
       const schedule = installSchedule(ctx, {
         resources: desktopResources,
         deliverer: { deliver: (sessionId, text, options) => runtime.deliver(sessionId, text, options) },
-        ready,
+        ready: bootReady,
       })
       runtime.track(() => schedule.close())
       installed.schedule = schedule
@@ -135,14 +139,14 @@ export async function installDesktopModules(runtime, context) {
     } catch (error) { warn('[desktop] 只读技能路由装配失败', error) }
   } else {
     try {
-      const skills = installSkills(ctx, { resources, ready })
+      const skills = installSkills(ctx, { resources, ready: bootReady })
       runtime.track(() => skills?.close?.())
       installed.skills = skills
     } catch (error) { warn('[desktop] 技能装配失败', error) }
 
     // 感知：本机采集 + /chonkyfish/perception + perception_get_owner_state。
     try {
-      const perception = installPerception(ctx, { resources, ready })
+      const perception = installPerception(ctx, { resources, ready: bootReady })
       runtime.track(() => perception?.close?.())
       installed.perception = perception
     } catch (error) { warn('[desktop] 感知装配失败', error) }
@@ -151,7 +155,7 @@ export async function installDesktopModules(runtime, context) {
     try {
       const migration = installMigration(ctx, {
         resources,
-        ready,
+        ready: bootReady,
         pluginVersion: context.pluginVersion || '0.0.0',
         beforePublish: async () => {
           const service = installed.perception?.getService?.()
@@ -165,23 +169,27 @@ export async function installDesktopModules(runtime, context) {
     } catch (error) { warn('[desktop] 导入导出装配失败', error) }
   }
 
-  for (const name of OPTIONAL_MODULES) {
-    let mod
-    try {
-      mod = await import(`./${name}.js`)
-    } catch (error) {
-      if (error?.code === 'ERR_MODULE_NOT_FOUND' && String(error.message || '').includes(`${name}.js`)) continue
-      warn(`[desktop] 模块 ${name} 加载失败`, error)
-      continue
+  try {
+    for (const name of OPTIONAL_MODULES) {
+      let mod
+      try {
+        mod = await import(`./${name}.js`)
+      } catch (error) {
+        if (error?.code === 'ERR_MODULE_NOT_FOUND' && String(error.message || '').includes(`${name}.js`)) continue
+        warn(`[desktop] 模块 ${name} 加载失败`, error)
+        continue
+      }
+      if (typeof mod.install !== 'function') continue
+      try {
+        const api = await mod.install(runtime, { ...context, ctx, installed })
+        if (api && typeof api.close === 'function') runtime.track(() => api.close())
+        installed[name] = api || {}
+      } catch (error) {
+        warn(`[desktop] 模块 ${name} 装配失败`, error)
+      }
     }
-    if (typeof mod.install !== 'function') continue
-    try {
-      const api = await mod.install(runtime, { ...context, ctx, installed })
-      if (api && typeof api.close === 'function') runtime.track(() => api.close())
-      installed[name] = api || {}
-    } catch (error) {
-      warn(`[desktop] 模块 ${name} 装配失败`, error)
-    }
+  } finally {
+    resolveModulesReady()
   }
   return installed
 }

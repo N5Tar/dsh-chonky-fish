@@ -1,4 +1,6 @@
 #import <Cocoa/Cocoa.h>
+#import "PetHostProcess.h"
+#import "PetPowerGuard.h"
 
 extern NSRect PetFrame(NSRect visible, BOOL hidden);
 extern id PetPanelCreate(NSRect frame);
@@ -9,7 +11,7 @@ extern id PetPanelCreate(NSRect frame);
 
 extern PetView *PetViewCreate(NSRect frame, NSURL *root);
 
-@interface PetApp : NSObject <NSApplicationDelegate>
+@interface PetApp : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @end
 
 static void PetInstallMainMenu(void) {
@@ -48,6 +50,12 @@ static void PetInstallMainMenu(void) {
     id _panel;
     PetView *_view;
     NSStatusItem *_status;
+    NSMenuItem *_preventSleepItem;
+}
+
+- (void)syncPreventSleepMenuState {
+    if (!_preventSleepItem) return;
+    _preventSleepItem.state = [PetPowerGuard.shared preventIdleSleep] ? NSControlStateValueOn : NSControlStateValueOff;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
@@ -59,11 +67,23 @@ static void PetInstallMainMenu(void) {
     _status.button.image = image;
     _status.button.title = @"鱼";
     NSMenu *menu = [[NSMenu alloc] init];
+    menu.delegate = self;
     NSMenuItem *show = [[NSMenuItem alloc] initWithTitle:@"显示大肥鱼" action:@selector(showPetFromMenu:) keyEquivalent:@""];
     show.target = self;
     [menu addItem:show];
+    _preventSleepItem = [[NSMenuItem alloc] initWithTitle:@"锁屏保持运行（不休眠）" action:@selector(togglePreventSleepFromMenu:) keyEquivalent:@""];
+    _preventSleepItem.target = self;
+    _preventSleepItem.toolTip = @"阻止 macOS 空闲系统睡眠，仅锁屏/熄屏时日程与后台陪伴继续运行（合盖仍休眠）";
+    [menu addItem:_preventSleepItem];
+    [menu addItem:[NSMenuItem separatorItem]];
     [menu addItemWithTitle:@"退出" action:@selector(terminate:) keyEquivalent:@"q"];
     _status.menu = menu;
+    [self syncPreventSleepMenuState];
+
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(onPreventSleepChanged:)
+                                                 name:ChonkyFishPreventSleepChangedNotification
+                                               object:nil];
 
     NSScreen *screen = NSScreen.mainScreen;
     NSURL *root = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"random"];
@@ -74,10 +94,35 @@ static void PetInstallMainMenu(void) {
     [panel orderFrontRegardless];
     _panel = panel;
     _view = view;
+
+    [PetHostProcess.shared startInBackground];
+}
+
+- (void)onPreventSleepChanged:(NSNotification *)notification {
+    (void)notification;
+    [self syncPreventSleepMenuState];
+}
+
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    (void)menu;
+    [self syncPreventSleepMenuState];
 }
 
 - (void)showPetFromMenu:(id)sender {
+    (void)sender;
     [_view showPet];
+}
+
+- (void)togglePreventSleepFromMenu:(id)sender {
+    (void)sender;
+    BOOL next = ![PetPowerGuard.shared preventIdleSleep];
+    [PetHostProcess.shared syncPreventIdleSleepPreference:next];
+    _preventSleepItem.state = next ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
+- (void)applicationWillTerminate:(NSNotification *)notification {
+    (void)notification;
+    [PetHostProcess.shared shutdown];
 }
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {

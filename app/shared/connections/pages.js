@@ -80,7 +80,7 @@ const SERVICE_ICONS = {
   </svg>`,
 }
 
-export function connectionPage({ kind, back = '' }) {
+export function connectionPageParts({ kind, back = '' }) {
   const models = kind === 'models'
   const title = models ? '模型厂商' : '外部 MCP'
   const eyebrow = models ? 'Model Providers' : 'External MCP Servers'
@@ -187,32 +187,26 @@ export function connectionPage({ kind, back = '' }) {
         <p class="note" data-note="google" role="status" aria-live="polite"></p>
       </section>`
 
-  return `<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>${title}</title>
-<style>
+  const headStyle = `<style>
   :root {
-    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-    --ink: #172b46;
-    --ink-secondary: #516a87;
-    --ink-tertiary: #7b93ae;
-    --accent: #2c6db2;
-    --accent-strong: #235a96;
-    --success: #1f744c;
-    --success-bg: rgba(34, 150, 96, 0.10);
-    --danger: #b43c44;
-    --danger-bg: rgba(196, 67, 77, 0.09);
-    --surface: #ffffff;
-    --surface-subtle: #f7faff;
-    --ring: rgba(23, 43, 70, 0.08);
-    --ring-strong: rgba(23, 43, 70, 0.14);
-    --ring-focus: rgba(44, 109, 178, 0.22);
-    --shadow-card: 0 0 0 1px var(--ring), 0 1px 2px rgba(23, 43, 70, 0.04), 0 10px 26px -10px rgba(34, 72, 118, 0.09);
-    --shadow-card-hover: 0 0 0 1px rgba(44, 109, 178, 0.22), 0 4px 10px rgba(23, 43, 70, 0.05), 0 16px 32px -12px rgba(34, 72, 118, 0.13);
+    --ink: #14263f;
+    --ink-secondary: #4c6480;
+    --ink-tertiary: #7a91ab;
+    --accent: #0a66d6;
+    --accent-strong: #0855b6;
+    --success: #1c7a4e;
+    --success-bg: rgba(34, 150, 96, 0.11);
+    --danger: #c9343f;
+    --danger-bg: rgba(201, 52, 63, 0.10);
+    --surface: rgba(255, 255, 255, 0.94);
+    --surface-subtle: rgba(20, 38, 63, 0.042);
+    --ring: rgba(20, 38, 63, 0.08);
+    --ring-strong: rgba(20, 38, 63, 0.14);
+    --ring-focus: rgba(10, 102, 214, 0.24);
+    --shadow-card: 0 0 0 1px var(--ring), 0 1px 2px rgba(20, 38, 63, 0.04), 0 10px 26px -10px rgba(34, 72, 118, 0.09);
+    --shadow-card-hover: 0 0 0 1px rgba(10, 102, 214, 0.24), 0 4px 12px rgba(20, 38, 63, 0.06), 0 16px 34px -12px rgba(34, 72, 118, 0.14);
     --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     color: var(--ink);
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", Inter, system-ui, sans-serif;
@@ -983,11 +977,11 @@ export function connectionPage({ kind, back = '' }) {
       --ink-tertiary: #425a75;
     }
   }
-</style>
-</head>
-<body>
-${back ? `<header class="bar"><div class="bar-left"><a class="bar-back" href="${back}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg><span>返回</span></a><span class="bar-title">${title}</span></div><nav class="bar-switch" aria-label="接入切换"><a class="bar-tab${models ? ' is-active' : ''}" href="/chonkyfish/models/page"${models ? ' aria-current="page"' : ''}>模型厂商</a><a class="bar-tab${!models ? ' is-active' : ''}" href="/chonkyfish/mcp/page"${!models ? ' aria-current="page"' : ''}>外部 MCP</a></nav></header>` : ''}
-<main>
+</style>`
+  const barHtml = back
+    ? `<header class="bar"><div class="bar-left"><a class="bar-back" href="${back}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg><span>返回</span></a><span class="bar-title">${title}</span></div><nav class="bar-switch" aria-label="接入切换"><a class="bar-tab${models ? ' is-active' : ''}" href="/chonkyfish/models/page"${models ? ' aria-current="page"' : ''}>模型厂商</a><a class="bar-tab${!models ? ' is-active' : ''}" href="/chonkyfish/mcp/page"${!models ? ' aria-current="page"' : ''}>外部 MCP</a></nav></header>`
+    : ''
+  const mainHtml = `<main>
   <header class="page-head">
     <div class="eyebrow">${eyebrow}</div>
     <h1>${title}</h1>
@@ -1009,8 +1003,8 @@ ${back ? `<header class="bar"><div class="bar-left"><a class="bar-back" href="${
     <form id="form"></form>
   </details>
   <div id="list"></div>
-</main>
-<div id="toast" class="toast" role="status" aria-live="polite"></div>
+</main>`
+  const tailHtml = `<div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script>
 var kind = ${JSON.stringify(kind)}
 var MODEL_SHORTCUTS = ${JSON.stringify(MODEL_SHORTCUTS)}
@@ -1020,9 +1014,14 @@ var savedState = { providers: [], activeId: '' }
 MODEL_SHORTCUTS.forEach(function (item) { shortcutIds[item.id] = true })
 GOOGLE_MCP.forEach(function (item) { shortcutIds[item.id] = true })
 var toastTimer = null
-function showToast(text) {
+function showToast(text, kind) {
+  if (!text) return
+  if (window.ChonkyFishUI && typeof window.ChonkyFishUI.toast === 'function') {
+    window.ChonkyFishUI.toast(text, kind)
+    return
+  }
   var el = document.getElementById('toast')
-  if (!el || !text) return
+  if (!el) return
   el.textContent = text
   el.classList.add('is-visible')
   clearTimeout(toastTimer)
@@ -1429,7 +1428,24 @@ function runProbe(id, noteId, button, override) {
 }
 paintForm()
 load()
-</script>
+</script>`
+  return { kind, title, headStyle, barHtml, mainHtml, tailHtml }
+}
+
+export function connectionPage({ kind, back = '' }) {
+  const { title, headStyle, barHtml, mainHtml, tailHtml } = connectionPageParts({ kind, back })
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>${title}</title>
+${headStyle}
+</head>
+<body>
+${barHtml}
+${mainHtml}
+${tailHtml}
 </body>
 </html>`
 }

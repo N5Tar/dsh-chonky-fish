@@ -84,10 +84,24 @@ await test('现有页面和原来的模块入口都由桌面宿主提供', async
     assert.equal(html.includes('class="home-card"'), true)
     assert.equal(html.includes('mountChonkyFishPage'), false)
     assert.equal(html.includes('全权限'), true)
-    for (const [href, title] of [['/page?view=chat', '悄悄话'], ['/page?view=wallet', '零花钱'], ['/page?view=settings', '人格设定'], ['/page?view=sense', '感知'], ['/page?view=diary', '日记'], ['/page?view=social', '社交'], ['/desktop/schedule', '日程'], ['/desktop/skills', '技能'], ['/page?view=abs', 'ABS 实验台'], ['/desktop/settings', '设置'], ['/chonkyfish/models/page', '模型厂商'], ['/chonkyfish/mcp/page', '外部 MCP']]) {
+    for (const [href, title] of [['/page?view=chat', '悄悄话'], ['/page?view=wallet', '零花钱'], ['/page?view=settings', '人格设定'], ['/page?view=sense', '感知'], ['/page?view=diary', '日记'], ['/page?view=social', '社交'], ['/desktop/schedule', '日程'], ['/desktop/skills', '技能'], ['/page?view=abs', 'ABS 实验台'], ['/desktop/settings', '设置'], ['/chonkyfish/models/page', '模型厂商'], ['/chonkyfish/mcp/page', '外部 MCP'], ['/desktop/ui-kit', '组件库']]) {
       assert.equal(html.includes(`href="${href}"`), true, title)
       assert.equal(html.includes(title), true, title)
     }
+    for (const assetPath of ['/desktop/ui/tokens.css', '/desktop/ui/components.css', '/desktop/ui/components.js']) {
+      const asset = await fetch(`${base}${assetPath}`)
+      assert.equal(asset.status, 200, assetPath)
+      assert.equal((await asset.text()).length > 100, true, assetPath)
+    }
+    const uiKitRes = await fetch(`${base}/desktop/ui-kit`)
+    assert.equal(uiKitRes.status, 200)
+    const uiKitHtml = await uiKitRes.text()
+    assert.equal(uiKitHtml.includes('自定义组件库'), true)
+    assert.equal(uiKitHtml.includes('cf-sidebar'), true)
+    assert.equal(uiKitHtml.includes('ChonkyFishUI'), true)
+    const modelsHtml = await (await fetch(`${base}/chonkyfish/models/page`)).text()
+    assert.equal(modelsHtml.includes('cf-sidebar'), true)
+    assert.equal(modelsHtml.includes('id="desktop-access-notice"'), true)
     const absPage = await (await fetch(`${base}/page?view=abs`)).text()
     assert.equal(absPage.includes('ABS 实验台'), true)
     assert.equal(absPage.includes('href="/page"'), true)
@@ -121,6 +135,31 @@ await test('现有页面和原来的模块入口都由桌面宿主提供', async
     assert.equal(Array.isArray(events.events), true)
     const social = await (await fetch(`${base}/chonkyfish/social`)).json()
     assert.equal(social.ok, true)
+    const prefsGet = await (await fetch(`${base}/desktop/preferences`)).json()
+    assert.equal(prefsGet.ok, true)
+    assert.equal(prefsGet.preferences.preventIdleSleep, true)
+    const prefsPut = await (await fetch(`${base}/desktop/preferences`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ preventIdleSleep: false }),
+    })).json()
+    assert.equal(prefsPut.ok, true)
+    assert.equal(prefsPut.preferences.preventIdleSleep, false)
+    assert.equal((await (await fetch(`${base}/desktop/preferences`)).json()).preferences.preventIdleSleep, false)
+    const prefsBad = await fetch(`${base}/desktop/preferences`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ preventIdleSleep: 'yes' }),
+    })
+    assert.equal(prefsBad.status, 400)
+    const prefsBrokenJson = await fetch(`${base}/desktop/preferences`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: '{not-json',
+    })
+    assert.equal(prefsBrokenJson.status, 400)
+    const prefsMethod = await fetch(`${base}/desktop/preferences`, { method: 'DELETE' })
+    assert.equal(prefsMethod.status, 405)
     const state = await (await fetch(`${base}/chonkyfish/state`)).json()
     assert.equal(typeof state, 'object')
     const turn = await (await fetch(`${base}/desktop/turn`, {

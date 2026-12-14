@@ -114,7 +114,7 @@ export function installSchedule(ctx, { resources, deliverer, ready, logger } = {
     host,
     close() {
       closed = true
-      host?.close()
+      const closing = host?.close?.()
       try {
         stopTool()
       } catch {
@@ -125,6 +125,7 @@ export function installSchedule(ctx, { resources, deliverer, ready, logger } = {
       } catch {
         /* ignore */
       }
+      return closing
     },
   }
 }
