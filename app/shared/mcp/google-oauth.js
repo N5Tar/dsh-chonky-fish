@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process'
 
 const AUTHORIZE = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN = 'https://oauth2.googleapis.com/token'
+const REVOKE = 'https://oauth2.googleapis.com/revoke'
 
 function base64url(buffer) {
   return Buffer.from(buffer).toString('base64url')
@@ -61,6 +62,21 @@ export async function refreshAccess({ clientId, clientSecret, refreshToken, fetc
   const payload = await response.json()
   if (!response.ok) throw new Error(payload.error_description || payload.error || 'Google 登录已失效')
   return payload
+}
+
+export async function revokeToken({ token, fetchImpl = fetch }) {
+  if (!token) return false
+  try {
+    const body = new URLSearchParams({ token })
+    const response = await fetchImpl(REVOKE, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body,
+    })
+    return Boolean(response?.ok)
+  } catch {
+    return false
+  }
 }
 
 function openSystemBrowser(url) {

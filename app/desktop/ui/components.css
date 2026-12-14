@@ -612,6 +612,16 @@ body.cf-app-body {
   font-weight: 450;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
+.cf-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 32px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%234c6480' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 6.2 8 3.2 11 6.2M5 9.8 8 12.8 11 9.8'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 14px 14px;
+  cursor: pointer;
+}
 .cf-textarea {
   height: auto;
   min-height: 84px;
@@ -623,6 +633,228 @@ body.cf-app-body {
   outline: none;
   border-color: var(--cf-accent);
   box-shadow: 0 0 0 3px var(--cf-focus-ring);
+}
+
+/* ================================================================
+   macOS Pop-Up Button & Translucent Vibrancy Dropdown Menu
+   ================================================================ */
+.cf-dropdown {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.cf-dropdown.is-compact {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 224px;
+}
+.cf-select-native {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+.cf-dropdown .cf-dropdown-trigger {
+  width: 100%;
+  min-width: 0;
+  height: var(--cf-control-h, 36px);
+  padding: 0 8px 0 12px;
+  border-radius: var(--cf-radius-sm);
+  border: 1px solid var(--cf-ring-strong);
+  background: var(--cf-surface-solid);
+  color: var(--cf-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  box-shadow: var(--cf-specular), 0 1px 2px rgba(20, 38, 63, 0.045);
+  transition: transform 100ms var(--cf-ease-out), border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+.model-select-row .cf-dropdown .cf-dropdown-trigger {
+  height: 38px;
+}
+.cf-dropdown.is-compact .cf-dropdown-trigger {
+  height: 30px;
+  padding: 0 6px 0 10px;
+  border-radius: var(--cf-radius-xs);
+  font-size: 12px;
+  font-weight: 580;
+  gap: 6px;
+}
+.cf-dropdown .cf-dropdown-trigger:active:not(:disabled) {
+  transform: scale(0.985);
+}
+.cf-dropdown .cf-dropdown-trigger:focus-visible,
+.cf-dropdown.is-open .cf-dropdown-trigger {
+  outline: none;
+  border-color: var(--cf-accent);
+  box-shadow: 0 0 0 3px var(--cf-focus-ring), 0 1px 2px rgba(20, 38, 63, 0.05);
+}
+.cf-dropdown .cf-dropdown-trigger:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+  background: var(--cf-surface-subtle);
+  box-shadow: none;
+  transform: none;
+}
+.cf-dropdown-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cf-dropdown-chevron {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  background: var(--cf-accent-soft);
+  color: var(--cf-accent);
+  transition: background-color 140ms ease, color 140ms ease, transform 160ms var(--cf-ease-out);
+}
+.cf-dropdown.is-compact .cf-dropdown-chevron {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+.cf-dropdown-trigger:disabled .cf-dropdown-chevron {
+  background: rgba(20, 38, 63, 0.06);
+  color: var(--cf-ink-tertiary);
+}
+.cf-dropdown.is-open .cf-dropdown-chevron {
+  background: var(--cf-accent);
+  color: #ffffff;
+}
+.cf-dropdown-chevron svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cf-dropdown-menu {
+  position: fixed;
+  z-index: 240;
+  min-width: 168px;
+  max-width: min(360px, calc(100vw - 16px));
+  max-height: 300px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--cf-surface-elevated);
+  backdrop-filter: blur(26px) saturate(200%);
+  -webkit-backdrop-filter: blur(26px) saturate(200%);
+  box-shadow: var(--cf-specular), var(--cf-shadow-floating);
+  transform-origin: top left;
+  opacity: 0;
+  transform: scale(0.96) translateY(-4px);
+  transition: opacity 150ms var(--cf-ease-out), transform 170ms var(--cf-ease-out);
+}
+.cf-dropdown-menu.is-flipped {
+  transform-origin: bottom left;
+  transform: scale(0.96) translateY(4px);
+}
+.cf-dropdown-menu.is-open {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+}
+.cf-dropdown-group {
+  padding: 6px 10px 3px 28px;
+  font-size: 11px;
+  font-weight: 660;
+  letter-spacing: 0.04em;
+  color: var(--cf-ink-tertiary);
+  user-select: none;
+}
+.cf-dropdown-sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--cf-ring);
+}
+.cf-dropdown-menu .cf-dropdown-option {
+  width: 100%;
+  height: auto;
+  min-height: 30px;
+  padding: 5px 10px 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--cf-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 480;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+  cursor: pointer;
+  user-select: none;
+  transform: none;
+  transition: background-color 90ms ease, color 90ms ease;
+}
+.cf-dropdown-menu .cf-dropdown-option:active {
+  transform: none;
+}
+.cf-dropdown-menu .cf-dropdown-option.is-active:not(:disabled) {
+  background: var(--cf-accent);
+  color: #ffffff;
+}
+.cf-dropdown-menu .cf-dropdown-option:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.cf-dropdown-option-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cf-dropdown-check {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  color: var(--cf-accent);
+}
+.cf-dropdown-option.is-selected .cf-dropdown-check {
+  opacity: 1;
+}
+.cf-dropdown-option.is-active .cf-dropdown-check {
+  color: #ffffff;
+}
+.cf-dropdown-check svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .cf-pill {
@@ -794,24 +1026,25 @@ body.cf-app-body {
   .cf-btn.is-secondary:hover { background: rgba(10, 102, 214, 0.16); }
   .cf-btn.is-ghost:hover { background: #f6f9fd; color: var(--cf-ink); }
   .cf-btn.is-danger:hover { background: rgba(201, 52, 63, 0.16); }
+  .cf-dropdown .cf-dropdown-trigger:hover:not(:disabled) { border-color: var(--cf-ring-hover); background: #fcfdff; }
   .desktop-notice-wrap > summary:hover, .cf-popover > summary:hover { background: rgba(196, 136, 32, 0.20); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .cf-btn:active, .cf-sidebar-item:active, .cf-sidebar-brand:active, .cf-card.is-interactive:active,
-  .desktop-back:active, .desktop-nav-pill:active, .cf-seg-btn:active,
+  .desktop-back:active, .desktop-nav-pill:active, .cf-seg-btn:active, .cf-dropdown-trigger:active,
   .desktop-notice-wrap > summary:active, .cf-popover > summary:active { transform: none !important; }
-  .desktop-notice-pop, .cf-popover-panel, .cf-dialog-card { animation: none; transition: opacity 160ms ease; transform: none !important; }
+  .desktop-notice-pop, .cf-popover-panel, .cf-dialog-card, .cf-dropdown-menu { animation: none; transition: opacity 140ms ease; transform: none !important; }
   .cf-toast { transform: translate(-50%, 0); transition: opacity 160ms ease; }
   .cf-seg-thumb, .cf-switch-knob, .cf-meter-fill { transition: none; }
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .cf-sidebar, #desktop-access-notice.cf-toolbar, .cf-toast, .cf-dialog-backdrop, .cf-sheet-backdrop {
+  .cf-sidebar, #desktop-access-notice.cf-toolbar, .cf-toast, .cf-dialog-backdrop, .cf-sheet-backdrop, .cf-dropdown-menu {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
   .cf-sidebar { background: #edf2f8; }
-  #desktop-access-notice.cf-toolbar { background: #fbfdff; }
+  #desktop-access-notice.cf-toolbar, .cf-dropdown-menu { background: #fbfdff; }
   #desktop-access-notice.cf-toolbar::after { display: none; }
 }

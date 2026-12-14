@@ -4,9 +4,9 @@
 import { ROUTES } from '../../../core/contracts/spec.js'
 import { listProviders, maskApiKey, publicProvider, readModelsState, saveModelsState } from '../models/store.js'
 import { listRemoteModels, streamChat } from '../models/openai-stream.js'
-import { listServers, readGoogleClient, readSession, saveGoogleClient, saveServers, saveSession, signedInIds } from '../mcp/store.js'
+import { deleteSession, listServers, readGoogleClient, readSession, saveGoogleClient, saveServers, saveSession, signedInIds } from '../mcp/store.js'
 import { listMcpTools } from '../mcp/client.js'
-import { beginGoogleLogin, refreshAccess } from '../mcp/google-oauth.js'
+import { beginGoogleLogin, refreshAccess, revokeToken } from '../mcp/google-oauth.js'
 import { GOOGLE_MCP } from './presets.js'
 import { connectionPage, connectionPageParts } from './pages.js'
 
@@ -163,6 +163,23 @@ export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnI
         send(response, 200, { ok: true, id: service.id })
         return
       }
+      if (url.pathname === ROUTES.mcpGoogleAuth && request.method === 'DELETE') {
+        const body = await readJson(request, 4096)
+        const targetId = (typeof body.id === 'string' && body.id.trim()) || url.searchParams.get('id') || ''
+        const service = GOOGLE_MCP.find(item => item.id === targetId)
+        if (!service) {
+          send(response, 404, { ok: false, error: '没有这个谷歌服务' })
+          return
+        }
+        const session = readSession(mcpFile, service.id)
+        const revoked = session
+          ? await revokeToken({ token: session.refreshToken || session.accessToken, fetchImpl })
+          : false
+        deleteSession(mcpFile, service.id)
+        saveServers(mcpFile, listServers(mcpFile).filter(item => item.id !== service.id))
+        send(response, 200, { ok: true, id: service.id, revoked })
+        return
+      }
       if (url.pathname === ROUTES.mcp && request.method === 'PUT') {
         const body = await readJson(request, 64 * 1024)
         send(response, 200, { ok: true, servers: saveServers(mcpFile, body.servers) })
@@ -173,6 +190,10 @@ export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnI
         const server = listServers(mcpFile).find(item => item.id === body.id)
         if (!server) {
           send(response, 404, { ok: false, error: '没有这个 MCP' })
+          return
+        }
+        if (server.enabled === false) {
+          send(response, 400, { ok: false, error: '该 MCP 已断开，请先重新连接' })
           return
         }
         const google = GOOGLE_MCP.find(item => item.id === server.id)

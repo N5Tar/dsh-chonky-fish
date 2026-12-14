@@ -100,7 +100,7 @@ await test('三张桌面独立页返回 200、包含标题、顶栏导航且脚�
         path: DESKTOP.routes.uiKitPage,
         navId: 'ui-kit',
         title: '自定义组件库',
-        markers: ['cf-sidebar', 'cf-segmented', 'cf-sheet', 'ChonkyFishUI', 'kit-open-sheet'],
+        markers: ['cf-sidebar', 'cf-segmented', 'cf-sheet', 'ChonkyFishUI', 'kit-open-sheet', 'kit-select-main'],
       },
     ]
 
@@ -297,6 +297,209 @@ await test('组件库 CSS Token 完整定义，且 /desktop/ui-kit 等待 defer 
     }
     for (const fn of domListeners.get('DOMContentLoaded') || []) fn()
     assert.deepEqual(calls, ['segmented', 'sheet'])
+  } finally {
+    await server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+await test('ChonkyFishUI.enhanceSelect 渐进增强下拉框：渲染菜单、同步值、触发 change 并可 destroy 还原', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'chonkyfish-dropdown-'))
+  const server = await startPageServer({
+    homeRoot: home,
+    dshRunning: false,
+    sendTurn: async () => ({ text: '好' }),
+  })
+  try {
+    const base = `http://127.0.0.1:${server.port}`
+    const componentsJs = await (await fetch(`${base}${DESKTOP.routes.uiComponentsJs}`)).text()
+    const componentsCss = await (await fetch(`${base}${DESKTOP.routes.uiComponentsCss}`)).text()
+    assert.equal(componentsCss.includes('.cf-dropdown-menu'), true, 'components.css defines .cf-dropdown-menu')
+
+    function makeNode(tag) {
+      const attrs = new Map()
+      const listeners = new Map()
+      const classes = new Set()
+      const node = {
+        nodeType: 1,
+        tagName: tag.toUpperCase(),
+        id: '',
+        label: '',
+        textContent: '',
+        _innerHTML: '',
+        disabled: false,
+        hidden: false,
+        tabIndex: 0,
+        parentNode: null,
+        children: [],
+        style: {},
+        get className() { return [...classes].join(' ') },
+        set className(v) {
+          classes.clear()
+          for (const c of String(v || '').split(/\s+/).filter(Boolean)) classes.add(c)
+        },
+        get innerHTML() { return this._innerHTML },
+        set innerHTML(v) {
+          this._innerHTML = String(v || '')
+          if (!v) {
+            for (const c of this.children) c.parentNode = null
+            this.children = []
+          }
+        },
+        classList: {
+          add(...cs) { cs.forEach(c => classes.add(c)) },
+          remove(...cs) { cs.forEach(c => classes.delete(c)) },
+          contains(c) { return classes.has(c) },
+          toggle(c, force) {
+            const on = force === undefined ? !classes.has(c) : Boolean(force)
+            if (on) classes.add(c); else classes.delete(c)
+            return on
+          },
+        },
+        setAttribute(k, v) { attrs.set(k, String(v)) },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null },
+        hasAttribute(k) { return attrs.has(k) },
+        removeAttribute(k) { attrs.delete(k) },
+        appendChild(child) {
+          if (child.parentNode) child.parentNode.removeChild(child)
+          child.parentNode = this
+          this.children.push(child)
+          return child
+        },
+        insertBefore(child, ref) {
+          if (child.parentNode) child.parentNode.removeChild(child)
+          child.parentNode = this
+          const idx = ref ? this.children.indexOf(ref) : -1
+          if (idx >= 0) this.children.splice(idx, 0, child)
+          else this.children.push(child)
+          return child
+        },
+        removeChild(child) {
+          const idx = this.children.indexOf(child)
+          if (idx >= 0) this.children.splice(idx, 1)
+          child.parentNode = null
+          return child
+        },
+        contains(target) {
+          if (target === this) return true
+          return this.children.some(c => c.contains(target))
+        },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, [])
+          listeners.get(type).push(fn)
+        },
+        removeEventListener(type, fn) {
+          const arr = listeners.get(type)
+          if (!arr) return
+          const idx = arr.indexOf(fn)
+          if (idx >= 0) arr.splice(idx, 1)
+        },
+        dispatchEvent(evt) {
+          for (const fn of [...(listeners.get(evt.type) || [])]) fn(evt)
+          return true
+        },
+        getBoundingClientRect() { return { left: 24, top: 80, bottom: 116, width: 220, height: 36 } },
+        focus() {},
+        scrollIntoView() {},
+      }
+      return node
+    }
+
+    const body = makeNode('body')
+    const host = makeNode('div')
+    body.appendChild(host)
+    const select = makeNode('select')
+    select.setAttribute('aria-label', '测试下拉')
+    const grp = makeNode('optgroup')
+    grp.label = 'DeepSeek'
+    const opt1 = makeNode('option'); opt1.value = 'deepseek-chat'; opt1.textContent = 'DeepSeek Chat'
+    const opt2 = makeNode('option'); opt2.value = 'deepseek-reasoner'; opt2.textContent = 'DeepSeek Reasoner'
+    const opt3 = makeNode('option'); opt3.value = '__manage__'; opt3.textContent = '管理模型厂商…'
+    grp.appendChild(opt1)
+    grp.appendChild(opt2)
+    select.appendChild(grp)
+    select.appendChild(opt3)
+    const options = [opt1, opt2, opt3]
+    let selectedIndex = 0
+    Object.defineProperties(select, {
+      options: { get: () => options },
+      selectedIndex: {
+        get: () => selectedIndex,
+        set: (i) => { selectedIndex = Number(i) },
+      },
+      value: {
+        get: () => (options[selectedIndex] ? options[selectedIndex].value : ''),
+        set: (v) => {
+          const idx = options.findIndex(o => o.value === v)
+          if (idx >= 0) selectedIndex = idx
+        },
+      },
+    })
+    host.appendChild(select)
+
+    const docListeners = new Map()
+    const sandbox = {
+      Event: class FakeEvent { constructor(type, init) { this.type = type; this.bubbles = Boolean(init?.bubbles) } },
+      innerWidth: 1024,
+      innerHeight: 768,
+      matchMedia: () => ({ matches: true }),
+      requestAnimationFrame: (fn) => { fn(); return 1 },
+      cancelAnimationFrame: () => {},
+      setTimeout,
+      clearTimeout,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      document: {
+        readyState: 'complete',
+        body,
+        documentElement: { clientWidth: 1024, clientHeight: 768 },
+        createElement: makeNode,
+        querySelectorAll: () => [],
+        addEventListener(type, fn) {
+          if (!docListeners.has(type)) docListeners.set(type, [])
+          docListeners.get(type).push(fn)
+        },
+        removeEventListener(type, fn) {
+          const arr = docListeners.get(type)
+          if (!arr) return
+          const idx = arr.indexOf(fn)
+          if (idx >= 0) arr.splice(idx, 1)
+        },
+      },
+    }
+    sandbox.window = sandbox
+    vm.runInNewContext(componentsJs, sandbox)
+
+    const handle = sandbox.ChonkyFishUI.enhanceSelect(select)
+    assert.ok(handle, 'returns dropdown handle')
+    assert.equal(select.classList.contains('cf-select-native'), true)
+    assert.equal(select.getAttribute('aria-hidden'), 'true')
+    const wrap = host.children[0]
+    assert.equal(wrap.classList.contains('cf-dropdown'), true)
+    const trigger = wrap.children[1]
+    assert.equal(trigger.children[0].textContent, 'DeepSeek Chat')
+
+    let changeCount = 0
+    select.addEventListener('change', () => { changeCount += 1 })
+
+    handle.open()
+    const menu = body.children.find(c => c.classList.contains('cf-dropdown-menu'))
+    assert.ok(menu, 'menu portaled to document.body')
+    assert.equal(menu.children.some(c => c.classList.contains('cf-dropdown-group') && c.textContent === 'DeepSeek'), true, 'renders optgroup header')
+    assert.equal(menu.children.some(c => c.classList.contains('cf-dropdown-sep')), true, 'renders separator before __manage__')
+    const optionBtns = menu.children.filter(c => c.classList.contains('cf-dropdown-option'))
+    assert.equal(optionBtns.length, 3)
+    assert.equal(optionBtns[0].classList.contains('is-selected'), true)
+
+    optionBtns[1].dispatchEvent({ type: 'click', preventDefault() {}, stopPropagation() {} })
+    assert.equal(select.value, 'deepseek-reasoner')
+    assert.equal(trigger.children[0].textContent, 'DeepSeek Reasoner')
+    assert.equal(changeCount, 1)
+    assert.equal(wrap.classList.contains('is-open'), false)
+
+    handle.destroy()
+    assert.equal(select.classList.contains('cf-select-native'), false)
+    assert.equal(host.children[0], select, 'destroy restores original <select> in parent')
   } finally {
     await server.close()
     rmSync(home, { recursive: true, force: true })

@@ -180,6 +180,7 @@ export function connectionPageParts({ kind, back = '' }) {
               <div class="service-actions">
                 <button type="button" class="btn-ghost btn-compact" data-try="${item.id}" hidden>工具</button>
                 <button type="button" class="btn-secondary btn-compact" data-auth="${item.id}">连接</button>
+                <button type="button" class="btn-danger btn-compact" data-disconnect="${item.id}" hidden>断开</button>
               </div>
             </article>`
           }).join('')}</div>
@@ -419,11 +420,11 @@ export function connectionPageParts({ kind, back = '' }) {
     gap: 8px;
     align-items: center;
   }
-  .model-select-row select, .model-select-row input {
+  .model-select-row select, .model-select-row input, .model-select-row > .cf-dropdown {
     flex: 1;
     min-width: 0;
   }
-  .model-select-row button {
+  .model-select-row > button {
     height: 38px;
     flex: none;
   }
@@ -533,6 +534,13 @@ export function connectionPageParts({ kind, back = '' }) {
     border-radius: 50%;
     background: #2bb673;
   }
+  .pill.is-muted {
+    background: rgba(23, 43, 70, 0.065);
+    color: var(--ink-tertiary);
+  }
+  .pill.is-muted .pill-dot {
+    background: var(--ink-tertiary);
+  }
 
   /* Form controls */
   label {
@@ -555,6 +563,16 @@ export function connectionPageParts({ kind, back = '' }) {
     background: #ffffff;
     box-shadow: inset 0 1px 2px rgba(23, 43, 70, 0.03);
     transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  }
+  select {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 32px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%234c6480' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 6.2 8 3.2 11 6.2M5 9.8 8 12.8 11 9.8'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 9px center;
+    background-size: 14px 14px;
+    cursor: pointer;
   }
   input::placeholder { color: #9ab0c7; }
   input:focus, select:focus {
@@ -789,9 +807,9 @@ export function connectionPageParts({ kind, back = '' }) {
     align-items: center;
   }
   .service-actions [data-auth] {
-    min-width: 58px;
+    min-width: 52px;
     height: 30px;
-    padding: 0 12px;
+    padding: 0 11px;
     font-size: 12px;
     border-radius: 8px;
   }
@@ -874,6 +892,13 @@ export function connectionPageParts({ kind, back = '' }) {
     justify-content: space-between;
     gap: 14px;
     align-items: center;
+    transition: opacity 160ms ease, background-color 160ms ease;
+  }
+  .saved.is-disconnected {
+    background: var(--surface-subtle);
+  }
+  .saved.is-disconnected .saved-info strong {
+    color: var(--ink-secondary);
   }
   .saved-info {
     display: grid;
@@ -1174,26 +1199,39 @@ function paint(rows, signedIn, hasGoogleSecret, activeId) {
     if (!service) return
     service.classList.add('is-connected')
     var button = service.querySelector('[data-auth]')
-    if (button) button.textContent = '重新连接'
+    if (button) { button.textContent = '重连'; button.title = '重新连接授权' }
     var probe = service.querySelector('[data-try]')
     if (probe) probe.hidden = false
+    var disconnect = service.querySelector('[data-disconnect]')
+    if (disconnect) disconnect.hidden = false
   })
   document.getElementById('list').innerHTML = rows.filter(function (row) { return !shortcutIds[row.id] }).map(function (row) {
     var isActive = kind === 'models' && row.id === activeId
+    var isDisconnected = kind === 'mcp' && row.enabled === false
     var sub = kind === 'models'
       ? (row.model || '') + (row.baseUrl ? ' · ' + row.baseUrl : '')
       : (row.transport === 'stdio' ? [row.command].concat(row.args || []).filter(Boolean).join(' ') : (row.url || ''))
-    var activeBadge = isActive ? ' <span class="pill"><span class="pill-dot" aria-hidden="true"></span>当前默认</span>' : ''
+    var badge = kind === 'models'
+      ? (isActive ? ' <span class="pill"><span class="pill-dot" aria-hidden="true"></span>当前默认</span>' : '')
+      : (isDisconnected
+          ? ' <span class="pill is-muted"><span class="pill-dot" aria-hidden="true"></span>已断开</span>'
+          : ' <span class="pill"><span class="pill-dot" aria-hidden="true"></span>已连接</span>')
     var setDefaultBtn = kind === 'models' && !isActive ? '<button type="button" class="btn-secondary btn-compact" data-set-active="' + escapeText(row.id) + '">设为默认</button>' : ''
-    return '<article class="saved"><div class="saved-info"><strong>' + escapeText(row.name) + activeBadge + '</strong>' + (sub ? '<small title="' + escapeText(sub) + '">' + escapeText(sub) + '</small>' : '') + '<p class="note" data-note="saved-' + escapeText(row.id) + '" role="status" aria-live="polite"></p></div><div class="actions">' + setDefaultBtn + '<button type="button" class="btn-ghost btn-compact" data-try="' + escapeText(row.id) + '">' + (kind === 'models' ? '试一句' : '读取工具') + '</button><button type="button" class="btn-danger btn-compact" data-drop="' + escapeText(row.id) + '">删除</button></div></article>'
+    var toggleMcpBtn = kind === 'mcp'
+      ? (isDisconnected
+          ? '<button type="button" class="btn-secondary btn-compact" data-toggle-mcp="' + escapeText(row.id) + '" data-next-enabled="true">连接</button>'
+          : '<button type="button" class="btn-ghost btn-compact" data-toggle-mcp="' + escapeText(row.id) + '" data-next-enabled="false">断开</button>')
+      : ''
+    var probeBtnHtml = isDisconnected ? '' : '<button type="button" class="btn-ghost btn-compact" data-try="' + escapeText(row.id) + '">' + (kind === 'models' ? '试一句' : '读取工具') + '</button>'
+    return '<article class="saved' + (isDisconnected ? ' is-disconnected' : '') + '"><div class="saved-info"><strong>' + escapeText(row.name) + badge + '</strong>' + (sub ? '<small title="' + escapeText(sub) + '">' + escapeText(sub) + '</small>' : '') + '<p class="note" data-note="saved-' + escapeText(row.id) + '" role="status" aria-live="polite"></p></div><div class="actions">' + setDefaultBtn + probeBtnHtml + toggleMcpBtn + '<button type="button" class="btn-danger btn-compact" data-drop="' + escapeText(row.id) + '">删除</button></div></article>'
   }).join('')
 }
 function load() {
   document.querySelectorAll('.is-connected').forEach(function (node) { node.classList.remove('is-connected') })
   document.querySelectorAll('[data-pill]').forEach(function (node) { node.hidden = true })
-  document.querySelectorAll('.provider [data-try], .provider [data-set-active], .service [data-try]').forEach(function (node) { node.hidden = true })
+  document.querySelectorAll('.provider [data-try], .provider [data-set-active], .service [data-try], .service [data-disconnect]').forEach(function (node) { node.hidden = true })
   document.querySelectorAll('.provider [data-model]').forEach(function (node) { node.textContent = '接入' })
-  document.querySelectorAll('.service [data-auth]').forEach(function (node) { node.textContent = '连接' })
+  document.querySelectorAll('.service [data-auth]').forEach(function (node) { node.textContent = '连接'; node.removeAttribute('title') })
   return fetch(pathFor(kind)).then(function (response) { return response.json() }).then(function (body) {
     var google = body.google || {}
     var clientId = document.querySelector('#google-client [name="clientId"]')
@@ -1279,6 +1317,41 @@ document.getElementById('shortcuts').addEventListener('click', function (event) 
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ activeId: aid }),
     }).then(function () { return load() }).then(function () { showToast('已设为默认对话模型') })
+    return
+  }
+  var disconnectButton = event.target.closest('[data-disconnect]')
+  if (disconnectButton) {
+    var discId = disconnectButton.getAttribute('data-disconnect')
+    var svc = GOOGLE_MCP.find(function (item) { return item.id === discId })
+    var svcName = svc ? svc.name : discId
+    var ask = window.ChonkyFishUI && typeof window.ChonkyFishUI.dialog === 'function'
+      ? window.ChonkyFishUI.dialog({
+          title: '断开 ' + svcName,
+          message: '断开后将清除本地授权并撤回访问令牌，鱼鱼将不再调用该服务，之后可随时重新连接。',
+          okLabel: '断开',
+          cancelLabel: '取消',
+          destructive: true,
+        })
+      : Promise.resolve(window.confirm('确认断开 ' + svcName + '？断开后将清除本地授权。'))
+    ask.then(function (confirmed) {
+      if (!confirmed) return
+      disconnectButton.disabled = true
+      note('google', '正在断开 ' + svcName + '…')
+      return fetch('/chonkyfish/mcp/google/auth', {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: discId }),
+      })
+        .then(function (response) { return response.json() })
+        .then(function (body) {
+          if (!body.ok) throw new Error(body.error || '断开失败')
+          note('google', '已断开 ' + svcName + ' 连接', 'ok')
+          showToast('已断开 ' + svcName, 'ok')
+          return load()
+        })
+        .catch(function (error) { note('google', error.message || '断开失败', 'error') })
+        .then(function () { disconnectButton.disabled = false })
+    })
     return
   }
   var authButton = event.target.closest('[data-auth]')
@@ -1392,6 +1465,27 @@ document.getElementById('list').addEventListener('click', function (event) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ activeId: aid }),
     }).then(function () { return load() }).then(function () { showToast('已设为默认对话模型') })
+    return
+  }
+  var toggleMcpBtn = event.target.closest('[data-toggle-mcp]')
+  if (toggleMcpBtn && toggleMcpBtn.closest('#list')) {
+    var toggleId = toggleMcpBtn.getAttribute('data-toggle-mcp')
+    var nextEnabled = toggleMcpBtn.getAttribute('data-next-enabled') === 'true'
+    toggleMcpBtn.disabled = true
+    saveRows('mcp', function (rows) {
+      return rows.map(function (row) {
+        if (row.id !== toggleId) return row
+        var copy = Object.assign({}, row)
+        if (nextEnabled) delete copy.enabled
+        else copy.enabled = false
+        return copy
+      })
+    }).then(function () {
+      showToast(nextEnabled ? '已重新连接 MCP' : '已断开 MCP 连接', 'ok')
+    }).catch(function (error) {
+      note('saved-' + toggleId, error.message || '操作失败', 'error')
+      toggleMcpBtn.disabled = false
+    })
     return
   }
   var dropBtn = event.target.closest('[data-drop]')

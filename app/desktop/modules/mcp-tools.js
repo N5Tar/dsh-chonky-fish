@@ -174,7 +174,8 @@ export async function install(runtime, context = {}) {
       },
       async execute(args = {}, exec = {}) {
         const currentServers = mcpFile ? listServers(mcpFile) : []
-        const latest = currentServers.find(item => item.id === serverMeta.id) || serverMeta
+        const latest = currentServers.find(item => item.id === serverMeta.id)
+        if (!latest || latest.enabled === false) return `MCP 服务 ${serverMeta.name} 已断开，无法调用`
         const auth = await resolveServerWithAuth(latest, { mcpFile, fetchImpl, now })
         if (!auth.ok) return `MCP 服务 ${serverMeta.name} 尚未登录，无法调用`
         const timeout = withTimeoutSignal(exec?.signal, serverTimeoutMs)
@@ -207,6 +208,7 @@ export async function install(runtime, context = {}) {
       }
 
       const settled = await Promise.allSettled(servers.map(async server => {
+        if (server.enabled === false) return { server, tools: [], skipped: true }
         const auth = await resolveServerWithAuth(server, { mcpFile, fetchImpl, now })
         if (!auth.ok) return { server, tools: [], skipped: true }
         const timeout = withTimeoutSignal(null, serverTimeoutMs)

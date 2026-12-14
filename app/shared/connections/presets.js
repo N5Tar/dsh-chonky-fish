@@ -7,8 +7,8 @@ export const MODEL_SHORTCUTS = Object.freeze([
     id: 'openai',
     name: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
-    model: 'gpt-4.1',
-    models: Object.freeze(['gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'o4-mini']),
+    model: 'gpt-6.3-astra',
+    models: Object.freeze(['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-5.4']),
   }),
   Object.freeze({
     id: 'deepseek',

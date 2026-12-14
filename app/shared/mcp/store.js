@@ -29,17 +29,18 @@ function clean(row) {
   const transport = row.transport === 'stdio' ? 'stdio' : row.transport === 'http' ? 'http' : ''
   if (!name || !transport) return null
   const id = typeof row.id === 'string' && row.id.trim() ? row.id.trim() : randomUUID()
+  const disabled = row.enabled === false ? { enabled: false } : {}
   if (transport === 'http') {
     const url = typeof row.url === 'string' ? row.url.trim() : ''
     let parsed
     try { parsed = new URL(url) } catch { return null }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
-    return { id, name, transport, url }
+    return { id, name, transport, url, ...disabled }
   }
   const command = typeof row.command === 'string' ? row.command.trim() : ''
   if (!command) return null
   const args = Array.isArray(row.args) ? row.args.filter(item => typeof item === 'string') : []
-  return { id, name, transport, command, args }
+  return { id, name, transport, command, args, ...disabled }
 }
 
 export function listServers(file) {
@@ -94,4 +95,14 @@ export function saveSession(file, id, session) {
       },
     },
   })
+}
+
+export function deleteSession(file, id) {
+  const document = readDocument(file)
+  const hadSession = Object.prototype.hasOwnProperty.call(document.sessions, id)
+  if (!hadSession) return false
+  const nextSessions = { ...document.sessions }
+  delete nextSessions[id]
+  writeDocument(file, { ...document, sessions: nextSessions })
+  return true
 }

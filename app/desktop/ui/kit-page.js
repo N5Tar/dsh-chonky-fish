@@ -112,10 +112,33 @@ export function uiKitPageHtml({ notice = '', hostMode } = {}) {
       <label class="cf-switch"><input type="checkbox" checked id="kit-sw-2"/><span class="cf-switch-track"><span class="cf-switch-knob"></span></span></label>
     </div>
     <div class="cf-group-row">
-      <div class="cf-group-meta"><strong>输入表单示例</strong><span>验证聚焦环与下拉控件一致性</span></div>
-      <div style="display:flex;gap:8px;min-width:280px;">
+      <div class="cf-group-meta"><strong>输入表单与 Pop-Up 下拉</strong><span>自定义 macOS 风格毛玻璃下拉菜单，支持键盘导航、分组、自动防裁切翻转与动态同步</span></div>
+      <div style="display:flex;gap:8px;min-width:300px;">
         <input class="cf-input" type="text" value="deepseek-chat" aria-label="示例输入框"/>
-        <select class="cf-select" aria-label="示例下拉框" style="max-width:140px;"><option>gpt-4.1</option><option selected>deepseek-chat</option></select>
+        <select class="cf-select" id="kit-select-main" aria-label="示例模型下拉框" style="max-width:170px;">
+          <optgroup label="DeepSeek">
+            <option value="deepseek-chat" selected>deepseek-chat</option>
+            <option value="deepseek-reasoner">deepseek-reasoner</option>
+          </optgroup>
+          <optgroup label="OpenAI">
+            <option value="gpt-6.3-astra">gpt-6.3-astra</option>
+            <option value="gpt-6.2-sol">gpt-6.2-sol</option>
+          </optgroup>
+          <option value="__manage__">管理模型厂商…</option>
+        </select>
+      </div>
+    </div>
+    <div class="cf-group-row">
+      <div class="cf-group-meta"><strong>紧凑工具栏下拉与禁用态</strong><span>与顶栏高度对齐的 30px 紧凑样式及只读禁用态</span></div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <select class="cf-select" data-cf-size="sm" aria-label="紧凑下拉框" style="width:150px;">
+          <option value="active" selected>投递模式</option>
+          <option value="shadow">观察模式</option>
+          <option value="off">已关闭</option>
+        </select>
+        <select class="cf-select" data-cf-size="sm" aria-label="禁用下拉框" style="width:128px;" disabled>
+          <option selected>只读锁定</option>
+        </select>
       </div>
     </div>
   </section>
@@ -194,6 +217,12 @@ ${renderDesktopWindow({ activeId: 'ui-kit', title: '组件库', notice, hostMode
         ui.toast(parts[1] || '', parts[0] || '')
       })
     })
+    var mainSelect = document.getElementById('kit-select-main')
+    if (mainSelect) {
+      mainSelect.addEventListener('change', function () {
+        ui.toast('已选择：' + mainSelect.value, 'ok')
+      })
+    }
     var sheet = ui.attachSheet(document.getElementById('kit-sheet-backdrop'))
     var openSheetBtn = document.getElementById('kit-open-sheet')
     var closeSheetBtn = document.getElementById('kit-close-sheet')

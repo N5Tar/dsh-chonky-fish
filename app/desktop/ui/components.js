@@ -319,8 +319,438 @@
     })
   }
 
+  var activeDropdownClose = null
+  var dropdownIdSeq = 0
+  var CHEVRON_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 6.2 8 3.2 11 6.2M5 9.8 8 12.8 11 9.8"/></svg>'
+  var CHECK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.4 6.5 11.7 12.8 4.8"/></svg>'
+
+  /**
+   * Apple macOS Pop-Up Button 渐进增强：
+   * 保留底层 <select>（表单提交、.value 读写、change 事件完全兼容），
+   * 渲染自定义毛玻璃菜单（Portal 到 body 防裁切）与键盘无障碍交互。
+   */
+  function enhanceSelect(selectEl) {
+    if (!selectEl || selectEl.tagName !== 'SELECT') return null
+    if (selectEl.hasAttribute('data-cf-native')) return null
+    if (selectEl.__cfDropdownHandle) return selectEl.__cfDropdownHandle
+    if (!selectEl.parentNode) return null
+
+    var wrap = document.createElement('div')
+    wrap.className = 'cf-dropdown'
+    if (selectEl.classList.contains('desktop-model-select') || selectEl.getAttribute('data-cf-size') === 'sm') {
+      wrap.classList.add('is-compact')
+    }
+    if (selectEl.style && selectEl.style.maxWidth) wrap.style.maxWidth = selectEl.style.maxWidth
+    if (selectEl.style && selectEl.style.width) wrap.style.width = selectEl.style.width
+
+    var trigger = document.createElement('button')
+    trigger.type = 'button'
+    trigger.className = 'cf-dropdown-trigger'
+    trigger.setAttribute('role', 'combobox')
+    trigger.setAttribute('aria-haspopup', 'listbox')
+    trigger.setAttribute('aria-expanded', 'false')
+    var menuId = 'cf-dropdown-menu-' + (++dropdownIdSeq)
+    trigger.setAttribute('aria-controls', menuId)
+    var ariaLabel = selectEl.getAttribute('aria-label')
+    if (ariaLabel) trigger.setAttribute('aria-label', ariaLabel)
+
+    var labelEl = document.createElement('span')
+    labelEl.className = 'cf-dropdown-label'
+    var chevronEl = document.createElement('span')
+    chevronEl.className = 'cf-dropdown-chevron'
+    chevronEl.setAttribute('aria-hidden', 'true')
+    chevronEl.innerHTML = CHEVRON_SVG
+    trigger.appendChild(labelEl)
+    trigger.appendChild(chevronEl)
+
+    selectEl.parentNode.insertBefore(wrap, selectEl)
+    wrap.appendChild(selectEl)
+    wrap.appendChild(trigger)
+    selectEl.classList.add('cf-select-native')
+    selectEl.tabIndex = -1
+    selectEl.setAttribute('aria-hidden', 'true')
+
+    var menu = null
+    var isOpen = false
+    var activeIdx = -1
+    var optionButtons = []
+    var closeTimer = null
+    var typeahead = ''
+    var typeaheadTimer = null
+
+    function currentOption() {
+      var idx = selectEl.selectedIndex
+      if (idx >= 0 && selectEl.options && selectEl.options[idx]) return selectEl.options[idx]
+      return selectEl.options && selectEl.options[0] ? selectEl.options[0] : null
+    }
+
+    function syncTrigger() {
+      var opt = currentOption()
+      labelEl.textContent = opt ? (opt.textContent || opt.label || '') : ''
+      trigger.disabled = Boolean(selectEl.disabled)
+      wrap.hidden = Boolean(selectEl.hidden)
+    }
+
+    function setActive(nextIdx) {
+      if (!optionButtons.length) { activeIdx = -1; return }
+      activeIdx = nextIdx
+      optionButtons.forEach(function (btn, i) {
+        btn.classList.toggle('is-active', i === activeIdx)
+      })
+      if (activeIdx >= 0 && optionButtons[activeIdx] && typeof optionButtons[activeIdx].scrollIntoView === 'function') {
+        optionButtons[activeIdx].scrollIntoView({ block: 'nearest' })
+      }
+    }
+
+    function findNextEnabled(startIdx, step) {
+      var len = optionButtons.length
+      if (!len) return -1
+      var i = startIdx
+      for (var n = 0; n < len; n += 1) {
+        i = (i + step + len) % len
+        if (!optionButtons[i].disabled) return i
+      }
+      return -1
+    }
+
+    function commitOption(optIndex) {
+      if (optIndex < 0 || !selectEl.options[optIndex] || selectEl.options[optIndex].disabled) return
+      var prev = selectEl.value
+      var nextVal = selectEl.options[optIndex].value
+      selectEl.selectedIndex = optIndex
+      syncTrigger()
+      close(true)
+      if (prev !== nextVal || String(nextVal).indexOf('__') === 0) {
+        selectEl.dispatchEvent(new Event('change', { bubbles: true }))
+      }
+    }
+
+    function buildMenuItems() {
+      menu.innerHTML = ''
+      optionButtons = []
+      var children = Array.prototype.slice.call(selectEl.children || [])
+      var flatIndex = 0
+
+      function appendOpt(optEl, isFirstInSection) {
+        var myFlatIndex = flatIndex++
+        var val = optEl.value
+        if (myFlatIndex > 0 && !isFirstInSection && (String(val).indexOf('__') === 0 || optEl.hasAttribute('data-cf-divider'))) {
+          var sep = document.createElement('div')
+          sep.className = 'cf-dropdown-sep'
+          sep.setAttribute('role', 'separator')
+          menu.appendChild(sep)
+        }
+        var btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'cf-dropdown-option'
+        btn.setAttribute('role', 'option')
+        btn.disabled = Boolean(optEl.disabled || (optEl.parentNode && optEl.parentNode.disabled))
+        var selected = myFlatIndex === selectEl.selectedIndex
+        btn.setAttribute('aria-selected', selected ? 'true' : 'false')
+        if (selected) btn.classList.add('is-selected')
+
+        var check = document.createElement('span')
+        check.className = 'cf-dropdown-check'
+        check.setAttribute('aria-hidden', 'true')
+        check.innerHTML = CHECK_SVG
+        var txt = document.createElement('span')
+        txt.className = 'cf-dropdown-option-text'
+        txt.textContent = optEl.textContent || optEl.label || ''
+        btn.appendChild(check)
+        btn.appendChild(txt)
+
+        var btnIdx = optionButtons.length
+        btn.addEventListener('mouseenter', function () {
+          if (!btn.disabled) setActive(btnIdx)
+        })
+        btn.addEventListener('click', function (event) {
+          event.preventDefault()
+          event.stopPropagation()
+          commitOption(myFlatIndex)
+        })
+        optionButtons.push(btn)
+        menu.appendChild(btn)
+      }
+
+      children.forEach(function (child, idx) {
+        if (child.tagName === 'OPTGROUP') {
+          if (idx > 0) {
+            var sep = document.createElement('div')
+            sep.className = 'cf-dropdown-sep'
+            sep.setAttribute('role', 'separator')
+            menu.appendChild(sep)
+          }
+          if (child.label) {
+            var grp = document.createElement('div')
+            grp.className = 'cf-dropdown-group'
+            grp.textContent = child.label
+            menu.appendChild(grp)
+          }
+          Array.prototype.slice.call(child.children || []).forEach(function (o, i) {
+            if (o.tagName === 'OPTION') appendOpt(o, i === 0)
+          })
+        } else if (child.tagName === 'OPTION') {
+          appendOpt(child, false)
+        }
+      })
+    }
+
+    function positionMenu() {
+      if (!menu) return
+      var rect = trigger.getBoundingClientRect()
+      var vw = window.innerWidth || document.documentElement.clientWidth || 1024
+      var vh = window.innerHeight || document.documentElement.clientHeight || 768
+      var minW = Math.max(Math.round(rect.width), 168)
+      menu.style.minWidth = minW + 'px'
+      var menuW = Math.min(Math.max(menu.offsetWidth || minW, minW), Math.min(360, vw - 16))
+      var left = Math.min(Math.max(8, rect.left), Math.max(8, vw - menuW - 8))
+      menu.style.left = Math.round(left) + 'px'
+
+      var spaceBelow = vh - rect.bottom - 12
+      var spaceAbove = rect.top - 12
+      var naturalH = menu.scrollHeight || 180
+      var flip = spaceBelow < Math.min(naturalH, 220) && spaceAbove > spaceBelow
+      menu.classList.toggle('is-flipped', flip)
+      if (flip) {
+        var maxHUp = Math.max(120, Math.min(300, spaceAbove))
+        menu.style.maxHeight = Math.round(maxHUp) + 'px'
+        var renderedH = Math.min(naturalH, maxHUp)
+        menu.style.top = Math.round(Math.max(8, rect.top - renderedH - 6)) + 'px'
+      } else {
+        var maxHDown = Math.max(120, Math.min(300, spaceBelow))
+        menu.style.maxHeight = Math.round(maxHDown) + 'px'
+        menu.style.top = Math.round(rect.bottom + 6) + 'px'
+      }
+    }
+
+    function onDocPointerDown(event) {
+      if (!isOpen) return
+      if (wrap.contains(event.target) || (menu && menu.contains(event.target))) return
+      close(false)
+    }
+    function onDocScroll(event) {
+      if (!isOpen) return
+      if (menu && menu.contains(event.target)) return
+      close(false)
+    }
+    function onWindowResize() {
+      if (isOpen) close(false)
+    }
+    function onDocKeydown(event) {
+      if (!isOpen) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        close(true)
+      } else if (event.key === 'Tab') {
+        close(false)
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setActive(findNextEnabled(activeIdx < 0 ? -1 : activeIdx, 1))
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setActive(findNextEnabled(activeIdx < 0 ? 0 : activeIdx, -1))
+      } else if (event.key === 'Home') {
+        event.preventDefault()
+        setActive(findNextEnabled(-1, 1))
+      } else if (event.key === 'End') {
+        event.preventDefault()
+        setActive(findNextEnabled(0, -1))
+      } else if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        if (activeIdx >= 0) commitOption(activeIdx)
+      } else if (event.key && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        typeahead += event.key.toLowerCase()
+        clearTimeout(typeaheadTimer)
+        typeaheadTimer = setTimeout(function () { typeahead = '' }, 650)
+        for (var i = 0; i < optionButtons.length; i += 1) {
+          if (!optionButtons[i].disabled && optionButtons[i].textContent.trim().toLowerCase().indexOf(typeahead) === 0) {
+            setActive(i)
+            break
+          }
+        }
+      }
+    }
+
+    function open() {
+      if (isOpen || trigger.disabled) return
+      if (activeDropdownClose && activeDropdownClose !== close) activeDropdownClose(false)
+      clearTimeout(closeTimer)
+      if (!menu) {
+        menu = document.createElement('div')
+        menu.id = menuId
+        menu.className = 'cf-dropdown-menu'
+        menu.setAttribute('role', 'listbox')
+        if (ariaLabel) menu.setAttribute('aria-label', ariaLabel)
+      }
+      buildMenuItems()
+      if (!menu.parentNode) document.body.appendChild(menu)
+      isOpen = true
+      activeDropdownClose = close
+      wrap.classList.add('is-open')
+      trigger.setAttribute('aria-expanded', 'true')
+      positionMenu()
+      var start = selectEl.selectedIndex >= 0 && optionButtons[selectEl.selectedIndex] && !optionButtons[selectEl.selectedIndex].disabled
+        ? selectEl.selectedIndex
+        : findNextEnabled(-1, 1)
+      setActive(start)
+      requestAnimationFrame(function () {
+        if (menu && isOpen) menu.classList.add('is-open')
+      })
+      document.addEventListener('pointerdown', onDocPointerDown, true)
+      document.addEventListener('scroll', onDocScroll, true)
+      document.addEventListener('keydown', onDocKeydown, true)
+      window.addEventListener('resize', onWindowResize)
+    }
+
+    function close(restoreFocus) {
+      if (!isOpen) return
+      isOpen = false
+      if (activeDropdownClose === close) activeDropdownClose = null
+      wrap.classList.remove('is-open')
+      trigger.setAttribute('aria-expanded', 'false')
+      document.removeEventListener('pointerdown', onDocPointerDown, true)
+      document.removeEventListener('scroll', onDocScroll, true)
+      document.removeEventListener('keydown', onDocKeydown, true)
+      window.removeEventListener('resize', onWindowResize)
+      if (menu) {
+        var closingMenu = menu
+        closingMenu.classList.remove('is-open')
+        clearTimeout(closeTimer)
+        closeTimer = setTimeout(function () {
+          if (!isOpen && closingMenu.parentNode) closingMenu.parentNode.removeChild(closingMenu)
+        }, prefersReducedMotion() ? 0 : 170)
+      }
+      if (restoreFocus && typeof trigger.focus === 'function') trigger.focus()
+    }
+
+    function onTriggerClick(event) {
+      event.preventDefault()
+      if (isOpen) close(false)
+      else open()
+    }
+    function onTriggerKeydown(event) {
+      if (isOpen) return
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        open()
+      }
+    }
+    function onNativeFocus() {
+      if (typeof trigger.focus === 'function') trigger.focus()
+    }
+    function onNativeChange() {
+      syncTrigger()
+    }
+
+    trigger.addEventListener('click', onTriggerClick)
+    trigger.addEventListener('keydown', onTriggerKeydown)
+    selectEl.addEventListener('focus', onNativeFocus)
+    selectEl.addEventListener('change', onNativeChange)
+
+    var patchedValue = false
+    var patchedSelectedIndex = false
+    var valueDesc = typeof HTMLSelectElement !== 'undefined'
+      ? Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')
+      : null
+    if (valueDesc && valueDesc.get && valueDesc.set && valueDesc.configurable) {
+      try {
+        Object.defineProperty(selectEl, 'value', {
+          configurable: true,
+          get: function () { return valueDesc.get.call(this) },
+          set: function (v) {
+            valueDesc.set.call(this, v)
+            syncTrigger()
+          },
+        })
+        patchedValue = true
+      } catch {}
+    }
+    var indexDesc = typeof HTMLSelectElement !== 'undefined'
+      ? Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex')
+      : null
+    if (indexDesc && indexDesc.get && indexDesc.set && indexDesc.configurable) {
+      try {
+        Object.defineProperty(selectEl, 'selectedIndex', {
+          configurable: true,
+          get: function () { return indexDesc.get.call(this) },
+          set: function (idx) {
+            indexDesc.set.call(this, idx)
+            syncTrigger()
+          },
+        })
+        patchedSelectedIndex = true
+      } catch {}
+    }
+
+    var mo = null
+    if (typeof MutationObserver === 'function') {
+      mo = new MutationObserver(function () {
+        syncTrigger()
+        if (isOpen && menu) {
+          buildMenuItems()
+          positionMenu()
+        }
+      })
+      mo.observe(selectEl, { childList: true, subtree: true, attributes: true, characterData: true })
+    }
+
+    syncTrigger()
+
+    var handle = {
+      open: open,
+      close: function () { close(false) },
+      sync: syncTrigger,
+      destroy: function () {
+        close(false)
+        clearTimeout(closeTimer)
+        clearTimeout(typeaheadTimer)
+        if (mo) mo.disconnect()
+        trigger.removeEventListener('click', onTriggerClick)
+        trigger.removeEventListener('keydown', onTriggerKeydown)
+        selectEl.removeEventListener('focus', onNativeFocus)
+        selectEl.removeEventListener('change', onNativeChange)
+        if (patchedValue) { try { delete selectEl.value } catch {} }
+        if (patchedSelectedIndex) { try { delete selectEl.selectedIndex } catch {} }
+        if (menu && menu.parentNode) menu.parentNode.removeChild(menu)
+        selectEl.classList.remove('cf-select-native')
+        selectEl.removeAttribute('aria-hidden')
+        selectEl.tabIndex = 0
+        if (wrap.parentNode) {
+          wrap.parentNode.insertBefore(selectEl, wrap)
+          wrap.parentNode.removeChild(wrap)
+        }
+        delete selectEl.__cfDropdownHandle
+      },
+    }
+    selectEl.__cfDropdownHandle = handle
+    return handle
+  }
+
+  function enhanceAllSelects(root) {
+    var scope = root && typeof root.querySelectorAll === 'function' ? root : document
+    scope.querySelectorAll('select:not([data-cf-native])').forEach(enhanceSelect)
+  }
+
+  var bodySelectObserver = null
   function initAll() {
     document.querySelectorAll('.desktop-notice-wrap, .cf-popover').forEach(attachPopover)
+    enhanceAllSelects(document)
+    if (!bodySelectObserver && typeof MutationObserver === 'function' && document.body) {
+      bodySelectObserver = new MutationObserver(function (mutations) {
+        for (var i = 0; i < mutations.length; i += 1) {
+          var added = mutations[i].addedNodes
+          for (var j = 0; j < added.length; j += 1) {
+            var node = added[j]
+            if (!node || node.nodeType !== 1) continue
+            if (node.tagName === 'SELECT') enhanceSelect(node)
+            else if (typeof node.querySelectorAll === 'function' && !node.classList.contains('cf-dropdown')) {
+              enhanceAllSelects(node)
+            }
+          }
+        }
+      })
+      bodySelectObserver.observe(document.body, { childList: true, subtree: true })
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initAll)
@@ -335,5 +765,7 @@
     attachPopover: attachPopover,
     attachSegmented: attachSegmented,
     attachSheet: attachSheet,
+    enhanceSelect: enhanceSelect,
+    enhanceAllSelects: enhanceAllSelects,
   }
 })(typeof window !== 'undefined' ? window : globalThis)

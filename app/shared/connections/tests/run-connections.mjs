@@ -12,6 +12,7 @@ import { EventEmitter } from 'node:events'
 import { streamChat } from '../../models/openai-stream.js'
 import { listProviders, saveProviders } from '../../models/store.js'
 import { listMcpTools } from '../../mcp/client.js'
+import { listServers, readSession, saveGoogleClient, saveServers, saveSession } from '../../mcp/store.js'
 import { createConnectionHandler } from '../http.js'
 import { connectionPage } from '../pages.js'
 import { GOOGLE_MCP, MODEL_SHORTCUTS } from '../presets.js'
@@ -35,6 +36,8 @@ function sse(parts) {
 await test('快捷接入带上 OpenAI、DeepSeek 和谷歌 MCP', () => {
   assert.deepEqual(MODEL_SHORTCUTS.map(item => item.name), ['OpenAI', 'DeepSeek'])
   assert.equal(MODEL_SHORTCUTS[0].baseUrl, 'https://api.openai.com/v1')
+  assert.equal(MODEL_SHORTCUTS[0].model, 'gpt-6.3-astra')
+  assert.deepEqual(MODEL_SHORTCUTS[0].models, ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-5.4'])
   assert.equal(MODEL_SHORTCUTS[1].baseUrl, 'https://api.deepseek.com')
   assert.equal(MODEL_SHORTCUTS[1].model, 'deepseek-chat')
   assert.deepEqual(MODEL_SHORTCUTS[1].models, ['deepseek-chat', 'deepseek-reasoner'])
@@ -46,7 +49,10 @@ await test('快捷接入带上 OpenAI、DeepSeek 和谷歌 MCP', () => {
   assert.equal(models.includes('data-model="deepseek"'), true)
   const mcp = connectionPage({ kind: 'mcp' })
   assert.equal(mcp.includes('data-auth="google-gmail"'), true)
+  assert.equal(mcp.includes('data-disconnect="google-gmail"'), true)
   assert.equal(mcp.includes('>连接</button>'), true)
+  assert.equal(mcp.includes('>断开</button>'), true)
+  assert.equal(mcp.includes('data-toggle-mcp'), true)
   assert.equal(mcp.includes('gmailmcp.googleapis.com'), true)
 })
 
@@ -208,6 +214,68 @@ await test('保存后的厂商可以用假接口试一句，并支持拉取模�
     assert.equal(page.includes('拉取模型'), true)
     assert.equal(page.includes('当前对话模型'), true)
     assert.equal(page.includes('data-toggle-key'), true)
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await test('MCP 支持断开 Google 授权（撤回令牌+清会话+移出服务）与自定义 MCP 断开/重连', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'chonkyfish-mcp-disc-'))
+  const mcpFile = join(dir, 'mcp.json')
+  const revokedTokens = []
+  const server = createServer(createConnectionHandler({
+    modelsFile: join(dir, 'models.json'),
+    mcpFile,
+    fetchImpl: async (url, options) => {
+      if (String(url) === 'https://oauth2.googleapis.com/revoke') {
+        revokedTokens.push(options.body.get('token'))
+        return { ok: true, text: async () => '' }
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    },
+  }))
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`
+    saveGoogleClient(mcpFile, { clientId: 'cid', clientSecret: 'csec' })
+    saveSession(mcpFile, 'google-gmail', { refreshToken: 'ref-gmail', accessToken: 'acc-gmail', expiresAt: Date.now() + 3600_000 })
+    saveServers(mcpFile, [
+      { id: 'google-gmail', name: 'Gmail', transport: 'http', url: 'https://gmailmcp.googleapis.com/mcp/v1' },
+      { id: 'custom-1', name: '自定义服务', transport: 'http', url: 'https://mcp.example.test/mcp' },
+    ])
+
+    const disc = await (await fetch(base + '/chonkyfish/mcp/google/auth', {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'google-gmail' }),
+    })).json()
+    assert.deepEqual(disc, { ok: true, id: 'google-gmail', revoked: true })
+    assert.deepEqual(revokedTokens, ['ref-gmail'])
+    assert.equal(readSession(mcpFile, 'google-gmail'), null)
+    assert.deepEqual(listServers(mcpFile).map(s => s.id), ['custom-1'])
+
+    const afterState = await (await fetch(base + '/chonkyfish/mcp')).json()
+    assert.deepEqual(afterState.google.signedIn, [])
+
+    const paused = await (await fetch(base + '/chonkyfish/mcp', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        servers: [{ id: 'custom-1', name: '自定义服务', transport: 'http', url: 'https://mcp.example.test/mcp', enabled: false }],
+      }),
+    })).json()
+    assert.equal(paused.ok, true)
+    assert.equal(paused.servers[0].enabled, false)
+
+    const toolsRes = await fetch(base + '/chonkyfish/mcp/tools', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'custom-1' }),
+    })
+    assert.equal(toolsRes.status, 400)
+    const toolsBody = await toolsRes.json()
+    assert.match(toolsBody.error, /已断开/)
   } finally {
     await new Promise(resolve => server.close(resolve))
     rmSync(dir, { recursive: true, force: true })

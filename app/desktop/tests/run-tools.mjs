@@ -267,6 +267,7 @@ await test('MCP 工具：本地假 HTTP MCP 服务完成 tools/list + tools/call
 
     saveServers(resources.paths.mcp, [
       { id: 'weather', name: 'weather', transport: 'http', url: `http://127.0.0.1:${mcpPort}/mcp` },
+      { id: 'paused', name: 'paused', transport: 'http', url: `http://127.0.0.1:${mcpPort}/mcp`, enabled: false },
       { id: 'broken', name: 'broken', transport: 'http', url: 'http://127.0.0.1:1/dead' },
     ])
 
@@ -280,6 +281,15 @@ await test('MCP 工具：本地假 HTTP MCP 服务完成 tools/list + tools/call
     await runtime.send('杭州天气怎么样？')
     assert.equal(runtime.getMessages().at(-1).text, '杭州今天晴天 25°C 哦')
     assert.equal(rpcCalls.some(item => item.method === 'tools/call' && item.sessionId === 'mcp-sess-1' && item.params?.arguments?.city === '杭州'), true)
+
+    // 断开后不再执行工具，刷新后工具被卸载
+    saveServers(resources.paths.mcp, [
+      { id: 'weather', name: 'weather', transport: 'http', url: `http://127.0.0.1:${mcpPort}/mcp`, enabled: false },
+    ])
+    const disconnectedResult = await runtime.tools.execute('mcp__weather__query_weather', { city: '北京' })
+    assert.match(disconnectedResult, /已断开/)
+    await mod.refresh()
+    assert.deepEqual(mod.listRegistered(), [])
 
     mod.close()
     runtime.close()

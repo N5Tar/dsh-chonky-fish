@@ -18,7 +18,8 @@
 | Segmented Control | `.cf-segmented` + `ChonkyFishUI.attachSegmented` | 胶囊轨道 + 移动指示滑块，切换时通过测量位置做平滑位移；键盘箭头可用 |
 | Switch | `.cf-switch`（基于原生 `<input type="checkbox">`） | macOS 规格开关轨道与白圆钮弹性位移，焦点环清晰可见 |
 | Slider | `.cf-range` | 连续值控制，搭配右侧 `tabular-nums` 实时数值胶囊 |
-| Field / Input / Select | `.cf-field`, `.cf-input`, `.cf-select`, `.cf-textarea` | 聚焦外环 `--cf-focus-ring`；密码框支持右置切换显示按钮 |
+| Field / Input / Textarea | `.cf-field`, `.cf-input`, `.cf-textarea` | 聚焦外环 `--cf-focus-ring`；密码框支持右置切换显示按钮 |
+| Pop-Up Dropdown | `.cf-dropdown` + `ChonkyFishUI.enhanceSelect()` | 渐进增强所有桌面 `<select>`：macOS 风格双箭头触发器 + Portal 毛玻璃浮动菜单（自动上下防裁切翻转）、System Blue 悬停/键盘高亮、对勾选中对齐、`<optgroup>` 分组与 `__*` 动作分割线 |
 
 ## 3. 展示、浮层与反馈组件
 
