@@ -379,6 +379,8 @@ export async function createAbsService({ store, activityStore, host, getConfig, 
       }).finally(arm)
     },
     start() { started = true; arm() },
+    // A host that has stopped accepting turns can finish already queued observations before closing.
+    flush: () => queue,
     async close() {
       timers.clearTimeout(timer)
       clearInterval(activityHeartbeat)

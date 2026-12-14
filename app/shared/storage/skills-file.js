@@ -12,7 +12,7 @@ function fail(code, message) {
 }
 
 // Check every ancestor, including existing parents. Never traverse a symlink.
-async function ensureDirectory(directory) {
+async function ensureDirectory(directory, readOnly) {
   const parsed = path.parse(directory)
   let current = parsed.root
   for (const part of directory.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
@@ -21,6 +21,7 @@ async function ensureDirectory(directory) {
     try { info = await lstat(current) }
     catch (error) {
       if (error.code !== 'ENOENT') throw error
+      if (readOnly) return
       try { await mkdir(current, { mode: 0o700 }) }
       catch (creationError) { if (creationError.code !== 'EEXIST') throw creationError }
       info = await lstat(current)
@@ -39,7 +40,7 @@ async function checkFile(filename, maxFileBytes) {
 }
 
 /** Filesystem adapter for the local skill repository; business validation stays in core. */
-export function createSkillFileStorage({ directory, maxFileBytes = SKILL_LIMITS.maxFileBytes, isMigrationBusy = () => false, withMigrationWrite = operation => operation(), withMigrationRead = operation => operation() } = {}) {
+export function createSkillFileStorage({ directory, readOnly = false, maxFileBytes = SKILL_LIMITS.maxFileBytes, isMigrationBusy = () => false, withMigrationWrite = operation => operation(), withMigrationRead = operation => operation() } = {}) {
   if (typeof directory !== 'string' || !directory.trim() || directory.includes('\0')) fail('INVALID_ARGUMENT', 'directory is required')
   if (directory.split(/[\\/]/).includes('..')) fail('UNSAFE_PATH', 'Parent traversal is not allowed')
   if (!Number.isSafeInteger(maxFileBytes) || maxFileBytes < 1) throw new TypeError('maxFileBytes must be a positive integer')
@@ -50,14 +51,14 @@ export function createSkillFileStorage({ directory, maxFileBytes = SKILL_LIMITS.
   }
   const storage = {
     lockKey: root,
-    async ensureReady() { await ensureDirectory(root) },
+    async ensureReady() { await ensureDirectory(root, readOnly) },
     async listIds() {
       let names
       try { names = await readdir(root) }
       catch (error) { if (error.code === 'ENOENT') return []; throw error }
       return names.map(name => SKILL_FILE.exec(name)?.[1]).filter(Boolean).sort()
     },
-    async exists(id) { await ensureDirectory(root); return checkFile(filename(id), maxFileBytes) },
+    async exists(id) { await ensureDirectory(root, readOnly); return checkFile(filename(id), maxFileBytes) },
     async read(id) {
       const file = filename(id)
       if (!await checkFile(file, maxFileBytes)) return undefined
@@ -83,11 +84,12 @@ export function createSkillFileStorage({ directory, maxFileBytes = SKILL_LIMITS.
       } finally { await handle?.close() }
     },
     async write(id, state, { exclusive = false } = {}) {
+      if (readOnly) fail('UNAVAILABLE', 'Storage is read-only')
       if (isMigrationBusy()) fail('UNAVAILABLE', 'Migration is replacing data')
       const file = filename(id)
       const data = JSON.stringify(state)
       if (Buffer.byteLength(data) > maxFileBytes) fail('LIMIT_EXCEEDED', 'State byte limit reached; no changes saved')
-      await ensureDirectory(root)
+      await ensureDirectory(root, readOnly)
       await checkFile(file, maxFileBytes)
       const temporary = path.join(root, `.skill-${randomUUID()}.tmp`)
       let handle
@@ -99,7 +101,7 @@ export function createSkillFileStorage({ directory, maxFileBytes = SKILL_LIMITS.
         await handle.sync()
         await handle.close()
         handle = undefined
-        await ensureDirectory(root)
+        await ensureDirectory(root, readOnly)
         await checkFile(file, maxFileBytes)
         if (isMigrationBusy()) fail('UNAVAILABLE', 'Migration is replacing data')
         if (exclusive) {

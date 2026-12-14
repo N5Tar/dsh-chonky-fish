@@ -3,6 +3,8 @@
  * 当桌面端指向 DSH 数据目录且 DSH 宿主进程正在运行时，桌面端自动进入
  * 「共用 DSH · 只读托管」模式，避免 ABS / 社交连接 / SQLite / JSON 双写冲突。
  */
+import { DESKTOP } from '../../core/contracts/spec.js'
+import { realpathSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -32,9 +34,21 @@ export function detectDshProcess() {
   }
 }
 
+// The same existing data root may be selected through a symlink.
+function absoluteRoot(path) {
+  try { return realpathSync(path) } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    return resolve(path)
+  }
+}
+
+export function desktopDataDirectory({ sharedWithDsh, homeRoot }) {
+  return sharedWithDsh ? join(homedir(), ...DESKTOP.sharedDataDir) : join(homeRoot, DESKTOP.dataDir)
+}
+
 export function detectSharedHostMode({ homeRoot, env = process.env, dshRunning } = {}) {
-  const resolvedRoot = resolve(resolveDesktopHomeRoot({ homeRoot, env }))
-  const dshRoot = resolve(resolveDefaultDshHome(env))
+  const resolvedRoot = absoluteRoot(resolveDesktopHomeRoot({ homeRoot, env }))
+  const dshRoot = absoluteRoot(resolveDefaultDshHome(env))
   const sharedWithDsh = resolvedRoot === dshRoot
   const activeDsh = typeof dshRunning === 'boolean'
     ? dshRunning

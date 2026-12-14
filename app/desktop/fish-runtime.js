@@ -173,43 +173,28 @@ export function loopbackRejection(request) {
   return undefined
 }
 
-/**
- * @param {{
- *   sessionFile: string,
- *   getProvider: () => ({ baseUrl: string, apiKey?: string, model: string } | null),
- *   systemPrompt?: () => string,
- *   fallbackSend?: (text: string) => Promise<{ text: string }>,   // 没配模型时（如 Pi）
- *   sendTurn?: (text: string) => Promise<{ text: string }>,       // 测试注入：整轮替换
- *   logger?: { warn?: Function },
- *   fetchImpl?: typeof fetch,
- *   notice?: string,
- *   readOnly?: boolean,
- * }} options
- */
-export function createFishRuntime({
-  sessionFile,
-  getProvider,
-  systemPrompt = () => '',
-  fallbackSend,
-  sendTurn,
-  logger,
-  fetchImpl,
-  notice = '',
-  readOnly = false,
-} = {}) {
-  const limits = DESKTOP.chat
-  let session = readSession(sessionFile)
-  let running = false
-  let streaming = ''
-  let status = { phase: 'ready', error: null }
-  let controller = null
-  const queue = []
-  const changeListeners = new Set()
+async function drainDisposers(disposers, logger) {
+  while (disposers.length) {
+    const dispose = disposers.pop()
+    try { await dispose() } catch (error) {
+      try { logger?.warn?.('[desktop/runtime] 资源释放失败', error) } catch { /* release other owners */ }
+    }
+  }
+}
+
+/** 通用登记不创建会话、读写文件或启动模型。宿主持有的登记可跨聊天插件重启继续服务。 */
+export function createDesktopRegistry({ logger, notice = '', readOnly = false } = {}) {
   const eventListeners = new Map()
   const toolDefs = new Map()
   const routeTable = []
   const services = new Map()
   const disposers = []
+  let currentSession = null
+  let closing = null
+
+  function assertOpen() {
+    if (closing) throw new Error('DESKTOP_REGISTRY_CLOSED')
+  }
 
   function warn(...args) {
     try { logger?.warn?.(...args) } catch { /* best effort */ }
@@ -221,36 +206,15 @@ export function createFishRuntime({
     }
   }
 
-  function changed() {
-    for (const listener of changeListeners) {
-      try { listener() } catch { /* page listener must not stop the runtime */ }
-    }
-  }
-
-  function persist() {
-    if (session.entries.length > limits.maxEntries) {
-      session.entries = contextWindow(session.entries, limits.maxEntries)
-    }
-    try { writeJsonAtomic(sessionFile, session) }
-    catch (error) { warn('[desktop/runtime] 会话写盘失败', error) }
-  }
-
-  function append(entry) {
-    const full = { id: randomUUID(), at: new Date().toISOString(), ...entry }
-    session.entries.push(full)
-    persist()
-    emit('message', full, session)
-    changed()
-    return full
-  }
-
   /* ------------------------------------------------------------ tools */
 
   const tools = {
     register(def, options = {}) {
-      if (!def || typeof def.name !== 'string' || typeof def.execute !== 'function') {
+      assertOpen()
+      if (!def || typeof def.name !== 'string' || !def.name.trim() || typeof def.execute !== 'function') {
         throw new TypeError('tool needs name and execute')
       }
+      if (toolDefs.has(def.name)) throw new Error('DUPLICATE_TOOL: ' + def.name)
       const record = { def, when: typeof options.when === 'function' ? options.when : null }
       toolDefs.set(def.name, record)
       return () => {
@@ -276,6 +240,7 @@ export function createFishRuntime({
       return toolDefs.has(name)
     },
     async execute(name, rawArguments, exec = {}) {
+      assertOpen()
       const record = toolDefs.get(name)
       if (!record) return `没有这个工具：${name}`
       try {
@@ -285,8 +250,8 @@ export function createFishRuntime({
       if (typeof rawArguments === 'string' && rawArguments.trim()) {
         try { args = JSON.parse(rawArguments) } catch { return `工具参数不是合法 JSON：${rawArguments.slice(0, 200)}` }
       } else if (rawArguments && typeof rawArguments === 'object') args = rawArguments
-      const value = await record.def.execute(args, { sessionId: session.sessionId, epoch: session.epoch, ...exec })
-      return renderToolValue(record.def, args, value, limits.maxToolResultChars)
+      const value = await record.def.execute(args, { ...currentSession?.(), ...exec })
+      return renderToolValue(record.def, args, value, DESKTOP.chat.maxToolResultChars)
     },
   }
 
@@ -294,7 +259,15 @@ export function createFishRuntime({
 
   const routes = {
     register({ kind = 'exact', path, handler }) {
-      if (typeof path !== 'string' || typeof handler !== 'function') throw new TypeError('route needs path and handler')
+      assertOpen()
+      if (!['exact', 'prefix'].includes(kind) || typeof path !== 'string' || !path.startsWith('/') || typeof handler !== 'function') {
+        throw new TypeError('route needs kind, path and handler')
+      }
+      if (routeTable.some(entry => entry.path === path
+        || (entry.kind === 'prefix' && path.startsWith(entry.path))
+        || (kind === 'prefix' && entry.path.startsWith(path)))) {
+        throw new Error('OVERLAPPING_ROUTE: ' + path)
+      }
       const record = { kind, path, handler }
       routeTable.push(record)
       return () => {
@@ -303,8 +276,7 @@ export function createFishRuntime({
       }
     },
     match(pathname) {
-      for (let index = routeTable.length - 1; index >= 0; index -= 1) {
-        const record = routeTable[index]
+      for (const record of routeTable) {
         if (record.kind === 'prefix' ? pathname.startsWith(record.path) : pathname === record.path) return record.handler
       }
       return null
@@ -312,6 +284,147 @@ export function createFishRuntime({
     list() {
       return routeTable.map(record => ({ kind: record.kind, path: record.path }))
     },
+  }
+
+  const registry = {
+    tools,
+    routes,
+    emit,
+    readOnly,
+    notice,
+    bindSession(read) {
+      assertOpen()
+      if (currentSession) throw new Error('DUPLICATE_DESKTOP_SESSION')
+      currentSession = read
+      return () => { if (currentSession === read) currentSession = null }
+    },
+
+    on(event, listener) {
+      assertOpen()
+      if (!eventListeners.has(event)) eventListeners.set(event, new Set())
+      eventListeners.get(event).add(listener)
+      return () => eventListeners.get(event)?.delete(listener)
+    },
+
+    provide(name, value) {
+      assertOpen()
+      if (services.has(name)) throw new Error('DUPLICATE_SERVICE: ' + name)
+      const record = { value }
+      services.set(name, record)
+      return () => { if (services.get(name) === record) services.delete(name) }
+    },
+
+    /** 给 DSH 适配器 installXxx(ctx, …) 用的最小 ctx。 */
+    shim({ on = registry.on, track = registry.track } = {}) {
+      return {
+        logger: { warn, info: () => {}, debug: () => {}, error: warn },
+        tools,
+        webServer: routes,
+        on,
+        off: (event, listener) => eventListeners.get(event)?.delete(listener),
+        effect: (fn) => {
+          assertOpen()
+          try {
+            const dispose = fn()
+            if (typeof dispose === 'function') track(dispose)
+          } catch (error) { warn('[desktop/runtime] effect failed', error) }
+        },
+        get: name => services.get(name)?.value,
+        connection: { requestRejection: loopbackRejection },
+      }
+    },
+
+    track(dispose) {
+      assertOpen()
+      if (typeof dispose === 'function') disposers.push(dispose)
+      return dispose
+    },
+
+    close() {
+      if (!closing) {
+        closing = Promise.resolve().then(async () => {
+          await drainDisposers(disposers, logger)
+          routeTable.length = 0
+          toolDefs.clear()
+          services.clear()
+          eventListeners.clear()
+          currentSession = null
+        })
+      }
+      return closing
+    },
+  }
+  return registry
+}
+
+/**
+ * @param {{
+ *   sessionFile: string,
+ *   registry?: ReturnType<typeof createDesktopRegistry>,
+ *   getProvider: () => ({ baseUrl: string, apiKey?: string, model: string } | null),
+ *   systemPrompt?: () => string,
+ *   fallbackSend?: (text: string, options: {signal: AbortSignal}) => Promise<{ text: string }>, // 没配模型时（如 Pi）
+ *   sendTurn?: (text: string, options: {signal: AbortSignal}) => Promise<{ text: string }>,     // 测试注入：整轮替换
+ *   logger?: { warn?: Function },
+ *   fetchImpl?: typeof fetch,
+ *   notice?: string,
+ *   readOnly?: boolean,
+ * }} options
+ */
+export function createFishRuntime({
+  sessionFile,
+  getProvider,
+  systemPrompt = () => '',
+  fallbackSend,
+  sendTurn,
+  logger,
+  fetchImpl,
+  registry: suppliedRegistry,
+  notice = suppliedRegistry?.notice ?? '',
+  readOnly: sessionReadOnly = false,
+} = {}) {
+  const readOnly = sessionReadOnly || suppliedRegistry?.readOnly === true
+  const registry = suppliedRegistry || createDesktopRegistry({ logger, readOnly, notice })
+  const { tools, routes, emit } = registry
+  const limits = DESKTOP.chat
+  let session = readSession(sessionFile)
+  let running = false
+  let streaming = ''
+  let status = { phase: 'ready', error: null }
+  let controller = null
+  const queue = []
+  const changeListeners = new Set()
+  const disposers = []
+  const detach = registry.bindSession(() => ({ sessionId: session.sessionId, epoch: session.epoch }))
+  let closing = null
+  let activeTurn = null
+
+  function warn(...args) {
+    try { logger?.warn?.(...args) } catch { /* best effort */ }
+  }
+
+  function changed() {
+    for (const listener of changeListeners) {
+      try { listener() } catch { /* page listener must not stop the runtime */ }
+    }
+  }
+
+  function persist() {
+    if (readOnly) return
+    if (session.entries.length > limits.maxEntries) {
+      session.entries = contextWindow(session.entries, limits.maxEntries)
+    }
+    try { writeJsonAtomic(sessionFile, session) }
+    catch (error) { warn('[desktop/runtime] 会话写盘失败', error) }
+  }
+
+  function append(entry) {
+    const full = { id: randomUUID(), at: new Date().toISOString(), ...entry }
+    session.entries.push(full)
+    persist()
+    emit('message', full, session)
+    changed()
+    return full
   }
 
   /* ------------------------------------------------------------- turns */
@@ -336,10 +449,11 @@ export function createFishRuntime({
     ].join('\n')
   }
 
-  async function runTurn() {
+  async function runTurn(signal) {
     if (sendTurn) {
       const last = [...session.entries].reverse().find(entry => entry.role === 'user')
-      const result = await sendTurn(textOf(last?.content))
+      const result = await sendTurn(textOf(last?.content), { signal })
+      signal.throwIfAborted()
       append({ role: 'assistant', content: String(result?.text || ''), visible: true })
       return
     }
@@ -347,11 +461,11 @@ export function createFishRuntime({
     if (!provider) {
       if (!fallbackSend) throw new Error('尚未配置模型：请先在「模型厂商」配置 API Key 与模型。')
       const last = [...session.entries].reverse().find(entry => entry.role === 'user')
-      const result = await fallbackSend(textOf(last?.content))
+      const result = await fallbackSend(textOf(last?.content), { signal })
+      signal.throwIfAborted()
       append({ role: 'assistant', content: String(result?.text || ''), visible: true })
       return
     }
-    controller = new AbortController()
     streaming = ''
     let stepHasToolCalls = false
     await runToolLoop({
@@ -360,10 +474,10 @@ export function createFishRuntime({
       model: provider.model,
       messages: modelMessages(),
       tools: tools.definitions(),
-      executeTool: call => tools.execute(call.name, call.arguments, { callId: call.id, signal: controller.signal }),
+      executeTool: call => tools.execute(call.name, call.arguments, { callId: call.id, signal }),
       maxSteps: limits.maxToolSteps,
       fetchImpl,
-      signal: controller.signal,
+      signal,
       onDelta: (_chunk, full) => {
         if (stepHasToolCalls) return
         const next = sanitizeAssistantText(full, { streaming: true })
@@ -395,12 +509,13 @@ export function createFishRuntime({
     const job = queue.shift()
     if (!job) return
     running = true
+    controller = new AbortController()
     status = { phase: 'ready', error: null }
     emit('turn/start', { source: job.source || null, sessionId: session.sessionId }, session)
     changed()
     let error = null
     try {
-      await runTurn()
+      await runTurn(controller.signal)
     } catch (caught) {
       error = caught
       if (caught?.name !== 'AbortError') {
@@ -419,14 +534,18 @@ export function createFishRuntime({
       emit('turn/end', { source: job.source || null, error, sessionId: session.sessionId }, session)
       changed()
       job.resolve({ ok: !error, error: error ? String(error.message || error) : undefined })
-      if (queue.length) void pump()
+      if (queue.length) await pump()
     }
+  }
+
+  function rejectQueued(error) {
+    for (const job of queue.splice(0)) job.resolve({ ok: false, error })
   }
 
   function enqueue(source) {
     return new Promise(resolve => {
       queue.push({ source, resolve })
-      void pump()
+      if (!running) activeTurn = pump()
     })
   }
 
@@ -442,6 +561,8 @@ export function createFishRuntime({
 
     /** 主人发言。返回整轮完成后的结果。 */
     async send(text) {
+      if (closing) return { ok: false, error: 'closed' }
+      if (readOnly) return { ok: false, error: 'read-only' }
       const value = String(text || '').trim()
       if (!value) return { ok: false, error: 'empty-text' }
       append({ role: 'user', content: value, visible: true })
@@ -454,6 +575,8 @@ export function createFishRuntime({
      * 正在跑一轮时返回 agent-busy，由调用方（日程 / ABS / 主动消息）按自己的规则重试。
      */
     async deliver(sessionId, text, options = {}) {
+      if (closing) return { ok: false, error: 'closed' }
+      if (readOnly) return { ok: false, error: 'read-only' }
       if (typeof sessionId !== 'string' || !sessionId.trim()) return { ok: false, error: 'missing-session-id' }
       if (typeof text !== 'string' || !text.trim()) return { ok: false, error: 'empty-text' }
       if (sessionId !== session.sessionId) return { ok: false, error: 'no-agent' }
@@ -470,8 +593,10 @@ export function createFishRuntime({
     },
 
     reset() {
+      if (closing) return { ok: false, error: 'closed' }
+      if (readOnly) return { ok: false, error: 'read-only' }
       runtime.stop()
-      queue.length = 0
+      rejectQueued('reset')
       if (session.entries.length) {
         const archive = join(dirname(sessionFile), DESKTOP.files.archive, `${session.createdAt.replace(/[:.]/g, '-')}-${session.epoch.slice(0, 8)}.json`)
         try { writeJsonAtomic(archive, session) } catch (error) { warn('[desktop/runtime] 归档失败', error) }
@@ -525,60 +650,45 @@ export function createFishRuntime({
     },
 
     subscribe(listener) {
+      if (closing) throw new Error('DESKTOP_CHAT_CLOSED')
       changeListeners.add(listener)
       return () => changeListeners.delete(listener)
     },
 
     on(event, listener) {
-      if (!eventListeners.has(event)) eventListeners.set(event, new Set())
-      eventListeners.get(event).add(listener)
-      return () => eventListeners.get(event)?.delete(listener)
+      if (closing) throw new Error('DESKTOP_CHAT_CLOSED')
+      return runtime.track(registry.on(event, listener))
     },
-
     provide(name, value) {
-      services.set(name, value)
-      return () => { if (services.get(name) === value) services.delete(name) }
+      if (closing) throw new Error('DESKTOP_CHAT_CLOSED')
+      return runtime.track(registry.provide(name, value))
     },
-
-    /** 给 DSH 适配器 installXxx(ctx, …) 用的最小 ctx。 */
     shim() {
-      return {
-        logger: { warn, info: () => {}, debug: () => {}, error: warn },
-        tools,
-        webServer: routes,
-        on: (event, listener) => runtime.on(event, listener),
-        off: () => {},
-        effect: (fn) => {
-          try {
-            const dispose = fn()
-            if (typeof dispose === 'function') disposers.push(dispose)
-          } catch (error) { warn('[desktop/runtime] effect failed', error) }
-        },
-        get: name => services.get(name),
-        connection: { requestRejection: loopbackRejection },
-      }
+      return registry.shim({ on: runtime.on, track: runtime.track })
     },
-
     track(dispose) {
+      if (closing) throw new Error('DESKTOP_CHAT_CLOSED')
+      if (!suppliedRegistry) return registry.track(dispose)
       if (typeof dispose === 'function') disposers.push(dispose)
       return dispose
     },
 
     close() {
-      runtime.stop()
-      const pending = []
-      while (disposers.length) {
-        const dispose = disposers.pop()
-        try {
-          const result = dispose()
-          if (result && typeof result.then === 'function') pending.push(result)
-        } catch { /* already gone */ }
+      if (!closing) {
+        closing = Promise.resolve().then(async () => {
+          runtime.stop()
+          rejectQueued('closed')
+          await activeTurn
+          await drainDisposers(disposers, logger)
+          changeListeners.clear()
+          detach()
+          if (!suppliedRegistry) await registry.close()
+        })
       }
-      changeListeners.clear()
-      return pending.length ? Promise.allSettled(pending).then(() => {}) : Promise.resolve()
+      return closing
     },
   }
 
-  if (!existsSync(sessionFile)) persist()
+  if (!readOnly && !existsSync(sessionFile)) persist()
   return runtime
 }

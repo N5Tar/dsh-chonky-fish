@@ -1,0 +1,95 @@
+import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
+import { DESKTOP } from '../../core/contracts/spec.js'
+import { desktopPlugins } from '../desktop/modules/index.js'
+import { MENUS } from '../desktop/nav.js'
+import { FULL_ACCESS_NOTICE } from '../desktop/pi-host.js'
+
+// Only native factories compiled into this shell can be bound by a desktop manifest.
+const factories = {
+  avatar: 'AVATAR',
+  quickChat: 'QUICK_CHAT',
+  preferences: 'PREFERENCES',
+  home: 'HOME',
+  plugins: 'PLUGINS',
+  work: 'WORK',
+  workVisual: 'WORK_VISUAL',
+  workNotice: 'WORK_NOTICE',
+  codex: 'WORK_CODEX',
+  agy: 'WORK_AGY',
+}
+
+export function nativePluginConfig(plugins) {
+  const bindings = new Map()
+  for (const plugin of plugins) {
+    const { native } = plugin
+    if (!native) continue
+    if (!Object.hasOwn(factories, native) || bindings.has(native)) {
+      throw new Error('Unknown or duplicate macOS plugin factory: ' + native)
+    }
+    bindings.set(native, plugin)
+  }
+
+  const defines = [], versions = []
+  for (const [key, macro] of Object.entries(factories)) {
+    const plugin = bindings.get(key)
+    if (!plugin) throw new Error('Missing macOS plugin factory: ' + key)
+    const name = 'CHONKYFISH_PLUGIN_' + macro
+    defines.push('#define ' + name + ' ' + JSON.stringify(plugin.id))
+    versions.push('@' + name + ': @[' + [key, plugin.version].map(s => '@' + JSON.stringify(s)).join(', ') + ']')
+  }
+  defines.push('#define CHONKYFISH_NATIVE_FACTORIES @{' + versions.join(', ') + '}')
+  return defines.join('\n')
+}
+
+export function petBuildConfig() {
+  const visualSource = file => readFileSync(new URL('./work/markdown/' + file, import.meta.url), 'utf8')
+  const routes = DESKTOP.routes
+  // Only publish exact navigation targets. The shell persists a view ID, never a URL or a port.
+  const paths = new Map([['home', routes.page]])
+  for (const [view, , , , href] of MENUS) paths.set(view, href || `${routes.page}?view=${view}`)
+  const pages = []
+  for (const [view, path] of paths) {
+    const owners = desktopPlugins.filter(plugin => plugin.views.includes(view))
+    if (owners.length !== 1) throw new Error('Missing or ambiguous panel plugin: ' + view)
+    pages.push(`@${JSON.stringify(view)}: @[@${JSON.stringify(path)}, @${JSON.stringify(owners[0].id)}]`)
+  }
+  const config = {
+    NODE: process.execPath,
+    PAGE_SERVER: fileURLToPath(new URL('../desktop/page-server.js', import.meta.url)),
+    WORK_SERVER: fileURLToPath(new URL('../desktop/work/host.js', import.meta.url)),
+    WORK_MAX_REQUEST_BYTES: DESKTOP.work.maxRequestBytes,
+    WORK_MAX_RESPONSE_BYTES: DESKTOP.work.maxResponseBytes,
+    WORK_MAX_REQUEST_ID: DESKTOP.work.maxRequestIdChars,
+    WORK_MAX_ENTRIES: DESKTOP.work.maxEntries,
+    WORK_MAX_PATH: DESKTOP.work.maxPathChars,
+    WORK_IMAGE_SCHEME: DESKTOP.work.imageScheme,
+    WORK_VISUAL_SCHEME: DESKTOP.work.visualScheme,
+    WORK_VISUAL_TOOL: DESKTOP.files.workVisual,
+    VISUAL_MAX_BYTES: DESKTOP.work.visualMaxBytes,
+    VISUAL_HEAD: '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+      '<style>' + visualSource(DESKTOP.files.visualTheme) + '</style>' +
+      "<script data-limits='" + JSON.stringify(DESKTOP.work.visualPreview) + "'>" +
+      visualSource('algorithms/visual-bootstrap.js') + '</script>',
+    WORK_MAX_IMAGE_BYTES: DESKTOP.work.maxImageBytes,
+    WORK_MAX_DRAFT: DESKTOP.work.maxDraftChars,
+    WORK_MAX_NOTICE_BYTES: DESKTOP.work.maxNoticeBytes,
+    WORK_NOTICE_COOLDOWN_MS: DESKTOP.work.noticeCooldownMs,
+    WORK_AVAILABILITY_TIMEOUT_MS: DESKTOP.work.availabilityTimeoutMs,
+    PLUGIN_CHAT: desktopPlugins.find(plugin => plugin.views.includes('chat'))?.id || '',
+    FULL_ACCESS_NOTICE,
+    STARTUP_TIMEOUT_MS: DESKTOP.plugins.startupTimeoutMs,
+    SHUTDOWN_TIMEOUT_MS: DESKTOP.plugins.shutdownTimeoutMs,
+    ROUTE_PLUGINS: routes.plugins,
+    ROUTE_PAGE: routes.page,
+    ROUTE_CHAT_PAGE: paths.get('chat'),
+    ROUTE_PREFERENCES: routes.preferences,
+    ROUTE_CHAT_SEND: routes.chatSend,
+    ROUTE_CHAT_STREAM: routes.chatStream,
+    ROUTE_CHAT_STOP: routes.chatStop,
+  }
+  return [nativePluginConfig(desktopPlugins),
+    '#define CHONKYFISH_PANEL_PAGES @{' + pages.join(', ') + '}',
+    ...Object.entries(config).map(([name, value]) => '#define CHONKYFISH_' + name + ' ' + JSON.stringify(value)),
+  ].join('\n') + '\n'
+}

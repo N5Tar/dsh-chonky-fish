@@ -1,0 +1,31 @@
+/* T3 Code's row rules, wrapping and edge spacing, using desktop colors. */
+.chat-markdown-table-container { min-width: 0; max-width: 100%; margin-block: .65rem; }
+.chat-markdown-table-container > .table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.table-scroll > table {
+  width: 100%; border-collapse: collapse; font-size: .875rem; line-height: 1.55;
+  white-space: normal; overflow-wrap: normal; word-break: normal;
+}
+.table-scroll :is(th, td) {
+  max-width: 24rem; padding: .45rem .75rem; text-wrap: pretty; overflow-wrap: break-word;
+  text-align: start; vertical-align: top; border-bottom: 1px solid var(--cf-ring-strong);
+}
+.table-scroll :is(th, td)[align="right"] { text-align: right; }
+.table-scroll :is(th, td)[align="center"] { text-align: center; }
+.table-scroll :is(th, td)[align="left"] { text-align: left; }
+.table-scroll :is(th, td):first-child { padding-inline-start: 0; }
+.table-scroll :is(th, td):last-child { padding-inline-end: 0; }
+.table-scroll :is(th, td):has([data-markdown-math]) { max-width: none; }
+.table-scroll thead th { padding-block: .55rem; font-weight: 600; }
+.table-actions { margin-top: 2px; display: flex; justify-content: flex-end; user-select: none; }
+.table-actions .tool-icon { width: 24px; height: 24px; padding: 0; }
+.table-actions .tool-icon svg { width: 13px; height: 13px; }
+.table-copy-menu {
+  position: fixed; z-index: 100; display: grid; padding: 4px; width: 164px; max-width: calc(100vw - 12px);
+  max-height: calc(100dvh - 12px); overflow-y: auto; overscroll-behavior: contain; border-radius: var(--cf-radius-sm);
+  background: var(--cf-surface-solid); box-shadow: var(--cf-shadow-floating);
+}
+.table-copy-menu > button {
+  border: 0; border-radius: 6px; background: transparent; text-align: left;
+  padding: 7px 9px; font-size: 13px; color: var(--cf-ink);
+}
+.table-copy-menu > button:is(:hover, :focus-visible) { background: var(--cf-accent-soft); color: var(--cf-accent); outline: 0; }

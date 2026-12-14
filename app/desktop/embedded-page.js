@@ -3,11 +3,32 @@
  * 给 app/dsh/ui/original.html 套上桌面窗口外壳、会话桥接与聊天模型切换器。
  */
 import { DESKTOP, ROUTES } from '../../core/contracts/spec.js'
-import { MENUS } from './nav.js'
+import { activeMenus, isPluginActive, isViewActive } from './nav.js'
+import { safeJsonScript } from './pages/page-shell.js'
 import { desktopUiHeadTags, renderDesktopSidebar, renderDesktopToolbar } from './ui/shell.js'
 
 export function embeddedPageHtml({ view, stateBridge, notice, hostMode = null, resources, templateHtml }) {
-  const viewTitle = MENUS.find(item => item[0] === view)?.[1] || ''
+  const chat = view === 'chat' && isViewActive(hostMode, 'chat')
+  const readOnly = Boolean(hostMode?.readOnly || stateBridge?.hostMode?.readOnly)
+  const voice = chat && isPluginActive(hostMode, 'companion.voice')
+  const models = chat && isViewActive(hostMode, 'models')
+  const reportSession = !readOnly && isPluginActive(hostMode, 'companion.proactive')
+  const routes = {}
+  for (const [key, target] of [['events', 'sense'], ['diary', 'diary'], ['social', 'social']]) {
+    if (isViewActive(hostMode, target)) routes[key] = stateBridge?.routes?.[key] || ROUTES[key]
+  }
+  const bridge = stateBridge && isPluginActive(hostMode, 'companion.state')
+    ? {
+        endpoint: stateBridge.endpoint, paths: stateBridge.paths, routes, hostMode: { readOnly },
+        eventsEndpoint: routes.events, sessionEndpoint: reportSession ? stateBridge.sessionEndpoint : undefined,
+      }
+    : null
+  const { chatStream, chatSend, chatReset } = DESKTOP.routes
+  const controls = new Map([
+    ['wallet-button', 'wallet'], ['pet-wallet', 'wallet'], ['feed-button', 'wallet'],
+    ['sense-button', 'sense'], ['diary-button', 'diary'], ['social-button', 'social'], ['settings-button', 'settings'],
+  ])
+  const viewTitle = activeMenus(hostMode).find(item => item[0] === view)?.[1] || ''
   const desktopPolishStyle = `
 <style id="desktop-shell-style">
   body {
@@ -151,13 +172,13 @@ export function embeddedPageHtml({ view, stateBridge, notice, hostMode = null, r
   }
 </style>`
   const boot = `
-<script>window.__CHONKYFISH_STATE__ = ${JSON.stringify(stateBridge)}</script>
-<script src="${DESKTOP.routes.voiceBundle}"></script>
-<script>var RESOURCES = ${JSON.stringify(resources)}; var ChonkyFishVoiceBundle = window.ChonkyFishVoiceBundle || {}</script>
+<script>window.__CHONKYFISH_STATE__ = ${safeJsonScript(bridge)}</script>
+${voice ? `<script src="${DESKTOP.routes.voiceBundle}"></script>` : ''}
+<script>var RESOURCES = ${safeJsonScript({ ...resources, routes })}; var ChonkyFishVoiceBundle = window.ChonkyFishVoiceBundle || {}</script>
 <script src="${DESKTOP.routes.runtime}"></script>
 <script>
-function createDesktopChat() {
-  var ROUTES_DESKTOP = ${JSON.stringify(DESKTOP.routes)}
+${chat ? `function createDesktopChat() {
+  var ROUTES_DESKTOP = ${safeJsonScript({ chat: DESKTOP.routes.chat, chatStream, chatSend, chatReset })}
   var STATE_BRIDGE = window.__CHONKYFISH_STATE__ || {}
   var messages = []
   var running = false
@@ -214,8 +235,8 @@ function createDesktopChat() {
     },
     getSessionId: function () { return ${JSON.stringify(DESKTOP.sessionId)} },
     reportActiveSession: function (sessionId, panelFocused) {
-      if (STATE_BRIDGE && STATE_BRIDGE.hostMode && STATE_BRIDGE.hostMode.readOnly) return Promise.resolve()
-      var endpoint = (STATE_BRIDGE && STATE_BRIDGE.sessionEndpoint) || ${JSON.stringify(ROUTES.session)}
+      if (!${reportSession}) return Promise.resolve()
+      var endpoint = STATE_BRIDGE.sessionEndpoint || ${reportSession ? safeJsonScript(ROUTES.session) : 'null'}
       var payload = { sessionId: sessionId || ${JSON.stringify(DESKTOP.sessionId)} }
       if (panelFocused === true || panelFocused === false) payload.panelFocused = panelFocused
       return fetch(endpoint, {
@@ -227,8 +248,8 @@ function createDesktopChat() {
     }
   }
 }
-var desktopChat = ${view === 'chat' ? 'createDesktopChat()' : 'null'}
-if (desktopChat && !(${JSON.stringify(Boolean(stateBridge?.hostMode?.readOnly))})) {
+var desktopChat = createDesktopChat()` : 'var desktopChat = null'}
+${reportSession ? `if (desktopChat) {
   var syncPanelFocus = function (focused) {
     desktopChat.reportActiveSession(desktopChat.getSessionId(), Boolean(focused))
   }
@@ -236,17 +257,17 @@ if (desktopChat && !(${JSON.stringify(Boolean(stateBridge?.hostMode?.readOnly))}
   document.addEventListener('visibilitychange', function () { syncPanelFocus(!document.hidden) })
   window.addEventListener('focus', function () { syncPanelFocus(true) })
   window.addEventListener('pagehide', function () { syncPanelFocus(false) })
-} else if (!(${JSON.stringify(Boolean(stateBridge?.hostMode?.readOnly))})) {
+} else {
   fetch(${JSON.stringify(ROUTES.session)}, {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ sessionId: ${JSON.stringify(DESKTOP.sessionId)}, panelFocused: false }),
     keepalive: true,
   }).catch(function () {})
-}
+}` : ''}
 mountChonkyFishPage(document.getElementById('cf-content-host') || document.body, desktopChat, { view: '${view}' })
 </script>
-<script>
+${models ? `<script>
 ;(function () {
   var MODELS_URL = ${JSON.stringify(ROUTES.models)}
   var MODELS_PAGE_URL = ${JSON.stringify(ROUTES.modelsPage)}
@@ -268,7 +289,7 @@ mountChonkyFishPage(document.getElementById('cf-content-host') || document.body,
   }
   sel.addEventListener('change', function () {
     if (sel.value === '__manage__') { window.location.href = MODELS_PAGE_URL; return }
-    if (!sel.value) return
+    if (!sel.value || ${readOnly}) return
     fetch(MODELS_URL, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
@@ -277,12 +298,19 @@ mountChonkyFishPage(document.getElementById('cf-content-host') || document.body,
   })
   loadChatModels()
 })()
-</script>`
-  const modelControl = view === 'chat' ? '<select id="desktop-model-select" class="desktop-model-select" aria-label="选择当前对话模型"><option value="">加载模型…</option></select>' : ''
-  const windowPrefix = `<div class="cf-window">${renderDesktopSidebar({ activeId: view, hostMode })}<div class="cf-main">${renderDesktopToolbar({ activeId: view, title: viewTitle, notice, rightExtra: modelControl })}<div id="cf-content-host">`
+</script>` : ''}`
+  const modelControl = models ? `<select id="desktop-model-select" class="desktop-model-select" aria-label="选择当前对话模型"${readOnly ? ' disabled' : ''}><option value="">加载模型…</option></select>` : ''
+  const windowPrefix = `<div class="cf-window">${renderDesktopSidebar({ activeId: view, hostMode })}<div class="cf-main">${renderDesktopToolbar({ activeId: view, title: viewTitle, notice, hostMode, rightExtra: modelControl })}<div id="cf-content-host">`
   const windowSuffix = `</div></div></div>`
   const confirmMarkup = `<div class="dfy-confirm" id="dfy-confirm" hidden><div class="dfy-confirm-card" role="dialog" aria-modal="true" aria-labelledby="dfy-confirm-text"><p id="dfy-confirm-text"></p><div class="dfy-confirm-actions"><button type="button" class="ghost-btn" id="dfy-confirm-cancel">取消</button><button type="button" class="primary" id="dfy-confirm-ok">确定</button></div></div></div>`
+  // 共享模板中的按钮会直接打开弹窗，需与桌面导航一起裁剪。保留面板供共享脚本初始化。
   return templateHtml
+    .replace(/<button\b[^>]*\bid="([^"]+)"[^>]*>[\s\S]*?<\/button>/g, (html, id) => {
+      if (id === 'voice-button') return voice ? html : ''
+      return controls.has(id) && !isViewActive(hostMode, controls.get(id)) ? '' : html
+    })
+    .replace(/id="(wallet|settings|sense|diary|social)-panel"/g, (html, id) =>
+      isViewActive(hostMode, id) ? html : html + ' inert')
     .replace('</head>', desktopUiHeadTags() + '\n' + desktopPolishStyle + '</head>')
     .replace('<body>', '<body>' + windowPrefix)
     .replace('</body>', windowSuffix + confirmMarkup + boot + '</body>')

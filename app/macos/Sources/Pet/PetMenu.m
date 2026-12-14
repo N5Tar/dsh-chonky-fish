@@ -1,45 +1,263 @@
 #import "PetMenu.h"
 #import "PetHostProcess.h"
 #import "PetBuildConfig.h"
+#import "WorkWindow.h"
 #import <WebKit/WebKit.h>
 
-static NSMutableDictionary<NSString *, NSWindow *> *PageWindows;
+// Only the visible document is attached to the panel. Each side retains its own WebView and bridge.
+static NSWindow *HomeWindow;
+static WKWebView *CompanionWeb;
+static NSString *const LastCompanionPage = @"PanelCompanionPage";
+static NSString *const LastPageIsWork = @"PanelShowsWork";
 
-static void openHome(void) {
-    NSInteger port = [PetHostProcess.shared ensureRunningPort];
-    if (port <= 0) {
-        NSAlert *alert = [[NSAlert alloc] init];
-        alert.messageText = @"页面没打开";
-        alert.informativeText = @"桌面页面宿主没有启动。";
-        [alert runModal];
-        return;
+NSWindow *PetPanelWindow(void) {
+    if (!HomeWindow) {
+        HomeWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1100, 760)
+            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+            backing:NSBackingStoreBuffered defer:NO];
+        HomeWindow.minSize = NSMakeSize(720, 520);
+        HomeWindow.titlebarAppearsTransparent = YES;
+        HomeWindow.backgroundColor = [NSColor colorWithSRGBRed:0.984 green:0.992 blue:1.0 alpha:1.0];
+        HomeWindow.releasedWhenClosed = NO;
+        [HomeWindow center];
     }
-    if (!PageWindows) PageWindows = [NSMutableDictionary dictionary];
-    NSWindow *window = PageWindows[@"home"];
-    if (!window) {
-        window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1100, 760)
-                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
-                                                backing:NSBackingStoreBuffered
-                                                  defer:NO];
-        window.title = @"大肥鱼";
-        window.minSize = NSMakeSize(720, 520);
-        window.titlebarAppearsTransparent = YES;
-        window.backgroundColor = [NSColor colorWithSRGBRed:0.984 green:0.992 blue:1.0 alpha:1.0];
-        window.releasedWhenClosed = NO;
-        WKWebView *web = [[WKWebView alloc] initWithFrame:window.contentView.bounds];
-        web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        window.contentView = web;
-        PageWindows[@"home"] = window;
+    return HomeWindow;
+}
+
+void PetShowPanelPage(NSView *page, BOOL work) {
+    NSWindow *window = PetPanelWindow();
+    if (window.contentView != page) {
+        page.frame = window.contentView.bounds;
+        window.contentView = page;
+        [window makeFirstResponder:page];
     }
-    WKWebView *web = (WKWebView *)window.contentView;
-    NSString *address = [NSString stringWithFormat:@"http://127.0.0.1:%ld%@", (long)port, @CHONKYFISH_ROUTE_PAGE];
-    [web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:address]]];
-    [window center];
+    window.title = work ? @"大肥鱼 · 工作台" : @"大肥鱼";
+    [NSUserDefaults.standardUserDefaults setBool:work forKey:LastPageIsWork];
+    if (window.isMiniaturized) [window deminiaturize:nil];
     [window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
 }
 
+static NSURL *PageURL(NSInteger port, NSString *path) {
+    return [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%ld%@", (long)port, path]];
+}
+
+// The port changes between launches. Only keep the ID of an enabled, registered page.
+static NSDictionary<NSString *, NSArray<NSString *> *> *PanelPages(void) {
+    static NSDictionary *pages;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ pages = CHONKYFISH_PANEL_PAGES; });
+    return pages;
+}
+
+static NSString *ActivePagePath(NSString *identifier) {
+    NSArray *entry = identifier ? PanelPages()[identifier] : nil;
+    return entry && [PetHostProcess.shared isPluginActive:entry[1]] ? entry[0] : nil;
+}
+
+static NSString *PageIdentifier(NSURL *url, NSInteger port) {
+    if (!url || port <= 0) return nil;
+    for (NSString *identifier in PanelPages()) {
+        if ([url isEqual:PageURL(port, PanelPages()[identifier][0])]) return ActivePagePath(identifier) ? identifier : nil;
+    }
+    return nil;
+}
+
+static NSString *EntryPath(BOOL plugins) {
+    if (plugins) return @CHONKYFISH_ROUTE_PLUGINS;
+    return ActivePagePath([NSUserDefaults.standardUserDefaults stringForKey:LastCompanionPage])
+        ?: ActivePagePath(@"home") ?: ActivePagePath(@"chat") ?: @CHONKYFISH_ROUTE_PLUGINS;
+}
+
+static void ShowNotice(NSString *title, NSString *message) {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = title;
+    alert.informativeText = message;
+    [alert runModal];
+}
+
+static NSString *ConfirmationDetails(NSDictionary *plugin, NSArray<NSDictionary *> *affected) {
+    NSArray *permissions = [plugin[@"permissions"] isKindOfClass:NSArray.class] ? plugin[@"permissions"] : @[];
+    NSMutableString *details = [NSMutableString stringWithFormat:@"插件标识　%@\n版本　%@\n声明权限　%@",
+        plugin[@"id"], plugin[@"version"] ?: @"未知", permissions.count ? [permissions componentsJoinedByString:@"、"] : @"无"];
+    if ([permissions containsObject:@"full-access"]) [details appendFormat:@"\n\n%@", @CHONKYFISH_FULL_ACCESS_NOTICE];
+    if ([permissions containsObject:@"work.execute"]) {
+        [details appendString:@"\n\n执行器沿用本机登录，默认以当前用户的全权限运行，无需逐次确认即可执行命令、读写项目外的文件、联网并向云端服务发送工作内容。请只打开可信项目。"];
+    }
+    if ([permissions containsObject:@"work.notify"]) {
+        [details appendString:@"\n\n提醒偏好可在工作台设置，初始为关闭。鱼鱼只会显示状态，例如「有一步在等你点头。」"];
+    }
+    if (affected.count) {
+        NSMutableArray *titles = [NSMutableArray array];
+        for (NSDictionary *row in affected) [titles addObject:row[@"title"] ?: row[@"id"]];
+        [details appendFormat:@"\n\n下次启动时，依赖此插件的%@也将无法加载。已有资料会保留。", [titles componentsJoinedByString:@"、"]];
+    }
+    [details appendString:@"\n\n退出并重新打开大肥鱼后生效。"];
+    return details;
+}
+
+@interface PetPluginBridge : NSObject <WKScriptMessageHandler, WKNavigationDelegate>
+@property(nonatomic, copy) NSURL *committedDocument;
+@end
+
+@implementation PetPluginBridge
+
+// A same-origin client-side history update does not authorize a different document.
+- (void)webView:(WKWebView *)webView didStartProvisionalNavigation:(WKNavigation *)navigation {
+    self.committedDocument = nil;
+}
+
+- (void)webView:(WKWebView *)webView didCommitNavigation:(WKNavigation *)navigation {
+    self.committedDocument = webView.URL;
+    NSString *identifier = PageIdentifier(webView.URL, PetHostProcess.shared.currentPort);
+    if (identifier && webView == CompanionWeb)
+        [NSUserDefaults.standardUserDefaults setObject:identifier forKey:LastCompanionPage];
+}
+
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
+    self.committedDocument = nil;
+    NSInteger port = PetHostProcess.shared.currentPort;
+    if (webView == CompanionWeb && port > 0)
+        [webView loadRequest:[NSURLRequest requestWithURL:PageURL(port, EntryPath(NO))]];
+}
+
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+    PetHostProcess *host = PetHostProcess.shared;
+    NSInteger port = host.currentPort;
+    BOOL openWork = [message.name isEqual:@"openWork"];
+    NSURL *expected = openWork ? self.committedDocument : PageURL(port, @CHONKYFISH_ROUTE_PLUGINS);
+    WKWebView *web = message.webView;
+    WKSecurityOrigin *origin = message.frameInfo.securityOrigin;
+    if (port <= 0 || !web || web != HomeWindow.contentView || !HomeWindow.isKeyWindow ||
+        !message.frameInfo.isMainFrame ||
+        ![origin.protocol isEqual:@"http"] || ![origin.host isEqual:@"127.0.0.1"] || origin.port != port ||
+        ![self.committedDocument isEqual:expected] ||
+        ![message.frameInfo.request.URL isEqual:expected] || ![web.URL isEqual:expected]) return;
+
+    NSDictionary *body = message.body;
+    if (openWork) {
+        NSString *view = PageIdentifier(expected, port);
+        if (!view || ![host isPluginActive:@CHONKYFISH_PLUGIN_WORK] || ![body isKindOfClass:NSDictionary.class]) return;
+        BOOL valid = [view isEqual:@"home"] ? !body.count : (body.count == 1 && [view isEqual:body[@"view"]]);
+        if (valid) OpenWorkWindow();
+        return;
+    }
+    if (![message.name isEqual:@"desktopPlugins"] || ![host isPluginActive:@CHONKYFISH_PLUGIN_PLUGINS] ||
+        ![body isKindOfClass:NSDictionary.class] || body.count != 3 ||
+        ![body[@"id"] isKindOfClass:NSString.class] || ![body[@"revision"] isKindOfClass:NSString.class] ||
+        ![body[@"enabled"] isKindOfClass:NSNumber.class] ||
+        CFGetTypeID((__bridge CFTypeRef)body[@"enabled"]) != CFBooleanGetTypeID()) return;
+    NSString *identifier = body[@"id"];
+    NSString *revision = body[@"revision"];
+    BOOL enabled = [body[@"enabled"] boolValue];
+    NSDictionary *plugin = [host plugin:identifier revision:revision];
+    if (!plugin) {
+        ShowNotice(@"插件信息已变更", @"请刷新后再试。");
+        [web reload];
+        return;
+    }
+    if ([plugin[@"required"] isEqual:@YES] || [plugin[@"enabled"] isEqual:@(enabled)]) return;
+    NSString *title = [plugin[@"title"] isKindOfClass:NSString.class] ? plugin[@"title"] : identifier;
+    NSArray *affected = enabled ? @[] : [host dependentsOf:identifier revision:revision];
+    for (NSDictionary *row in affected) {
+        if ([row[@"required"] isEqual:@YES] && ![row[@"follows"] isEqual:identifier]) {
+            ShowNotice(@"无法停用", [NSString stringWithFormat:@"必需插件「%@」依赖此功能。", row[@"title"] ?: row[@"id"]]);
+            return;
+        }
+    }
+    NSString *action = enabled ? @"启用" : @"停用";
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = [NSString stringWithFormat:@"%@「%@」？", action, title];
+    alert.informativeText = ConfirmationDetails(plugin, affected);
+    [alert addButtonWithTitle:@"取消"];
+    [alert addButtonWithTitle:action];
+    if ([alert runModal] != NSAlertSecondButtonReturn) return;
+    if (HomeWindow.contentView != web || host.currentPort != port || ![self.committedDocument isEqual:expected] || ![web.URL isEqual:expected] ||
+        ![host requestPlugin:identifier enabled:enabled revision:revision]) {
+        ShowNotice(@"未能保存", @"宿主连接或插件状态已变化，请重新打开插件管理页。");
+    }
+}
+
+@end
+
+void PetPluginResult(NSDictionary *result) {
+    if ([result[@"ok"] isEqual:@YES]) {
+        ShowNotice(@"插件设置已保存", @"请退出并重新打开大肥鱼，使新的设置生效。");
+    } else {
+        id reason = result[@"error"];
+        if ([reason isKindOfClass:NSDictionary.class]) reason = reason[@"message"] ?: reason[@"code"];
+        ShowNotice(@"插件设置未保存", [reason isKindOfClass:NSString.class] ? reason : @"请重新打开插件管理页后再试。");
+    }
+    if ([CompanionWeb.URL isEqual:PageURL(PetHostProcess.shared.currentPort, @CHONKYFISH_ROUTE_PLUGINS)]) [CompanionWeb reload];
+}
+
+void PetClosePages(void) {
+    CloseWorkWindow();
+    [CompanionWeb.configuration.userContentController removeScriptMessageHandlerForName:@"desktopPlugins"];
+    [CompanionWeb.configuration.userContentController removeScriptMessageHandlerForName:@"openWork"];
+    CompanionWeb.navigationDelegate = nil;
+    [CompanionWeb stopLoading];
+    CompanionWeb = nil;
+    [HomeWindow close];
+    HomeWindow = nil;
+}
+
+static void openHome(NSInteger port, BOOL plugins) {
+    if (!CompanionWeb) {
+        WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+        PetPluginBridge *bridge = [PetPluginBridge new];
+        if ([PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_PLUGINS]) {
+            [config.userContentController addScriptMessageHandler:bridge name:@"desktopPlugins"];
+        }
+        if ([PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK]) {
+            [config.userContentController addScriptMessageHandler:bridge name:@"openWork"];
+        }
+        CompanionWeb = [[WKWebView alloc] initWithFrame:PetPanelWindow().contentView.bounds configuration:config];
+        CompanionWeb.navigationDelegate = bridge;
+        CompanionWeb.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    }
+    // Reopening and switching back are presentation changes, not page navigations.
+    PetPluginBridge *bridge = (PetPluginBridge *)CompanionWeb.navigationDelegate;
+    NSString *current = [bridge.committedDocument isEqual:CompanionWeb.URL] ? PageIdentifier(CompanionWeb.URL, port) : nil;
+    BOOL navigate = plugins ? ![current isEqual:@"plugins"] : !current && !CompanionWeb.loading;
+    if (navigate) {
+        [CompanionWeb loadRequest:[NSURLRequest requestWithURL:PageURL(port, EntryPath(plugins))]];
+    }
+    PetShowPanelPage(CompanionWeb, NO);
+}
+
+typedef NS_ENUM(NSInteger, PanelDestination) {
+    PanelResume, PanelCompanion, PanelPlugins
+};
+
+static void OpenPanel(PanelDestination destination) {
+    PetHostProcess *host = PetHostProcess.shared;
+    void (^show)(NSInteger) = ^(NSInteger port) {
+        if (port <= 0 || host.currentPort != port) {
+            ShowNotice(@"桌面宿主未启动", @"请从菜单栏再次打开插件管理以重试，或退出大肥鱼。");
+            return;
+        }
+        if (destination == PanelResume && [NSUserDefaults.standardUserDefaults boolForKey:LastPageIsWork] &&
+            [host isPluginActive:@CHONKYFISH_PLUGIN_WORK]) {
+            OpenWorkWindow();
+            return;
+        }
+        openHome(port, destination == PanelPlugins);
+    };
+    NSInteger port = host.currentPort;
+    if (port > 0) show(port);
+    else [host prepareWithCompletion:show];
+}
+
 void PetOpenMenu(NSView *view) {
     (void)view;
-    openHome();
+    OpenPanel(PanelResume);
+}
+
+void PetOpenPlugins(void) {
+    OpenPanel(PanelPlugins);
+}
+
+void PetBringCompanionForward(void) {
+    OpenPanel(PanelCompanion);
 }

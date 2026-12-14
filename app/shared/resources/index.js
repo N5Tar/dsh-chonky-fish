@@ -206,7 +206,7 @@ function resolveDshHome(env, homeRoot) {
  *   limits: typeof LIMITS,
  *   versions: typeof VERSIONS,
  *   spec: { HOME_DIR: string, WORKSPACE_DIR: string, PRESET: string, FILES: typeof FILES, ROUTES: typeof ROUTES, LIMITS: typeof LIMITS, VERSIONS: typeof VERSIONS, STORAGE_KEYS: typeof STORAGE_KEYS, ASSETS: typeof ASSETS, DEFAULT_CONFIG: typeof DEFAULT_CONFIG },
- *   ensureLayout: (options?: { logger?: { warn?: (...args: any[]) => void } }) => Promise<{ home: string, workspace: string }>,
+ *   ensureLayout: (options?: { include?: Set<string>, logger?: { warn?: (...args: any[]) => void } }) => Promise<{ home: string, workspace: string }>,
  *   getConfig: () => ReturnType<typeof sanitizeConfig>,
  *   updateConfig: (patch: unknown) => Promise<ReturnType<typeof sanitizeConfig>>,
  *   clientState: () => { home: string, dshHome: string, preset: string, routes: typeof ROUTES, paths: { workspace: string, workspaceParent: string, workspaceName: string } },
@@ -364,45 +364,33 @@ export function createResources({ env = process.env, homeRoot } = {}) {
    * 启动时准备 home 布局：home 目录、默认 config.json、鱼鱼工作区目录（幂等）。
    * 每一步独立 catch：任何一步失败都只 warn，返回尽力而为的结构。
    *
-   * @param {{ logger?: { warn?: (...args: any[]) => void } }} [options]
+   * @param {{ include?: Set<string>, logger?: { warn?: (...args: any[]) => void } }} [options]
    * @returns {Promise<{ home: string, workspace: string }>}
    */
-  async function ensureLayout({ logger } = {}) {
+  async function ensureLayout({ logger, include } = {}) {
     if (logger) activeLogger = logger
     try {
       await mkdir(paths.home, { recursive: true })
     } catch (error) {
       warn(logger, '[chonkyfish] 资源 home 目录创建失败', error)
     }
-    try {
-      await ensureConfigFile()
-    } catch (error) {
-      warn(logger, '[chonkyfish] 默认 config.json 写入失败', error)
+    if (!include || include.has('config')) {
+      try {
+        await ensureConfigFile()
+      } catch (error) {
+        warn(logger, '[chonkyfish] 默认 config.json 写入失败', error)
+      }
     }
-    try {
-      await mkdir(paths.workspace, { recursive: true })
-    } catch (error) {
-      warn(logger, '[chonkyfish] 鱼鱼工作区目录创建失败', error)
+    const directories = {
+      workspace: '鱼鱼工作区', diary: '日记', personalProfile: '个人档案', voice: '语音', memory: '记忆',
     }
-    try {
-      await mkdir(paths.diary, { recursive: true })
-    } catch (error) {
-      warn(logger, '[chonkyfish] 日记目录创建失败', error)
-    }
-    try {
-      await mkdir(paths.personalProfile, { recursive: true })
-    } catch (error) {
-      warn(logger, '[chonkyfish] 个人档案目录创建失败', error)
-    }
-    try {
-      await mkdir(paths.voice, { recursive: true })
-    } catch (error) {
-      warn(logger, '[chonkyfish] 语音目录创建失败', error)
-    }
-    try {
-      await mkdir(paths.memory, { recursive: true })
-    } catch (error) {
-      warn(logger, '[chonkyfish] 记忆目录创建失败', error)
+    for (const [key, label] of Object.entries(directories)) {
+      if (include && !include.has(key)) continue
+      try {
+        await mkdir(paths[key], { recursive: true })
+      } catch (error) {
+        warn(logger, '[chonkyfish] ' + label + '目录创建失败', error)
+      }
     }
     return { home: paths.home, workspace: paths.workspace }
   }

@@ -1,0 +1,91 @@
+/** 仅供原生工作窗口启动。独立 stdio 控制管道，不注册 HTTP 接口或陪伴工具。 */
+import { once } from 'node:events'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { DESKTOP, HOME_DIR } from '../../../core/contracts/spec.js'
+import { desktopDataDirectory, detectSharedHostMode, resolveDefaultDshHome } from '../host-lock.js'
+import { workRunner } from './runner.js'
+import { openWorkspace } from './store.js'
+
+const invalid = { requestId: '', ok: false, error: '工作请求格式无效或过长。' }
+const decoder = new TextDecoder('utf-8', { fatal: true })
+
+export async function serveWorkspace(input, output, workspace) {
+  let pieces = [], length = 0, queued
+  function write(value) {
+    const data = JSON.stringify(value)
+    if (Buffer.byteLength(data) > DESKTOP.work.maxResponseBytes || value.type === 'disconnected') {
+      input.destroy(new Error('WORK_PIPE_OVERFLOW'))
+      return false
+    }
+    return output.write(data + '\n')
+  }
+  workspace.subscribe(value => {
+    if (output.destroyed || input.destroyed) return
+    if (!output.writableNeedDrain) write(value)
+    else if (value.type === 'update') queued = value
+  })
+  output.on('drain', () => {
+    if (queued && !output.destroyed) {
+      const latest = queued
+      queued = null
+      write(latest)
+    }
+  })
+  const limit = DESKTOP.work.maxRequestBytes
+  for await (const chunk of input) {
+    let offset = 0
+    while (offset < chunk.length) {
+      const end = chunk.indexOf(10, offset)
+      const bytes = chunk.subarray(offset, end === -1 ? chunk.length : end)
+      length += bytes.length
+      if (length <= limit) pieces.push(bytes)
+      if (end === -1) break
+      offset = end + 1
+      let request = null
+      if (length <= limit) {
+        try { request = JSON.parse(decoder.decode(Buffer.concat(pieces))) } catch { /* refuse malformed input */ }
+      }
+      pieces = []
+      length = 0
+      const result = request ? workspace.handle(request) : invalid
+      // A history lookup can take longer than a cancel or a draft save.
+      if (result instanceof Promise) {
+        result.then(reply => { if (!input.destroyed && !output.destroyed) write(reply) })
+        continue
+      }
+      if (!write(result) && !input.destroyed) await once(output, 'drain')
+    }
+  }
+}
+
+async function main() {
+  if (process.stdin.isTTY || process.argv.length !== 2) throw new Error()
+  process.umask(0o077)
+  // 只解析目录。共享只读策略由陪伴宿主负责，工作进程不探测运行中的应用。
+  const mode = detectSharedHostMode({ dshRunning: false })
+  const directory = desktopDataDirectory(mode)
+  const activated = new Set((process.env.CHONKYFISH_WORK_PLUGINS || '').split(','))
+  const runner = workRunner(directory, activated, process.env.CHONKYFISH_WORK_MUTE === '1')
+  const workspace = openWorkspace({
+    directory, runner,
+    protectedRoots: [
+      join(mode.homeRoot, HOME_DIR), join(resolve(resolveDefaultDshHome()), HOME_DIR),
+      join(homedir(), ...DESKTOP.sharedDataDir),
+    ],
+  })
+  const stop = () => process.stdin.destroy()
+  process.once('SIGTERM', stop)
+  process.once('SIGINT', stop)
+  process.stdout.on('error', stop)
+  try { await serveWorkspace(process.stdin, process.stdout, workspace) }
+  finally { await workspace.close() }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(() => {
+    process.stderr.write('WORK_HOST_UNAVAILABLE\n')
+    process.exitCode = 1
+  })
+}

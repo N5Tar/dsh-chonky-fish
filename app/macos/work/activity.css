@@ -1,0 +1,113 @@
+/* Activity stays on the conversation surface. Only expanded output gets a panel. */
+.message.activity { margin: 0 0 14px; color: var(--cf-ink-secondary); font-size: 13px; }
+.activity + .activity { margin-top: -8px; }
+.work-line, .message .work-line, .message .change summary {
+  display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; min-height: 29px;
+  padding: 3px 5px; border: 0; border-radius: 7px; background: none;
+  color: var(--cf-ink-secondary); text-align: left; font: inherit; font-weight: 450; list-style: none;
+}
+.message summary::-webkit-details-marker { display: none; }
+.message .work-glyph {
+  flex: none; width: 16px; height: 16px; color: var(--cf-ink-tertiary);
+  stroke: currentColor; fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8;
+}
+.work-label { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 7px; }
+.work-action { flex: none; white-space: nowrap; }
+.work-subject { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.work-line .work-subject { color: var(--cf-ink); }
+.work-toggle .work-subject, .step[data-kind="reasoning"] .work-subject { color: inherit; }
+.step[data-kind="command"] .work-subject { font: 12.5px/1.6 var(--cf-mono); }
+.step[open] .work-subject, div.step .work-subject { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.step[data-kind="command"][open] .work-subject { display: none; }
+.work-toggle[aria-expanded="true"] .work-subject { white-space: normal; overflow-wrap: anywhere; }
+.work-toggle[aria-expanded="true"] { font-weight: 550; }
+.message .work-glyph.arrow { width: 13px; height: 13px; stroke-width: 2.1; margin-inline-start: auto; }
+:is(details[open] > summary, .work-toggle[aria-expanded="true"]) .arrow { transform: rotate(90deg); }
+.grouped .work-list { margin: 2px 0 2px 12px; padding-left: 10px; border-left: 1px solid var(--cf-ring-strong); }
+.work-time, .work-state, .work-exit, .stat {
+  white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; font-weight: 450;
+}
+.work-time, .work-muted { color: var(--cf-ink-tertiary); }
+.work-state { color: inherit; }
+.work-exit { color: var(--cf-success); }
+.work-error { color: var(--cf-danger); }
+details:not([open]) > summary .work-exit { display: none; }
+.message .work-line[data-status="failed"], .message .work-glyph.error { color: var(--cf-danger); }
+.message .work-line[data-status="running"], .message .work-line[data-status="running"] svg:not(.arrow),
+.message .work-glyph.diff, .message .work-glyph.edit, .message .work-glyph.group { color: var(--cf-pond); }
+.message .work-glyph.active { width: 13px; height: 13px; stroke-width: 2.5; }
+@media (prefers-reduced-motion: no-preference) {
+  .work-glyph.active { animation: work-spin 850ms linear infinite; }
+  @keyframes work-spin { to { transform: rotate(360deg); } }
+}
+.work-detail { min-width: 0; margin: 2px 4px 9px 28px; user-select: text; }
+.work-detail :is(.work-prose, .work-output, .work-plan, .patch) {
+  overflow: auto; max-height: min(40vh, 330px); overscroll-behavior: contain; margin: 0;
+  scroll-padding: 6px; scrollbar-gutter: stable;
+}
+.work-detail .work-output, .work-detail .patch {
+  background: var(--cf-bg-canvas); border: 1px solid var(--cf-ring); border-radius: var(--cf-radius-xs); padding: 0;
+  font: 12.5px/1.65 var(--cf-mono); color: var(--cf-ink);
+}
+.work-output > * { display: block; font: inherit; padding: 9px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.work-output .command-input {
+  color: var(--cf-pond); background: var(--cf-accent-soft); border-bottom: 1px solid var(--cf-ring);
+  padding-left: 28px; position: relative;
+}
+.command-input::before { content: '$'; position: absolute; left: 12px; color: var(--cf-pond); user-select: none; }
+.work-prose, .work-plan { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; padding: 3px 5px 4px 0; }
+.work-plan .task { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; color: var(--cf-ink); }
+.task.done { color: var(--cf-ink-secondary); }
+.task.current { color: var(--cf-pond); font-weight: 550; }
+.task-mark { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--cf-ring-strong); align-self: flex-start; margin-top: 4px; }
+.current .task-mark { background: var(--cf-accent); border-color: var(--cf-accent); box-shadow: inset 0 0 0 2px var(--cf-surface-solid); }
+.done .task-mark { display: grid; place-items: center; border: 0; background: var(--cf-success-bg); }
+.done .work-glyph { width: 12px; height: 12px; color: var(--cf-success); stroke-width: 2.4; }
+.message .change summary { padding: 9px 12px; font-weight: 550; }
+.stat { font-family: var(--cf-mono); font-weight: 550; }
+.stat.plus { color: var(--cf-success); }
+.stat.minus { color: var(--cf-danger); }
+@media (hover: hover) and (pointer: fine) {
+  .activity summary.work-line:hover, .activity button.work-line:hover, .message .change summary:hover {
+    background: var(--cf-surface-subtle); color: var(--cf-ink);
+  }
+  .work-line:active { background: var(--cf-accent-soft); }
+}
+
+/* 子会话与文件审阅共用工作区右侧。窄窗口以抽屉保留主对话的宽度。 */
+.message.agent-group { margin: 0 0 16px; font-size: 13px; }
+.message .agent-link { gap: 9px; padding: 5px 7px; min-height: 32px; }
+.agent-link .work-subject { font-weight: 550; }
+.message .agent-link .agent, #agentPane header > svg { color: var(--cf-pond); }
+.agent-link[aria-expanded="true"] .arrow { transform: rotate(90deg); }
+.message .agent-link:is(:hover, [aria-current="true"]) { background: var(--cf-accent-soft); }
+.agent-list { border-left: 1px solid var(--cf-ring-strong); padding-left: 10px; margin: 3px 0 0 14px; }
+.agent-status { display: inline-flex; align-items: center; gap: 6px; color: var(--cf-ink-secondary); font-size: 12px; white-space: nowrap; }
+.agent-status:not(:empty)::before { content: ""; height: 6px; width: 6px; border-radius: 50%; background: var(--cf-ink-tertiary); }
+.agent-status[data-status="completed"]::before { background: var(--cf-success); }
+.agent-status[data-status="running"]::before { background: var(--cf-pond); }
+.agent-status[data-status="failed"]::before { background: var(--cf-danger); }
+.panes { position: relative; }
+#agentPane {
+  display: flex; flex-direction: column; flex: 0 0 min(46%, 580px); min-width: 0;
+  background: var(--cf-bg-canvas); border-left: 1px solid var(--cf-ring);
+}
+#agentPane header, #agentPane footer, .agent-readonly, .agent-info { display: flex; gap: 8px; align-items: center; }
+#agentPane header { padding: 8px 12px 8px 18px; font-size: 13px; }
+#agentPane header > svg, .agent-readonly svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.75; fill: none; flex: none; }
+#closeAgent, .agent-readonly { margin-left: auto; }
+#agentPane footer {
+  font-size: 12px; padding: 12px 14px; border: 1px solid var(--cf-ring); border-radius: var(--cf-radius-md);
+  background: var(--cf-surface); margin: 8px 14px 14px;
+}
+.agent-readonly { gap: 4px; color: var(--cf-ink-secondary); }
+.agent-readonly svg { width: 13px; height: 13px; }
+.agent-info { justify-content: center; color: var(--cf-ink-secondary); font-size: 13px; }
+#agentNote { padding-block: 12px; }
+#agentFeed { flex: 1; min-height: 0; padding: 12px 19px; overflow: auto; overscroll-behavior: contain; user-select: text; }
+#agentFeed:focus-visible { outline: 2px solid var(--cf-accent); outline-offset: -2px; }
+#agentFeed .message.user { margin-inline-start: auto; }
+#agentFeed .message { font-size: 13px; }
+@media (max-width: 1040px) {
+  #agentPane { position: absolute; inset: 0 0 0 auto; width: min(90%, 440px); z-index: 1; box-shadow: -6px 0 22px #132f5210; }
+}

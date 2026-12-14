@@ -183,6 +183,12 @@ static NSImage *CreateMaskImageForPath(CGPathRef path, NSSize size) {
     };
 }
 
+- (void)setWorkNotice:(BOOL)workNotice {
+    _workNotice = workNotice;
+    _replyButton.title = workNotice ? @"打开工作台" : @"回复";
+    self.needsLayout = YES;
+}
+
 - (void)applyText:(NSString *)text
       statusTitle:(NSString *)statusTitle
          dotColor:(NSColor *)dotColor
@@ -225,7 +231,8 @@ static NSImage *CreateMaskImageForPath(CGPathRef path, NSSize size) {
     CGFloat headerY = bodyTop - kPetBubblePadTop - kPetBubbleHeaderHeight;
     _dotView.frame = NSMakeRect(kPetBubblePadX, headerY + (kPetBubbleHeaderHeight - 7.0) * 0.5, 7.0, 7.0);
     _closeButton.frame = NSMakeRect(CGRectGetWidth(b) - kPetBubblePadX - 18.0, headerY + 1.0, 18.0, 20.0);
-    _replyButton.frame = NSMakeRect(NSMinX(_closeButton.frame) - 34.0, headerY + 1.0, 32.0, 20.0);
+    CGFloat actionWidth = _workNotice ? 66.0 : 32.0;
+    _replyButton.frame = NSMakeRect(NSMinX(_closeButton.frame) - actionWidth - 2.0, headerY + 1.0, actionWidth, 20.0);
     CGFloat titleX = NSMaxX(_dotView.frame) + 6.0;
     CGFloat titleW = MAX(40.0, NSMinX(_replyButton.frame) - titleX - 6.0);
     _titleLabel.frame = NSMakeRect(titleX, headerY + 3.0, titleW, 16.0);

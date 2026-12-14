@@ -54,9 +54,9 @@ await test('找不到 Pi 时页面得到 Pi 没找到，不抛出', async () => 
   assert.equal(chat.getMessages().at(-1).text, 'Pi 没找到')
 })
 
-await test('点鱼身只打开主页面，配置页从主页面进去', () => {
+await test('点鱼身恢复面板，页面入口由原生导航配置提供', () => {
   const menu = readFileSync(new URL('../../macos/Sources/Pet/PetMenu.m', import.meta.url), 'utf8')
-  assert.equal(menu.includes('openHome'), true)
+  assert.equal(menu.includes('OpenPanel(PanelResume)'), true)
   assert.equal(menu.includes('/page?view='), false)
   assert.equal(menu.includes('零花钱'), false)
   const view = readFileSync(new URL('../../macos/Sources/Pet/PetView.m', import.meta.url), 'utf8')

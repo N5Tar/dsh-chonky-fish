@@ -1,0 +1,65 @@
+/* T3 Code's inline page and expanded viewer. The same document stays mounted in both. */
+.html-preview-lane, .visual-loading { min-width: 0; max-width: 100%; margin-block: .65rem; }
+.visual-loading {
+  display: flex; align-items: center; gap: 5px; padding: 12px; border-radius: var(--cf-radius-sm);
+  background: var(--cf-accent-soft); color: var(--cf-pond); font-size: 13px;
+}
+.visual-loading svg { flex: none; margin-right: 3px; }
+@media (prefers-reduced-motion: no-preference) {
+  .visual-loading svg { animation: visual-spin 1.1s linear infinite; }
+  @keyframes visual-spin { to { transform: rotate(1turn); } }
+}
+.visual-frame {
+  position: static; margin: 0; padding: 0; width: 100%; min-width: 0; max-width: 100%;
+  border: 0; color: var(--cf-ink); background: transparent; overflow: visible;
+}
+.visual-card {
+  position: relative; border-radius: var(--cf-radius-sm);
+  background: var(--cf-surface-solid); box-shadow: 0 0 0 1px var(--cf-ring);
+}
+.visual-scroll { border-radius: inherit; overflow: hidden; }
+.visual-scroll iframe { display: block; width: 100%; height: 240px; border: 0; }
+.visual-actions {
+  position: absolute; right: 8px; top: 8px; z-index: 1; display: flex; gap: 2px; padding: 2px;
+  background: var(--cf-surface-elevated); border-radius: var(--cf-radius-xs); box-shadow: var(--cf-shadow-card);
+}
+.visual-actions .tool-icon { padding: 0; width: 25px; height: 25px; border-radius: 6px; }
+.visual-actions svg { width: 14px; height: 14px; }
+.visual-actions button[aria-pressed="true"] { color: var(--cf-pond); background: var(--cf-accent-soft); }
+@media (hover: hover) and (pointer: fine) {
+  .visual-frame:not(:modal) .visual-actions { transition: opacity 150ms ease; }
+  .visual-frame:not(:modal, :hover, :focus-within) .visual-actions { pointer-events: none; opacity: 0; }
+  /* Keep chart controls reachable. Pointing at the expand icon reveals the other actions. */
+  .visual-frame:not(:modal) .visual-actions:not(:hover, :focus-within) .tool-icon:not(.visual-expand) {
+    position: absolute; width: 0; opacity: 0; pointer-events: none;
+  }
+}
+.visual-error { color: var(--cf-danger); padding: 48px 16px 16px; font-size: 13px; text-align: center; }
+.visual-diagnostic { background: var(--cf-warn-bg); color: var(--cf-warn); font-size: 12px; padding-inline: 12px; }
+.visual-diagnostic[data-level="error"] { background: var(--cf-danger-bg); color: var(--cf-danger); }
+.visual-diagnostic pre { white-space: pre-wrap; }
+.visual-scroll .chat-markdown-codeblock { margin: 0; border: 0; }
+.visual-scroll .chat-markdown-codeblock-header { padding-top: 46px; }
+.visual-frame:modal {
+  position: fixed; inset: 0; width: min(92vw, 1176px); margin: auto; max-height: none;
+  border-radius: var(--cf-radius-md); outline: none;
+}
+.visual-frame::backdrop { background: rgba(15, 30, 52, .64); }
+.visual-frame:modal .visual-card { box-shadow: var(--cf-shadow-modal); }
+.visual-frame:modal .visual-scroll {
+  max-height: min(86dvh, 100dvh - 148px); overflow-y: auto; overscroll-behavior: contain;
+}
+.visual-frame:modal .visual-actions { top: -40px; right: 0; }
+.visual-frame:modal .chat-markdown-codeblock-header { padding-top: 8px; }
+.visual-frame:modal .chat-markdown-shiki pre { max-height: none; }
+.visual-caption, .visual-caption [role="toolbar"] {
+  display: flex; align-items: center; justify-content: center; gap: 3px;
+}
+.visual-caption {
+  position: absolute; width: 100%; top: calc(100% + 8px); gap: 12px; color: white; font-size: 12px;
+}
+.visual-caption .truncate { flex: 0 1 auto; }
+.visual-caption [role="toolbar"] { flex: none; }
+.visual-caption .tool-icon { width: auto; padding-inline: 7px; color: inherit; font-size: inherit; }
+.visual-caption .tool-icon:enabled:hover { background: rgba(255,255,255,.16); color: white; }
+.visual-caption .tool-icon:focus-visible { outline-color: white; }

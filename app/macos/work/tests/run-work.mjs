@@ -1,0 +1,788 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import vm from 'node:vm'
+import { DESKTOP } from '../../../../core/contracts/spec.js'
+import { homePageHtml } from '../../../desktop/home-page.js'
+import { workWindow } from '../../../desktop/work/manifest.js'
+import { projectIdentity, sidebarSections, sidebarTime } from '../algorithms/sidebar.js'
+import { buildWorkPage } from '../build.mjs'
+import { createWorkspace } from '../workspace.js'
+
+const project = { id: 'p', name: '项目', path: '/project' }
+const thread = (id, provider = 'codex') => ({ id, projectId: 'p', provider, title: id, draft: '', messages: [] })
+const fixture = (state = { projects: [project], threads: [thread('a'), thread('b', 'agy')] }, initialSelection) => {
+  const sent = []
+  const model = createWorkspace({ post: command => sent.push(command), prefix: 'page', changed() {}, initialSelection, maxDraftChars: DESKTOP.work.maxDraftChars })
+  const reply = (command, fields) => model.receive({ requestId: command.requestId, ok: true, state: structuredClone(state), ...fields })
+  model.action('snapshot')
+  reply(sent.shift())
+  return { model, sent, reply, state }
+}
+
+test('主页仅在工作台已加载时展示双入口，切换页面的消息不携带数据', () => {
+  const catalog = { active: [], plugins: [{ ...workWindow, views: [], enabled: true, pendingRestart: true }] }
+  const render = () => homePageHtml({ hostMode: { catalog } })
+  assert.doesNotMatch(render(), /id="open-work"|openWork\.postMessage/)
+  catalog.active.push(workWindow.id)
+  const html = render()
+  assert.match(html, /宠物陪伴/)
+  assert.match(html, /工作台/)
+  assert.match(html, /id="open-work" disabled/)
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]
+  const button = { disabled: true, addEventListener(type, fn) { this[type] = fn } }
+  const document = { getElementById: () => button }
+  vm.runInNewContext(script, { document, window: {} })
+  assert.equal(button.disabled, true)
+  const calls = []
+  vm.runInNewContext(script, { document, window: { webkit: { messageHandlers: { openWork: { postMessage(body) { calls.push({ ...body }) } } } } } })
+  assert.equal(button.disabled, false)
+  button.click()
+  assert.deepEqual(calls, [{}])
+})
+
+test('工作页使用本机资源和严格 CSP，审阅与发送仅经专有桥接', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'chonky-work-ui-')))
+  try {
+    const path = join(dir, 'work.html')
+    buildWorkPage(path)
+    const html = readFileSync(path, 'utf8')
+    const notices = readFileSync(join(dir, DESKTOP.files.workNotices), 'utf8')
+    for (const name of ['T3 Tools Inc.', '@pierre/words@', '@pierre/highlights@', '@pierre/trees@', 'lucide-react@', 'react-dom@', 'pele@', 'katex@']) {
+      assert.ok(notices.includes(name), 'missing license for ' + name)
+    }
+    const policy = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1]
+    for (const key of ['default-src', 'connect-src', 'base-uri', 'form-action', 'object-src']) assert.ok(policy.includes(key + " 'none'"))
+    assert.equal(policy.split('; ').find(rule => rule.startsWith('frame-src ')), 'frame-src ' + DESKTOP.work.visualScheme + ':')
+    for (const tag of ['script', 'style']) {
+      const block = html.slice(html.indexOf('<' + tag + '>') + tag.length + 2, html.lastIndexOf('</' + tag + '>'))
+      const hash = createHash('sha256').update(block).digest('base64')
+      const wasm = tag === 'script' ? "'wasm-unsafe-eval' " : ''
+      assert.ok(policy.includes(tag + "-src " + wasm + "'sha256-" + hash + "';"))
+      if (tag === 'script') new vm.Script(block)
+    }
+    assert.ok(html.includes(`maxlength="${DESKTOP.work.maxDraftChars}"`))
+    assert.match(html, /使用本机 CLI 登录状态/)
+    assert.doesNotMatch(html, /暂时不能发送或执行|执行器尚未通过|隔离登录|写入需确认|npm run|navigator\.clipboard\??\.read/)
+    for (const id of ['send', 'cancel', 'notice', 'approvals', 'resolve', 'review', 'refresh']) assert.ok(html.includes('id="' + id + '"'))
+    for (const layout of ['inline', 'split', 'full']) assert.ok(html.includes('data-layout="' + layout + '"'))
+    assert.match(html, /window\.flushWorkDrafts/)
+    assert.match(html, /本机 CLI · 默认全权限/)
+    assert.match(policy, /; script-src 'wasm-unsafe-eval' 'sha256-[\w+/=]+';/)
+    assert.ok(policy.includes("img-src data: " + DESKTOP.work.imageScheme + ":;"))
+    assert.doesNotMatch(html, /unsafe-inline|'unsafe-eval'|<script src=|<link |localStorage|desktopPlugins|__CHONKYFISH_STATE__/)
+    // React DOM and Pele contain their own DOM/network helpers. Check our sources
+    // separately and enforce isolation of the whole bundle through the CSP above.
+    const root = new URL('../', import.meta.url)
+    for (const source of readdirSync(root, { recursive: true })) {
+      if (!/\.(?:js|jsx|ts)$/.test(source) || source.startsWith('tests/')) continue
+      assert.doesNotMatch(readFileSync(new URL(source, root), 'utf8'),
+        /innerHTML|dangerouslySetInnerHTML|insertAdjacentHTML|\bfetch\(|clipboard\??\.read/, source)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+const providers = { codex: { available: true }, agy: { available: true } }
+const secondProject = { id: 'q', name: '新项目', path: '/another' }
+function savedDraft(command) {
+  return { ...thread(command.threadId, command.provider), projectId: command.projectId, model: command.model || '',
+    effort: command.effort || '', isDraft: true, status: 'idle', draft: command.draft }
+}
+
+test('项目缩写稳定，运行时长与最近活动时间分开显示', () => {
+  for (const [name, label] of [['chonkyFish', 'CH'], ['corint-cognition', 'CC'], ['OpenMetadata', 'OA'], ['A2UI', 'A2'], ['大肥鱼', '大']]) {
+    assert.equal(projectIdentity(name).text, label)
+  }
+  assert.deepEqual(projectIdentity(' Ａ２ｕｉ '), projectIdentity('a2ui'))
+  const time = '2026-12-14T00:00:00Z'
+  const elapsed = (seconds, running) => sidebarTime(time, running, Date.parse(time) + seconds * 1000)
+  assert.equal(elapsed(59, true), '59 秒')
+  assert.equal(elapsed(59, false), '刚刚')
+  assert.equal(elapsed(60, true), '1 分钟')
+  assert.equal(elapsed(3660, true), '1 小时 1 分')
+  assert.equal(elapsed(86400, false), '1 天')
+  assert.equal(sidebarTime(null, true, Date.parse(time)), '')
+})
+
+test('跨项目会话列表保留待审批和已完成项，运行按开始时间、收尾按标记时间排序，支持项目范围和组合搜索', () => {
+  const early = '2026-12-14T01:00:00Z', late = '2026-12-14T02:00:00Z'
+  const draft = { ...thread('d'), isDraft: true }
+  const view = { drafts: [draft], state: { projects: [project, secondProject], deviceName: 'My Mac', threads: [
+    draft, { ...thread('done'), status: 'completed', title: '整理 CLI 报告', branch: 'fix/sidebar' },
+    { ...thread('ask'), projectId: 'q', status: 'waiting' },
+    { ...thread('r1'), status: 'running', startedAt: early, updatedAt: late },
+    { ...thread('r2'), status: 'starting', startedAt: late, updatedAt: early },
+    { ...thread('s1'), status: 'completed', settledAt: early, updatedAt: late },
+    { ...thread('s2'), status: 'completed', settledAt: late, updatedAt: early },
+  ] } }
+  const ids = list => list.map(row => row.item.id)
+  const all = sidebarSections(view, new Set(), '')
+  assert.deepEqual(ids(all.drafts), ['d'])
+  assert.deepEqual(ids(all.active), ['done', 'ask'])
+  assert.deepEqual(ids(all.running), ['r2', 'r1'])
+  assert.deepEqual(ids(all.settled), ['s2', 's1'])
+  const search = scope => sidebarSections(view, new Set(scope), '"ＣＬＩ 报告" SIDEBAR mac').active
+  assert.deepEqual(ids(search(['p'])), ['done'])
+  assert.deepEqual(ids(search(['q'])), [])
+})
+
+test('收尾和恢复以点击的会话为准，保留当前选择及输入，拒绝草稿、执行中和待核实的会话', () => {
+  const b = { ...thread('b'), projectId: 'q', status: 'completed' }
+  const blocked = ['running', 'waiting', 'unknown'].map(status => ({ ...thread(status), status }))
+  const { model, sent, reply, state } = fixture({ supportsSettlement: true, projects: [project, secondProject],
+    threads: [thread('a'), b, { ...thread('d'), isDraft: true }, ...blocked] })
+  for (const threadId of ['missing', 'd', ...blocked.map(row => row.id)]) model.action('setSettled', { threadId, settled: true })
+  model.action('setSettled', { threadId: 'b', settled: 'true' })
+  assert.deepEqual(sent, [])
+  model.editDraft('继续写当前问题')
+  model.action('setSettled', { threadId: 'b', settled: true })
+  const save = sent.shift()
+  assert.equal(save.type, 'saveDraft')
+  state.threads[0].draft = save.draft
+  reply(save)
+  const settle = sent.shift()
+  assert.deepEqual(settle, { type: 'setSettled', threadId: 'b', settled: true, requestId: 'page-3' })
+  b.settledAt = '2026-12-14T01:00:00Z'
+  reply(settle)
+  assert.equal(model.view().thread.id, 'a')
+  assert.equal(model.view().draft, '继续写当前问题')
+  assert.equal(sidebarSections(model.view(), new Set(), '').settled[0].item.id, 'b')
+  model.action('setSettled', { threadId: 'b', settled: false })
+  const restore = sent.shift()
+  assert.equal(restore.settled, false)
+  b.settledAt = null
+  reply(restore)
+  assert.deepEqual(sidebarSections(model.view(), new Set(), '').settled, [])
+  assert.deepEqual(sent, [])
+})
+
+test('保存后续草稿失败时取消同会话的收尾，保留输入和失败提示', () => {
+  const { model, sent, reply } = fixture({ supportsSettlement: true, projects: [project],
+    threads: [{ ...thread('a'), status: 'completed' }] })
+  model.editDraft('保留尚未保存的问题')
+  model.action('setSettled', { threadId: 'a', settled: true })
+  const save = sent.shift()
+  assert.equal(save.type, 'saveDraft')
+  reply(save, { ok: false, error: '保存失败' })
+  assert.deepEqual(sent, [])
+  assert.equal(model.view().draft, '保留尚未保存的问题')
+  assert.equal(model.view().saveError, '保存失败')
+  assert.match(model.view().error, /已取消操作/)
+})
+
+test('首次快照恢复上次浏览的草稿，切换后重连不回退，也不重发命令', () => {
+  const draft = { ...thread('d'), projectId: 'q', isDraft: true, draft: '稍后再写' }
+  const state = { projects: [project, secondProject], threads: [thread('a'), draft], providers }
+  const { model, sent, reply } = fixture(state, { projectId: 'q', threadId: 'd' })
+  assert.equal(model.view().thread.id, 'd')
+  assert.equal(model.view().draft, draft.draft)
+  assert.equal(model.view().drafts[0].title, draft.draft)
+  model.select('p', 'a')
+  model.receive({ type: 'disconnected' })
+  model.action('snapshot')
+  const snapshot = sent.shift()
+  assert.equal(snapshot.type, 'snapshot')
+  reply(snapshot)
+  assert.equal(model.view().thread.id, 'a')
+  assert.deepEqual(sent, [])
+})
+
+test('可恢复空白输入页，缓存指向已删除或其他项目的会话时回退到可用记录', () => {
+  const state = { projects: [project, secondProject], threads: [thread('a'), { ...thread('b'), projectId: 'q' }], providers }
+  const { model, sent } = fixture(state, { projectId: 'q', threadId: null })
+  assert.equal(model.view().project.id, 'q')
+  assert.equal(model.view().thread.isDraft, true)
+  assert.equal(model.view().persisted, false)
+  assert.deepEqual(sent, [])
+  for (const threadId of ['missing', 'a']) {
+    assert.equal(fixture(state, { projectId: 'q', threadId }).model.view().thread.id, 'b')
+  }
+  assert.equal(fixture(state, { projectId: 'missing', threadId: 'b' }).model.view().thread.id, 'a')
+})
+
+test('添加项目即进入空白输入，可切换执行器，反复新建不写入空会话', () => {
+  const { model, sent, state, reply } = fixture({ projects: [], threads: [], providers })
+  model.action('openProject', '/project')
+  model.action('chooseProject')
+  const choose = sent.shift()
+  assert.deepEqual(choose, { type: 'chooseProject', requestId: 'page-2' })
+  state.projects.push(project)
+  reply(choose, { projectId: project.id })
+  const id = model.view().thread.id
+  assert.equal(model.view().thread.isDraft, true)
+  assert.equal(model.view().persisted, false)
+  model.action('setModel', { provider: 'arbitrary', model: '' })
+  model.action('execute')
+  assert.equal(model.view().thread.provider, 'codex')
+  model.action('setModel', { provider: 'agy', model: '' })
+  model.action('newSession')
+  assert.equal(model.view().thread.id, id)
+  assert.equal(model.view().thread.provider, 'agy')
+  assert.equal(sent.length, 0)
+  model.editDraft('整理报告\n范围待定')
+  model.action('newSession', project.id)
+  const save = sent.shift()
+  assert.deepEqual(save, { type: 'saveSessionDraft', requestId: 'page-3', threadId: id,
+    projectId: project.id, provider: 'agy', draft: '整理报告\n范围待定' })
+  const next = model.view().thread.id
+  assert.notEqual(next, id)
+  assert.equal(model.view().thread.provider, 'agy')
+  assert.deepEqual(model.view().drafts, [{ id, projectId: 'p', title: '整理报告' }])
+  state.threads.unshift(savedDraft(save))
+  reply(save)
+  assert.equal(model.view().thread.id, next)
+  model.select('p', id)
+  assert.equal(model.view().draft, save.draft)
+  model.editDraft('补充细节')
+  assert.equal(model.view().drafts[0].title, '整理报告')
+  model.action('newSession')
+  assert.equal(model.view().thread.id, next)
+  assert.equal(model.view().drafts[0].title, '补充细节')
+  const update = sent.shift()
+  state.threads[0].draft = update.draft
+  reply(update)
+  const restored = fixture(state).model.view()
+  assert.equal(restored.thread.id, id)
+  assert.equal(restored.draft, update.draft)
+  assert.equal(restored.thread.provider, 'agy')
+})
+
+test('从标题切换项目移动当前草稿，从侧栏重选已有项目恢复最近正式会话', () => {
+  const { model, sent, state, reply } = fixture({ projects: [project, secondProject], threads: [thread('a')], providers })
+  model.action('newSession')
+  model.action('setModel', { provider: 'agy', model: '' })
+  const original = model.view().thread.id
+  model.action('moveSessionDraft', 'q')
+  assert.equal(model.view().thread.id, original)
+  assert.equal(model.view().project.id, 'q')
+  assert.equal(model.view().thread.provider, 'agy')
+  assert.equal(sent.length, 0)
+  model.editDraft('换个项目')
+  model.action('moveSessionDraft', 'p')
+  const save = sent.shift()
+  assert.equal(save.projectId, 'q')
+  state.threads.unshift(savedDraft(save))
+  reply(save)
+  const move = sent.shift()
+  assert.deepEqual(move, { type: 'moveSessionDraft', requestId: 'page-3', threadId: save.threadId,
+    projectId: 'q', targetProjectId: 'p' })
+  state.threads[0].projectId = 'p'
+  reply(move)
+  assert.equal(model.view().thread.id, save.threadId)
+  assert.equal(model.view().project.id, 'p')
+  assert.equal(model.view().draft, '换个项目')
+  model.action('chooseProject')
+  reply(sent.shift(), { projectId: 'p' })
+  assert.equal(model.view().thread.id, 'a')
+  assert.equal(model.view().drafts[0].projectId, 'p')
+  model.action('setModel', { provider: 'agy', model: '' })
+  assert.equal(model.view().thread.provider, 'agy')
+  assert.equal(sent.length, 0)
+  model.save()
+  const change = sent.shift()
+  assert.equal(change.threadId, 'a')
+  assert.equal(change.provider, 'agy')
+  assert.equal(change.model, '')
+  assert.equal(change.type, 'saveDraft')
+})
+
+test('可用的本机执行器无需额外准备，切换到未启用的执行器时只允许保存草稿', () => {
+  const { model, sent, state, reply } = fixture({ projects: [project], threads: [],
+    providers: { agy: { available: true }, codex: { available: false } } })
+  assert.equal(model.view().thread.provider, 'agy')
+  model.editDraft('写周报')
+  assert.equal(model.view().canSend, true)
+  model.action('setModel', { provider: 'codex', model: '' })
+  assert.equal(model.view().canSend, false)
+  model.action('startTurn')
+  assert.equal(sent.length, 0)
+  model.action('setModel', { provider: 'agy', model: '' })
+  assert.equal(model.view().canSend, true)
+  model.action('startTurn')
+  const save = sent.shift()
+  assert.equal(save.type, 'saveSessionDraft')
+  assert.equal(save.provider, 'agy')
+  assert.equal(save.draft, '写周报')
+  state.threads.push(savedDraft(save))
+  reply(save)
+  assert.deepEqual(sent.map(item => item.type), ['startTurn'])
+  assert.equal(sent[0].threadId, save.threadId)
+})
+
+test('模型和 CLI 一起保存，切换分组不能串用同名 ID，迟到回执不能覆盖刚选的模型', () => {
+  const { model, sent, state, reply } = fixture({ projects: [project], threads: [], providers: {
+    codex: { available: true, modelsStatus: 'ready', models: [{ id: 'pro' }] },
+    agy: { available: true, modelsStatus: 'ready', models: [{ id: 'pro' }, { id: 'fast' }] },
+  } })
+  model.action('setModel', { provider: 'codex', model: 'fast' })
+  assert.equal(model.view().thread.model, '')
+  model.action('setModel', { provider: 'codex', model: 'pro' })
+  assert.equal(sent.length, 0)
+  model.editDraft('处理文档')
+  model.save()
+  const first = sent.shift()
+  assert.equal(first.model, 'pro')
+  model.action('setModel', { provider: 'agy', model: 'pro' })
+  model.editDraft('处理文档，补充摘要')
+  model.action('startTurn')
+  state.threads = [savedDraft(first)]
+  reply(first)
+  const second = sent.shift()
+  assert.equal(second.provider, 'agy')
+  assert.equal(second.model, 'pro')
+  assert.equal(second.draft, '处理文档，补充摘要')
+  state.threads = [{ ...savedDraft(second), model: 'fast' }]
+  reply(second)
+  assert.equal(sent.length, 0)
+  assert.equal(model.view().thread.model, 'pro')
+  assert(model.view().saveError)
+  model.save()
+  const retry = sent.shift()
+  state.threads = [savedDraft(retry)]
+  reply(retry)
+  const reopened = fixture(state)
+  assert.equal(reopened.model.view().thread.provider, 'agy')
+  assert.equal(reopened.model.view().thread.model, 'pro')
+  assert.equal(reopened.model.view().draft, second.draft)
+})
+
+test('快速调整强度时保留最新选择，旧回执不能覆盖或提前发送，重开后恢复原档位', () => {
+  const entry = { id: 'pro', efforts: ['low', 'medium', 'high'] }
+  const { model, sent, state, reply } = fixture({ projects: [project], threads: [], providers: {
+    codex: { available: true, modelsStatus: 'ready', models: [entry, { ...entry, id: 'other' }] },
+  } })
+  const pick = (effort, id = 'pro') => model.action('setModel', { provider: 'codex', model: id, effort })
+  pick('low')
+  model.editDraft('起草')
+  model.save()
+  const first = sent.shift()
+  assert.equal(first.effort, 'low')
+  pick('medium')
+  pick('high')
+  pick('unsupported')
+  model.action('startTurn')
+  state.threads = [savedDraft(first)]
+  reply(first)
+  const second = sent.shift()
+  assert.equal(second.effort, 'high')
+  assert.equal(model.view().thread.effort, 'high')
+  assert.equal(sent.length, 0)
+  reply(second)
+  assert.equal(sent.length, 0)
+  assert(model.view().saveError)
+  model.save()
+  const retry = sent.shift()
+  Object.assign(state.threads[0], { effort: retry.effort })
+  reply(retry)
+  assert.equal(fixture(state).model.view().thread.effort, 'high')
+  pick('high', 'other')
+  model.save()
+  const change = sent.shift()
+  assert.equal(change.model, 'other')
+  assert.equal(change.effort, 'high')
+  Object.assign(state.threads[0], { model: change.model, effort: change.effort })
+  reply(change)
+  model.action('newSession')
+  assert.equal(model.view().thread.effort, 'high')
+  assert.equal(model.view().thread.model, 'other')
+})
+
+test('刷新发现档位下线时保留原文和强度，重选支持的强度后才可发送', () => {
+  const row = { ...thread('a'), status: 'completed', model: 'pro', effort: 'high', draft: '继续' }
+  const { model, sent, state, reply } = fixture({ projects: [project], threads: [row], providers: {
+    codex: { available: true, modelsStatus: 'ready', models: [{ id: 'pro', efforts: ['medium'] }] },
+  } })
+  assert.equal(model.view().canSend, false)
+  model.action('startTurn')
+  assert.equal(sent.length, 0)
+  assert.equal(model.view().thread.effort, 'high')
+  model.action('setModel', { provider: 'codex', model: 'pro', effort: 'medium' })
+  model.action('startTurn')
+  const save = sent.shift()
+  assert.equal(save.effort, 'medium')
+  assert.equal(save.draft, '继续')
+  state.threads[0].effort = save.effort
+  reply(save)
+  assert.equal(sent.shift().type, 'startTurn')
+})
+
+test('可重选现有会话的模型，刷新发现模型下线时保留文字并禁止静默替换', () => {
+  const row = { ...thread('a'), status: 'completed', model: 'old' }
+  const { model, sent, state, reply } = fixture({ projects: [project], threads: [row], providers: {
+    codex: { available: true, modelsStatus: 'idle' }, agy: { available: true, models: [{ id: 'fast' }] },
+  } })
+  model.editDraft('继续写')
+  model.action('refreshModels')
+  model.action('refreshModels')
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].type, 'refreshModels')
+  assert.equal(model.view().busy, false)
+  state.providers.codex = { available: true, modelsStatus: 'ready', models: [{ id: 'new' }] }
+  reply(sent.shift())
+  assert.equal(model.view().modelUnavailable, true)
+  model.action('startTurn')
+  model.action('setModel', { provider: 'agy', model: 'fast' })
+  assert.equal(model.view().thread.provider, 'agy')
+  assert.equal(model.view().modelUnavailable, false)
+  assert.equal(sent.length, 0)
+  model.action('setModel', { provider: 'codex', model: 'new' })
+  assert.equal(model.view().draft, '继续写')
+  model.action('startTurn')
+  const save = sent.shift()
+  assert.equal(save.type, 'saveDraft')
+  assert.equal(save.model, 'new')
+  Object.assign(row, { draft: save.draft, model: save.model })
+  reply(save)
+  assert.equal(sent.shift().type, 'startTurn')
+})
+
+test('首发取消保留原稿，重试沿用 ID，受理期间写下的后续草稿独立保存', () => {
+  const { model, sent, state, reply } = fixture({ projects: [project], threads: [], providers })
+  model.editDraft('第一条')
+  model.action('startTurn')
+  model.action('startTurn')
+  const save = sent.shift()
+  assert.equal(save.type, 'saveSessionDraft')
+  assert.equal(sent.length, 0)
+  state.threads.push(savedDraft(save))
+  reply(save)
+  const cancelled = sent.shift()
+  assert.equal(cancelled.type, 'startTurn')
+  reply(cancelled, { ok: false, cancelled: true })
+  assert.equal(model.view().draft, '第一条')
+  assert.equal(model.view().thread.isDraft, true)
+  model.action('startTurn')
+  const retry = sent.shift()
+  assert.equal(retry.threadId, save.threadId)
+  assert.notEqual(retry.inputId, cancelled.inputId)
+  model.editDraft('下一条')
+  model.save()
+  Object.assign(state.threads[0], { isDraft: false, draft: '', status: 'running', turnId: 'accepted' })
+  reply(retry)
+  assert.equal(model.view().thread.isDraft, false)
+  assert.deepEqual(model.view().drafts, [])
+  const next = sent.shift()
+  assert.deepEqual(next, { requestId: 'page-5', type: 'saveDraft', threadId: save.threadId, draft: '下一条' })
+  state.threads[0].draft = next.draft
+  reply(next)
+  assert.equal(model.view().draft, '下一条')
+  model.action('setModel', { provider: 'agy', model: '' })
+  model.action('moveSessionDraft', 'q')
+  assert.equal(model.view().thread.provider, 'codex')
+  assert.equal(sent.length, 0)
+})
+
+test('切换线程、连续修改、延迟或重复回执时保留本地新草稿与当前选中项', async () => {
+  const { model, sent, state, reply } = fixture()
+  model.editDraft('第一版')
+  model.save()
+  const first = sent.shift()
+  model.editDraft('第二版')
+  model.select('p', 'b')
+  model.editDraft('另一条')
+  model.select('p', 'a')
+  assert.equal(model.view().draft, '第二版')
+  const closing = model.flush()
+  state.threads[0].draft = '第一版'
+  reply(first, { threadId: 'a' })
+  assert.equal(model.view().draft, '第二版')
+  const second = sent.shift()
+  assert.equal(second.threadId, 'a')
+  assert.equal(second.draft, '第二版')
+  model.editDraft('第三版')
+  reply(first, { state: { projects: [], threads: [] } })
+  state.threads[0].draft = '第二版'
+  reply(second)
+  const other = sent.shift()
+  assert.equal(other.threadId, 'b')
+  state.threads[1].draft = other.draft
+  reply(other, { threadId: 'b' })
+  assert.equal(model.view().thread.id, 'a')
+  assert.equal(model.view().draft, '第三版')
+  const last = sent.shift()
+  assert.deepEqual(last, { requestId: 'page-5', type: 'saveDraft', threadId: 'a', draft: '第三版' })
+  state.threads[0].draft = last.draft
+  reply(last)
+  assert.equal(await closing, true)
+  assert.equal(model.view().dirty, false)
+  model.select('p', 'b')
+  assert.equal(model.view().draft, '另一条')
+})
+
+test('保存未获确认时仍保留草稿，退出前可重试，失效目录只允许现有线程', async () => {
+  const { model, sent, state, reply } = fixture({ projects: [{ ...project, unavailable: true }], threads: [thread('a')] })
+  model.action('newSession')
+  assert.equal(model.view().thread.id, 'a')
+  assert.equal(sent.length, 0)
+  model.editDraft('保留我')
+  const failed = model.flush()
+  reply(sent.shift(), { ok: false, error: '写入失败' })
+  assert.equal(await failed, false)
+  assert.equal(model.view().saveError, '写入失败')
+  const unconfirmed = model.flush()
+  reply(sent.shift())
+  assert.equal(await unconfirmed, false)
+  assert.equal(model.view().draft, '保留我')
+  const saved = model.flush()
+  state.threads[0].draft = '保留我'
+  reply(sent.shift())
+  assert.equal(await saved, true)
+  assert.equal(model.view().saveError, '')
+})
+
+test('新增回执不抢走当前选择，取消删除不移除线程', () => {
+  const { model, sent, state, reply } = fixture()
+  model.action('chooseProject')
+  model.select('p', 'b')
+  state.projects.push(secondProject)
+  reply(sent.shift(), { projectId: secondProject.id })
+  assert.equal(model.view().thread.id, 'b')
+  model.action('deleteThread')
+  const remove = sent.shift()
+  assert.equal(remove.threadId, 'b')
+  reply(remove, { ok: false, cancelled: true, error: '已取消选择' })
+  assert.equal(model.view().thread.id, 'b')
+  assert.equal(model.view().error, '')
+  model.select('p')
+  model.action('removeProject')
+  assert.deepEqual(sent.shift(), { type: 'removeProject', requestId: 'page-4', projectId: 'p' })
+})
+
+function execution() {
+  const current = { ...thread('a'), status: 'idle' }
+  const other = { ...thread('b', 'agy'), status: 'idle' }
+  const context = fixture({
+    projects: [project], threads: [current, other], revision: 1,
+    providers: { codex: { available: true }, agy: { available: false, reason: '执行器未启用' } },
+    noticeEnabled: true, noticeLevel: 'off',
+  })
+  const push = fields => {
+    Object.assign(current, fields)
+    context.state.revision++
+    context.model.receive({ type: 'update', state: structuredClone(context.state) })
+  }
+  return { ...context, current, other, push }
+}
+
+test('发送使用固定的已存草稿与唯一输入标识，推送不能清空下一条草稿或重复启动', async () => {
+  const { model, current, reply, sent, push } = execution()
+  model.editDraft('第一版')
+  model.save()
+  const first = sent.shift()
+  model.editDraft('最终稿')
+  model.action('startTurn')
+  model.action('startTurn')
+  model.editDraft('下一条')
+  model.select('p', 'b')
+  current.draft = first.draft
+  reply(first)
+  const final = sent.shift()
+  assert.equal(final.draft, '最终稿')
+  current.draft = final.draft
+  reply(final)
+  const start = sent.shift()
+  assert.match(start.inputId, /^[a-f0-9]{8}-[a-f0-9-]{27}$/)
+  assert.deepEqual(start, { requestId: 'page-4', type: 'startTurn', inputId: start.inputId, threadId: 'a', draft: '最终稿' })
+  assert.equal(model.view().thread.id, 'b')
+  const closing = model.flush()
+  push({ draft: '', turnId: 'turn-1', status: 'running' })
+  model.select('p', 'a')
+  assert.equal(model.view().draft, '下一条')
+  model.action('startTurn')
+  assert.equal(sent.length, 0)
+  reply(start)
+  const next = sent.shift()
+  assert.equal(next.draft, '下一条')
+  current.draft = next.draft
+  reply(next)
+  assert.equal(await closing, true)
+  assert.equal(model.view().draft, '下一条')
+  assert.equal(model.view().canSend, false)
+  assert.equal(sent.length, 0)
+})
+
+test('未确认的保存阻止执行，用户取消发送及启动失败时保留原稿', () => {
+  const { model, current, reply, sent } = execution()
+  model.editDraft('保存失败')
+  model.action('startTurn')
+  reply(sent.shift(), { ok: false, error: '已满' })
+  assert.equal(sent.length, 0)
+  assert.equal(model.view().saveError, '已满')
+  model.action('startTurn')
+  const save = sent.shift()
+  current.draft = save.draft
+  reply(save)
+  const start = sent.shift()
+  reply(start, { ok: false, cancelled: true })
+  assert.equal(model.view().error, '')
+  model.action('startTurn')
+  const retry = sent.shift()
+  assert.notEqual(retry.inputId, start.inputId)
+  reply(retry, { ok: false, error: '登录已过期' })
+  assert.equal(model.view().draft, '保存失败')
+  assert.equal(model.view().error, '登录已过期')
+})
+
+test('工作快照只按版本前进，响应与过期审批不能覆盖新一轮或再次回答', () => {
+  const { current, state, sent, model, push, reply } = execution()
+  const approval = { id: 'r', title: '继续吗', options: [{ id: 'allow', label: '仅本次' }] }
+  const identity = { threadId: 'a', turnId: 'turn-1', approvalId: 'r', optionId: 'allow' }
+  push({ status: 'waiting', turnId: 'turn-1', approvals: [approval] })
+  model.action('answer', { ...identity, threadId: 'b' })
+  model.action('answer', { ...identity, optionId: 'other' })
+  model.action('answer', { ...identity, approvalId: 'old' })
+  assert.equal(sent.length, 0)
+  model.action('answer', identity)
+  model.action('answer', identity)
+  const answer = sent.shift()
+  assert.deepEqual(answer, { ...identity, requestId: 'page-2', type: 'answer' })
+  const response = structuredClone(state)
+  push({ status: 'running', turnId: 'turn-2', approvals: [], messages: [{ id: 'a', role: 'assistant', text: '新回复' }] })
+  model.receive({ type: 'update', state: response })
+  reply(answer, { state: response })
+  assert.deepEqual(model.view().thread, current)
+  model.action('answer', identity)
+  model.action('cancel', identity)
+  model.action('deleteThread')
+  assert.equal(sent.length, 0)
+  model.action('cancel', { threadId: 'a', turnId: 'turn-2' })
+  const cancel = sent.shift()
+  assert.deepEqual(cancel, { type: 'cancel', threadId: 'a', turnId: 'turn-2', requestId: 'page-3' })
+  push({ status: 'cancelling' })
+  reply(cancel)
+  model.action('cancel', { threadId: 'a', turnId: 'turn-2' })
+  assert.equal(sent.length, 0)
+  assert.equal(model.view().running, true)
+})
+
+test('停止不确定时保留互斥，未就绪的线程可存草稿，提醒选择只发送级别', () => {
+  const { model, sent, state, push, reply } = execution()
+  push({ draft: '继续', status: 'unknown', turnId: 'turn-1' })
+  model.action('startTurn')
+  model.action('deleteThread')
+  model.select('p')
+  model.action('removeProject')
+  model.select('p', 'b')
+  assert.equal(model.view().conflict.id, 'a')
+  model.action('resolveUnknown', { threadId: 'a', turnId: 'turn-1' })
+  model.select('p', 'a')
+  assert.equal(sent.length, 0)
+  model.action('resolveUnknown', { threadId: 'a', turnId: 'turn-1' })
+  const resolve = sent.shift()
+  assert.deepEqual(resolve, { type: 'resolveUnknown', requestId: 'page-2', threadId: 'a', turnId: 'turn-1' })
+  push({ status: 'failed' })
+  reply(resolve)
+  model.select('p', 'b')
+  model.editDraft('保留')
+  model.action('startTurn')
+  assert.equal(sent.length, 0)
+  model.save()
+  state.threads[1].draft = '保留'
+  reply(sent.shift())
+  assert.equal(model.view().canSend, false)
+  model.action('setNotice', 'raw')
+  model.action('setNotice', 'attention')
+  const notice = sent.shift()
+  assert.deepEqual(notice, { type: 'setNotice', level: 'attention', requestId: 'page-4' })
+  state.noticeEnabled = false
+  reply(notice)
+  model.action('setNotice', 'all')
+  assert.equal(sent.length, 0)
+})
+
+test('连接中断立即撤销旧审批、保存和执行队列，手动刷新不会重放工作', async () => {
+  const { model, sent, state, push, reply } = execution()
+  model.editDraft('断线前')
+  model.action('startTurn')
+  const old = sent.shift()
+  const flushed = model.flush()
+  model.receive({ type: 'disconnected' })
+  assert.equal(await flushed, false)
+  reply(old)
+  push({ status: 'running', turnId: 'lost' })
+  assert.equal(model.view().disconnected, true)
+  assert.equal(model.view().canSend, false)
+  model.action('startTurn')
+  model.action('snapshot')
+  const snapshot = sent.shift()
+  assert.equal(snapshot.type, 'snapshot')
+  state.threads[0].status = 'unknown'
+  reply(snapshot)
+  assert.equal(model.view().thread.status, 'unknown')
+  assert.equal(model.view().draft, '断线前')
+  assert.equal(sent.length, 0)
+})
+
+test('加载前页绑定原线程和首条消息，增量快照不覆盖已读历史', () => {
+  const { model, sent, push } = execution()
+  const message = id => ({ id, role: 'assistant', text: id })
+  push({ historyTruncated: true, messages: [message('b'), message('c')] })
+  model.action('history')
+  const load = sent.shift()
+  assert.deepEqual(load, { type: 'history', before: 'b', requestId: 'page-2', threadId: 'a' })
+  model.select('p', 'b')
+  model.receive({ ok: true, requestId: load.requestId, messages: [message('a'), message('b')], historyTruncated: false })
+  assert.deepEqual(model.view().thread.messages, [])
+  model.select('p', 'a')
+  assert.deepEqual(model.view().thread.messages.map(m => m.id), ['a', 'b', 'c'])
+  push({ messages: [message('c'), message('d')] })
+  assert.deepEqual(model.view().thread.messages.map(m => m.id), ['a', 'b', 'c', 'd'])
+  model.action('history')
+  assert.equal(sent.length, 0)
+})
+
+test('旧会话复用本机执行器，确认前清空草稿的推送不视为发送回执', () => {
+  const { model, sent, push, reply } = execution()
+  push({ draft: '写周报' })
+  assert.equal(model.view().canSend, true)
+  model.action('startTurn')
+  const command = sent.shift()
+  assert.equal(command.type, 'startTurn')
+  push({ draft: '', status: 'starting' })
+  assert.equal(model.view().draft, '写周报')
+  reply(command)
+  assert.equal(model.view().draft, '')
+})
+
+test('快照未携带任何历史时允许从 latest 分页，重复推送保留已加载页面', () => {
+  const { model, sent, push } = execution()
+  push({ messages: [], historyTruncated: true })
+  model.action('history')
+  const load = sent.shift()
+  assert.equal(load.before, 'latest')
+  const latest = { id: 'last', role: 'assistant', text: '最近的消息' }
+  model.receive({ ok: true, requestId: load.requestId, messages: [latest], historyTruncated: true })
+  push({ messages: [], historyTruncated: true })
+  assert.deepEqual(model.view().thread.messages, [latest])
+  model.action('history')
+  assert.equal(sent.shift().before, latest.id)
+})
+
+test('仅展开已结束的长步骤时加载内容，不阻塞输入和切换，掉线释放请求', async () => {
+  const message = { id: 'log', role: 'step', status: 'completed', text: null }
+  const a = { ...thread('a'), messages: [message, { id: 'small', role: 'step', text: 'short' }] }
+  const { model, sent, reply } = fixture({ projects: [project], threads: [a, thread('b')] }, { projectId: 'p', threadId: 'a' })
+  assert.equal(await model.readStep('small'), null)
+  assert.equal(await model.readStep('other'), null)
+  assert.equal(sent.length, 0)
+  const read = model.readStep('log')
+  assert.equal(model.view().busy, false)
+  const command = sent.shift()
+  assert.equal(command.type, 'stepOutput')
+  assert.equal(command.threadId, 'a')
+  assert.equal(command.messageId, 'log')
+  model.select('p', 'b')
+  reply(command, { text: 'thread a' })
+  assert.equal(await read, 'thread a')
+  assert.equal(model.view().thread.id, 'b')
+  assert.equal(model.view().thread.messages.length, 0)
+  model.select('p', 'a')
+  const pending = model.readStep('log')
+  model.receive({ type: 'disconnected' })
+  assert.equal(await pending, null)
+})

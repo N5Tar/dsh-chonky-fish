@@ -90,7 +90,8 @@ function withTimeoutSignal(externalSignal, timeoutMs) {
   }
 }
 
-async function resolveServerWithAuth(server, { mcpFile, fetchImpl, now }) {
+async function resolveServerWithAuth(server, { mcpFile, fetchImpl, now, signal }) {
+  signal.throwIfAborted()
   if (!GOOGLE_IDS.has(server.id)) return { ok: true, server: { ...server } }
   const session = readSession(mcpFile, server.id)
   const client = readGoogleClient(mcpFile)
@@ -105,8 +106,9 @@ async function resolveServerWithAuth(server, { mcpFile, fetchImpl, now }) {
     clientId: client.clientId,
     clientSecret: client.clientSecret,
     refreshToken: session.refreshToken,
-    fetchImpl,
+    fetchImpl: (url, options) => fetchImpl(url, { ...options, signal }),
   })
+  signal.throwIfAborted()
   const nextAccess = fresh.access_token || session.accessToken || ''
   if (!nextAccess) throw new Error('Google 刷新令牌未返回 access_token')
   const nextRefresh = fresh.refresh_token || session.refreshToken
@@ -120,7 +122,7 @@ async function resolveServerWithAuth(server, { mcpFile, fetchImpl, now }) {
 }
 
 export async function install(runtime, context = {}) {
-  const readOnly = Boolean(context.hostMode?.readOnly ?? runtime.readOnly)
+  const readOnly = Boolean(context.hostMode?.readOnly || runtime.readOnly)
   if (readOnly) {
     return {
       refresh: async () => [],
@@ -143,19 +145,40 @@ export async function install(runtime, context = {}) {
     try { context.logger?.warn?.(...args) } catch { /* ignore */ }
   }
 
-  let disposers = []
-  let registeredNames = []
+  const registered = []
+  const listRegistered = () => registered.map(entry => entry.def.name)
   let lastRefreshAt = 0
   let lastMtimeMs = null
   let refreshing = null
   let closed = false
+  const lifetime = new AbortController()
 
   function disposeCurrent() {
-    while (disposers.length) {
-      const dispose = disposers.pop()
+    while (registered.length) {
+      const { dispose } = registered.pop()
       try { dispose() } catch { /* ignore */ }
     }
-    registeredNames = []
+  }
+
+  function registerBatch(defs) {
+    try {
+      for (const def of defs) registered.push({ def, dispose: runtime.tools.register(def) })
+    } catch (error) {
+      disposeCurrent()
+      throw error
+    }
+  }
+
+  function replaceTools(defs) {
+    // 同步交换，不在半批工具可见时让出事件循环。冲突只撤销本插件的登记。
+    const previous = registered.map(entry => entry.def)
+    disposeCurrent()
+    try {
+      registerBatch(defs)
+    } catch (error) {
+      registerBatch(previous)
+      throw error
+    }
   }
 
   function buildToolDefinition(serverMeta, mcpTool, registeredName) {
@@ -176,10 +199,12 @@ export async function install(runtime, context = {}) {
         const currentServers = mcpFile ? listServers(mcpFile) : []
         const latest = currentServers.find(item => item.id === serverMeta.id)
         if (!latest || latest.enabled === false) return `MCP 服务 ${serverMeta.name} 已断开，无法调用`
-        const auth = await resolveServerWithAuth(latest, { mcpFile, fetchImpl, now })
-        if (!auth.ok) return `MCP 服务 ${serverMeta.name} 尚未登录，无法调用`
-        const timeout = withTimeoutSignal(exec?.signal, serverTimeoutMs)
+        const signal = exec?.signal ? AbortSignal.any([lifetime.signal, exec.signal]) : lifetime.signal
+        const timeout = withTimeoutSignal(signal, serverTimeoutMs)
         try {
+          const auth = await resolveServerWithAuth(latest, { mcpFile, fetchImpl, now, signal: timeout.signal })
+          if (!auth.ok) return `MCP 服务 ${serverMeta.name} 尚未登录，无法调用`
+          timeout.signal.throwIfAborted()
           const result = await callMcpTool(auth.server, mcpTool.name, args, {
             fetchImpl,
             ...(spawnImpl ? { spawnImpl } : {}),
@@ -209,10 +234,11 @@ export async function install(runtime, context = {}) {
 
       const settled = await Promise.allSettled(servers.map(async server => {
         if (server.enabled === false) return { server, tools: [], skipped: true }
-        const auth = await resolveServerWithAuth(server, { mcpFile, fetchImpl, now })
-        if (!auth.ok) return { server, tools: [], skipped: true }
-        const timeout = withTimeoutSignal(null, serverTimeoutMs)
+        const timeout = withTimeoutSignal(lifetime.signal, serverTimeoutMs)
         try {
+          const auth = await resolveServerWithAuth(server, { mcpFile, fetchImpl, now, signal: timeout.signal })
+          if (!auth.ok) return { server, tools: [], skipped: true }
+          timeout.signal.throwIfAborted()
           const tools = await listMcpTools(auth.server, {
             fetchImpl,
             ...(spawnImpl ? { spawnImpl } : {}),
@@ -241,12 +267,10 @@ export async function install(runtime, context = {}) {
         }
       })
 
-      disposeCurrent()
-      disposers = nextDefs.map(def => runtime.tools.register(def))
-      registeredNames = nextDefs.map(def => def.name)
+      replaceTools(nextDefs)
       lastRefreshAt = startedAt
       lastMtimeMs = currentMtime
-      return registeredNames.slice()
+      return listRegistered()
     })().finally(() => {
       refreshing = null
     })
@@ -268,11 +292,13 @@ export async function install(runtime, context = {}) {
 
   return {
     refresh,
-    listRegistered: () => registeredNames.slice(),
+    listRegistered,
     close() {
       closed = true
+      lifetime.abort()
       try { unsubscribeTurnStart?.() } catch { /* ignore */ }
       disposeCurrent()
+      return refreshing
     },
   }
 }

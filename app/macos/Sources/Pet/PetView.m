@@ -15,6 +15,7 @@ extern NSRect PetFrame(NSRect visible, BOOL hidden);
     NSTimer *_pointer;
     BOOL _hidden;
     BOOL _motionPaused;
+    BOOL _stopped;
     BOOL _dragging;
     BOOL _dragged;
     NSPoint _pressScreen;
@@ -46,6 +47,20 @@ extern NSRect PetFrame(NSRect visible, BOOL hidden);
     _hideButton.font = [NSFont systemFontOfSize:14];
     [self addSubview:_hideButton];
 
+    _motionPaused = YES;
+    _pointer = [NSTimer scheduledTimerWithTimeInterval:1.0 / 30.0 target:self selector:@selector(trackPointer) userInfo:nil repeats:YES];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(resumeIfAllowed) name:NSWindowDidChangeOcclusionStateNotification object:nil];
+    return self;
+}
+
+- (void)setOnQuickChatTap:(void (^)(void))handler {
+    _onQuickChatTap = [handler copy];
+    if (!handler) {
+        [_chatButton removeFromSuperview];
+        _chatButton = nil;
+        return;
+    }
+    if (_chatButton) return;
     _chatButton = [NSButton buttonWithTitle:@"" target:self action:@selector(openQuickChat:)];
     _chatButton.bordered = NO;
     _chatButton.bezelStyle = NSBezelStyleCircular;
@@ -61,10 +76,18 @@ extern NSRect PetFrame(NSRect visible, BOOL hidden);
     _chatButton.contentTintColor = PetAccentBlue();
     _chatButton.toolTip = @"和大肥鱼快速交流";
     [self addSubview:_chatButton];
-    _motionPaused = YES;
-    _pointer = [NSTimer scheduledTimerWithTimeInterval:1.0 / 30.0 target:self selector:@selector(trackPointer) userInfo:nil repeats:YES];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(resumeIfAllowed) name:NSWindowDidChangeOcclusionStateNotification object:nil];
-    return self;
+    [self layoutButton];
+}
+
+- (void)shutdown {
+    _stopped = YES;
+    [_pointer invalidate];
+    _pointer = nil;
+    if (_playback) dispatch_source_cancel(_playback);
+    _playback = nil;
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    self.onQuickChatTap = nil;
+    self.onAnchorChanged = nil;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -73,6 +96,7 @@ extern NSRect PetFrame(NSRect visible, BOOL hidden);
 }
 
 - (void)resumeIfAllowed {
+    if (_stopped) return;
     BOOL reduced = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     BOOL visible = self.window == nil || (self.window.occlusionState & NSWindowOcclusionStateVisible) != 0;
     BOOL allow = !_hidden && !reduced && visible;
@@ -194,7 +218,7 @@ extern NSRect PetFrame(NSRect visible, BOOL hidden);
     if (_dragging || _hidden) { self.window.ignoresMouseEvents = NO; return; }
     NSPoint mouse = [self convertPoint:[self.window convertPointFromScreen:NSEvent.mouseLocation] fromView:nil];
     BOOL insideButton = NSPointInRect(mouse, _hideButton.frame);
-    BOOL insideChat = !_hidden && NSPointInRect(mouse, _chatButton.frame);
+    BOOL insideChat = _chatButton && !_hidden && NSPointInRect(mouse, _chatButton.frame);
     BOOL onFish = !_hidden && [self opaqueAt:mouse];
     self.window.ignoresMouseEvents = !(insideButton || insideChat || onFish);
 }
@@ -221,6 +245,7 @@ extern NSRect PetFrame(NSRect visible, BOOL hidden);
 }
 
 - (void)arm:(NSDictionary *)view {
+    if (_stopped) return;
     NSNumber *frame = view[@"frame"];
     if (frame) _frameIndex = frame.integerValue;
     self.needsDisplay = YES;

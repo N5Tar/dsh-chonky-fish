@@ -1,0 +1,33 @@
+/* T3 htmlRenderTheme names, mapped to the workbench palette. */
+:root {
+  color-scheme: light;
+  --background: #f5f8fc; --foreground: #14263f; --muted: #ebf0f6; --muted-foreground: #4c6480;
+  --card: #fff; --popover: #fff; --secondary: #edf3fa; --border: #d8e0eb; --input: #cad6e4;
+  --accent: #0a66d6; --primary: #0a66d6; --ring: #0a66d6; --accent-surface: #e2efff;
+  --success: #1c7a4e; --info: #2c6db2; --warning: #925b0b; --warning-surface: #fcf0d9;
+  --destructive: #c9343f; --destructive-surface: #ffe9eb;
+  --accent-foreground: #fff; --primary-foreground: #fff; --destructive-foreground: #fff;
+  --warning-foreground: #fff; --success-foreground: #fff; --info-foreground: #fff;
+  --chart-2: #07877e; --chart-3: #c37214; --chart-4: #8c5bd2; --chart-5: #cb476e; --chart-6: #388523;
+  --radius: .625rem; --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+html[data-theme=dark] {
+  color-scheme: dark;
+  --background: #111b29; --foreground: #e6eff9; --muted: #243349; --muted-foreground: #a6bad1;
+  --card: #192639; --popover: #213249; --secondary: #1b2c40; --border: #34455e; --input: #4a6181;
+  --accent: #71b4ff; --primary: #71b4ff; --ring: #71b4ff; --accent-surface: #1c3961;
+  --success: #58d299; --info: #71b4ff; --warning: #f9bf63; --warning-surface: #493315;
+  --destructive: #ff8085; --destructive-surface: #47262e;
+  --accent-foreground: #101c2a; --primary-foreground: #101c2a;
+  --chart-2: #36c3b1; --chart-3: #f5b357; --chart-4: #b790fa; --chart-5: #ff85a9; --chart-6: #9ace72;
+}
+html {
+  --card-foreground: var(--foreground); --popover-foreground: var(--foreground); --secondary-foreground: var(--foreground);
+  --accent-surface-foreground: var(--accent); --code-background: var(--muted); --code-foreground: var(--foreground);
+  --chart-1: var(--accent); font: 14px/1.5 var(--font-sans); color: var(--foreground); padding: 8px; overflow-wrap: anywhere;
+}
+body { margin: 0; display: flow-root; }
+:where(*, *::before, *::after) { box-sizing: border-box; }
+:where(button, input, textarea, select) { font: inherit; color: inherit; }
+:where(svg, img, canvas, video) { max-width: 100%; }

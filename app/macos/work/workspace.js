@@ -1,0 +1,558 @@
+/** 每个窗口只有一个在途操作。步骤详情独立按请求标识读取，不阻塞发送和停止。 */
+const running = thread => ['starting', 'running', 'waiting', 'cancelling'].includes(thread?.status)
+const locked = thread => running(thread) || thread?.status === 'unknown'
+const validState = value => Array.isArray(value?.projects) && Array.isArray(value?.threads)
+const providers = ['codex', 'agy']
+const savingDraft = task => task?.type === 'saveDraft' || task?.type === 'saveSessionDraft'
+const changingCheckout = task => task?.type === 'setWorkspace' || task?.type === 'switchBranch'
+const newTree = item => item?.envMode === 'worktree' && !item.worktreePath
+
+const blocking = task => task && !savingDraft(task) && !['loadModels', 'refreshModels'].includes(task.type)
+const hasModel = (info, id, effort) => info?.models?.some(item => item.id === id && (!effort || item.efforts?.includes(effort)))
+const missingModel = (info, item) => !!item?.model && (info?.modelsStatus === 'ready' || !!info?.models?.length) &&
+  !hasModel(info, item.model, item.effort)
+
+export function createWorkspace({ post, changed, prefix, maxDraftChars, initialSelection }) {
+  let state = { projects: [], threads: [] }
+  let projectId = null, threadId = null, selection = 0, preferred = null
+  let pending = null, serial = 0, error = '', ready = false, disconnected = false
+  const queue = []
+  const reads = new Map()
+  const repositories = new Map()
+  const edits = new Map()
+  const errors = new Map()
+  const waiters = new Set()
+  // 空白会话只在窗口中预留 ID。保存正文后由宿主快照接管，首发受理后沿用同一 ID。
+  const local = new Map()
+  let openedPreview = ''
+  const project = () => state.projects.find(item => item.id === projectId)
+  const stored = id => state.threads.find(item => item.id === id)
+  const findThread = id => stored(id) || local.get(id)
+  const textOf = item => edits.get(item?.id)?.draft ?? item?.draft ?? ''
+  const busy = () => Boolean(blocking(pending) || queue.some(blocking))
+  const conflict = item => !newTree(item) && state.threads.find(t => t.id !== item.id && locked(t) && !newTree(t) &&
+    (t.worktreePath || state.projects.find(p => p.id === t.projectId)?.path) ===
+    (item.worktreePath || state.projects.find(p => p.id === item.projectId)?.path))
+  const waitingSend = id => [pending, ...queue].find(item => item?.type === 'startTurn' && item.body.threadId === id)
+
+  function thread() {
+    const item = findThread(threadId)
+    const edit = edits.get(threadId)
+    if (!item || !edit || (!item.isDraft && !edit.chooseModel)) return item
+    return { ...item, provider: edit.provider, model: edit.model ?? item.model,
+      effort: edit.effort ?? item.effort }
+  }
+
+  function available(item) {
+    return item && !item.worktreeUnavailable && providers.includes(item.provider) && state.providers?.[item.provider]?.available === true &&
+      !missingModel(state.providers[item.provider], item) &&
+      state.projects.some(p => p.id === item.projectId && !p.unavailable) &&
+      ['idle', 'completed', 'failed', 'cancelled'].includes(item.status) && !conflict(item)
+  }
+
+  function validControl(type, body) {
+    const current = stored(body.threadId)
+    if (type === 'startTurn') return available(current) && current.draft === body.draft
+    if (type === 'moveSessionDraft') return current?.isDraft && current.projectId === body.projectId
+    if (type === 'setWorkspace' || type === 'switchBranch') return current && !locked(current) &&
+      current.projectId === body.projectId && (type !== 'setWorkspace' || current.isDraft)
+    if (type === 'removeProject') return !state.threads.some(t => t.projectId === body.projectId && locked(t))
+    if (type === 'deleteThread') return current && !locked(current)
+    if (type === 'setSettled') return state.supportsSettlement && current && !current.isDraft && !locked(current)
+    if (['answer', 'cancel', 'resolveUnknown'].includes(type)) {
+      if (!body.turnId || current?.turnId !== body.turnId) return false
+      if (type === 'resolveUnknown') return current.status === 'unknown'
+      if (type === 'cancel') return running(current) && current.status !== 'cancelling'
+      return current.status === 'waiting' && current.approvals?.some(a =>
+        a.id === body.approvalId && a.options.some(option => option.id === body.optionId))
+    }
+    return true
+  }
+
+  function send(task) {
+    const requestId = prefix + '-' + ++serial
+    if (task.type !== 'openCompanion') pending = { ...task, requestId }
+    try {
+      post({ requestId, type: task.type, ...task.body })
+    } catch {
+      if (task.type !== 'openCompanion') receive({ type: 'disconnected' })
+      else { error = '无法切换到宠物陪伴。'; changed() }
+    }
+  }
+
+  function fail(body, reason) {
+    if (body.threadId) errors.set(body.threadId, reason)
+    else error = reason
+  }
+
+  function settle() {
+    if (!pending && !queue.length && waiters.size) {
+      for (const finish of waiters) finish(!edits.size)
+      waiters.clear()
+    }
+  }
+
+  function pump() {
+    while (!pending && queue.length) {
+      const task = queue.shift()
+      const item = findThread(task.body.threadId)
+      if (savingDraft(task)) {
+        if (!item) continue
+        // 首发等待受理时可以继续输入。上一条转正后，下条文字只更新后续草稿。
+        task.type = item.isDraft ? 'saveSessionDraft' : 'saveDraft'
+        task.body = { threadId: item.id, draft: task.edit.draft }
+        if (item.isDraft) Object.assign(task.body, { projectId: item.projectId, provider: task.edit.provider })
+        // 正文在排队期间，执行器可能已确认实际模型。后续草稿不能把它改回默认值。
+        if ((item.isDraft || task.edit.chooseModel) && task.edit.model !== undefined) {
+          const previous = stored(item.id)?.provider === task.edit.provider ? item : null
+          const switching = !item.isDraft && item.provider !== task.edit.provider
+          if (switching) task.body.provider = task.edit.provider
+          if (switching || task.edit.model !== (previous?.model || '')) task.body.model = task.edit.model
+          if (task.edit.effort !== (previous?.effort || '') || (task.body.model && task.edit.effort)) {
+            task.body.effort = task.edit.effort
+          }
+        }
+      }
+      if (!validControl(task.type, task.body) ||
+          (task.type === 'startTurn' && (item.provider !== task.provider || item.projectId !== task.projectId ||
+            item.workspaceId !== task.workspaceId || (item.model || '') !== task.model || (item.effort || '') !== task.effort))) {
+        fail(task.body, '工作状态已变化，请核对当前会话后再操作。')
+        continue
+      }
+      send(task)
+    }
+    settle()
+  }
+
+  function save(id = threadId) {
+    const edit = edits.get(id)
+    if (!edit || !ready) return
+    clearTimeout(edit.timer)
+    edit.error = ''
+    if (pending?.edit === edit || queue.some(task => task.edit === edit)) return
+    const task = { type: 'saveDraft', body: { threadId: id }, edit, selection }
+    const slot = queue.findIndex((item, index) => savingDraft(item) && item.body.threadId === id &&
+      !queue.slice(index + 1).some(later => later.type === 'startTurn' && later.body.threadId === id))
+    if (slot === -1) queue.push(task)
+    else queue[slot] = task
+    pump()
+    changed('status')
+  }
+
+  function flush() {
+    if (!ready) return Promise.resolve(!edits.size)
+    for (const id of edits.keys()) save(id)
+    if (!pending && !queue.length) return Promise.resolve(!edits.size)
+    return new Promise(resolve => waiters.add(resolve))
+  }
+
+  function activate(nextProject, nextThread) {
+    selection++
+    projectId = nextProject
+    threadId = nextThread
+    const item = findThread(threadId)
+    openedPreview = item?.isDraft ? textOf(item).trim() : ''
+    error = ''
+  }
+
+  function blank(nextProject) {
+    const target = state.projects.find(p => p.id === nextProject)
+    if (!target || target.unavailable) return
+    const same = item => item?.projectId === nextProject && item.isDraft && !textOf(item).trim() && !waitingSend(item.id)
+    const current = thread()
+    const previous = same(current) ? current : [...local.values(), ...state.threads].find(same)
+    if (previous) {
+      activate(nextProject, previous.id)
+      return
+    }
+    const prior = preferred || current || state.threads.find(t => t.projectId === nextProject)
+    const last = prior?.provider
+    const installed = name => state.providers?.[name]?.available || state.providers?.[name]?.checking
+    const provider = (last && installed(last) && last) || providers.find(installed) || last || providers[0]
+    const id = crypto.randomUUID()
+    const model = provider === last && hasModel(state.providers?.[provider], prior?.model, prior?.effort) ? prior.model : ''
+    const effort = model ? prior.effort || '' : ''
+    local.set(id, { id, projectId: nextProject, provider, model, effort, isDraft: true, title: '新会话', draft: '',
+      status: 'idle', messages: [], approvals: [] })
+    activate(nextProject, id)
+  }
+
+  function openProject(id) {
+    const recent = state.threads.find(item => item.projectId === id && !item.isDraft)
+    if (recent) activate(id, recent.id)
+    else blank(id)
+  }
+
+  function select(nextProject, nextThread = null) {
+    if (nextThread && findThread(nextThread)?.projectId !== nextProject) return
+    if (!state.projects.some(item => item.id === nextProject)) return
+    save()
+    if (nextThread) activate(nextProject, nextThread)
+    else blank(nextProject)
+    changed('focus')
+  }
+
+  function editDraft(draft, choice) {
+    const current = thread()
+    if (!current || draft.length > maxDraftChars) return
+    const id = threadId
+    const previous = edits.get(id)
+    clearTimeout(previous?.timer)
+    const chooseModel = !waitingSend(id) && !locked(current) && !!(choice || previous?.chooseModel)
+    const provider = choice?.provider ?? current.provider
+    const model = (current.isDraft || chooseModel) ? (choice?.model ?? current.model ?? '') : undefined
+    const effort = model === undefined ? undefined : choice?.effort ?? current.effort ?? ''
+    edits.set(id, { draft, provider, model, effort, chooseModel, timer: setTimeout(() => save(id), 300), error: '' })
+    if (waiters.size) save(id)
+    changed('status')
+  }
+
+  function moveDraft(targetProjectId) {
+    const current = thread()
+    if (!current?.isDraft || current.projectId === targetProjectId ||
+        !state.projects.some(item => item.id === targetProjectId && !item.unavailable)) return
+    if (local.has(threadId) && !edits.has(threadId)) {
+      // 在标题里切换项目时保留这份空白草稿的身份和执行器。
+      for (const [id, item] of local) {
+        if (item.projectId === targetProjectId && !edits.has(id)) local.delete(id)
+      }
+      local.get(threadId).projectId = targetProjectId
+      activate(targetProjectId, threadId)
+      changed('focus')
+      return
+    }
+    save()
+    queue.push({ type: 'moveSessionDraft', body: { threadId, projectId, targetProjectId }, selection })
+    pump()
+    changed()
+  }
+
+  // Git discovery is independent of the draft/send queue. Late results
+  // belong to the project which requested them, never the current selection.
+  function loadRefs(force = false) {
+    if (!ready || !state.supportsWorktrees || !project() || project().unavailable) return
+    const id = projectId
+    const cached = repositories.get(id)
+    if (cached?.loading || (cached && !force)) return
+    const requestId = prefix + '-' + ++serial
+    repositories.set(id, { ...cached, loading: true, requestId, error: '' })
+    reads.set(requestId, { resolve(reply) {
+      if (repositories.get(id)?.requestId !== requestId) return
+      repositories.set(id, reply?.ok && reply.git ? reply.git :
+        { ...cached, error: reply?.error || '无法读取 Git 分支。', loading: false })
+      if (projectId === id) changed()
+    } })
+    try { post({ type: 'loadRefs', requestId, projectId: id }) }
+    catch { reads.delete(requestId); repositories.delete(id) }
+  }
+
+  // Settings has no selected thread. Keep a scan off the edit queue and
+  // settle drafts before requesting native confirmation for a cleanup.
+  async function manageWorktrees(type, body = {}) {
+    const offline = { ok: false, error: '请重新连接工作台后刷新工作树。' }
+    if (!ready || !state.supportsWorktrees) return offline
+    if (edits.size && !await flush()) return { ok: false, error: '请先保存草稿再管理工作树。' }
+    if (!ready) return offline
+    const requestId = prefix + '-' + ++serial
+    const reply = await new Promise(resolve => {
+      reads.set(requestId, { resolve })
+      try { post({ type, requestId, ...body }) }
+      catch { reads.delete(requestId); resolve(null) }
+    })
+    if (!reply || !ready) return offline
+    if (type === 'cleanWorktrees' && reply.ok) {
+      if (!validState(reply.state)) return offline
+      if (reply.removed) repositories.clear()
+      apply(reply.state)
+      if (reply.removed) loadRefs()
+      changed()
+    }
+    return reply
+  }
+
+  function changeCheckout(type, value, current) {
+    const git = repositories.get(projectId)
+    if (!current || locked(current) || !git?.isRepo || !value) return
+    const body = { threadId, projectId }
+    if (type === 'setWorkspace') {
+      if (!current.isDraft) return
+      const previous = value.worktreePath && state.threads.find(t =>
+        t.projectId === projectId && t.worktreePath === value.worktreePath && !t.worktreeUnavailable && !t.worktreeCleaned)
+      if (value.worktreePath && !previous) return
+      const base = value.envMode === 'worktree'
+      const ref = base && (value.branch
+        ? git.refs.find(r => r.name === value.branch && (value.isRemote === undefined || r.isRemote === value.isRemote))
+        : git.refs.find(r => r.isDefault) ?? git.refs.find(r => r.current))
+      if (base && !ref) {
+        fail(body, '没有可用的起始分支，请先在仓库中创建提交。')
+        changed()
+        return
+      }
+      Object.assign(body, { envMode: value.envMode, branch: ref?.name || '', isRemote: !!ref?.isRemote,
+        previousThreadId: previous?.id || '', startFromOrigin: value.startFromOrigin !== false })
+    } else Object.assign(body, { branch: value.branch, create: !!value.create, isRemote: !!value.isRemote })
+    if (local.has(threadId) && !edits.has(threadId)) editDraft(textOf(current))
+    save()
+    errors.delete(threadId)
+    queue.push({ type, body, selection })
+    pump()
+    changed()
+  }
+
+  function action(type, value) {
+    if (type === 'openCompanion') { save(); send({ type }); return }
+    if (busy() || (!ready && type !== 'snapshot')) return
+    const body = {}
+    const current = thread()
+    if (type === 'setWorkspace' || type === 'switchBranch') return changeCheckout(type, value, current)
+    if (type === 'newSession') return select(value ?? projectId)
+    if (type === 'moveSessionDraft') return moveDraft(value)
+    if (type === 'refreshModels' || type === 'loadModels') {
+      if (pending?.type === type || queue.some(item => item.type === type)) return
+      queue.push({ type, body, selection })
+      pump()
+      return
+    }
+    if (type === 'setModel') {
+      const { provider, model, effort = '' } = value || {}
+      if (!current || !providers.includes(provider) || typeof model !== 'string' || typeof effort !== 'string' || locked(current) ||
+          project()?.unavailable ||
+          (effort && (!model || provider !== 'codex')) || (model && !hasModel(state.providers?.[provider], model, effort))) return
+      preferred = { provider, model, effort }
+      if (current.provider !== provider || (current.model || '') !== model || (current.effort || '') !== effort) {
+        if (local.has(threadId) && !edits.has(threadId)) Object.assign(local.get(threadId), preferred)
+        else editDraft(textOf(current), preferred)
+      }
+      changed('model')
+      return
+    }
+    if (type === 'setSettled') {
+      if (typeof value?.settled !== 'boolean') return
+      Object.assign(body, { threadId: value.threadId, settled: value.settled })
+    } else if (type === 'deleteThread' && current) body.threadId = threadId
+    else if (type === 'removeProject' && project()) body.projectId = value ?? projectId
+    else if (type === 'history') {
+      if (!current?.historyTruncated) return
+      const before = current.messages[0]?.id || 'latest'
+      Object.assign(body, { threadId, before })
+    } else if (type === 'startTurn') {
+      const draft = textOf(current)
+      if (!available(current) || !draft.trim()) return
+      Object.assign(body, { threadId, draft, inputId: crypto.randomUUID() })
+    } else if (['cancel', 'answer', 'resolveUnknown'].includes(type)) {
+      if (!current || value?.threadId !== threadId) return
+      Object.assign(body, { threadId, turnId: value.turnId })
+      if (type === 'answer') Object.assign(body, { approvalId: value.approvalId, optionId: value.optionId })
+    } else if (type === 'setNotice') {
+      if (!state.noticeEnabled || !['off', 'attention', 'all'].includes(value)) return
+      body.level = value
+    } else if (!['snapshot', 'chooseProject'].includes(type)) return
+    if (type !== 'startTurn' && !validControl(type, body)) return
+    save()
+    if (!ready && type !== 'snapshot') return
+    error = ''
+    errors.delete(threadId)
+    queue.push({ type, body, selection, projectId, workspaceId: current?.workspaceId, provider: current?.provider, model: current?.model || '', effort: current?.effort || '',
+      moveOnChoose: type === 'chooseProject' && value === 'move' && current?.isDraft })
+    pump()
+    changed()
+  }
+
+  function apply(next) {
+    if (ready && next.revision < state.revision) return
+    const known = new Map(state.threads.map(t => [t.id, t]))
+    for (const id of repositories.keys()) if (!next.projects.some(p => p.id === id)) repositories.delete(id)
+    const refresh = next.threads.some(t => {
+      const prior = known.get(t.id)
+      return prior && t.projectId === projectId &&
+        (prior.worktreePath !== t.worktreePath || prior.worktreeCleaned !== t.worktreeCleaned || (running(prior) && !running(t)))
+    })
+    state = { ...next, threads: next.threads.map(item => {
+      local.delete(item.id)
+      const previous = known.get(item.id)
+      if (!item.historyTruncated || !previous) return item
+      if (!item.messages.length) {
+        if (previous.messages.length && item.turnId === previous.turnId && item.updatedAt === previous.updatedAt) {
+          return { ...item, historyTruncated: previous.historyTruncated, messages: previous.messages }
+        }
+        return item
+      }
+      const offset = previous.messages.findIndex(message => message.id === item.messages[0].id)
+      if (offset < 1) return item
+      return { ...item, historyTruncated: previous.historyTruncated, messages: [...previous.messages.slice(0, offset), ...item.messages] }
+    }) }
+    for (const [id, item] of local) if (!state.projects.some(p => p.id === item.projectId)) local.delete(id)
+    ready = true
+    disconnected = false
+    // 只在首次有效快照恢复定位，断线重连和手动刷新沿用当前选择。
+    if (initialSelection) {
+      const saved = initialSelection
+      initialSelection = null
+      if (state.projects.some(p => p.id === saved.projectId)) {
+        projectId = saved.projectId
+        if (saved.threadId === null) blank(projectId)
+        else if (stored(saved.threadId)?.projectId === projectId) activate(projectId, saved.threadId)
+      }
+    }
+    if (!project() || !findThread(threadId)) {
+      // 定位失效时优先回到同一项目的最近会话或草稿。
+      const recent = state.threads.find(item => (!project() || item.projectId === projectId) && (!item.isDraft || textOf(item).trim()))
+      projectId = recent?.projectId ?? project()?.id ?? state.projects[0]?.id ?? null
+      threadId = recent?.id ?? null
+      openedPreview = recent?.isDraft ? textOf(recent).trim() : ''
+      if (!recent && projectId) blank(projectId)
+    } else if (thread()?.projectId !== projectId) projectId = thread().projectId
+    for (const id of errors.keys()) if (!findThread(id)) errors.delete(id)
+    if (refresh && repositories.get(projectId)?.isRepo) loadRefs(true)
+  }
+
+  function readDetail(type, messageId) {
+    const agent = type === 'agentThread'
+    const message = stored(threadId)?.messages.find(m => m.id === messageId)
+    if (!ready || !message || (agent ? message.role !== 'agent' : message.role !== 'step' || message.text !== null)) {
+      return Promise.resolve(null)
+    }
+    return new Promise(resolve => {
+      const requestId = prefix + '-' + ++serial
+      reads.set(requestId, { threadId, messageId, role: message.role, resolve })
+      try { post({ requestId, type, threadId, messageId }) }
+      catch { reads.delete(requestId); resolve(null) }
+    })
+  }
+
+  function receive(reply) {
+    if (reply?.type === 'disconnected') {
+      ready = false
+      disconnected = true
+      repositories.clear()
+      for (const task of reads.values()) task.resolve(null)
+      reads.clear()
+      pending = null
+      queue.length = 0
+      error = '与工作进程的连接已断开。请重新连接并核对执行结果，未确认的操作不会重发。'
+      settle()
+      changed()
+      return
+    }
+    if (reply?.type === 'update' && !reply.requestId) {
+      if (!ready || !validState(reply.state) || !Number.isSafeInteger(reply.state.revision) ||
+          reply.state.revision < (state.revision ?? 0)) return
+      apply(reply.state)
+      changed()
+      return
+    }
+    const read = reads.get(reply?.requestId)
+    if (read) {
+      reads.delete(reply.requestId)
+      if (!read.messageId) return read.resolve(reply)
+      const exists = stored(read.threadId)?.messages.some(m => m.id === read.messageId && m.role === read.role)
+      const result = read.role === 'agent' ? (Array.isArray(reply.agents) ? reply.agents : null) :
+        typeof reply.text === 'string' ? reply.text : null
+      read.resolve(exists && reply.ok ? result : null)
+      return
+    }
+    if (!pending || pending.requestId !== reply?.requestId) return
+    const task = pending
+    pending = null
+    const { type, body } = task
+    const ok = reply.ok === true && validState(reply.state)
+    const reason = typeof reply.error === 'string' && reply.error || '未能读取本机工作记录。'
+    if (type === 'history') {
+      const item = stored(body.threadId)
+      if (item && reply.ok === true && Array.isArray(reply.messages) && (item.messages[0]?.id || 'latest') === body.before) {
+        const seen = new Set(item.messages.map(message => message.id))
+        const earlier = reply.messages.filter(message => !seen.has(message.id))
+        item.messages = [...earlier, ...item.messages]
+        item.historyTruncated = reply.historyTruncated === true
+      } else fail(body, reason)
+      pump()
+      changed()
+      return
+    }
+    const inPlace = task.selection === selection
+    let focus = false
+    if (ok) {
+      const initial = !ready
+      apply(reply.state)
+      if (type === 'switchBranch' || type === 'deleteThread' || (type === 'snapshot' && !initial)) loadRefs(true)
+      if (reply.warning) error = reply.warning
+      if (type === 'deleteThread' || type === 'removeProject') {
+        for (const [id, edit] of edits) {
+          if (!findThread(id)) {
+            clearTimeout(edit.timer)
+            edits.delete(id)
+          }
+        }
+      }
+      if (inPlace) {
+        if (type === 'chooseProject') {
+          if (task.moveOnChoose) moveDraft(reply.projectId)
+          else openProject(reply.projectId)
+          focus = true
+        } else if (type === 'moveSessionDraft' || type === 'startTurn' || (initial && thread()?.isDraft)) {
+          focus = true
+        }
+      }
+    }
+    if (savingDraft(task)) {
+      const saved = ok && reply.state.threads.find(item => item.id === body.threadId)
+      const confirmed = saved && saved.draft === body.draft &&
+        (body.provider === undefined || saved.provider === body.provider) &&
+        (body.effort === undefined || (saved.effort || '') === body.effort) &&
+        (body.model === undefined || (saved.model || '') === body.model) && (type !== 'saveSessionDraft' ||
+        (saved.isDraft && saved.projectId === body.projectId))
+      if (edits.get(body.threadId) === task.edit) {
+        if (confirmed) edits.delete(body.threadId)
+        else task.edit.error = ok ? '未能确认草稿已保存。' : reason
+      }
+      if (!confirmed) {
+        const index = queue.findIndex(item => item.body.threadId === body.threadId &&
+          (changingCheckout(item) || ['setSettled', 'moveSessionDraft'].includes(item.type) || (item.type === 'startTurn' && item.body.draft === body.draft)))
+        if (index !== -1) {
+          queue.splice(index, 1)
+          fail(body, '草稿未保存，已取消操作。')
+        }
+      }
+    } else if (!ok && !reply.cancelled) fail(body, reason)
+    pump()
+    changed(focus ? 'focus' : undefined)
+  }
+
+  // 固定当前草稿进入时的预览，避免打字时侧栏实时重排。离开时再显示新文字。
+  function listedDrafts() {
+    const drafts = []
+    for (const item of [...local.values(), ...state.threads]) {
+      if (!item.isDraft) continue
+      const preview = item.id === threadId ? openedPreview : textOf(item).trim()
+      if (preview) drafts.push({ id: item.id, projectId: item.projectId, title: preview.split(/\r?\n/, 1)[0] })
+    }
+    return drafts
+  }
+
+  return {
+    select, action, editDraft, save, flush, receive, loadRefs,
+    listWorktrees: () => manageWorktrees('listWorktrees'),
+    cleanWorktrees: worktreeIds => manageWorktrees('cleanWorktrees', { worktreeIds }),
+    readStep: id => readDetail('stepOutput', id),
+    readAgent: id => readDetail('agentThread', id),
+    view() {
+      const current = thread()
+      const edit = edits.get(threadId)
+      const saving = savingDraft(pending) && pending.body.threadId === threadId
+      const sending = waitingSend(threadId)
+      const draft = edit?.draft ?? sending?.body.draft ?? current?.draft ?? ''
+      return {
+        state, project: project(), thread: current, ready, busy: busy(), disconnected,
+        git: { ...repositories.get(projectId), busy: changingCheckout(pending) || queue.some(changingCheckout) },
+        drafts: listedDrafts(), persisted: !!stored(threadId),
+        error: error || errors.get(threadId) || '', draft, dirty: Boolean(edit), saving, sending: Boolean(sending),
+        modelUnavailable: missingModel(state.providers?.[current?.provider], current),
+        canChooseModel: ready && !busy() && !!current && !locked(current) && !project()?.unavailable,
+        running: running(current), conflict: current && conflict(current),
+        canSend: ready && !busy() && Boolean(available(current) && draft.trim()),
+        canRemove: ready && !busy() && (current ? !locked(current) : !state.threads.some(t => t.projectId === projectId && locked(t))),
+        saveError: edit?.error || '', failed: [...edits].filter(([, value]) => value.error).map(([key]) => key),
+      }
+    },
+  }
+}

@@ -8,6 +8,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithFrame:(NSRect)frame root:(NSURL *)root;
 - (void)resumeIfAllowed;
 - (void)showPet;
+- (void)shutdown;
 @end
 
 extern PetView *PetViewCreate(NSRect frame, NSURL *root);

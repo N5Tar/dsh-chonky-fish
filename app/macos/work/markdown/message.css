@@ -1,0 +1,74 @@
+/* T3 Code chat-markdown typography, scoped to the conversation and read-only agent pane. */
+.chat-markdown {
+  min-width: 0; max-width: 100%; line-height: 1.625; overflow-wrap: anywhere;
+  word-break: break-word; white-space: normal; color: inherit;
+}
+.chat-markdown :is(p, ul, ol, blockquote, pre, dl, details) { margin-block: .65rem; }
+.chat-markdown > :first-child, .chat-markdown :is(li, blockquote, dd) > :first-child { margin-top: 0; }
+.chat-markdown > :last-child, .chat-markdown :is(li, blockquote, dd) > :last-child { margin-bottom: 0; }
+.chat-markdown :is(h1, h2, h3, h4, h5, h6) { margin: 1.25rem 0 .5rem; font-weight: 600; line-height: 1.3; }
+.chat-markdown h1 { font-size: 1.25rem; }
+.chat-markdown h2 { font-size: 1.125rem; }
+.chat-markdown h3 { font-size: 1rem; }
+.chat-markdown :is(h4, h5, h6) { font-size: .875rem; }
+.chat-markdown h6 { color: var(--cf-ink-secondary); }
+.chat-markdown strong, .chat-markdown dt { font-weight: 700; }
+.chat-markdown hr { margin: 1.25rem 0; border: 0; border-top: 1px solid var(--cf-ring-strong); }
+.chat-markdown :is(ul, ol, dd) { margin-inline: 0; padding-inline-start: 1.25rem; }
+.chat-markdown ol { padding-inline-start: max(1.25rem, 3ch); }
+.chat-markdown ol > li::marker { font-variant-numeric: tabular-nums; }
+.chat-markdown ol ol { list-style-type: lower-alpha; }
+.chat-markdown ol ol ol { list-style-type: lower-roman; }
+.chat-markdown li + li { margin-top: .25rem; }
+.chat-markdown li > :is(ul, ol) { margin-block: .25rem; }
+.chat-markdown .task-list-item { list-style-type: none; }
+.chat-markdown input[type=checkbox] {
+  margin: 0 .18rem 0 -1.25rem; vertical-align: -.1em; width: .9rem; height: .9rem;
+  accent-color: var(--cf-pond); opacity: 1;
+}
+.chat-markdown :not(pre) > code, .chat-markdown kbd {
+  font: .85em/1.45 var(--cf-mono); border-radius: 4px; background: color-mix(in srgb, currentColor 9%, transparent);
+  padding: .1em .35em; -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+.chat-markdown kbd { border: 1px solid var(--cf-ring-strong); border-bottom-width: 2px; }
+.chat-markdown [data-leading-whitespace], .chat-markdown .markdown-fallback { white-space: pre-wrap; }
+.chat-markdown a { text-decoration: underline; text-underline-offset: .17em; text-decoration-color: var(--cf-ring-strong); color: var(--cf-accent); }
+.chat-markdown a:hover { text-decoration-color: currentColor; }
+.file-icon-sprite { position: absolute; height: 0; width: 0; overflow: hidden; pointer-events: none; }
+.chat-markdown [data-pierre-icon] { flex: none; width: 14px; height: 14px; vertical-align: -.15em; }
+.chat-markdown-file-link [data-pierre-icon] { margin-inline-end: .3em; }
+.chat-markdown .chip-punctuation:has(.chat-markdown-file-link) { word-break: normal; line-break: strict; }
+.chat-markdown-file-link {
+  border-radius: 5px; background: var(--cf-surface-subtle); font: .9em var(--cf-mono);
+  padding: 1px 5px; -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+.chat-markdown .chat-markdown-file-link { color: var(--cf-pond); text-decoration: none; }
+.chat-markdown blockquote { margin-inline: 0; border-inline-start: 3px solid var(--cf-ring-strong); padding-inline: 1em .25em; color: var(--cf-ink-secondary); }
+.chat-markdown blockquote[data-alert] { --alert: var(--cf-accent); border-color: var(--alert); color: inherit; }
+.chat-markdown blockquote[data-alert=tip] { --alert: var(--cf-success); }
+.chat-markdown blockquote:is([data-alert=important], [data-alert=insight]) { --alert: #7550ba; }
+.chat-markdown blockquote[data-alert=warning] { --alert: var(--cf-warn); }
+.chat-markdown blockquote[data-alert=caution] { --alert: var(--cf-danger); }
+.alert-title { display: flex; align-items: center; gap: 7px; color: var(--alert); font-weight: 600; }
+.alert-title svg { width: 16px; height: 16px; stroke: currentColor; stroke-linecap: round; stroke-width: 2; fill: none; }
+.chat-markdown details { border-block: 1px solid var(--cf-ring); padding: .5rem 0; }
+.chat-markdown summary { font-weight: 550; cursor: pointer; list-style: none; }
+.chat-markdown summary::-webkit-details-marker { display: none; }
+.chat-markdown summary::before { content: '›'; color: var(--cf-ink-secondary); display: inline-block; margin-right: .5em; }
+.chat-markdown details[open] > summary::before { transform: rotate(90deg); }
+.chat-markdown details[open] > summary { margin-bottom: .5rem; }
+.chat-markdown section[data-footnotes] { margin-top: 1.25rem; padding-top: .75rem; border-top: 1px solid var(--cf-ring); color: var(--cf-ink-secondary); font-size: .75rem; }
+.chat-markdown .sr-only { position: absolute; height: 1px; width: 1px; overflow: hidden; clip-path: inset(50%); }
+.chat-markdown :is([data-footnote-ref], [data-footnote-backref]) { font-size: .6875rem; font-weight: 600; text-decoration: none; }
+.chat-markdown [data-markdown-math] { max-width: 100%; overflow: auto hidden; padding: 2px; }
+.chat-markdown [data-markdown-math=inline] { display: inline-block; vertical-align: middle; }
+.chat-markdown [data-markdown-math=display] { display: block; text-align: center; }
+.chat-markdown [data-markdown-math] svg { max-width: none; }
+.chat-markdown table [data-markdown-math] { max-width: none; overflow: visible; }
+.chat-markdown .markdown-image { display: inline-block; max-width: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; vertical-align: middle; }
+.markdown-image img { display: block; max-width: 100%; max-height: 48vh; border-radius: 7px; object-fit: contain; }
+.message .copy-reply { width: 24px; height: 24px; margin: 4px 0 -8px -4px; padding: 0; }
+.copy-reply svg { width: 13px; height: 13px; }
+@media (hover: hover) {
+  .message:not(:hover, :focus-within, :last-child) .copy-reply { opacity: 0; }
+}

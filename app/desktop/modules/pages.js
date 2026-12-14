@@ -1,15 +1,10 @@
-/**
- * 桌面独立页面路由装配入口：
- *   - 日程（/desktop/schedule）
- *   - 技能（/desktop/skills）
- *   - 设置（/desktop/settings）
- *   - 组件库预览（/desktop/ui-kit）与桌面 UI 静态资源（/desktop/ui/*）
- */
+/** 桌面 UI 静态资源由宿主注册，独立页面由所属插件逐一注册。 */
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { FULL_ACCESS_NOTICE } from '../pi-host.js'
 import { schedulePageHtml } from '../pages/schedule-page.js'
 import { skillsPageHtml } from '../pages/skills-page.js'
 import { settingsPageHtml } from '../pages/settings-page.js'
+import { pluginsPageHtml } from '../plugins-page.js'
 import { uiKitPageHtml } from '../ui/kit-page.js'
 import { handleDesktopUiAsset } from '../ui/assets.js'
 
@@ -50,29 +45,36 @@ function registerUiAssetRoute(runtime, path) {
   })
 }
 
-/**
- * 在桌面鱼鱼运行时上安装日程、技能、设置、组件库与 UI 静态资源路由。
- * @param {ReturnType<import('../fish-runtime.js').createFishRuntime>} runtime
- * @param {{ hostMode?: { readOnly?: boolean, label?: string, reason?: string }, notice?: string }} [context]
- */
-export function install(runtime, context = {}) {
-  const notice = runtime?.notice || context?.notice || FULL_ACCESS_NOTICE
-  const hostMode = context?.hostMode || { readOnly: Boolean(runtime?.readOnly) }
-  const disposers = [
-    registerHtmlRoute(runtime, DESKTOP.routes.schedulePage, () => schedulePageHtml({ notice, hostMode })),
-    registerHtmlRoute(runtime, DESKTOP.routes.skillsPage, () => skillsPageHtml({ notice, hostMode })),
-    registerHtmlRoute(runtime, DESKTOP.routes.settingsPage, () => settingsPageHtml({ notice, hostMode })),
-    registerHtmlRoute(runtime, DESKTOP.routes.uiKitPage, () => uiKitPageHtml({ notice, hostMode })),
-    registerUiAssetRoute(runtime, DESKTOP.routes.uiTokens),
-    registerUiAssetRoute(runtime, DESKTOP.routes.uiComponentsCss),
-    registerUiAssetRoute(runtime, DESKTOP.routes.uiComponentsJs),
-  ]
-  return {
-    close() {
-      while (disposers.length) {
-        const dispose = disposers.pop()
-        try { dispose() } catch { /* already disposed */ }
-      }
-    },
+const pages = new Map([
+  ['schedule', [DESKTOP.routes.schedulePage, schedulePageHtml]],
+  ['skills', [DESKTOP.routes.skillsPage, skillsPageHtml]],
+  ['preferences', [DESKTOP.routes.settingsPage, settingsPageHtml]],
+  ['ui-kit', [DESKTOP.routes.uiKitPage, uiKitPageHtml]],
+  ['plugins', [DESKTOP.routes.plugins, pluginsPageHtml]],
+])
+
+export function installPage(runtime, context, view) {
+  const registration = pages.get(view)
+  if (!registration) throw new Error(`未知的桌面独立页：${view}`)
+  const [path, render] = registration
+  const notice = runtime.notice || context?.notice || FULL_ACCESS_NOTICE
+  const hostMode = context?.hostMode || { readOnly: Boolean(runtime.readOnly) }
+  const close = registerHtmlRoute(runtime, path, () => render({ notice, hostMode, catalog: hostMode.catalog }))
+  return { close }
+}
+
+export function installUiAssets(runtime) {
+  const disposers = []
+  function close() {
+    while (disposers.length) disposers.pop()()
+  }
+  try {
+    for (const path of [DESKTOP.routes.uiTokens, DESKTOP.routes.uiComponentsCss, DESKTOP.routes.uiComponentsJs]) {
+      disposers.push(registerUiAssetRoute(runtime, path))
+    }
+    return { close }
+  } catch (error) {
+    close()
+    throw error
   }
 }

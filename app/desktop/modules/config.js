@@ -74,7 +74,7 @@ export function install(runtime, context) {
         })
         return
       }
-      void readJsonBody(request, limits.jsonBodyBytes).then(patch => {
+      return readJsonBody(request, limits.jsonBodyBytes).then(patch => {
         if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
           replyJson(response, 400, { ok: false, error: 'invalid-config' })
           return null

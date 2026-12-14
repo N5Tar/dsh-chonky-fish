@@ -733,6 +733,13 @@
 
   var bodySelectObserver = null
   function initAll() {
+    var work = global.webkit?.messageHandlers?.openWork
+    if (typeof work?.postMessage === 'function') {
+      document.querySelectorAll('.cf-toolbar [data-open-work]').forEach(function (button) {
+        button.hidden = false
+        button.addEventListener('click', function () { work.postMessage({ view: button.dataset.openWork }) })
+      })
+    }
     document.querySelectorAll('.desktop-notice-wrap, .cf-popover').forEach(attachPopover)
     enhanceAllSelects(document)
     if (!bodySelectObserver && typeof MutationObserver === 'function' && document.body) {

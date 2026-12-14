@@ -6,7 +6,7 @@
  *     'message' / 'turn/start' / 'turn/end' / 'reset' 事件与 runtime.getEntries()；
  *   - 提取模型从 DSH ctx.get('llm') 换成当前激活的 OpenAI 兼容模型
  *     （getActiveProvider + app/shared/models）；未配置模型时只采集不提取。
- *   - 只读模式（hostMode.readOnly）下不安装，保留 page-server 自带的只读查询。
+ *   - 只读模式（hostMode.readOnly）下不安装，由插件单独装配只读查询。
  */
 import { createEventEngine } from '../../../core/modules/event-engine/engine.js'
 import { handleEventsRequest } from '../../../core/modules/event-engine/delivery/query.js'
@@ -347,17 +347,18 @@ export async function install(runtime, context = {}) {
     },
   })
 
+  const activeProvider = () => context.isActive?.('connections.models') === false ? null : getActiveProvider(resources.paths.models)
   const bridge = createDesktopTurnBridge({
     runtime,
     engine,
     resources,
-    getProvider: () => getActiveProvider(resources.paths.models),
+    getProvider: activeProvider,
   })
 
   const extractor = createExtractor({
     llm: createDesktopLlm({ modelsFile: resources.paths.models, fetchImpl }),
     resolveModel: modelId => {
-      const active = getActiveProvider(resources.paths.models)
+      const active = activeProvider()
       const fallback = active ? { provider: active.id, model: active.model } : { provider: '', model: '' }
       return resolveModelFromId(modelId, fallback)
     },
@@ -378,7 +379,7 @@ export async function install(runtime, context = {}) {
   async function runOnce({ limit } = {}) {
     if (closed) return null
     if (inFlight) return inFlight
-    const provider = getActiveProvider(resources.paths.models)
+    const provider = activeProvider()
     if (!provider || !provider.baseUrl || !provider.model) {
       // 未配置模型时只采集不提取，待用户配置后再消费队列。
       return null

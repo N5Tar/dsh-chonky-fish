@@ -1,0 +1,169 @@
+import React, { Component, createContext, memo, useContext, useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { Info, Lightbulb, MessageSquareWarning, OctagonAlert, Star, TriangleAlert } from 'lucide-react'
+import { copyText } from './actions.js'
+import { createPortal, flushSync } from 'react-dom'
+import { createMarkdownRenderer, preserveBreaks } from './algorithms/render.js'
+import { destination } from './algorithms/destination.js'
+import { splitMarkdownBlocks } from './algorithms/t3/markdownStreamBlocks.ts'
+import { handleMarkdownFragmentClick } from './algorithms/t3/markdownFragments.ts'
+import { hastPlainTextDeep } from './algorithms/t3/markdownHast.logic.ts'
+import { extractFenceLanguage, extractFenceTitle, extractPreCodeMeta, isClosedCodeFence } from './algorithms/t3/codeFence.ts'
+import { maskMarkdownFrontmatter } from './algorithms/t3/prose.ts'
+import { CodeBlock } from './code-block.jsx'
+import { Diagram, Preview } from './diagram.jsx'
+import { MarkdownTable } from './table.jsx'
+import { FileIcon } from './file-icon.jsx'
+import { splitVisualBlocks } from './algorithms/visual-blocks.js'
+import { VisualFrame } from './visual-frame.jsx'
+
+const Directory = createContext('')
+const Block = createContext(null)
+
+function Link({ href, children, id, 'data-footnote-ref': ref, 'data-footnote-backref': back }) {
+  const cwd = useContext(Directory)
+  if (href?.startsWith('#')) {
+    return <a href={href} id={id} data-footnote-ref={ref} data-footnote-backref={back}
+      onClick={event => handleMarkdownFragmentClick(event, href)}>{children}</a>
+  }
+  const target = destination(href, cwd)
+  if (!target) return <>{children}</>
+  return <a href={target.href} title={target.path || target.href}
+    className={target.path ? 'chat-markdown-file-link' : undefined}>{target.path && <FileIcon path={target.path} />}{children}</a>
+}
+
+function InlineCode({ children, node }) {
+  const cwd = useContext(Directory)
+  const text = typeof children === 'string' ? children : ''
+  const file = node.properties.dataInlineCode !== undefined && /^(?:\.{0,2}\/|file:\/\/)[^\n]+\.[\w-]+(?::\d+(?::\d+)?)?$/.test(text)
+    ? destination(text, cwd) : null
+  return file?.path
+    ? <Link href={file.href}>{text.split('/').at(-1)}</Link>
+    : <code>{children}</code>
+}
+
+function Image({ src, alt, node }) {
+  const cwd = useContext(Directory)
+  const [failed, setFailed] = useState(null)
+  const [expanded, setExpanded] = useState(false)
+  const original = node.properties.dataLightSrc || src
+  const name = alt || node.properties.dataMarkdownTitle || '图片'
+  const inline = /^data:image\/(?:png|gif|webp|jpeg);base64,[a-z\d+/]+=*$/i.test(original)
+  const target = inline ? null : destination(original, cwd)
+  const image = inline ? original : target?.path ? target.href.replace(/^file:/, __IMAGE_SCHEME__ + ':') : null
+  if (!image || failed === image) {
+    return target ? <Link href={target.href}>{name}</Link> : <span>{name}</span>
+  }
+  return <>
+    <button type="button" className="markdown-image" aria-label={'放大' + name} onClick={() => setExpanded(true)}>
+      <img src={image} alt={name} onError={() => setFailed(image)} />
+    </button>
+    {expanded && <Preview src={image} alt={name} close={() => setExpanded(false)} />}
+  </>
+}
+
+function Pre({ node, children }) {
+  const { text, streaming, nested, user } = useContext(Block)
+  const child = node.children[0]
+  if (child?.tagName !== 'code' || node.children.length !== 1) return <pre>{children}</pre>
+  const code = hastPlainTextDeep(child)
+  const language = extractFenceLanguage(child.properties.className?.join(' '))
+  const title = extractFenceTitle(extractPreCodeMeta(node))
+  const incomplete = streaming && !isClosedCodeFence(node, text, code)
+  let preview
+  if (language === 'mermaid') preview = <Diagram code={code} />
+  else if (!user && !nested && /^(?:md|markdown)$/i.test(language)) {
+    preview = <div className="chat-markdown"><Markdown text={maskMarkdownFrontmatter(code)} nested /></div>
+  }
+  return <CodeBlock code={code} language={language} title={title} streaming={incomplete} preview={preview} />
+}
+
+const alerts = {
+  note: ['说明', Info], tip: ['提示', Lightbulb], important: ['重要', MessageSquareWarning],
+  warning: ['警告', TriangleAlert], caution: ['注意', OctagonAlert], insight: ['洞察', Star],
+}
+function Quote({ children, node, dir }) {
+  const kind = node.properties.dataAlert
+  if (!Object.hasOwn(alerts, kind)) return <blockquote dir={dir}>{children}</blockquote>
+  const [label, Icon] = alerts[kind]
+  return <blockquote dir={dir} data-alert={kind}>
+    <div className="alert-title"><Icon aria-hidden="true" />{label}</div>{children}
+  </blockquote>
+}
+
+const render = createMarkdownRenderer({
+  a: Link, pre: Pre, code: InlineCode, table: MarkdownTable, img: Image, blockquote: Quote,
+  source: () => null,
+  input: ({ checked }) => <input type="checkbox" checked={!!checked} readOnly disabled />,
+})
+
+const Source = memo(function Source({ text, user, streaming, breaks, nested }) {
+  return <Block.Provider value={{ text, streaming, nested, user }}>
+    {render(text, user, breaks, !streaming)}
+  </Block.Provider>
+})
+
+function Markdown({ text, user = false, streaming = false, nested = false, lineBreaks = false }) {
+  // Retain streamed blocks when the turn ends so selections and wrap settings survive.
+  const streamed = useRef(false)
+  if (streaming) streamed.current = true
+  const blocks = streamed.current && !user ? splitMarkdownBlocks(text) ?? [text] : [text]
+  const breaks = lineBreaks || preserveBreaks(text, user)
+  return blocks.map((source, i) => <Source key={i} text={source} breaks={breaks} user={user}
+    nested={nested} streaming={streaming && i === blocks.length - 1} />)
+}
+
+const Reply = memo(function Reply({ text, streaming, user, lineBreaks, published }) {
+  // Parse a document before Words can strip its head or turn indented CSS into code.
+  const enabled = !user && !lineBreaks && window.webkit?.messageHandlers?.workVisual
+  const parts = enabled && splitVisualBlocks(text, streaming)
+  if (enabled && published) return <VisualFrame html={text} title={parts?.find(p => p.type === 'visual')?.title} />
+  if (!parts) return <Markdown text={text} user={user} streaming={streaming} lineBreaks={lineBreaks} />
+  return parts.map((part, i) => part.type === 'visual'
+    ? <VisualFrame key={i} {...part} />
+    : <Markdown key={i} text={part.text} streaming={streaming && i === parts.length - 1} />)
+})
+
+function CopyReply({ text }) {
+  const [status, setStatus] = useState('')
+  const timer = useRef()
+  useEffect(() => () => clearTimeout(timer.current), [])
+  async function copy() {
+    setStatus(await copyText(text) ? '已复制' : '复制失败')
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => setStatus(''), 1200)
+  }
+  const label = status || '复制回复'
+  return <button className="tool-icon copy-reply" type="button" aria-label={label} title={label} onClick={copy}>
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d={status === '已复制' ? 'M4 12l5 5L20 6' : status ? 'M5 5l14 14M5 19L19 5' : 'M9 9h12v12H9zM15 6V3H3v12h3'}/>
+    </svg>
+  </button>
+}
+
+class MessageBoundary extends Component {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  render() {
+    return this.state.failed ? <div className="markdown-fallback">{this.props.text}</div> : this.props.children
+  }
+}
+
+// The native timeline measures scroll anchors immediately after reconciling each reply.
+export function mountMessage(body, user, lineBreaks = false) {
+  const root = createRoot(body)
+  body.classList.add('chat-markdown')
+  if (user) body.classList.add('user-message-markdown')
+  return {
+    update({ text, role }, streaming, cwd) {
+      body.toggleAttribute('data-streaming', streaming)
+      flushSync(() => root.render(
+        <MessageBoundary text={text}>
+          <Directory.Provider value={cwd}><Reply text={text} user={user} streaming={streaming} lineBreaks={lineBreaks} published={role === 'visual'} /></Directory.Provider>
+          {!user && !streaming && !lineBreaks && role !== 'visual' && text.trim() && createPortal(<CopyReply text={text} />, body.parentElement)}
+        </MessageBoundary>
+      ))
+    },
+    dispose: () => root.unmount(),
+  }
+}

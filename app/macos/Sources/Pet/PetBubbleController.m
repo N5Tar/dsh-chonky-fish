@@ -4,6 +4,8 @@
 #import "PetQuickInputView.h"
 #import "PetSpeechBubbleView.h"
 #import "PetTheme.h"
+#import "PetBuildConfig.h"
+#import "WorkWindow.h"
 #import <QuartzCore/QuartzCore.h>
 
 @interface PetBubbleController () <PetChatClientDelegate>
@@ -31,6 +33,7 @@
     BOOL _wasRunning;
     NSString *_currentBubbleText;
     NSTimer *_dismissTimer;
+    NSMutableSet<NSNumber *> *_noticeCooldown;
 }
 
 - (instancetype)initWithPetWindow:(NSWindow *)petWindow {
@@ -39,18 +42,19 @@
         _petWindow = petWindow;
         _petFrame = petWindow.frame;
         _petHidden = NO;
+        _noticeCooldown = [NSMutableSet set];
     }
     return self;
 }
 
 - (void)start {
+    _chatClient = [[PetChatClient alloc] init];
     [self ensurePanels];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(onInputResignKey:)
                                                  name:NSWindowDidResignKeyNotification
                                                object:_inputPanel];
 
-    _chatClient = [[PetChatClient alloc] init];
     _chatClient.delegate = self;
     [_chatClient start];
 }
@@ -80,7 +84,14 @@
             }
         };
         _bubbleView.onReplyTap = ^{
-            [weakSelf openQuickInput];
+            PetBubbleController *strongSelf = weakSelf;
+            if (!strongSelf || !strongSelf->_bubbleVisible) return;
+            if (strongSelf->_bubbleView.workNotice) {
+                [strongSelf hideBubbleAnimated:NO];
+                OpenWorkWindow();
+            } else {
+                [strongSelf openQuickInput];
+            }
         };
         _bubbleView.onCloseTap = ^{
             [weakSelf hideBubbleAnimated:YES];
@@ -88,7 +99,7 @@
         _bubblePanel.contentView = _bubbleView;
     }
 
-    if (!_inputPanel) {
+    if (_chatClient && !_inputPanel) {
         _inputPanel = [PetQuickInputPanel createQuickInputPanel];
         _inputView = [[PetQuickInputView alloc] initWithFrame:_inputPanel.contentView.bounds];
         __weak PetBubbleController *weakSelf = self;
@@ -104,6 +115,26 @@
         };
         _inputPanel.contentView = _inputView;
     }
+}
+
+- (void)showWorkNotice:(WorkNoticeKind)kind {
+    if (!_petWindow || _petHidden || _bubbleVisible || _inputVisible || _running || _pendingLocalSend ||
+        [_noticeCooldown containsObject:@(kind)]) return;
+    NSString *text;
+    NSColor *color;
+    switch (kind) {
+        case WorkNoticeAttention: text = @"有一步在等你点头。"; color = PetAccentBlue(); break;
+        case WorkNoticeCompleted: text = @"这一轮忙完啦，有空看看结果吧。"; color = PetSuccessGreen(); break;
+        case WorkNoticeFailed: text = @"这一步没走完，等你有空看看。"; color = PetErrorRed(); break;
+        default: return;
+    }
+    [self showBubbleWithText:text statusTitle:@"工作提醒" dotColor:color streaming:NO];
+    _bubbleView.workNotice = YES;
+    [self armDismissTimerAfter:8.0];
+    [_noticeCooldown addObject:@(kind)];
+    __weak NSMutableSet *cooldown = _noticeCooldown;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, CHONKYFISH_WORK_NOTICE_COOLDOWN_MS * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{ [cooldown removeObject:@(kind)]; });
 }
 
 - (void)handleUserSubmit:(NSString *)text {
@@ -133,7 +164,8 @@
 }
 
 - (void)openQuickInput {
-    if (_petHidden) return;
+    if (_petHidden || !_chatClient) return;
+    if (_bubbleView.workNotice) [self hideBubbleAnimated:NO];
     [self ensurePanels];
     [self cancelDismissTimer];
     if (_inputVisible) {
@@ -193,6 +225,7 @@
     [self cancelDismissTimer];
 
     BOOL wasVisible = _bubbleVisible;
+    _bubbleView.workNotice = NO;
     _currentBubbleText = text ?: @"";
     [_bubbleView applyText:_currentBubbleText statusTitle:statusTitle dotColor:dotColor scrollToBottom:streaming];
     _bubbleVisible = YES;
@@ -230,6 +263,7 @@
     [self cancelDismissTimer];
     if (!_bubbleVisible) return;
     _bubbleVisible = NO;
+    _hoveringBubble = NO;
     BOOL reduced = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     if (!animated || reduced) {
         [_bubblePanel orderOut:nil];

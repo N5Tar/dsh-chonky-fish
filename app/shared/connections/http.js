@@ -15,11 +15,15 @@ function send(response, status, body, type = 'application/json; charset=utf-8') 
   response.end(typeof body === 'string' ? body : JSON.stringify(body))
 }
 
-function readJson(request, limit) {
+function readJson(request, limit, signal) {
+  let onAbort
   return new Promise((resolve, reject) => {
+    onAbort = () => reject(signal.reason)
+    signal?.addEventListener('abort', onAbort, { once: true })
     const chunks = []
     let size = 0
     request.on('data', chunk => {
+      if (signal?.aborted) return
       size += chunk.length
       if (size > limit) {
         reject(Object.assign(new Error('请求太大'), { status: 413 }))
@@ -29,22 +33,30 @@ function readJson(request, limit) {
       chunks.push(chunk)
     })
     request.on('end', () => {
+      if (signal?.aborted) return
       try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')) }
       catch { reject(Object.assign(new Error('请求不是 JSON'), { status: 400 })) }
     })
     request.on('error', reject)
-  })
+  }).finally(() => signal?.removeEventListener('abort', onAbort))
 }
 
 function sentWith(baseUrl, apiKey) {
   return `\n本次发送：${baseUrl}，密钥 ${apiKey ? maskApiKey(apiKey) + '（' + apiKey.length + ' 位）' : '（空）'}`
 }
 
-export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnImpl, openImpl, back = '', wrapPage = null }) {
+export function createConnectionHandler({ modelsFile, mcpFile, readOnly = false, signal, fetchImpl, spawnImpl, openImpl, back = '', wrapPage = null }) {
   const renderPage = kind => (typeof wrapPage === 'function' ? wrapPage(connectionPageParts({ kind, back })) : connectionPage({ kind, back }))
+  // 宿主可在等待请求体、远端响应或 OAuth 回调时停用插件。每次写盘前再次检查。
+  function assertWritable() {
+    if (readOnly) throw Object.assign(new Error('READ_ONLY'), { status: 409 })
+    signal?.throwIfAborted()
+  }
   return async function handle(request, response) {
     const url = new URL(request.url || '/', 'http://127.0.0.1')
     try {
+      signal?.throwIfAborted()
+      if (!['GET', 'HEAD'].includes(request.method)) assertWritable()
       if (url.pathname === ROUTES.modelsPage && request.method === 'GET') {
         send(response, 200, renderPage('models'), 'text/html; charset=utf-8')
         return
@@ -63,7 +75,8 @@ export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnI
         return
       }
       if (url.pathname === ROUTES.models && request.method === 'PUT') {
-        const body = await readJson(request, 64 * 1024)
+        const body = await readJson(request, 64 * 1024, signal)
+        assertWritable()
         const state = saveModelsState(modelsFile, {
           providers: body.providers,
           activeId: body.activeId,
@@ -76,7 +89,8 @@ export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnI
         return
       }
       if (url.pathname === ROUTES.modelsCatalog && request.method === 'POST') {
-        const body = await readJson(request, 8192)
+        const body = await readJson(request, 8192, signal)
+        signal?.throwIfAborted()
         const saved = body.id ? listProviders(modelsFile).find(item => item.id === body.id) : null
         const baseUrl = (typeof body.baseUrl === 'string' && body.baseUrl.trim()) || saved?.baseUrl || ''
         const apiKey = (typeof body.apiKey === 'string' && body.apiKey.trim()) || saved?.apiKey || ''
@@ -84,9 +98,10 @@ export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnI
           send(response, 400, { ok: false, error: '请先填写 API 根地址' })
           return
         }
-        const models = await listRemoteModels({ baseUrl, apiKey, fetchImpl }).catch(error => {
+        const models = await listRemoteModels({ baseUrl, apiKey, fetchImpl, signal }).catch(error => {
           throw new Error(error.message + sentWith(baseUrl, apiKey))
         })
+        assertWritable()
         if (saved && models.length) {
           const all = listProviders(modelsFile).map(item => item.id === saved.id ? { ...item, models } : item)
           saveModelsState(modelsFile, { providers: all })
@@ -95,7 +110,8 @@ export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnI
         return
       }
       if (url.pathname === ROUTES.modelsProbe && request.method === 'POST') {
-        const body = await readJson(request, 4096)
+        const body = await readJson(request, 4096, signal)
+        signal?.throwIfAborted()
         const provider = listProviders(modelsFile).find(item => item.id === body.id)
         if (!provider) {
           send(response, 404, { ok: false, error: '没有这个模型厂商' })
@@ -109,10 +125,11 @@ export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnI
           apiKey,
           model,
           messages: [{ role: 'user', content: '只回复一个字：好' }],
-          fetchImpl,
+          fetchImpl, signal,
         }).catch(error => {
           throw new Error(error.message + sentWith(baseUrl, apiKey))
         })
+        signal?.throwIfAborted()
         send(response, 200, { ok: true, text, model })
         return
       }
@@ -126,14 +143,15 @@ export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnI
         return
       }
       if (url.pathname === ROUTES.mcpGoogleClient && request.method === 'PUT') {
-        const body = await readJson(request, 16 * 1024)
+        const body = await readJson(request, 16 * 1024, signal)
+        assertWritable()
         saveGoogleClient(mcpFile, { clientId: body.clientId, clientSecret: body.clientSecret })
         const client = readGoogleClient(mcpFile)
         send(response, 200, { ok: true, google: { clientId: client.clientId, hasSecret: Boolean(client.clientSecret) } })
         return
       }
       if (url.pathname === ROUTES.mcpGoogleAuth && request.method === 'POST') {
-        const body = await readJson(request, 4096)
+        const body = await readJson(request, 4096, signal)
         const service = GOOGLE_MCP.find(item => item.id === body.id)
         const client = readGoogleClient(mcpFile)
         if (!service) {
@@ -149,9 +167,10 @@ export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnI
           clientSecret: client.clientSecret,
           scopes: service.scopes,
           fetchImpl,
-          openImpl,
+          openImpl, signal,
         })
         const token = await login.done
+        assertWritable()
         if (!token.refresh_token) throw new Error('Google 没有返回刷新令牌，请重新同意授权')
         saveSession(mcpFile, service.id, {
           refreshToken: token.refresh_token,
@@ -164,7 +183,7 @@ export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnI
         return
       }
       if (url.pathname === ROUTES.mcpGoogleAuth && request.method === 'DELETE') {
-        const body = await readJson(request, 4096)
+        const body = await readJson(request, 4096, signal)
         const targetId = (typeof body.id === 'string' && body.id.trim()) || url.searchParams.get('id') || ''
         const service = GOOGLE_MCP.find(item => item.id === targetId)
         if (!service) {
@@ -173,20 +192,22 @@ export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnI
         }
         const session = readSession(mcpFile, service.id)
         const revoked = session
-          ? await revokeToken({ token: session.refreshToken || session.accessToken, fetchImpl })
+          ? await revokeToken({ token: session.refreshToken || session.accessToken, fetchImpl, signal })
           : false
+        assertWritable()
         deleteSession(mcpFile, service.id)
         saveServers(mcpFile, listServers(mcpFile).filter(item => item.id !== service.id))
         send(response, 200, { ok: true, id: service.id, revoked })
         return
       }
       if (url.pathname === ROUTES.mcp && request.method === 'PUT') {
-        const body = await readJson(request, 64 * 1024)
+        const body = await readJson(request, 64 * 1024, signal)
+        assertWritable()
         send(response, 200, { ok: true, servers: saveServers(mcpFile, body.servers) })
         return
       }
       if (url.pathname === ROUTES.mcpTools && request.method === 'POST') {
-        const body = await readJson(request, 4096)
+        const body = await readJson(request, 4096, signal)
         const server = listServers(mcpFile).find(item => item.id === body.id)
         if (!server) {
           send(response, 404, { ok: false, error: '没有这个 MCP' })
@@ -206,7 +227,8 @@ export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnI
           }
           const fresh = session.expiresAt > Date.now() + 30000
             ? session
-            : await refreshAccess({ clientId: client.clientId, clientSecret: client.clientSecret, refreshToken: session.refreshToken, fetchImpl })
+            : await refreshAccess({ clientId: client.clientId, clientSecret: client.clientSecret, refreshToken: session.refreshToken, fetchImpl, signal })
+          assertWritable()
           if (fresh.access_token) {
             saveSession(mcpFile, server.id, {
               refreshToken: session.refreshToken,
@@ -218,13 +240,17 @@ export function createConnectionHandler({ modelsFile, mcpFile, fetchImpl, spawnI
             server.accessToken = session.accessToken
           }
         }
-        const tools = await listMcpTools(server, { fetchImpl, spawnImpl })
+        signal?.throwIfAborted()
+        const tools = await listMcpTools(server, { fetchImpl, spawnImpl, signal })
+        signal?.throwIfAborted()
         send(response, 200, { ok: true, tools })
         return
       }
       send(response, 404, { ok: false, error: '没有这个接口' })
     } catch (error) {
-      if (!response.headersSent) send(response, error.status || 502, { ok: false, error: error.message || '连接失败' })
+      if (response.headersSent || response.destroyed) return
+      if (signal?.aborted) return send(response, 503, { ok: false, error: 'CONNECTION_STOPPED' })
+      send(response, error.status || 502, { ok: false, error: error.message || '连接失败' })
     }
   }
 }

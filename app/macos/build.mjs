@@ -3,7 +3,10 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { buildSync } from 'esbuild'
-import { DESKTOP } from '../../core/contracts/spec.js'
+import { petBuildConfig } from './native-plugin-config.mjs'
+import { buildWorkPage } from './work/build.mjs'
+import { buildWorkFiles } from './build-work-files.mjs'
+import { buildWorkVisual } from './build-work-visual.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -54,16 +57,10 @@ if (mask.status !== 0) throw new Error(mask.stderr || 'portrait mask failed')
 const iconutil = spawnSync('iconutil', ['-c', 'icns', join(here, '.build/icon.iconset'), '-o', join(resources, 'AppIcon.icns')])
 if (iconutil.status !== 0) throw new Error(iconutil.stderr?.toString() || 'iconutil failed')
 
-const node = spawnSync('which', ['node'], { encoding: 'utf8' })
-if (node.status !== 0 || !node.stdout.trim()) throw new Error('node not found')
-writeFileSync(join(here, '.build/PetBuildConfig.h'), `#define CHONKYFISH_NODE ${JSON.stringify(node.stdout.trim())}
-#define CHONKYFISH_PAGE_SERVER ${JSON.stringify(join(root, 'app/desktop/page-server.js'))}
-#define CHONKYFISH_ROUTE_PAGE ${JSON.stringify(DESKTOP.routes.page)}
-#define CHONKYFISH_ROUTE_PREFERENCES ${JSON.stringify(DESKTOP.routes.preferences)}
-#define CHONKYFISH_ROUTE_CHAT_SEND ${JSON.stringify(DESKTOP.routes.chatSend)}
-#define CHONKYFISH_ROUTE_CHAT_STREAM ${JSON.stringify(DESKTOP.routes.chatStream)}
-#define CHONKYFISH_ROUTE_CHAT_STOP ${JSON.stringify(DESKTOP.routes.chatStop)}
-`)
+writeFileSync(join(here, '.build/PetBuildConfig.h'), petBuildConfig())
+buildWorkFiles(macos)
+buildWorkVisual(macos)
+buildWorkPage(join(resources, 'work.html'))
 
 writeFileSync(join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -75,6 +72,7 @@ writeFileSync(join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
+<key>NSFocusStatusUsageDescription</key><string>允许大肥鱼在你开启专注模式时静默工作提醒。</string>
 </dict></plist>
 `)
 
@@ -87,9 +85,13 @@ const compiled = spawnSync('clang', [
   '-framework', 'JavaScriptCore',
   '-framework', 'QuartzCore',
   '-framework', 'WebKit',
+  '-framework', 'Intents',
   '-I', join(here, '.build'),
   '-o', join(macos, 'ChonkyFishPet'),
   ...[
+    'WorkHostProcess.m',
+    'WorkWindow.m',
+    'WorkVisualStore.m',
     'PetPowerGuard.m',
     'PetHostProcess.m',
     'PetChatClient.m',

@@ -11,10 +11,12 @@
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { shanghaiStamp } from '../../../core/modules/memory/core.js'
+import { createFishRuntime } from '../fish-runtime.js'
+import { install as installMemory } from '../modules/memory.js'
 import { startPageServer } from '../page-server.js'
 
 const results = []
@@ -108,6 +110,33 @@ async function startMockOpenAi({ mode = 'sse', chatReply = '哇，主人也喜�
     close: () => new Promise(resolve => server.close(resolve)),
   }
 }
+
+await test('技能插件停用时仍写活跃会话索引，不调用技能服务或自行写库', async () => {
+  const home = makeTempHome()
+  const paths = { memory: join(home, 'memory'), skills: join(home, 'skills'), workspace: home }
+  const runtime = createFishRuntime({
+    sessionFile: join(home, 'session.json'),
+    sendTurn: async () => ({ text: '收到' }),
+  })
+  let writes = 0
+  try {
+    const memory = await installMemory(runtime, {
+      resources: { paths, spec: { PRESET: 'chonkyfish' }, getConfig: () => ({ memory: { enabled: true } }) },
+      isActive: id => id !== 'companion.skills',
+      skillsService: { run: async () => { writes += 1 } },
+    })
+    runtime.track(memory.close)
+    await runtime.send('你好')
+    await runtime.close()
+    assert.equal(writes, 0)
+    assert.equal(existsSync(paths.skills), false)
+    const day = shanghaiStamp(Date.parse(runtime.getEntries()[0].at)).date
+    assert.ok(readFileSync(join(paths.memory, 'sessions', day + '.md'), 'utf8').includes(runtime.sessionId))
+  } finally {
+    await runtime.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
 
 await test('未配模型时事件引擎只采集 turn 并落库；同时发布记忆技能并写活跃会话索引', async () => {
   const home = makeTempHome()

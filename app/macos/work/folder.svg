@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="folio" viewBox="0 0 300 230" fill="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="rear" x1="0" y1="0" x2=".75" y2="1"><stop stop-color="#70b9ff"/><stop offset="1" stop-color="#2473d4"/></linearGradient>
+      <linearGradient id="front" x1=".3" y1="0" x2=".45" y2="1"><stop stop-color="#a2dbff"/><stop offset=".5" stop-color="#66b1ff"/><stop offset="1" stop-color="#438eea"/></linearGradient>
+      <linearGradient id="paper" x1=".5" y1=".2" x2=".45" y2=".95"><stop stop-color="white"/><stop offset="1" stop-color="#dceaff"/></linearGradient>
+      <linearGradient id="term" x1=".1" y1=".1" x2=".9" y2="1"><stop stop-color="#5178b3"/><stop offset="1" stop-color="#143569"/></linearGradient>
+      <filter id="cast" x="-30%" y="-40%" width="180%" height="200%"><feDropShadow dx="0" dy="8" stdDeviation="7" flood-color="#295db0" flood-opacity=".24"/></filter>
+    </defs>
+    <g filter="url(#cast)">
+      <path d="M55 75Q54 63 67 63H113Q119 63 125 71L132 79H227Q239 79 238 92L231 173Q230 185 218 185H75Q63 185 62 173Z" fill="url(#rear)" stroke="#4894e4" stroke-width="1.5"/>
+      <g transform="rotate(-9 135 103)">
+        <rect x="82" y="44" width="114" height="127" rx="10" fill="#c0dcff" stroke="#87b4ed" stroke-width="1.5"/>
+        <rect x="88" y="49" width="105" height="125" rx="7" fill="#e2f1ff"/>
+      </g>
+      <g transform="rotate(8 165 102)">
+        <rect x="108" y="35" width="108" height="136" rx="10" fill="url(#paper)" stroke="#afcefa" stroke-width="1.5"/>
+        <path d="M125 54h35" stroke="#508cd8" stroke-width="6" stroke-linecap="round"/>
+        <path d="M125 71h71m-71 12h57m-57 12h66" stroke="#bfd8f6" stroke-width="5" stroke-linecap="round"/>
+        <circle cx="193" cy="53" r="11" fill="#51bca4"/><path d="m188 53 3 3 6-7" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <path d="M62 104Q48 104 51 118L61 177Q63 188 76 188H221Q234 188 236 175L247 117Q249 104 235 104H177Q170 104 165 109L158 115H73Z" fill="#4593e1" stroke="#478ddb" stroke-width="1.5"/>
+      <path d="M60 105H151Q156 105 161 101L171 92Q176 88 183 88H236Q250 88 247 102L235 172Q233 184 219 184H75Q64 184 62 172L50 118Q47 105 60 105Z" fill="url(#front)" stroke="#b8e6ff" stroke-width="2.3"/>
+      <path d="M100 137q11-9 22 0t22 0 22 0 22 0" stroke="#fff" opacity=".85" stroke-width="5" stroke-linecap="round"/>
+      <path d="M106 148q9-7 18 0t18 0 18 0" stroke="#fff" opacity=".5" stroke-width="4" stroke-linecap="round"/>
+      <g transform="rotate(-6 211 171)">
+        <rect x="177" y="146" width="70" height="55" rx="13" fill="url(#term)" stroke="#ecf7ff" stroke-width="3"/>
+        <path d="m192 164 11 10-11 9m18-1h17" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+    </g>
+  </svg>

@@ -14,9 +14,10 @@ export const MENUS = [
   ['schedule', '日程', '鱼鱼给自己排的提醒与到点安排', 'schedule', DESKTOP.routes.schedulePage],
   ['skills', '技能', '鱼鱼学会的技能与经验', 'skills', DESKTOP.routes.skillsPage],
   ['abs', 'ABS 实验台', '内部驱动、行动倾向与时间节律', 'abs', `${DESKTOP.routes.page}?view=abs`],
-  ['preferences', '设置', '语音、通用开关与导入导出', 'preferences', DESKTOP.routes.settingsPage],
+  ['preferences', '设置', '已加载功能的设置与桌面偏好', 'preferences', DESKTOP.routes.settingsPage],
   ['models', '模型厂商', 'OpenAI 兼容接口，流式 stream 回复', 'models', ROUTES.modelsPage],
   ['mcp', '外部 MCP', 'Google OAuth 与自定义远程/本地工具', 'mcp', ROUTES.mcpPage],
+  ['plugins', '插件管理', '管理桌面插件、权限与运行状态', 'plugins', DESKTOP.routes.plugins],
   ['ui-kit', '组件库', 'Apple 桌面设计规范与交互组件预览', 'uikit', DESKTOP.routes.uiKitPage],
 ]
 export const VIEWS = ['chat', 'wallet', 'settings', 'sense', 'diary', 'social', 'abs']
@@ -25,10 +26,11 @@ export const SIDEBAR_GROUPS = [
   { label: '概览', ids: ['home'] },
   { label: '日常陪伴', ids: ['chat', 'wallet', 'settings', 'sense', 'diary', 'social'] },
   { label: '驱动与日程', ids: ['schedule', 'skills', 'abs'] },
-  { label: '系统与接入', ids: ['models', 'mcp', 'preferences', 'ui-kit'] },
+  { label: '系统与接入', ids: ['models', 'mcp', 'preferences', 'plugins', 'ui-kit'] },
 ]
 
 export const MENU_ICONS = {
+  plugins: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h5a3 3 0 1 1 6 0h5v5a3 3 0 1 1 0 6v5h-5a3 3 0 1 0-6 0H4v-5a3 3 0 1 0 0-6Z"/></svg>',
   chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7A8.4 8.4 0 0 1 4 11.5a8.5 8.5 0 0 1 4.7-7.6A8.4 8.4 0 0 1 12.5 3h.5a8.5 8.5 0 0 1 8 8v.5Z"/></svg>',
   wallet: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10V7a3 3 0 0 1 3-3h10"/><circle cx="16.5" cy="13" r="1.2" fill="currentColor" stroke="none"/></svg>',
   settings: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06-1.9 1.9-.06-.06A1.65 1.65 0 0 0 16 18.4a1.65 1.65 0 0 0-1 1.52V20h-2.7v-.09A1.65 1.65 0 0 0 11 18.4a1.65 1.65 0 0 0-1.82.33l-.06.06-1.9-1.9.06-.06A1.65 1.65 0 0 0 7.6 15a1.65 1.65 0 0 0-1.52-1H6v-2.7h.09A1.65 1.65 0 0 0 7.6 10a1.65 1.65 0 0 0-.33-1.82l-.06-.06 1.9-1.9.06.06A1.65 1.65 0 0 0 11 6.6a1.65 1.65 0 0 0 1-1.52V5h2.7v.09A1.65 1.65 0 0 0 16 6.6a1.65 1.65 0 0 0 1.82-.33l.06-.06 1.9 1.9-.06.06A1.65 1.65 0 0 0 19.4 10a1.65 1.65 0 0 0 1.52 1H21v2.7h-.09A1.65 1.65 0 0 0 19.4 15Z"/></svg>',
@@ -45,19 +47,33 @@ export const MENU_ICONS = {
   home: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/></svg>',
 }
 
-export function renderNavItems(activeView) {
-  return MENUS.map(([id, title, _detail, _icon, href]) => {
+// 启停选择须重启后生效，页面入口只使用此刻已经加载的贡献。
+export function isPluginActive(hostMode, id) {
+  return !hostMode?.catalog || hostMode.catalog.active.includes(id)
+}
+
+export function isViewActive(hostMode, view) {
+  const catalog = hostMode?.catalog
+  return !catalog || catalog.plugins.some(plugin => catalog.active.includes(plugin.id) && plugin.views.includes(view))
+}
+
+export function activeMenus(hostMode) {
+  return MENUS.filter(([view]) => isViewActive(hostMode, view))
+}
+
+export function renderNavItems(activeView, hostMode) {
+  return activeMenus(hostMode).map(([id, title, _detail, _icon, href]) => {
     const target = href || `${DESKTOP.routes.page}?view=${id}`
     const current = id === activeView ? ' aria-current="page"' : ''
     return `<a class="desktop-nav-pill${id === activeView ? ' is-active' : ''}" href="${target}"${current}>${title}</a>`
   }).join('')
 }
 
-export function renderSidebarGroups(activeView) {
-  const byId = new Map(MENUS.map(item => [item[0], item]))
+export function renderSidebarGroups(activeView, hostMode) {
+  const byId = new Map(activeMenus(hostMode).map(item => [item[0], item]))
   return SIDEBAR_GROUPS.map(group => {
     const items = group.ids.map(id => {
-      if (id === 'home') {
+      if (id === 'home' && isViewActive(hostMode, id)) {
         const active = activeView === 'home'
         return `<a class="cf-sidebar-item${active ? ' is-active' : ''}" href="${DESKTOP.routes.page}"${active ? ' aria-current="page"' : ''}>${MENU_ICONS.home}<span>概览主页</span></a>`
       }
@@ -68,6 +84,7 @@ export function renderSidebarGroups(activeView) {
       const active = id === activeView
       return `<a class="cf-sidebar-item${active ? ' is-active' : ''}" href="${target}"${active ? ' aria-current="page"' : ''}>${MENU_ICONS[iconKey] || ''}<span>${title}</span></a>`
     }).join('')
+    if (!items) return ''
     return `<div class="cf-sidebar-group"><div class="cf-sidebar-label">${group.label}</div>${items}</div>`
   }).join('')
 }

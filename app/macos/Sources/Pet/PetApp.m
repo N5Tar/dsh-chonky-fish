@@ -1,8 +1,12 @@
 #import <Cocoa/Cocoa.h>
 #import "PetHostProcess.h"
+#import "PetBuildConfig.h"
 #import "PetPowerGuard.h"
 #import "PetBubbleController.h"
 #import "PetView.h"
+#import "PetMenu.h"
+#import "WorkWindow.h"
+#import "WorkHostProcess.h"
 
 extern NSRect PetFrame(NSRect visible, BOOL hidden);
 extern id PetPanelCreate(NSRect frame);
@@ -63,28 +67,80 @@ static void PetInstallMainMenu(void) {
     image.size = NSMakeSize(18, 18);
     _status.button.image = image;
     _status.button.title = @"鱼";
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(onHostReady:) name:ChonkyFishHostReadyNotification object:PetHostProcess.shared];
+    [center addObserver:self selector:@selector(onHostStopped:) name:ChonkyFishHostStoppedNotification object:PetHostProcess.shared];
+    [center addObserver:self selector:@selector(onPluginResult:) name:ChonkyFishPluginResultNotification object:PetHostProcess.shared];
+    [self buildStatusMenu];
+    [PetHostProcess.shared startInBackground];
+}
+
+- (NSMenuItem *)addItem:(NSString *)title action:(SEL)action toMenu:(NSMenu *)menu {
+    NSMenuItem *item = [menu addItemWithTitle:title action:action keyEquivalent:@""];
+    item.target = self;
+    return item;
+}
+
+- (void)buildStatusMenu {
     NSMenu *menu = [[NSMenu alloc] init];
     menu.delegate = self;
-    NSMenuItem *show = [[NSMenuItem alloc] initWithTitle:@"显示大肥鱼" action:@selector(showPetFromMenu:) keyEquivalent:@""];
-    show.target = self;
-    [menu addItem:show];
-    NSMenuItem *quickChat = [[NSMenuItem alloc] initWithTitle:@"快速对话…" action:@selector(openQuickChatFromMenu:) keyEquivalent:@""];
-    quickChat.target = self;
-    [menu addItem:quickChat];
-    _preventSleepItem = [[NSMenuItem alloc] initWithTitle:@"锁屏保持运行（不休眠）" action:@selector(togglePreventSleepFromMenu:) keyEquivalent:@""];
-    _preventSleepItem.target = self;
-    _preventSleepItem.toolTip = @"阻止 macOS 空闲系统睡眠，仅锁屏/熄屏时日程与后台陪伴继续运行（合盖仍休眠）";
-    [menu addItem:_preventSleepItem];
+    [self addItem:@"打开面板" action:@selector(openHomeFromMenu:) toMenu:menu];
+    if ([PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK]) {
+        [self addItem:@"打开工作台" action:@selector(openWorkFromMenu:) toMenu:menu];
+    }
+    [self addItem:@"插件管理…" action:@selector(openPluginsFromMenu:) toMenu:menu];
+    if (_view) [self addItem:@"显示大肥鱼" action:@selector(showPetFromMenu:) toMenu:menu];
+    if (_view.onQuickChatTap) [self addItem:@"快速对话…" action:@selector(openQuickChatFromMenu:) toMenu:menu];
+    _preventSleepItem = nil;
+    if ([PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_PREFERENCES]) {
+        _preventSleepItem = [self addItem:@"锁屏保持运行（不休眠）" action:@selector(togglePreventSleepFromMenu:) toMenu:menu];
+        _preventSleepItem.toolTip = @"阻止 macOS 空闲系统睡眠，仅锁屏/熄屏时日程与后台陪伴继续运行（合盖仍休眠）";
+    }
     [menu addItem:[NSMenuItem separatorItem]];
     [menu addItemWithTitle:@"退出" action:@selector(terminate:) keyEquivalent:@"q"];
     _status.menu = menu;
     [self syncPreventSleepMenuState];
+}
 
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(onPreventSleepChanged:)
-                                                 name:ChonkyFishPreventSleepChangedNotification
-                                               object:nil];
+- (void)onHostReady:(NSNotification *)notification {
+    [self unloadContributions];
+    if ([PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_AVATAR]) [self showAvatar];
+    BOOL quickChat = [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_QUICK_CHAT];
+    BOOL notices = [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_NOTICE] && !PetHostProcess.shared.isCompanionReadOnly;
+    if (_view && (quickChat || notices)) [self startBubblesWithChat:quickChat notices:notices];
+    if ([PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_PREFERENCES]) {
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(onPreventSleepChanged:)
+                                                     name:ChonkyFishPreventSleepChangedNotification object:nil];
+    }
+    [self buildStatusMenu];
+}
 
+- (void)onHostStopped:(NSNotification *)notification {
+    [self unloadContributions];
+    [self buildStatusMenu];
+    if ([notification.userInfo[@"pending"] boolValue]) {
+        PetPluginResult(@{@"ok":@NO, @"error":@"连接中断，保存结果未确认，请重新打开插件管理页核对。"});
+    }
+}
+
+- (void)onPluginResult:(NSNotification *)notification {
+    PetPluginResult(notification.userInfo);
+}
+
+- (void)unloadContributions {
+    SetWorkNoticeHandler(nil);
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:ChonkyFishPreventSleepChangedNotification object:nil];
+    [_bubbleController shutdown];
+    _bubbleController = nil;
+    [_view shutdown];
+    _view = nil;
+    [_panel orderOut:nil];
+    [_panel setContentView:nil];
+    _panel = nil;
+    PetClosePages();
+}
+
+- (void)showAvatar {
     NSScreen *screen = NSScreen.mainScreen;
     NSURL *root = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"random"];
     NSRect frame = PetFrame(screen.visibleFrame, NO);
@@ -94,18 +150,34 @@ static void PetInstallMainMenu(void) {
     [panel orderFrontRegardless];
     _panel = panel;
     _view = view;
+}
 
+- (void)startBubblesWithChat:(BOOL)quickChat notices:(BOOL)notices {
+    NSWindow *panel = _panel;
+    PetView *view = _view;
     PetBubbleController *bubble = [[PetBubbleController alloc] initWithPetWindow:panel];
     _bubbleController = bubble;
     __weak PetBubbleController *weakBubble = bubble;
-    view.onQuickChatTap = ^{
-        [weakBubble toggleQuickInput];
-    };
     view.onAnchorChanged = ^(NSRect petFrame, BOOL hidden) {
         [weakBubble updatePetFrame:petFrame hidden:hidden];
     };
-    [bubble start];
-    [PetHostProcess.shared startInBackground];
+    if (quickChat) {
+        view.onQuickChatTap = ^{ [weakBubble toggleQuickInput]; };
+        [bubble start];
+    }
+    if (notices) SetWorkNoticeHandler(^(WorkNoticeKind kind) { [weakBubble showWorkNotice:kind]; });
+}
+
+- (void)openHomeFromMenu:(id)sender {
+    PetOpenMenu(nil);
+}
+
+- (void)openWorkFromMenu:(id)sender {
+    OpenWorkWindow();
+}
+
+- (void)openPluginsFromMenu:(id)sender {
+    PetOpenPlugins();
 }
 
 - (void)onPreventSleepChanged:(NSNotification *)notification {
@@ -133,17 +205,42 @@ static void PetInstallMainMenu(void) {
     (void)sender;
     BOOL next = ![PetPowerGuard.shared preventIdleSleep];
     [PetHostProcess.shared syncPreventIdleSleepPreference:next];
-    _preventSleepItem.state = next ? NSControlStateValueOn : NSControlStateValueOff;
+    [self syncPreventSleepMenuState];
 }
 
-- (void)applicationWillTerminate:(NSNotification *)notification {
-    (void)notification;
-    [_bubbleController shutdown];
-    [PetHostProcess.shared shutdown];
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    if (!ConfirmWorkQuit()) return NSTerminateCancel;
+    FlushWorkDrafts(^(BOOL saved) {
+        if (!saved) {
+            NSAlert *alert = [NSAlert new];
+            alert.messageText = @"工作台草稿可能尚未保存";
+            alert.informativeText = @"现在退出可能丢失最近的修改。";
+            [alert addButtonWithTitle:@"返回工作台"];
+            [alert addButtonWithTitle:@"仍然退出"];
+            if ([alert runModal] != NSAlertSecondButtonReturn) {
+                CancelWorkQuit();
+                [sender replyToApplicationShouldTerminate:NO];
+                OpenWorkWindow();
+                return;
+            }
+        }
+        [[NSNotificationCenter defaultCenter] removeObserver:self];
+        [self unloadContributions];
+        self->_status.menu = nil;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            [PetHostProcess.shared shutdown];
+            [WorkHostProcess waitForShutdown];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [sender replyToApplicationShouldTerminate:YES];
+            });
+        });
+    });
+    return NSTerminateLater;
 }
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
-    [_view showPet];
+    if (_view) [_view showPet];
+    else PetOpenMenu(nil);
     return NO;
 }
 

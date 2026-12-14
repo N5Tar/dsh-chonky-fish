@@ -1,0 +1,173 @@
+import { randomUUID } from 'node:crypto'
+import { existsSync, lstatSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { DESKTOP } from '../../../core/contracts/spec.js'
+import { acquireDesktopLock } from '../plugin-host.js'
+
+export class WorkError extends Error {}
+export function reject(message) { throw new WorkError(message) }
+export const locked = "('starting','running','waiting','cancelling','unknown')"
+export const now = () => new Date().toISOString()
+
+export function openDatabase(directory) {
+  if (!lstatSync(directory).isDirectory()) reject('工作目录不可用。')
+  const data = join(directory, DESKTOP.files.workDirectory)
+  mkdirSync(data, { recursive: true, mode: 0o700 })
+  const folder = lstatSync(data)
+  if (!folder.isDirectory() || folder.uid !== process.getuid() || folder.mode & 0o077) reject('工作目录不可用。')
+  for (const name of [DESKTOP.files.workStore, DESKTOP.files.pluginLock]) {
+    const path = join(data, name)
+    if (existsSync(path)) {
+      const stat = lstatSync(path)
+      if (!stat.isFile() || stat.nlink !== 1) reject('工作记录不可用。')
+    }
+  }
+  // Only one work host can schedule turns against this database.
+  const release = acquireDesktopLock(data)
+  let db
+  function close() { try { db?.close() } finally { release() } }
+  function transaction(action) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      db.exec('UPDATE settings SET revision = revision + 1')
+      const result = action()
+      db.exec('COMMIT')
+      return result
+    } catch (error) { db.exec('ROLLBACK'); throw error }
+  }
+  try {
+    db = new DatabaseSync(join(data, DESKTOP.files.workStore))
+    db.exec('PRAGMA trusted_schema = OFF; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON; BEGIN IMMEDIATE')
+    const version = db.prepare('PRAGMA user_version').get().user_version
+    if (version > DESKTOP.work.schema || version < 0) reject('工作库版本不兼容。')
+    if (version === 0) db.exec(`
+      CREATE TABLE project(
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT UNIQUE NOT NULL,
+        device TEXT NOT NULL, inode TEXT NOT NULL, UNIQUE(device, inode)
+      ) STRICT;
+      CREATE TABLE thread(
+        id TEXT PRIMARY KEY, projectId TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        provider TEXT NOT NULL CHECK(provider IN ('codex', 'agy')),
+        draft TEXT NOT NULL DEFAULT '', updatedAt TEXT NOT NULL
+      ) STRICT;
+    `)
+    if (version < 2) db.exec(`
+      ALTER TABLE thread ADD COLUMN title TEXT NOT NULL DEFAULT '';
+      ALTER TABLE thread ADD COLUMN sessionId TEXT;
+      ALTER TABLE thread ADD COLUMN accountKey TEXT;
+      ALTER TABLE thread ADD COLUMN model TEXT NOT NULL DEFAULT '';
+      ALTER TABLE thread ADD COLUMN turnId TEXT;
+      CREATE TABLE settings(revision INTEGER NOT NULL, noticeLevel TEXT NOT NULL) STRICT;
+      INSERT INTO settings VALUES(0, 'off');
+      CREATE TABLE turn(
+        id TEXT PRIMARY KEY, threadId TEXT NOT NULL REFERENCES thread(id) ON DELETE CASCADE,
+        inputId TEXT NOT NULL UNIQUE, status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '',
+        pid INTEGER, updatedAt TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX turn_lock ON turn(status,threadId);
+      CREATE TABLE message(
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, threadId TEXT NOT NULL,
+        turnId TEXT NOT NULL REFERENCES turn(id) ON DELETE CASCADE,
+        role TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX timeline ON message(threadId,seq);
+      CREATE INDEX by_turn ON message(turnId,role);
+      CREATE TABLE pending(
+        id TEXT PRIMARY KEY, turnId TEXT NOT NULL REFERENCES turn(id) ON DELETE CASCADE, body TEXT NOT NULL
+      ) STRICT;
+    `)
+    if (version < 4) {
+      // Previous CLI session IDs belonged to private homes. They must never
+      // select a session in the user's local CLI or trigger replay of old text.
+      if (version >= 2) {
+        const linked = db.prepare(`SELECT t.id,t.turnId FROM thread t
+          JOIN turn ON turn.id=t.turnId AND turn.threadId=t.id WHERE t.sessionId IS NOT NULL`).all()
+        const note = db.prepare(`INSERT INTO message(id,threadId,turnId,role,title,text,status)
+          VALUES(?,?,?,'system','','工作台已改用本机 CLI 登录。旧消息仅供查看，下一条消息会开启新的 CLI 上下文。','')`)
+        for (const row of linked) note.run(randomUUID(), row.id, row.turnId)
+        db.exec(`
+          UPDATE thread SET sessionId=NULL,accountKey=NULL,model='';
+          UPDATE turn SET error='上次未能连接执行器。再次发送会使用本机 CLI 登录。'
+            WHERE status='failed' AND error IN (
+              '执行器尚未登录或登录已失效，请在对应的隔离环境中登录。',
+              '无法确认当前 Codex 账号与原线程一致，请使用原账号重新登录。',
+              '无法验证或启动隔离执行器。'
+            );
+          DROP TABLE IF EXISTS retire;
+        `)
+      }
+      if (version === 3) db.exec('ALTER TABLE thread DROP COLUMN legacyProvider')
+    }
+    if (version < 5) db.exec(`
+      ALTER TABLE thread ADD COLUMN effort TEXT NOT NULL DEFAULT ''
+        CHECK(effort='' OR (provider='codex' AND model!=''));
+    `)
+    if (version < 6) db.exec(`
+      ALTER TABLE turn ADD COLUMN provider TEXT CHECK(provider IN ('codex','agy'));
+      UPDATE turn SET provider=(SELECT provider FROM thread WHERE id=turn.threadId);
+      CREATE TABLE providerSession(
+        threadId TEXT NOT NULL REFERENCES thread(id) ON DELETE CASCADE,
+        provider TEXT NOT NULL CHECK(provider IN ('codex','agy')),
+        sessionId TEXT NOT NULL, accountKey TEXT, seenSeq INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(threadId,provider)
+      ) STRICT;
+      INSERT INTO providerSession(threadId,provider,sessionId,accountKey,seenSeq)
+        SELECT id,provider,sessionId,accountKey,coalesce((SELECT max(seq) FROM message WHERE threadId=thread.id),0)
+        FROM thread WHERE sessionId IS NOT NULL;
+      ALTER TABLE thread DROP COLUMN sessionId;
+      ALTER TABLE thread DROP COLUMN accountKey;
+    `)
+    // Pre-v7 CLI history contains the workbench's old tool restrictions. Start
+    // clean on the next explicit send, retaining account pins and local history.
+    if (version < 7) db.exec("UPDATE providerSession SET sessionId='',seenSeq=0")
+    // Pre-v8 steps may only have a title. Never infer historical tool output.
+    if (version < 8) db.exec(`
+      CREATE TABLE IF NOT EXISTS stepInfo(
+        messageId TEXT PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL, summary TEXT NOT NULL, startedAt INTEGER NOT NULL,
+        exitCode INTEGER, durationMs INTEGER
+      ) STRICT;
+    `)
+    if (version < 9) db.exec(`
+      CREATE TABLE IF NOT EXISTS agentThread(
+        messageId TEXT PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+        nativeTurnId TEXT, childId TEXT NOT NULL, revision INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS agentItem(
+        seq INTEGER PRIMARY KEY, messageId TEXT NOT NULL REFERENCES agentThread(messageId) ON DELETE CASCADE,
+        itemKey TEXT NOT NULL, body TEXT NOT NULL, UNIQUE(messageId,itemKey)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS agent_timeline ON agentItem(messageId,seq);
+    `)
+    if (version < 10) db.exec(`
+      CREATE TABLE IF NOT EXISTS checkout(
+        threadId TEXT PRIMARY KEY REFERENCES thread(id) ON DELETE CASCADE,
+        id TEXT UNIQUE NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('local','worktree')),
+        branch TEXT NOT NULL, isRemote INTEGER NOT NULL, startFromOrigin INTEGER NOT NULL,
+        path TEXT, device TEXT, inode TEXT
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS checkout_path ON checkout(path);
+    `)
+    // A missing directory alone must never authorize recreating a worktree.
+    if (version < 11 && !db.prepare('PRAGMA table_info(checkout)').all().some(c => c.name === 'cleaned')) {
+      db.exec('ALTER TABLE checkout ADD COLUMN cleaned INTEGER NOT NULL DEFAULT 0 CHECK(cleaned IN (0,1))')
+    }
+    // Settlement is an explicit conversation choice, independent of a turn's outcome.
+    if (version < 12 && !db.prepare('PRAGMA table_info(thread)').all().some(c => c.name === 'settledAt')) {
+      db.exec('ALTER TABLE thread ADD COLUMN settledAt TEXT')
+    }
+    if (version < DESKTOP.work.schema) db.exec(`PRAGMA user_version = ${DESKTOP.work.schema}`)
+    // Crash recovery is a view-only transition. Replaying a prompt or old approval is unsafe.
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS turn_thread ON turn(threadId);
+      UPDATE turn SET status='unknown',error='连接已中断，请核实上次执行的结果。'
+        WHERE status IN ('starting','running','waiting','cancelling');
+      UPDATE message SET status='failed' WHERE status='running';
+      DELETE FROM pending;
+      UPDATE settings SET revision = revision + 1;
+      COMMIT;
+    `)
+    return { db, close, transaction }
+  } catch (error) { close(); throw error }
+}

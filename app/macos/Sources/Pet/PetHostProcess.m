@@ -1,18 +1,55 @@
 #import "PetHostProcess.h"
 #import "PetPowerGuard.h"
 #import "PetBuildConfig.h"
+#import <fcntl.h>
+#import <signal.h>
 
 NSNotificationName const ChonkyFishHostReadyNotification = @"ChonkyFishHostReadyNotification";
+NSNotificationName const ChonkyFishHostStoppedNotification = @"ChonkyFishHostStoppedNotification";
+NSNotificationName const ChonkyFishPluginResultNotification = @"ChonkyFishPluginResultNotification";
+
+static NSDictionary *ReadObject(NSString *line, NSString *prefix) {
+    NSData *payload = [[line substringFromIndex:prefix.length] dataUsingEncoding:NSUTF8StringEncoding];
+    id object = [NSJSONSerialization JSONObjectWithData:payload options:0 error:NULL];
+    return [object isKindOfClass:NSDictionary.class] ? object : nil;
+}
+
+static BOOL SendCommand(NSTask *task, NSDictionary *command) {
+    if (!task.running) return NO;
+    NSMutableData *frame = [[NSJSONSerialization dataWithJSONObject:command options:0 error:NULL] mutableCopy];
+    if (!frame) return NO;
+    [frame appendBytes:"\n" length:1];
+    NSPipe *pipe = task.standardInput;
+    return [pipe.fileHandleForWriting writeData:frame error:NULL];
+}
+
+static NSSet<NSString *> *ActivePlugins(NSDictionary *catalog) {
+    NSDictionary *factories = CHONKYFISH_NATIVE_FACTORIES;
+    NSMutableSet *active = [NSMutableSet set];
+    for (NSDictionary *row in catalog[@"plugins"]) {
+        if (![row isKindOfClass:NSDictionary.class] || ![row[@"id"] isKindOfClass:NSString.class]) continue;
+        NSString *identifier = row[@"id"];
+        NSArray *binding = factories[identifier];
+        if (![catalog[@"active"] containsObject:identifier]) continue;
+        if (binding && (![binding[0] isEqual:row[@"native"]] || ![binding[1] isEqual:row[@"version"]])) continue;
+        [active addObject:identifier];
+    }
+    return active;
+}
 
 @implementation PetHostProcess {
     dispatch_queue_t _lifecycleQueue;
     NSObject *_stateLock;
     NSTask *_task;
+    dispatch_semaphore_t _ended;
     NSInteger _port;
-    NSMutableString *_stdoutBuffer;
-    BOOL _hasLocalOverride;
-    BOOL _localOverrideValue;
+    NSMutableData *_stdoutBuffer;
+    NSDictionary *_catalog;
+    NSSet<NSString *> *_active;
+    BOOL _changePending;
     BOOL _shuttingDown;
+    NSString *_availabilityID;
+    void (^_whenAvailable)(void);
 }
 
 + (instancetype)shared {
@@ -28,195 +65,272 @@ NSNotificationName const ChonkyFishHostReadyNotification = @"ChonkyFishHostReady
     self = [super init];
     if (self) {
         _lifecycleQueue = dispatch_queue_create("local.chonkyfish.pet.host-process", DISPATCH_QUEUE_SERIAL);
-        _stateLock = [[NSObject alloc] init];
-        _stdoutBuffer = [NSMutableString string];
-        _port = 0;
+        _stateLock = [NSObject new];
+        _stdoutBuffer = [NSMutableData data];
     }
     return self;
 }
 
-- (void)consumeStdoutText:(NSString *)chunkText {
-    if (chunkText.length == 0) return;
-    NSMutableArray<NSNumber *> *prefUpdates = [NSMutableArray array];
+- (void)post:(NSNotificationName)name task:(NSTask *)task info:(NSDictionary *)info {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @synchronized (self->_stateLock) {
+            // Deliver teardown before any later host's ready notification, even on an immediate retry.
+            if (self->_shuttingDown || (task && self->_task != task)) return;
+        }
+        [[NSNotificationCenter defaultCenter] postNotificationName:name object:self userInfo:info];
+    });
+}
+
+// Split complete byte frames before decoding. A UTF-8 plugin title may span pipe reads.
+- (void)consume:(NSData *)chunk task:(NSTask *)task ready:(dispatch_semaphore_t)ready {
     @synchronized (_stateLock) {
-        [_stdoutBuffer appendString:chunkText];
-        while (YES) {
-            NSRange nl = [_stdoutBuffer rangeOfString:@"\n"];
+        if (_task != task || _shuttingDown) return;
+        [_stdoutBuffer appendData:chunk];
+        NSData *newline = [NSData dataWithBytes:"\n" length:1];
+        while (_stdoutBuffer.length) {
+            NSRange nl = [_stdoutBuffer rangeOfData:newline options:0 range:NSMakeRange(0, _stdoutBuffer.length)];
             if (nl.location == NSNotFound) break;
-            NSString *line = [[_stdoutBuffer substringToIndex:nl.location]
-                stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-            [_stdoutBuffer deleteCharactersInRange:NSMakeRange(0, NSMaxRange(nl))];
-            if ([line hasPrefix:@"PORT="]) {
-                NSInteger parsed = [[line substringFromIndex:5] integerValue];
-                if (parsed > 0) _port = parsed;
-            } else if ([line hasPrefix:@"PREF:preventIdleSleep="]) {
-                BOOL val = [[line substringFromIndex:22] integerValue] != 0;
-                if (_hasLocalOverride) {
-                    if (val == _localOverrideValue) {
-                        _hasLocalOverride = NO;
-                    }
-                    continue;
+            NSString *line = [[NSString alloc] initWithBytes:_stdoutBuffer.bytes length:nl.location encoding:NSUTF8StringEncoding];
+            [_stdoutBuffer replaceBytesInRange:NSMakeRange(0, NSMaxRange(nl)) withBytes:NULL length:0];
+            if ([line hasPrefix:@"PLUGINS="]) {
+                NSDictionary *catalog = ReadObject(line, @"PLUGINS=");
+                if (![catalog[@"active"] isKindOfClass:NSArray.class] ||
+                    ![catalog[@"revision"] isKindOfClass:NSString.class] ||
+                    ![catalog[@"plugins"] isKindOfClass:NSArray.class]) continue;
+                _catalog = catalog;
+                // Only the launch handshake activates native factories. Later snapshots are pending changes.
+                if (!_port) _active = ActivePlugins(catalog);
+            } else if ([line hasPrefix:@"PORT="] && _active && !_port) {
+                NSString *value = [line substringFromIndex:@"PORT=".length];
+                NSInteger port = value.integerValue;
+                if (port < 1 || port > UINT16_MAX || ![value isEqual:@(port).stringValue]) continue;
+                _port = port;
+                [self post:ChonkyFishHostReadyNotification task:task info:@{@"port": @(port)}];
+                dispatch_semaphore_signal(ready);
+            } else if ([line hasPrefix:@"PREF:preventIdleSleep="] && _port && [_active containsObject:@CHONKYFISH_PLUGIN_PREFERENCES]) {
+                [PetPowerGuard.shared setPreventIdleSleep:[[line substringFromIndex:@"PREF:preventIdleSleep=".length] boolValue]];
+            } else if ([line hasPrefix:@"PET_AVAILABILITY="] && _availabilityID) {
+                NSDictionary *answer = ReadObject(line, @"PET_AVAILABILITY=");
+                if (![_availabilityID isEqual:answer[@"requestId"]]) continue;
+                void (^show)(void) = _whenAvailable;
+                _availabilityID = nil;
+                _whenAvailable = nil;
+                if (answer.count == 2 && answer[@"available"] == (__bridge id)kCFBooleanTrue) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        @synchronized (self->_stateLock) {
+                            if (self->_task != task || self->_shuttingDown) return;
+                        }
+                        show();
+                    });
                 }
-                [prefUpdates addObject:@(val)];
+            } else if ([line hasPrefix:@"PLUGIN_RESULT="] && _changePending) {
+                _changePending = NO;
+                NSDictionary *result = ReadObject(line, @"PLUGIN_RESULT=");
+                [self post:ChonkyFishPluginResultNotification task:task info:result ?: @{@"ok":@NO}];
             }
         }
     }
-    for (NSNumber *val in prefUpdates) {
-        [PetPowerGuard.shared setPreventIdleSleep:val.boolValue];
-    }
-}
-
-- (void)sendPreferencePut:(BOOL)enabled port:(NSInteger)port {
-    if (port <= 0) return;
-    NSString *urlText = [NSString stringWithFormat:@"http://127.0.0.1:%ld%@", (long)port, @CHONKYFISH_ROUTE_PREFERENCES];
-    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlText]];
-    req.HTTPMethod = @"PUT";
-    [req setValue:@"application/json" forHTTPHeaderField:@"content-type"];
-    NSData *body = [NSJSONSerialization dataWithJSONObject:@{ @"preventIdleSleep": @(enabled) } options:0 error:nil];
-    req.HTTPBody = body;
-    [[[NSURLSession sharedSession] dataTaskWithRequest:req] resume];
 }
 
 - (NSInteger)ensureRunningOnLifecycleQueue {
     @synchronized (_stateLock) {
         if (_shuttingDown) return 0;
-        if (_port > 0 && _task && _task.running) return _port;
-        _port = 0;
-        [_stdoutBuffer setString:@""];
+        if (_task) return _task.running ? _port : 0;
     }
-
-    NSTask *task = [[NSTask alloc] init];
+    NSTask *task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:@CHONKYFISH_NODE];
     task.arguments = @[@CHONKYFISH_PAGE_SERVER];
-    NSPipe *pipe = [NSPipe pipe];
-    task.standardOutput = pipe;
+    NSMutableDictionary *environment = [NSProcessInfo.processInfo.environment mutableCopy];
+    environment[@"CHONKYFISH_DESKTOP_PARENT"] = @"1";
+    task.environment = environment;
+    NSPipe *output = [NSPipe pipe];
+    NSPipe *input = [NSPipe pipe];
+    task.standardOutput = output;
+    task.standardInput = input;
+    fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1);
 
+    dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+    dispatch_semaphore_t ended = dispatch_semaphore_create(0);
+    __weak NSTask *weakTask = task;
     __weak PetHostProcess *weakSelf = self;
-    task.terminationHandler = ^(NSTask *ended) {
-        PetHostProcess *strongSelf = weakSelf;
-        if (!strongSelf) return;
-        @synchronized (strongSelf->_stateLock) {
-            if (strongSelf->_task == ended) {
-                strongSelf->_port = 0;
+    output.fileHandleForReading.readabilityHandler = ^(NSFileHandle *handle) {
+        NSData *data = handle.availableData;
+        if (data.length) [weakSelf consume:data task:weakTask ready:ready];
+        else handle.readabilityHandler = nil;
+    };
+    task.terminationHandler = ^(NSTask *stopped) {
+        output.fileHandleForReading.readabilityHandler = nil;
+        PetHostProcess *host = weakSelf;
+        if (host) {
+            @synchronized (host->_stateLock) {
+                if (host->_task == stopped) {
+                    host->_task = nil;
+                    host->_port = 0;
+                    host->_active = nil;
+                    host->_catalog = nil;
+                    host->_availabilityID = nil;
+                    host->_whenAvailable = nil;
+                    [PetPowerGuard.shared releaseAssertion];
+                    [host post:ChonkyFishHostStoppedNotification task:nil info:@{@"pending":@(host->_changePending)}];
+                    host->_changePending = NO;
+                }
             }
         }
+        dispatch_semaphore_signal(ended);
+        dispatch_semaphore_signal(ready);
     };
 
     @synchronized (_stateLock) {
-        if (_shuttingDown) return 0;
+        if (_shuttingDown || ![task launchAndReturnError:NULL]) {
+            output.fileHandleForReading.readabilityHandler = nil;
+            return 0;
+        }
+        [_stdoutBuffer setLength:0];
+        _catalog = nil;
+        _active = nil;
+        _port = 0;
+        _ended = ended;
         _task = task;
     }
-
-    NSError *error = nil;
-    if (![task launchAndReturnError:&error]) {
-        @synchronized (_stateLock) {
-            if (_task == task) {
-                _task = nil;
-                _port = 0;
-            }
-        }
+    if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, CHONKYFISH_STARTUP_TIMEOUT_MS * NSEC_PER_MSEC))) {
+        if (task.running) [task terminate];
         return 0;
     }
-
-    NSFileHandle *handle = pipe.fileHandleForReading;
-    NSInteger resolvedPort = 0;
-    while (resolvedPort <= 0) {
-        @synchronized (_stateLock) {
-            if (_shuttingDown) break;
-        }
-        NSData *chunk = handle.availableData;
-        if (chunk.length == 0) break;
-        NSString *text = [[NSString alloc] initWithData:chunk encoding:NSUTF8StringEncoding];
-        [self consumeStdoutText:text];
-        @synchronized (_stateLock) {
-            resolvedPort = _port;
-        }
-    }
-
-    if (resolvedPort <= 0) {
-        return 0;
-    }
-
-    handle.readabilityHandler = ^(NSFileHandle *fh) {
-        NSData *data = fh.availableData;
-        if (data.length == 0) {
-            fh.readabilityHandler = nil;
-            return;
-        }
-        NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-        [weakSelf consumeStdoutText:text];
-    };
-
-    BOOL shouldFlushOverride = NO;
-    BOOL overrideValue = NO;
-    @synchronized (_stateLock) {
-        if (resolvedPort > 0 && _hasLocalOverride) {
-            shouldFlushOverride = YES;
-            overrideValue = _localOverrideValue;
-        }
-    }
-    if (shouldFlushOverride) {
-        [self sendPreferencePut:overrideValue port:resolvedPort];
-    }
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [[NSNotificationCenter defaultCenter] postNotificationName:ChonkyFishHostReadyNotification
-                                                            object:self
-                                                          userInfo:@{ @"port": @(resolvedPort) }];
-    });
-    return resolvedPort;
+    return [self currentPort];
 }
 
 - (NSInteger)currentPort {
     @synchronized (_stateLock) {
-        if (_shuttingDown || !_task || !_task.running) return 0;
-        return _port;
+        return !_shuttingDown && _task.running ? _port : 0;
     }
 }
 
 - (void)startInBackground {
+    dispatch_async(_lifecycleQueue, ^{ [self ensureRunningOnLifecycleQueue]; });
+}
+
+- (void)prepareWithCompletion:(void (^)(NSInteger))completion {
     dispatch_async(_lifecycleQueue, ^{
-        [self ensureRunningOnLifecycleQueue];
+        NSInteger port = [self ensureRunningOnLifecycleQueue];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            @synchronized (self->_stateLock) {
+                if (self->_shuttingDown) return;
+            }
+            completion(port);
+        });
     });
 }
 
 - (NSInteger)ensureRunningPort {
     __block NSInteger port = 0;
-    dispatch_sync(_lifecycleQueue, ^{
-        port = [self ensureRunningOnLifecycleQueue];
-    });
+    dispatch_sync(_lifecycleQueue, ^{ port = [self ensureRunningOnLifecycleQueue]; });
     return port;
 }
 
-- (void)syncPreventIdleSleepPreference:(BOOL)enabled {
-    [PetPowerGuard.shared setPreventIdleSleep:enabled];
-    NSInteger currentPort = 0;
-    BOOL running = NO;
+- (BOOL)isPluginActive:(NSString *)identifier {
     @synchronized (_stateLock) {
-        _hasLocalOverride = YES;
-        _localOverrideValue = enabled;
-        currentPort = _port;
-        running = (_task != nil && _task.running);
+        return [self currentPort] && [_active containsObject:identifier];
     }
-    if (currentPort > 0 && running) {
-        [self sendPreferencePut:enabled port:currentPort];
-        return;
+}
+
+- (BOOL)isCompanionReadOnly {
+    @synchronized (_stateLock) {
+        // Unknown or older launch handshakes cannot enable cross-domain notices.
+        return ![self currentPort] || _catalog[@"readOnly"] != (__bridge id)kCFBooleanFalse;
     }
-    dispatch_async(_lifecycleQueue, ^{
-        [self ensureRunningOnLifecycleQueue];
+}
+
+// Query only a one-bit quiet/busy decision. The request ID is independent of all work IDs.
+- (void)ifPetAvailable:(void (^)(void))show {
+    NSString *token = NSUUID.UUID.UUIDString;
+    @synchronized (_stateLock) {
+        if (_availabilityID || self.isCompanionReadOnly || ![self isPluginActive:@CHONKYFISH_PLUGIN_WORK_NOTICE]) return;
+        if (!SendCommand(_task, @{@"type":@"pet.availability", @"requestId":token})) return;
+        _availabilityID = token;
+        _whenAvailable = [show copy];
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, CHONKYFISH_WORK_AVAILABILITY_TIMEOUT_MS * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+        @synchronized (self->_stateLock) {
+            if (![self->_availabilityID isEqual:token]) return;
+            self->_availabilityID = nil;
+            self->_whenAvailable = nil;
+        }
     });
 }
 
-- (void)shutdown {
-    [PetPowerGuard.shared releaseAssertion];
-    NSTask *taskToStop = nil;
+- (NSDictionary *)plugin:(NSString *)identifier revision:(NSString *)revision {
     @synchronized (_stateLock) {
-        _shuttingDown = YES;
-        _port = 0;
-        taskToStop = _task;
-        _task = nil;
+        if (![self currentPort] || _changePending || ![_catalog[@"revision"] isEqual:revision]) return nil;
+        for (id plugin in _catalog[@"plugins"]) {
+            if ([plugin isKindOfClass:NSDictionary.class] && [plugin[@"id"] isEqual:identifier]) return plugin;
+        }
+        return nil;
     }
-    if (taskToStop && taskToStop.running) {
-        [taskToStop terminate];
+}
+
+// Only use the catalog received from our child. Include transitive dependencies selected for next launch.
+- (NSArray<NSDictionary *> *)dependentsOf:(NSString *)identifier revision:(NSString *)revision {
+    @synchronized (_stateLock) {
+        if (![self plugin:identifier revision:revision]) return @[];
+        NSMutableArray<NSString *> *queue = [NSMutableArray arrayWithObject:identifier];
+        NSMutableArray *affected = [NSMutableArray array];
+        for (NSUInteger index = 0; index < queue.count; index++) {
+            for (NSDictionary *row in _catalog[@"plugins"]) {
+                if (![row isKindOfClass:NSDictionary.class] || ![row[@"enabled"] isEqual:@YES] ||
+                    ![row[@"id"] isKindOfClass:NSString.class] || [queue containsObject:row[@"id"]] ||
+                    ![row[@"requires"] isKindOfClass:NSArray.class] || ![row[@"requires"] containsObject:queue[index]]) continue;
+                [queue addObject:row[@"id"]];
+                [affected addObject:row];
+            }
+        }
+        return affected;
+    }
+}
+
+- (BOOL)requestPlugin:(NSString *)identifier enabled:(BOOL)enabled revision:(NSString *)revision {
+    @synchronized (_stateLock) {
+        if (![self plugin:identifier revision:revision]) return NO;
+        _changePending = SendCommand(_task, @{@"type":@"plugins.set", @"id":identifier,
+                                              @"enabled":@(enabled), @"revision":revision});
+        return _changePending;
+    }
+}
+
+- (void)syncPreventIdleSleepPreference:(BOOL)enabled {
+    if (![self isPluginActive:@CHONKYFISH_PLUGIN_PREFERENCES]) return;
+    NSInteger port = [self currentPort];
+    if (port <= 0) return;
+    NSString *urlText = [NSString stringWithFormat:@"http://127.0.0.1:%ld%@", (long)port, @CHONKYFISH_ROUTE_PREFERENCES];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlText]];
+    req.HTTPMethod = @"PUT";
+    [req setValue:@"application/json" forHTTPHeaderField:@"content-type"];
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"preventIdleSleep":@(enabled)} options:0 error:NULL];
+    // The host echoes successfully persisted values over the launch pipe.
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req] resume];
+}
+
+- (void)shutdown {
+    NSTask *task;
+    dispatch_semaphore_t ended;
+    @synchronized (_stateLock) {
+        if (_shuttingDown) return;
+        _shuttingDown = YES;
+        _availabilityID = nil;
+        _whenAvailable = nil;
+        _port = 0;
+        task = _task;
+        ended = _ended;
+        if (task.running) {
+            SendCommand(task, @{@"type":@"shutdown"});
+            NSPipe *input = task.standardInput;
+            [input.fileHandleForWriting closeAndReturnError:NULL];
+        }
+    }
+    [PetPowerGuard.shared releaseAssertion];
+    if (!task || !ended) return;
+    if (dispatch_semaphore_wait(ended, dispatch_time(DISPATCH_TIME_NOW, CHONKYFISH_SHUTDOWN_TIMEOUT_MS * NSEC_PER_MSEC))) {
+        if (task.running) [task terminate];
     }
 }
 

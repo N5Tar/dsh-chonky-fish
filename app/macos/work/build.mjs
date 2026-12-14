@@ -1,0 +1,80 @@
+/** 工作窗口只加载这一个本地文档，不连接桌面陪伴服务。 */
+import { createHash } from 'node:crypto'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { buildSync } from 'esbuild'
+import { getBuiltInSpriteSheet } from '@pierre/trees'
+import { ASSETS, DESKTOP } from '../../../core/contracts/spec.js'
+
+const require = createRequire(import.meta.url)
+// The T3 fork exposes its compiled core and WASM through bundler aliases.
+const words = dirname(require.resolve('@pierre/words'))
+const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n?/g, '\n')
+const hash = text => "'sha256-" + createHash('sha256').update(text).digest('base64') + "'"
+
+// Ship notices for the code actually bundled, including transitive dependencies.
+function workNotices(inputs) {
+  const packages = new Set()
+  for (const input of Object.keys(inputs)) {
+    const root = resolve(input).match(/^(.+\/node_modules\/(?:@[^/]+\/)?[^/]+)\//)?.[1]
+    if (root) packages.add(root)
+  }
+  const sections = [read('T3-LICENSE.txt')]
+  for (const root of [...packages].sort()) {
+    const { name, version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    const files = readdirSync(root).filter(file => /^(?:licen[cs]e|notice)(?:\.(?:md|txt))?$/i.test(file))
+    for (const file of files.sort()) sections.push(name + '@' + version + ' — ' + file + '\n\n' + readFileSync(join(root, file), 'utf8'))
+  }
+  return sections.join('\n\n')
+}
+
+export function buildWorkPage(outputFile) {
+  const css = [read('../../desktop/ui/tokens.css'), read('../../desktop/ui/components.css'),
+    read('work.css'), read('activity.css'), read('branch-toolbar.css'), read('settings.css'), read('sidebar.css'),
+    ...['message', 'code-block', 'table', 'diagram', 'visual-frame'].map(name => read('markdown/' + name + '.css'))].join('\n')
+  const bundle = buildSync({
+    metafile: true,
+    entryPoints: [fileURLToPath(new URL('./client.js', import.meta.url))],
+    alias: {
+      '@pierre/words/core': join(words, 'core.js'),
+      '@pierre/words/wasm': join(words, 'words.wasm.mjs'),
+    },
+    define: {
+      'process.env.NODE_ENV': '"production"',
+      __MARKDOWN_CACHE_CHARS__: String(DESKTOP.work.markdownCacheChars),
+      __MARKDOWN_ENTRY_OVERHEAD__: String(DESKTOP.work.markdownEntryOverheadChars),
+      __TABLE_IMAGE_LIMIT__: String(DESKTOP.work.tableImageLimit),
+      __IMAGE_SCHEME__: JSON.stringify(DESKTOP.work.imageScheme),
+      __WORK_PATH_LIMIT__: String(DESKTOP.work.maxPathChars),
+      __VISUAL_LAYOUT__: JSON.stringify(DESKTOP.work.visualLayout),
+      __VISUAL_PREVIEW__: JSON.stringify(DESKTOP.work.visualPreview),
+      __VISUAL_SCHEME__: JSON.stringify(DESKTOP.work.visualScheme),
+    },
+    bundle: true, write: false, minify: true, platform: 'browser', format: 'iife', target: 'safari16', charset: 'utf8', legalComments: 'inline',
+  })
+  const js = bundle.outputFiles[0].text
+  writeFileSync(join(dirname(outputFile), DESKTOP.files.workNotices), workNotices(bundle.metafile.inputs))
+  const policy = [
+    "default-src 'none'", "script-src 'wasm-unsafe-eval' " + hash(js), 'style-src ' + hash(css),
+    'img-src data: ' + DESKTOP.work.imageScheme + ':', "connect-src 'none'", "object-src 'none'", 'frame-src ' + DESKTOP.work.visualScheme + ':', "base-uri 'none'", "form-action 'none'",
+  ].join('; ')
+  const { avatar } = JSON.parse(read('../../../' + ASSETS.file))
+  if (!/^data:image\/(webp|png);base64,[a-zA-Z0-9+/=]+$/.test(avatar)) throw new Error('工作台头像资源无效')
+  const icons = getBuiltInSpriteSheet('complete') + read('markdown/file-icons.svg')
+  const body = read('body.html').replace('{{AVATAR}}', avatar)
+    .replace('{{PAGE}}', String(DESKTOP.work.settledInitialCount)).replace('{{MORE}}', String(DESKTOP.work.settledPageCount))
+    .replace('{{CODEX}}', Buffer.from(read('codex.svg')).toString('base64'))
+    .replace('{{AGY}}', readFileSync(new URL('agy.png', import.meta.url)).toString('base64'))
+    .replace('{{MAX}}', String(DESKTOP.work.maxDraftChars)).replace('{{FOLDER}}', read('folder.svg'))
+  writeFileSync(outputFile, `<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${policy}">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>工作台 · 大肥鱼</title>
+<!-- ${read('T3-LICENSE.txt')} -->
+<style>${css}</style></head>
+<body class="cf-app-body">${body}<div class="file-icon-sprite" aria-hidden="true">${icons}</div><script>${js}</script></body></html>`)
+}

@@ -1,0 +1,121 @@
+/** Real WKWebViews and separate Node children. The folder picker, confirmation and focus are simulated. */
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { DatabaseSync } from 'node:sqlite'
+import { DESKTOP } from '../../../core/contracts/spec.js'
+import { startPageServer } from '../../desktop/page-server.js'
+import { desktopPlugins } from '../../desktop/modules/index.js'
+import { petBuildConfig } from '../native-plugin-config.mjs'
+import { buildWorkPage } from '../work/build.mjs'
+import { buildWorkVisual } from '../build-work-visual.mjs'
+
+if (process.platform !== 'darwin') {
+  console.log('SKIP macOS work window')
+  process.exit(0)
+}
+const src = fileURLToPath(new URL('../Sources/Pet/', import.meta.url))
+const temp = mkdtempSync(join(realpathSync(tmpdir()), 'chonkyfish-work-window-'))
+const home = join(temp, 'home'), data = join(temp, 'data'), dsh = join(temp, 'dsh')
+const local = join(data, DESKTOP.dataDir), projects = join(temp, '独立测试项目')
+const work = join(local, DESKTOP.files.workDirectory)
+const selection = join(local, DESKTOP.files.pluginState)
+
+function run(mode) {
+  execFileSync(join(temp, 'work-test'), [mode, projects], {
+    cwd: temp, timeout: 45000, stdio: 'inherit',
+    env: {
+      HOME: home, TMPDIR: temp + '/', CFFIXED_USER_HOME: home, DSH_HOME: dsh, CHONKYFISH_DESKTOP_HOME: data,
+      PATH: '/usr/bin:/bin', CODEX_HOME: join(home, 'custom-codex'), COMPANION_TEST_ONLY: 'should-never-reach-work', FIXTURE_MODE: mode,
+    },
+  })
+  assert.equal(existsSync(join(local, DESKTOP.files.running)), false)
+}
+
+function compile(config) {
+  writeFileSync(join(temp, 'PetBuildConfig.h'), config)
+  execFileSync('clang', [
+    '-fobjc-arc', '-Wall', '-Werror', '-mmacosx-version-min=14.0', '-I', src, '-I', temp,
+    ...['Cocoa', 'WebKit', 'IOKit', 'Intents', 'QuartzCore'].flatMap(name => ['-framework', name]),
+    '-o', join(temp, 'work-test'), fileURLToPath(new URL('./work-window.m', import.meta.url)),
+    ...['PetPowerGuard', 'PetHostProcess', 'WorkHostProcess', 'WorkVisualStore', 'PetChatClient', 'PetOverlayLayout',
+      'PetQuickInputView', 'PetSpeechBubbleView'].map(name => join(src, name + '.m')),
+  ], { stdio: 'inherit' })
+}
+
+try {
+  for (const dir of [local, home, dsh, projects]) mkdirSync(dir, { recursive: true })
+  writeFileSync(selection, JSON.stringify({ schema: DESKTOP.plugins.schema, revision: 'initial', selection: {} }))
+  buildWorkPage(join(temp, 'work.html'))
+  buildWorkVisual(temp)
+  compile(petBuildConfig())
+  const configure = async (id, enabled = true) => {
+    const host = await startPageServer({ homeRoot: data, dshRunning: false })
+    try { host.setEnabled({ id, enabled, revision: host.catalog.revision }) }
+    finally { await host.close() }
+  }
+  await configure('desktop.home')
+  run('disabled')
+  assert.equal(existsSync(work), false)
+  await configure('work.workspace')
+  assert.equal(existsSync(work), false)
+  run('enabled')
+  for (const id of ['companion.state', 'companion.persona', 'companion.chat']) await configure(id)
+  run('restore')
+  await configure('work.workspace', false)
+  run('chat')
+  const db = new DatabaseSync(join(work, DESKTOP.files.workStore), { readOnly: true })
+  try {
+    const rows = db.prepare('SELECT provider, draft, turnId FROM thread').all()
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].provider, 'agy')
+    assert.equal(rows[0].draft, '仅存本机 · 退出前保存')
+    assert.equal(rows[0].turnId, null)
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM turn').get().n, 0)
+    assert.equal(db.prepare('SELECT path FROM project').get().path, projects)
+    assert.equal(readFileSync(selection, 'utf8').includes('仅存本机'), false)
+  } finally { db.close() }
+  console.log('PASS single macOS panel with isolated companion and work pages, authorization, navigation, RPC, draft and shutdown')
+
+  // Only this second executable uses simulated children. No live provider executable or account is accessed.
+  const fixture = fileURLToPath(new URL('./work-bridge-fixture.mjs', import.meta.url))
+  const plugins = desktopPlugins.filter(({ native }) => native).map(({ id, native, version }) => ({ id, native, version }))
+  writeFileSync(join(home, 'plugins.json'), JSON.stringify(plugins))
+  compile(petBuildConfig().replace(/^#define CHONKYFISH_(PAGE|WORK)_SERVER .+$/gm, '#define CHONKYFISH_$1_SERVER ' + JSON.stringify(fixture)))
+  writeFileSync(join(temp, 'work.html'), `<script>
+    window.updates = 0
+    window.receiveWork = reply => {
+      if (reply.type === 'update') window.updates++
+      else if (reply.type === 'disconnected') window.lost = true
+      else window.sample = reply
+    }
+  </script>`)
+  run('bridge')
+  const records = filename => readFileSync(join(home, filename), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  const commands = records('work.log')
+  const starts = commands.filter(row => row.type === 'startTurn')
+  assert.equal(commands.filter(row => row.type === 'refreshModels').length, 1)
+  assert.equal(commands.find(row => row.type === 'saveSessionDraft').model, 'x'.repeat(DESKTOP.work.maxRequestIdChars))
+  assert.deepEqual(starts.map(row => row.expectedProvider), ['codex', 'codex', 'agy', 'codex'])
+  assert.deepEqual(starts.map(row => row.expectedEffort), ['high', '', '', ''])
+  assert.deepEqual(starts.map(row => row.expectedModel), ['vendor/model_v1.0:small', 'vendor/model_v1.0:large', 'agy-model', ''])
+  for (const row of starts) assert.equal(row.expectedProjectId, '8eee1187-9118-4823-a28c-50361661cd9e')
+  assert.equal(commands.filter(row => row.type === 'answer').length, 1)
+  assert.equal(commands.filter(row => row.type === 'cancel').length, 2)
+  assert.equal(commands.filter(row => row.type === 'resolveUnknown').length, 1)
+  assert.equal(commands.at(-1).type, 'eof')
+  const checks = records('companion.log')
+  assert.ok(checks.length)
+  for (const row of checks) {
+    assert.equal(row.type, 'pet.availability')
+    assert.deepEqual(Object.keys(row).sort(), ['requestId', 'type'])
+    assert.match(row.requestId, /^[A-F0-9-]{36}$/i)
+  }
+  run('muted')
+  assert.deepEqual(records('companion.log'), checks)
+} finally {
+  rmSync(temp, { recursive: true, force: true })
+}

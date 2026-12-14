@@ -1,0 +1,172 @@
+import { DESKTOP } from '../../../core/contracts/spec.js'
+import { providers } from './manifest.js'
+import { readModelCache, writeModelCache } from './model-cache.js'
+import { agyModelOutput, launchCli } from './cli.js'
+import { initializeCodex, isEffort } from './protocol/codex.js'
+import { Connection, isToken } from './protocol/rpc.js'
+
+export { isEffort }
+
+const limits = DESKTOP.work
+
+export function isModelId(value) {
+  return typeof value === 'string' && value.length <= limits.maxRequestIdChars &&
+    /^[A-Za-z0-9][A-Za-z0-9_.:/-]*$/.test(value)
+}
+
+// Keep the CLI's order, with a single entry per actual invocation ID. Only
+// these bounded fields may travel over the native bridge.
+function add(models, id, name, isDefault) {
+  if (models.size >= limits.maxModelsPerProvider || !isModelId(id) || models.has(id)) return
+  if (!name) name = id
+  if (!isToken(name) || name.length > limits.maxModelNameChars || !name.trim()) return
+  if (/claude[\s_.:/-]*code/i.test(id + ' ' + name)) return
+  const model = { id, name: name.trim(), ...(isDefault === true && { isDefault: true }) }
+  models.set(id, model)
+  return model
+}
+
+function codexEfforts(model, levels, defaultEffort) {
+  if (!Array.isArray(levels) || levels.length > limits.maxModelsPerProvider) return
+  const efforts = [...new Set(levels.filter(isEffort))]
+  if (efforts.length) model.efforts = efforts
+  if (efforts.includes(defaultEffort)) model.defaultEffort = defaultEffort
+}
+
+export async function codexModels(rpc) {
+  await initializeCodex(rpc)
+  const models = new Map(), seen = new Set()
+  let cursor
+  do {
+    const page = await rpc.setup('model/list', {
+      includeHidden: false, limit: limits.maxModelsPerProvider, ...(cursor && { cursor }),
+    })
+    if (!Array.isArray(page.data)) throw new Error()
+    for (const item of page.data) {
+      if (!item || item.hidden || item.available === false || item.isAvailable === false) continue
+      const model = add(models, item.model ?? item.id, item.displayName, item.isDefault)
+      const options = item.supportedReasoningEfforts
+      if (!model || !Array.isArray(options) || options.length > limits.maxModelsPerProvider) continue
+      codexEfforts(model, options.map(option => option?.reasoningEffort), item.defaultReasoningEffort)
+    }
+    cursor = page.nextCursor
+    if (!cursor || models.size >= limits.maxModelsPerProvider) break
+    if (typeof cursor !== 'string' || seen.has(cursor) || seen.size >= limits.maxModelsPerProvider) throw new Error()
+    seen.add(cursor)
+  } while (cursor)
+  return [...models.values()]
+}
+
+export function agyModels(output) {
+  const models = new Map()
+  for (const line of output.split(/\r?\n/)) {
+    const fields = line.split('\t')
+    if (fields.length === 2 && fields[1]) add(models, fields[0], fields[1])
+    if (models.size >= limits.maxModelsPerProvider) break
+  }
+  return agyFamilies(models)
+}
+
+function agyFamilies(models) {
+  // Keep the exact invocation ID for ACP and saved threads. Both fields must
+  // agree on a thought level: Orchestrator (Neon) is a model, not an effort.
+  for (const model of models.values()) {
+    const suffix = model.name.match(/^(.+?)\s+\((minimal|low|medium|high|xhigh|max)\)$/i)
+    if (!suffix) continue
+    const effort = suffix[2].toLowerCase()
+    if (!model.id.endsWith('-' + effort)) continue
+    const familyId = model.id.slice(0, -effort.length - 1)
+    if (!isModelId(familyId) || models.has(familyId)) continue
+    Object.assign(model, { familyId, familyName: suffix[1], effort })
+  }
+  return [...models.values()]
+}
+
+// A listing has no project, thread, prompt or account-login operation.
+export async function listModels(provider, parentSignal) {
+  const timeout = AbortSignal.timeout(limits.modelListTimeoutMs)
+  const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout
+  if (provider === 'agy') return agyModels(await agyModelOutput(signal))
+  if (provider !== 'codex') throw new Error()
+  const cli = launchCli(provider, '/', signal)
+  try {
+    const result = await new Connection({ provider, child: cli.child, signal }).run(async rpc =>
+      ({ models: await codexModels(rpc) }))
+    if (!result.models) throw new Error()
+    return result.models
+  } finally {
+    await cli.close()
+  }
+}
+
+// Apply the same field whitelist and limits on both sides of the disk cache.
+// Derive agy families from verified invocation IDs and names, never cached aliases.
+function catalogRows(name, rows) {
+  if (!Array.isArray(rows) || !rows.length || rows.length > limits.maxModelsPerProvider) return
+  const models = new Map()
+  for (const item of rows) {
+    if (typeof item?.name !== 'string' || !item.name) return
+    const model = add(models, item.id, item.name, item.isDefault)
+    if (!model) return
+    if (name === 'codex') codexEfforts(model, item.efforts, item.defaultEffort)
+  }
+  return name === 'agy' ? agyFamilies(models) : [...models.values()]
+}
+
+export function createModelCatalog(health, { directory, load = listModels } = {}) {
+  const cache = new Map(), pending = new Map()
+  const lifetime = new AbortController()
+
+  function entryFor(name) {
+    if (!cache.has(name)) {
+      const models = catalogRows(name, readModelCache(directory, name))
+      cache.set(name, models ? { models, modelsStatus: 'ready' } : { models: [], modelsStatus: 'idle' })
+    }
+    return cache.get(name)
+  }
+
+  function inspect(name) {
+    const info = health(name)
+    const entry = (info.available || info.checking) && !lifetime.signal.aborted && entryFor(name)
+    return { ...info, models: entry?.models ?? [], modelsStatus: entry?.modelsStatus ?? 'idle',
+      ...(entry?.modelError && { modelError: entry.modelError }) }
+  }
+
+  // Opening the picker fills only cold groups. Refresh is deliberate, so a
+  // missing or failed CLI cannot force rediscovery of its cached sibling.
+  function refreshModels(onChange, onlyMissing = false) {
+    if (lifetime.signal.aborted) return
+    for (const name of Object.keys(providers)) {
+      if (pending.has(name) || !health(name).available) continue
+      const entry = entryFor(name)
+      if (onlyMissing && entry.modelsStatus !== 'idle') continue
+      const previous = entry.models
+      cache.set(name, { models: previous, modelsStatus: 'loading' })
+      const request = load(name, lifetime.signal).then(rows => {
+        if (lifetime.signal.aborted) return
+        if (!health(name).available) { cache.set(name, entry); return }
+        const models = catalogRows(name, rows)
+        if (!models) throw new Error()
+        writeModelCache(directory, name, models)
+        cache.set(name, { models, modelsStatus: 'ready' })
+      }).catch(() => {
+        // Never pass through diagnostics, URLs, or partial CLI output.
+        cache.set(name, { models: previous, modelsStatus: 'error', modelError: previous.length
+          ? '刷新失败，仍使用上次的模型列表。' : '无法读取模型，请检查登录和网络后重试。' })
+      }).finally(() => {
+        pending.delete(name)
+        if (!lifetime.signal.aborted) onChange?.()
+      })
+      pending.set(name, request)
+    }
+  }
+
+  return {
+    inspect, refreshModels,
+    async close() {
+      lifetime.abort()
+      await Promise.all(pending.values())
+      cache.clear()
+    },
+  }
+}

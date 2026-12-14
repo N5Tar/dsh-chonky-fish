@@ -1,0 +1,816 @@
+// Paired in-memory streams only. No binary, working tree, or account is opened.
+import assert from 'node:assert/strict'
+import { EventEmitter, on } from 'node:events'
+import * as modules from 'node:module'
+import { PassThrough } from 'node:stream'
+import { test } from 'node:test'
+import { DESKTOP } from '../../../../../core/contracts/spec.js'
+import { runTurn } from '../index.js'
+import { accountMismatch } from '../rpc.js'
+import { visualInstructions } from '../../visuals.js'
+
+const cwd = '/workspace/本地项目'
+const sessionId = 'sid-1'
+const turnId = 'tid-1'
+
+function fixture(t, provider, options = {}) {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+  })
+  const outgoing = on(child.stdin, 'data')
+  const controller = new AbortController()
+  const events = [], sent = []
+  child.stdin.on('data', line => sent.push(line))
+  const done = runTurn({
+    child, cwd, provider, text: '测试', signal: controller.signal, onEvent: event => events.push(event), ...options,
+  })
+  t.after(() => {
+    child.stdout.end()
+    controller.abort()
+    outgoing.return()
+  })
+  async function take(method) {
+    const next = await Promise.race([outgoing.next(), done.then(result => ({ result }))])
+    assert(!next.result, 'Expected ' + method + ', found ' + JSON.stringify(next.result))
+    const msg = JSON.parse(next.value[0].toString())
+    if (provider === 'agy') assert.equal(msg.jsonrpc, '2.0')
+    if (method) assert.equal(msg.method, method)
+    return msg
+  }
+  const encode = msg => JSON.stringify(provider === 'agy' ? { jsonrpc: '2.0', ...msg } : msg) + '\n'
+  const send = (...msgs) => child.stdout.write(msgs.map(encode).join(''))
+  const reply = (req, result) => send({ id: req.id, result })
+  return { child, events, sent, done, take, send, reply, controller, encode }
+}
+
+const codexHello = { userAgent: 'codex_app_server/0.1.0' }
+const codexAccount = { account: { type: 'chatgpt', email: 'private@example.test' }, requiresOpenaiAuth: true }
+const codexThread = {
+  cwd, thread: { id: sessionId, cwd }, model: 'model-1', modelProvider: 'openai', approvalPolicy: 'never',
+  sandbox: { type: 'dangerFullAccess' },
+}
+const codexEvent = (method, params = {}, id) => ({ id, method, params: { threadId: sessionId, turnId, ...params } })
+const codexEnd = status => codexEvent('turn/completed', { turn: { id: turnId, status } })
+const acpHello = { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: 'Antigravity ACP Server' } }
+const acp = (method, params, id) => ({ id, method, params: { sessionId, ...params } })
+const update = update => acp('session/update', { update })
+const textChunk = text => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+const permission = (id, kind = 'read') => acp('session/request_permission', {
+  toolCall: { toolCallId: 'tc-1', kind, locations: [{ path: cwd + '/a.md' }] },
+  options: [
+    { optionId: 'yes', kind: 'allow_once', name: 'untrusted' }, { optionId: 'no', kind: 'reject_once' },
+    { optionId: 'always', kind: 'allow_always', name: 'Always allow for this directory' },
+    { optionId: 'never', kind: 'reject_always', name: 'Always reject for this directory' },
+  ],
+}, id)
+
+async function openCodex(t, options = {}, identity = codexAccount, result = codexThread) {
+  const f = fixture(t, 'codex', options)
+  const hello = await f.take('initialize')
+  assert.equal(hello.params.capabilities.experimentalApi, true)
+  f.reply(hello, codexHello)
+  await f.take('initialized')
+  const account = await f.take('account/read')
+  assert.equal(account.params.refreshToken, false)
+  f.reply(account, identity)
+  const thread = await f.take(options.sessionId ? 'thread/resume' : 'thread/start')
+  assert.deepEqual(thread.params, {
+    cwd, sandbox: 'danger-full-access', approvalPolicy: 'never',
+    ...(options.model && { model: options.model }), ...(options.sessionId && { threadId: sessionId, excludeTurns: true }),
+  })
+  f.reply(thread, result)
+  const prompt = await f.take('turn/start')
+  assert.deepEqual(prompt.params, {
+    threadId: sessionId, input: [{ type: 'text', text: '测试' }], ...(options.effort && { effort: options.effort }),
+    ...(options.visualInstructions && { additionalContext: { fish_visual: { kind: 'application', value: options.visualInstructions } } }),
+  })
+  return { ...f, prompt, thread }
+}
+
+async function openAgy(t, options = {}) {
+  const f = fixture(t, 'agy', options)
+  const hello = await f.take('initialize')
+  assert.deepEqual(hello.params.clientCapabilities, {})
+  f.reply(hello, acpHello)
+  const req = await f.take('session/new')
+  assert.deepEqual(req.params, { cwd, mcpServers: [] })
+  f.reply(req, { sessionId })
+  const prompt = await f.take('session/prompt')
+  assert.equal(prompt.params.prompt.at(-1).text, '测试')
+  return { ...f, prompt }
+}
+
+test('Only the requested adapter is loaded', async t => {
+  if (!modules.registerHooks) return t.skip('Module load observation unavailable')
+  const loaded = []
+  const hooks = modules.registerHooks({ load(url, context, next) {
+    if (url.endsWith('/codex.js') || url.endsWith('/agy.js')) loaded.push(url.split('/').at(-1))
+    return next(url, context)
+  } })
+  try {
+    for (const provider of ['codex', 'agy']) {
+      const f = fixture(t, provider)
+      await f.take('initialize')
+      f.controller.abort()
+      await f.done
+      assert.deepEqual(loaded, provider === 'codex' ? ['codex.js'] : ['codex.js', 'agy.js'])
+    }
+  } finally { hooks.deregister() }
+})
+
+test('visual instructions stay out of user input, CLI configuration and MCP servers', async t => {
+  const instructions = visualInstructions(true)
+  assert.match(instructions, /CHONKYFISH_VISUAL.+preview.+render/s)
+  assert.match(instructions, /fish-html/)
+  assert(!visualInstructions(false).includes('CHONKYFISH_VISUAL'))
+  for (const resume of [false, true]) {
+    const f = await openCodex(t, { visualInstructions: instructions, ...(resume && { sessionId }) })
+    f.reply(f.prompt, { turn: { id: turnId } })
+    f.send(codexEnd('completed'))
+    assert.equal((await f.done).status, 'completed')
+  }
+  const a = await openAgy(t, { visualInstructions: instructions })
+  assert.deepEqual(a.prompt.params.prompt.map(part => part.text), ['<fish_visual>\n' + instructions + '\n</fish_visual>\n\n', '测试'])
+  a.reply(a.prompt, { stopReason: 'end_turn' })
+  assert.equal((await a.done).status, 'completed')
+})
+
+test('Codex applies explicit reasoning effort to new and resumed turns, leaving CLI defaults unset', async t => {
+  for (const options of [{ effort: 'persistent' }, { sessionId, effort: 'xhigh' }, { sessionId, effort: '' }]) {
+    const f = await openCodex(t, { model: 'model-1', ...options })
+    assert.equal(f.thread.params.model, 'model-1')
+    assert(!Object.hasOwn(f.thread.params, 'effort'))
+    f.reply(f.prompt, { turn: { id: turnId } })
+    f.send(codexEnd('completed'))
+    assert.equal((await f.done).status, 'completed')
+  }
+})
+
+test('Invalid or cross-provider reasoning effort fails before sending input', async t => {
+  for (const [provider, effort] of [['codex', 'high\n'], ['codex', {}], ['agy', 'high']]) {
+    const f = fixture(t, provider, { effort })
+    assert.equal((await f.done).status, 'failed')
+    assert.equal(f.sent.length, 0)
+  }
+})
+
+test('Codex orders split UTF-8 and coalesced frames, scopes events to one turn, never exposes account details', async t => {
+  const f = await openCodex(t)
+  const delta = codexEvent('item/agentMessage/delta', { itemId: 'a', delta: '你好' })
+  const raw = Buffer.from(f.encode(delta))
+  const cut = raw.indexOf('你') + 1
+  f.child.stdout.write(raw.subarray(0, cut))
+  f.child.stdout.write(raw.subarray(cut))
+  f.send(
+    { id: f.prompt.id, result: { turn: { id: turnId } } },
+    codexEvent('item/agentMessage/delta', { itemId: 'a', delta: 'ignore', threadId: 'other' }),
+    codexEvent('item/completed', { item: { id: 'a', type: 'agentMessage', text: '你好' } }),
+    codexEvent('item/completed', { item: { id: 'b', type: 'agentMessage', text: '！' } }),
+    codexEvent('item/started', { item: { id: 'c', type: 'reasoning' } }),
+    codexEvent('item/completed', { item: { id: 'c', type: 'reasoning' } }),
+    codexEvent('turn/diff/updated', { diff: '+测试' }),
+    codexEvent('turn/completed', { turn: { id: 'other', status: 'failed' } }),
+    codexEnd('completed'),
+  )
+  assert.deepEqual(await f.done, { sessionId, model: 'model-1', status: 'completed' })
+  assert.deepEqual(f.events.map(e => e.text ?? e.status ?? e.account), ['chatgpt', '你好', '！', '+测试'])
+  assert(!JSON.stringify(f.events).includes('private'))
+})
+
+test('Codex streams a command in one row, replaces partial output with the result, and classifies parsed actions', async t => {
+  const f = await openCodex(t)
+  f.reply(f.prompt, { turn: { id: turnId } })
+  const item = { id: 'cmd', type: 'commandExecution', command: "/bin/zsh -lc 'npm test'",
+    commandActions: [{ type: 'unknown', command: 'npm test' }] }
+  const delta = (delta, itemId = item.id) => codexEvent('item/commandExecution/outputDelta', { itemId, delta })
+  const end = item => codexEvent('item/completed', { item })
+  f.send(codexEvent('item/started', { item }), delta('正在检查'), delta('…'),
+    end({ ...item, status: 'failed', aggregatedOutput: '测试失败', exitCode: 2, durationMs: 175 }),
+    delta('late'), end({ ...item, id: 'read', command: 'cat a.md', aggregatedOutput: '正文',
+      commandActions: [{ type: 'read', path: cwd + '/a.md' }] }),
+    end({ ...item, id: 'search', command: 'rg bug src', commandActions: [{ type: 'search', query: 'bug', path: 'src' }] }),
+    end({ ...item, id: 'list', command: 'ls', commandActions: [{ type: 'listFiles', path: null }] }),
+    end({ ...item, id: 'mixed', command: 'ls | head', commandActions: [{ type: 'listFiles' }, { type: 'unknown' }] }),
+    codexEnd('completed'))
+  assert.equal((await f.done).status, 'completed')
+  const rows = f.events.filter(event => event.type === 'step')
+  const commands = rows.filter(row => row.id === item.id)
+  assert.equal(commands[0].detail, '')
+  assert.equal(commands[1].detail, '正在检查')
+  assert.deepEqual(commands.at(-1), { type: 'step', kind: 'command', id: 'cmd', title: '执行命令', status: 'failed',
+    summary: 'npm test', detail: '测试失败', exitCode: 2, durationMs: 175 })
+  assert.deepEqual(rows.slice(-4).map(row => [row.kind, row.summary]), [
+    ['read', 'a.md'], ['search', 'bug · src'], ['list', '.'], ['command', 'ls | head'],
+  ])
+  assert.equal(rows.at(-4).detail, 'cat a.md\n\n正文')
+})
+
+test('Codex limits live command buffers, preserving the tail if the final frame omits output', async t => {
+  const f = await openCodex(t)
+  f.reply(f.prompt, { turn: { id: turnId } })
+  const item = { id: 'cmd', type: 'commandExecution', command: 'build', aggregatedOutput: null }
+  f.send(codexEvent('item/started', { item, startedAtMs: 100 }),
+    codexEvent('item/commandExecution/outputDelta', { itemId: 'cmd', delta: 'start' + 'a'.repeat(DESKTOP.work.maxMessageChars) }),
+    codexEvent('item/commandExecution/outputDelta', { itemId: 'cmd', delta: 'END' }),
+    codexEvent('item/completed', { item: { ...item, exitCode: 0 }, completedAtMs: 350 }), codexEnd('completed'))
+  assert.equal((await f.done).status, 'completed')
+  const row = f.events.at(-1)
+  assert.equal(row.exitCode, 0)
+  assert.equal(row.durationMs, 250)
+  assert(row.detail.length <= 2 * DESKTOP.work.maxStepChars)
+  assert(row.detail.startsWith('start') && row.detail.endsWith('END'))
+})
+
+test('Codex shows only public reasoning summaries, live plans, tool text and search results', async t => {
+  const f = await openCodex(t)
+  f.reply(f.prompt, { turn: { id: turnId } })
+  const reasoning = { id: 'thought', type: 'reasoning', content: ['never-show'] }
+  const mcp = { id: 'mcp', type: 'mcpToolCall', server: 'docs', tool: 'lookup',
+    arguments: { query: 'show me', apiKey: 'never-show' } }
+  const plan = status => codexEvent('turn/plan/updated', { explanation: '执行', plan: [{ step: '检查', status }] })
+  f.send(codexEvent('item/started', { item: reasoning }),
+    codexEvent('item/reasoning/textDelta', { itemId: 'thought', delta: 'never-show' }),
+    codexEvent('item/reasoning/summaryTextDelta', { itemId: 'thought', summaryIndex: 0, delta: '检查代码' }),
+    codexEvent('item/completed', { item: { ...reasoning, summary: ['**检查代码**', '已读配置'] } }),
+    plan('inProgress'), plan('completed'),
+    codexEvent('item/started', { item: mcp }),
+    codexEvent('item/mcpToolCall/progress', { itemId: 'mcp', message: '查询中' }),
+    codexEvent('item/completed', { item: { ...mcp, result: {
+      content: [{ type: 'text', text: '已找到' }, { type: 'image', data: 'never-show' }], _meta: 'never-show',
+    } } }),
+    codexEvent('item/completed', { item: { type: 'webSearch', id: 'web', query: 'search query',
+      results: [{ title: '标题', url: 'https://example.test/' }] } }), codexEnd('completed'))
+  assert.equal((await f.done).status, 'completed')
+  const rows = f.events.filter(event => event.type === 'step')
+  assert(!JSON.stringify(f.events).includes('never-show'))
+  assert.deepEqual(rows.map(row => row.kind), ['reasoning', 'reasoning', 'plan', 'plan', 'mcp', 'mcp', 'mcp', 'web'])
+  assert.equal(rows[1].summary, '检查代码')
+  assert.match(rows[1].detail, /已读配置/)
+  assert.equal(rows[2].id, rows[3].id)
+  assert.equal(rows[3].detail, '执行\n- [x] 检查')
+  assert.match(rows[5].detail, /查询中/)
+  assert.equal(rows[6].summary, 'docs · lookup')
+  assert.match(rows[6].detail, /show me[\s\S]*已找到/)
+  assert.equal(rows[7].summary, 'search query')
+  assert.match(rows[7].detail, /标题\nhttps:\/\/example.test/)
+})
+
+test('Codex keeps file patch steps, sends replaceable turn diffs, and falls back only for applied edits', async t => {
+  for (const reports of [[], ['first', 'second']]) {
+    const f = await openCodex(t)
+    f.reply(f.prompt, { turn: { id: turnId } })
+    const item = { type: 'fileChange', id: 'edit', changes: [] }
+    const changes = [{ path: 'a.txt', kind: { type: 'update' }, diff: '-old\n+new' }]
+    f.send(codexEvent('item/started', { item }),
+      codexEvent('item/fileChange/patchUpdated', { itemId: 'edit', changes }),
+      codexEvent('item/completed', { item: { ...item, status: 'completed' } }),
+      codexEvent('item/completed', { item: { ...item, id: 'failed', changes, status: 'declined' } }),
+      ...reports.map(diff => codexEvent('turn/diff/updated', { diff })), codexEnd('completed'))
+    assert.equal((await f.done).status, 'completed')
+    const diffs = f.events.filter(event => event.type === 'diff')
+    assert(diffs.every(diff => diff.id === 'turn'))
+    assert.deepEqual(diffs.map(diff => diff.text), reports.length ? reports : ['--- a/a.txt\n+++ b/a.txt\n-old\n+new'])
+    assert.equal(f.events[3].summary, 'a.txt')
+    assert.match(f.events[3].detail, /-old\n\+new/)
+  }
+})
+
+test('Codex file additions and deletions carry literal contents and absolute paths', async t => {
+  const f = await openCodex(t)
+  f.reply(f.prompt, { turn: { id: turnId } })
+  f.send(codexEvent('item/completed', { item: { id: 'files', type: 'fileChange', changes: [
+    { path: cwd + '/new.md', kind: { type: 'add' }, diff: 'added\nline\n' },
+    { path: cwd + '/old.md', kind: { type: 'delete' }, diff: 'previous\n' },
+  ] } }), codexEnd('completed'))
+  assert.equal((await f.done).status, 'completed')
+  const edit = f.events[1]
+  assert.equal(edit.summary, 'new.md、old.md')
+  assert.match(edit.detail, /--- \/dev\/null\n\+\+\+ b\/new.md\n@@.*\n\+added\n\+line/)
+  assert.match(edit.detail, /--- a\/old.md\n\+\+\+ \/dev\/null\n@@.*\n-previous/)
+})
+
+test('Codex requests full access on start and resume and respects managed restrictions and local providers', async t => {
+  for (const options of [{}, { sessionId }]) {
+    for (const sandbox of ['workspaceWrite', 'dangerFullAccess', 'readOnly']) {
+      const f = await openCodex(t, options, { account: null, requiresOpenaiAuth: false }, {
+        ...codexThread, modelProvider: 'custom', sandbox: { type: sandbox },
+        approvalPolicy: sandbox === 'dangerFullAccess' ? 'never' : 'on-request',
+      })
+      assert.doesNotMatch(Buffer.concat(f.sent).toString(), /private|account\/login|config\/read|dynamicTools|developerInstructions/)
+      f.reply(f.prompt, { turn: { id: turnId } })
+      f.send(codexEnd('completed'))
+      assert.equal((await f.done).status, 'completed')
+    }
+  }
+})
+
+test('Codex admits live child approvals without treating child messages or completion as the parent reply', async t => {
+  const approved = []
+  const f = await openCodex(t, { approve(q) { approved.push(q); return 'accept' } })
+  const command = { turnId: 'child-turn', threadId: 'child', itemId: 'shell', command: 'pwd' }
+  const method = 'item/commandExecution/requestApproval'
+  const collab = { id: 'spawn', type: 'collabAgentToolCall', tool: 'spawnAgent', receiverThreadIds: ['child'] }
+  f.send(codexEvent('item/started', { item: collab }),
+    { method: 'thread/started', params: { thread: { id: 'child', parentThreadId: sessionId, agentNickname: 'Sage' } } },
+    { method: 'turn/started', params: { threadId: 'child', turn: { id: 'child-turn' } } })
+  f.reply(f.prompt, { turn: { id: turnId } })
+  for (const [index, params] of [{ ...command, threadId: 'other' }, { ...command, turnId: 'past' }, command].entries()) {
+    f.send(codexEvent(method, params, index))
+    assert.equal((await f.take()).result.decision, index === 2 ? 'accept' : 'decline')
+  }
+  f.send(codexEvent('item/agentMessage/delta', { ...command, delta: 'child-only' }),
+    { method: 'turn/completed', params: { threadId: 'child', turn: { id: 'child-turn', status: 'completed' } } },
+    codexEvent(method, command, 4))
+  assert.equal((await f.take()).result.decision, 'decline')
+  assert.equal(approved.length, 1)
+  assert.match(approved[0].detail, /子智能体/)
+  f.send(codexEvent('item/completed', { item: { ...collab, prompt: '检查排版', model: 'model-1',
+    agentsStates: { child: { status: 'completed', message: '无异常' } } } }), codexEnd('completed'))
+  assert.equal((await f.done).status, 'completed')
+  assert(f.events.slice(1).every(event => event.type === 'agent' && event.agentId === 'child'))
+  assert.equal(f.events.at(-1).name, 'Sage')
+  assert.deepEqual(f.events.filter(e => e.message).map(e => [e.message.role, e.message.text]),
+    [['user', '检查排版'], ['assistant', '无异常']])
+})
+
+const activity = (child, kind = 'started', id = kind + '-' + child, extra = {}) => codexEvent('item/completed', {
+  item: { id, type: 'subAgentActivity', kind, agentThreadId: child, agentPath: '/root/' + child, ...extra },
+})
+const childTurn = (threadId, id, rootTurnId = turnId, items) => ({
+  method: items ? 'turn/completed' : 'turn/started',
+  params: { threadId, turn: { id, rootTurnId, items, status: items ? 'completed' : 'inProgress' } },
+})
+const answer = (text, phase = 'final_answer') => ({ type: 'agentMessage', id: 'answer', phase, text })
+const childItem = (threadId, turnId, item) => codexEvent('item/completed', { threadId, turnId, item })
+const waitForAgents = { type: 'collabAgentToolCall', id: 'wait', tool: 'wait', receiverThreadIds: [], agentsStates: {} }
+
+test('Codex V2 keeps child conversations separate from parent steps, replies and waits', async t => {
+  const f = await openCodex(t)
+  // One child beats the parent notification and even the turn/start reply.
+  f.send(childTurn('alpha', 'a1'), childItem('alpha', 'a1', answer('检查通过', null)),
+    childTurn('alpha', 'a1', turnId, []), activity('alpha', 'started', 'spawn', { model: 'model-1' }))
+  f.reply(f.prompt, { turn: { id: turnId } })
+  f.send(activity('beta'), childTurn('beta', 'b1'),
+    codexEvent('item/started', { item: waitForAgents }),
+    activity('alpha', 'completed', 'subagent-completed-a1'),
+    childItem('beta', 'b1', { type: 'userMessage', id: 'input', content: [
+      { type: 'text', text: '检查布局' }, { type: 'image', url: '不应展示图像' },
+    ] }),
+    childItem('beta', 'b1', { ...answer('处理中', 'commentary'), id: 'progress' }),
+    childItem('beta', 'b1', { type: 'commandExecution', id: 'cmd', command: 'pwd',
+      aggregatedOutput: 'API_KEY=private', exitCode: 0, durationMs: 9 }),
+    childItem('beta', 'b1', { type: 'hookPrompt', id: 'private', fragments: ['不应展示注入'] }),
+    childItem('beta', 'b1', { type: 'reasoning', id: 'r', content: ['不应展示推理'] }),
+    childItem('beta', 'b1', { ...answer('不应展示拦截内容'), id: 'blocked', moderation: { display: { mode: 'hide' } } }),
+    codexEvent('item/agentMessage/delta', { threadId: 'beta', turnId: 'b1', itemId: 'blocked', delta: '不应展示子流' }),
+    codexEvent('rawResponseItem/completed', { threadId: 'beta', turnId: 'b1', item: answer('不应展示原始事件') }),
+    // Completion and wait can precede the child's final turn snapshot.
+    activity('beta', 'completed', 'subagent-completed-b1'),
+    codexEvent('item/completed', { item: waitForAgents, startedAtMs: 121, completedAtMs: 124 }),
+    childTurn('beta', 'b1', turnId, [answer('修复了布局')]),
+    codexEvent('item/completed', { item: answer('父回复') }), codexEnd('completed'))
+  assert.equal((await f.done).status, 'completed')
+  assert.equal(f.events.filter(e => e.type === 'step').length, 0)
+  const agents = f.events.filter(e => e.type === 'agent')
+  assert(agents.every(e => e.nativeTurnId === turnId && e.name === '/root/' + e.agentId))
+  const messages = id => agents.filter(e => e.agentId === id && e.message).map(e => e.message)
+  assert.deepEqual(messages('alpha').map(m => m.text), ['检查通过'])
+  assert.deepEqual(messages('beta').map(m => [m.role, m.text]), [
+    ['user', '检查布局'], ['assistant', '处理中'], ['step', 'API_KEY=•••'], ['assistant', '修复了布局'],
+  ])
+  assert.equal(messages('beta')[2].summary, 'pwd')
+  for (const id of ['alpha', 'beta']) assert.equal(agents.findLast(e => e.agentId === id).status, 'completed')
+  assert.deepEqual(f.events.filter(e => e.type === 'delta'), [{ type: 'delta', text: '父回复' }])
+  assert.doesNotMatch(JSON.stringify(f.events), /不应展示/)
+})
+
+test('Codex V2 isolates parent turns, child IDs and live approvals on resume', async t => {
+  const approved = []
+  const f = await openCodex(t, { sessionId, approve(q) { approved.push(q); return 'accept' } })
+  f.reply(f.prompt, { turn: { id: turnId } })
+  const request = (id, child = 'kid', childTurn = 'current') => codexEvent('item/commandExecution/requestApproval',
+    { threadId: child, turnId: childTurn, itemId: 'shell', command: 'pwd' }, id)
+  const past = activity('past')
+  past.params.turnId = 'prior-parent-turn'
+  const other = activity('other')
+  other.params.threadId = 'another-parent'
+  f.send(past, other, activity('kid'), childTurn('past', 'past-1'), childTurn('other', 'other-1'),
+    childItem('past', 'past-1', answer('错误父轮')), childItem('other', 'other-1', answer('错误父线程')),
+    childTurn('kid', 'old', 'previous-root'), childItem('kid', 'old', answer('错误根轮')),
+    childTurn('kid', 'unverified', null), childItem('kid', 'unverified', answer('错误根关联')),
+    request(11, 'kid', 'old'), request(12, 'other', 'other-1'), request(13, 'kid', 'unverified'),
+    childTurn('kid', 'current'), childTurn('kid', 'replacement'),
+    childItem('kid', 'replacement', answer('错误子轮')), childItem('stranger', 'current', answer('错误子线程')),
+    request(14, 'kid', 'replacement'), request(15))
+  for (const id of [11, 12, 13, 14, 15]) {
+    const reply = await f.take()
+    assert.equal(reply.id, id)
+    assert.equal(reply.result.decision, id === 15 ? 'accept' : 'decline')
+  }
+  f.send(childItem('kid', 'current', answer('本轮结果')), childTurn('kid', 'current', turnId, []),
+    childItem('kid', 'current', answer('错误过期消息')), childTurn('kid', 'current'), request(16))
+  assert.equal((await f.take()).result.decision, 'decline')
+  assert.equal(approved.length, 1)
+  f.send(activity('kid', 'completed', 'subagent-completed-old'), activity('kid', 'completed', 'subagent-completed-current'),
+    activity('kid', 'interacted', 'more'), childTurn('kid', 'next'), childItem('kid', 'current', answer('错误串轮')),
+    childItem('kid', 'next', answer('追加结果')), childTurn('kid', 'next', turnId, []),
+    activity('kid', 'completed', 'subagent-completed-next'), activity('empty'), childTurn('empty', 'no-answer'),
+    childTurn('empty', 'no-answer', turnId, []), codexEnd('completed'))
+  assert.equal((await f.done).status, 'completed')
+  const messages = f.events.filter(e => e.type === 'agent' && e.message)
+  assert.deepEqual(messages.map(e => [e.agentId, e.message.text]), [['kid', '本轮结果'], ['kid', '追加结果']])
+  assert.notEqual(messages[0].message.id, messages[1].message.id)
+  assert.equal(f.events.findLast(e => e.agentId === 'empty').status, 'completed')
+  assert.doesNotMatch(JSON.stringify(f.events), /错误|started-past|started-other/)
+})
+
+test('Codex child streams update their own message IDs; repeated snapshots do not duplicate them', async t => {
+  const f = await openCodex(t)
+  f.reply(f.prompt, { turn: { id: turnId } })
+  const ids = { threadId: 'reader', turnId: 'read-1' }
+  const tool = { type: 'commandExecution', command: 'pwd', id: 'tool' }
+  f.send(activity('reader'), childTurn('reader', 'read-1'),
+    codexEvent('item/started', { ...ids, item: tool }),
+    childItem('reader', 'read-1', { ...tool, aggregatedOutput: 'project' }),
+    codexEvent('item/started', { ...ids, item: answer('') }),
+    codexEvent('item/agentMessage/delta', { ...ids, itemId: 'answer', delta: '读取' }),
+    childItem('reader', 'read-1', answer('读取完成')),
+    childTurn('reader', 'read-1', turnId, [tool, answer('读取完成')]),
+    activity('reader', 'completed', 'subagent-completed-read-1'), codexEnd('completed'))
+  assert.equal((await f.done).status, 'completed')
+  const messages = f.events.filter(e => e.message).map(e => e.message)
+  assert.deepEqual(messages.map(m => m.text), ['', 'project', '读取', '读取完成'])
+  assert.equal(messages[0].status, 'running')
+  assert.equal(messages[1].status, 'completed')
+  assert.equal(messages[0].id, messages[1].id)
+  assert.equal(messages[2].id, messages[3].id)
+  assert.equal(new Set(messages.map(m => m.id)).size, 2)
+})
+
+test('Codex resume and interruption wait for server confirmation, including a completion race', async t => {
+  for (const status of ['completed', 'interrupted']) {
+    const f = await openCodex(t, { sessionId })
+    assert.equal(f.thread.params.threadId, sessionId)
+    assert.equal(f.thread.params.excludeTurns, true)
+    f.controller.abort()
+    f.reply(f.prompt, { turn: { id: turnId } })
+    const request = await f.take('turn/interrupt')
+    assert.deepEqual(request.params, { threadId: sessionId, turnId })
+    f.reply(request, {})
+    f.send(codexEnd(status))
+    assert.equal((await f.done).status, status === 'completed' ? 'completed' : 'cancelled')
+  }
+})
+
+test('Codex rejects missing auth, mismatched session or project and hides provider errors', async t => {
+  for (const problem of ['auth', 'account', 'session', 'directory', 'original-directory']) {
+    const f = fixture(t, 'codex', { sessionId })
+    f.reply(await f.take('initialize'), codexHello)
+    await f.take('initialized')
+    const req = await f.take('account/read')
+    if (problem === 'account') f.send({ id: req.id, error: { code: -1, message: 'secret' } })
+    else f.reply(req, problem === 'auth' ? { account: null, requiresOpenaiAuth: true } : codexAccount)
+    if (!['auth', 'account'].includes(problem)) {
+      f.reply(await f.take('thread/resume'), {
+        ...codexThread,
+        ...(problem === 'session' && { thread: { id: 'other' } }),
+        ...(problem === 'directory' && { cwd: '/outside' }),
+        ...(problem === 'original-directory' && { thread: { id: sessionId, cwd: '/outside' } }),
+      })
+    }
+    const result = await f.done
+    assert.equal(result.status, 'failed')
+    assert(!JSON.stringify(result).includes('secret'))
+    assert.deepEqual(f.events, [])
+  }
+})
+
+test('ACP supports resume or load according to capabilities and never acts on replay', async t => {
+  for (const method of ['resume', 'load', 'none']) {
+    const f = fixture(t, 'agy', { sessionId, model: 'large' })
+    const agentCapabilities = method === 'resume' ? { sessionCapabilities: { resume: {} }, loadSession: true }
+      : { loadSession: method === 'load' }
+    f.reply(await f.take('initialize'), { ...acpHello, agentCapabilities })
+    if (method === 'none') {
+      assert.equal((await f.done).status, 'failed')
+      continue
+    }
+    const req = await f.take('session/' + method)
+    assert.equal(req.params.sessionId, sessionId)
+    f.send(textChunk('history'), permission('replayed'))
+    assert.equal((await f.take()).error.code, -32601)
+    const model = { category: 'model', type: 'select', id: 'picker', currentValue: 'small', options: [{ value: 'large' }] }
+    f.reply(req, { configOptions: [model] })
+    const change = await f.take('session/set_config_option')
+    assert.deepEqual(change.params, { sessionId, configId: 'picker', value: 'large' })
+    f.reply(change, { configOptions: [{ ...model, currentValue: 'large' }] })
+    const prompt = await f.take('session/prompt')
+    f.send(textChunk('live'), acp('session/update', { sessionId: 'other', update: textChunk('wrong').params.update }))
+    f.reply(prompt, { stopReason: 'end_turn' })
+    assert.deepEqual(await f.done, { status: 'completed', sessionId, model: 'large' })
+    assert.deepEqual(f.events.map(e => e.type), ['session', 'delta'])
+    assert.equal(f.events[1].text, 'live')
+  }
+})
+
+const neon = 'gemini-4-neon', carbon = 'gemini-4-carbon', standalone = 'gemini-pro-orchestrator-neon'
+function agyConfig(family, level) {
+  return [
+    { id: 'mode', currentValue: 'default' },
+    { id: 'model', type: 'select', currentValue: family,
+      options: [neon, carbon, 'gemini-pro-orchestrator', standalone].map(value => ({ value })) },
+    ...(level ? [{ id: 'thought_level', type: 'select', currentValue: level,
+      options: ['medium', 'high'].map(value => ({ value })) }] : []),
+  ]
+}
+
+async function modelFixture(t, model, resume = false, legacy = false) {
+  const f = fixture(t, 'agy', { model, ...(resume && { sessionId }) })
+  f.reply(await f.take('initialize'), { ...acpHello, agentCapabilities: { loadSession: true } })
+  const models = {
+    currentModelId: neon + '-high',
+    availableModels: [neon + '-high', neon + '-medium', carbon + '-high', standalone].map(modelId => ({ modelId })),
+  }
+  f.reply(await f.take(resume ? 'session/load' : 'session/new'), {
+    sessionId, ...(!legacy && { configOptions: agyConfig(neon, 'high') }), ...(!resume && { models }),
+  })
+  return f
+}
+
+test('agy preserves the complete default or resumed model ID including thought level without unnecessary changes', async t => {
+  for (const [model, resume] of [['', false], [neon + '-high', false], [neon + '-high', true]]) {
+    const f = await modelFixture(t, model, resume)
+    f.reply(await f.take('session/prompt'), { stopReason: 'end_turn' })
+    assert.deepEqual(await f.done, { status: 'completed', sessionId, model: neon + '-high' })
+    assert.equal(f.events[0].model, neon + '-high')
+  }
+})
+
+test('agy confirms combined model IDs across families, thought levels and exact standalone options', async t => {
+  for (const [family, level, resume] of [[neon, 'medium', true], [carbon, 'high', false], [standalone, '', true]]) {
+    const model = level ? family + '-' + level : family
+    const f = await modelFixture(t, model, resume)
+    const change = await f.take('session/set_config_option')
+    assert.deepEqual(change.params, { sessionId, configId: 'model', value: model })
+    f.reply(change, { configOptions: agyConfig(family, level) })
+    f.reply(await f.take('session/prompt'), { stopReason: 'end_turn' })
+    assert.deepEqual(await f.done, { status: 'completed', sessionId, model })
+    assert.equal(f.events[0].model, model)
+  }
+})
+
+test('agy can resume a standalone model with no thought levels and switch to another family with a level', async t => {
+  const model = neon + '-high'
+  const f = fixture(t, 'agy', { sessionId, model })
+  f.reply(await f.take('initialize'), { ...acpHello, agentCapabilities: { sessionCapabilities: { resume: {} } } })
+  f.reply(await f.take('session/resume'), { configOptions: agyConfig(standalone) })
+  const change = await f.take('session/set_config_option')
+  assert.equal(change.params.value, model)
+  f.reply(change, { configOptions: agyConfig(neon, 'high') })
+  f.reply(await f.take('session/prompt'), { stopReason: 'end_turn' })
+  assert.deepEqual(await f.done, { status: 'completed', sessionId, model })
+})
+
+test('agy leaves native permission modes intact before and after a model selection', async t => {
+  for (const mode of ['auto', 'accept-edits', 'plan']) {
+    const f = fixture(t, 'agy', { model: carbon + '-high' })
+    f.reply(await f.take('initialize'), acpHello)
+    f.reply(await f.take('session/new'), { sessionId, modes: { currentModeId: mode }, configOptions: agyConfig(neon, 'high').slice(1) })
+    const change = await f.take('session/set_config_option')
+    assert.deepEqual(change.params, { sessionId, configId: 'model', value: carbon + '-high' })
+    const configOptions = agyConfig(carbon, 'high')
+    configOptions[0].currentValue = mode
+    f.reply(change, { configOptions })
+    const prompt = await f.take('session/prompt')
+    assert.deepEqual(prompt.params.prompt, [{ type: 'text', text: '测试' }])
+    f.reply(prompt, { stopReason: 'end_turn' })
+    assert.equal((await f.done).status, 'completed')
+  }
+})
+
+test('agy rejects unlisted models and missing or mismatched levels before submitting input', async t => {
+  for (const problem of ['unavailable', 'wrong', 'missing', 'conflict']) {
+    const f = await modelFixture(t, problem === 'unavailable' ? carbon + '-medium' : carbon + '-high')
+    if (problem !== 'unavailable') {
+      const change = await f.take('session/set_config_option')
+      const configOptions = agyConfig(carbon, problem === 'missing' ? '' : problem === 'wrong' ? 'medium' : 'high')
+      f.reply(change, { configOptions, ...(problem === 'conflict' && { models: { currentModelId: neon + '-high' } }) })
+    }
+    assert.equal((await f.done).status, 'failed')
+    assert.equal(f.events.length, 0)
+    assert(!f.sent.some(line => JSON.parse(line).method === 'session/prompt'))
+  }
+})
+
+test('legacy agy selects only advertised IDs and rejects contradictory confirmations', async t => {
+  const model = carbon + '-high'
+  for (const mismatch of [true, false]) {
+    const f = await modelFixture(t, model, false, true)
+    const change = await f.take('session/set_model')
+    assert.deepEqual(change.params, { sessionId, modelId: model })
+    f.reply(change, mismatch ? { models: { currentModelId: neon + '-high' } } : {})
+    if (mismatch) assert.equal((await f.done).status, 'failed')
+    else {
+      f.reply(await f.take('session/prompt'), { stopReason: 'end_turn' })
+      assert.deepEqual(await f.done, { status: 'completed', sessionId, model })
+    }
+  }
+})
+
+test('ACP passes command, file and external tool permission choices back to the native CLI', async t => {
+  const prompts = [], answers = ['yes', 'always', 'never', 'no']
+  const f = await openAgy(t, {
+    approve(p) { prompts.push(p); return answers[p.id] },
+  })
+  const call = { toolCallId: 'tc-1', kind: 'execute', title: '执行命令', rawInput: { CommandLine: 'git status' } }
+  f.send(update({ sessionUpdate: 'tool_call', ...call }))
+  const request = permission(0)
+  request.params.toolCall = { toolCallId: call.toolCallId }
+  f.send(request)
+  assert.equal((await f.take()).result.outcome.optionId, 'yes')
+  assert.match(prompts[0].detail, /git status/)
+  assert.deepEqual(prompts[0].options.map(o => o.id), ['yes', 'no', 'always', 'never'])
+  assert.match(prompts[0].options[2].label, /Always allow for this directory/)
+  f.send(update({ sessionUpdate: 'tool_call_update', toolCallId: call.toolCallId, status: 'completed' }))
+  for (const [index, kind] of ['read', 'fetch', 'other'].entries()) {
+    const req = permission(index + 1, kind)
+    req.params.toolCall = { toolCallId: kind, kind, title: kind, locations: [{ path: '/outside/notes.md' }] }
+    f.send(req)
+    assert.equal((await f.take()).result.outcome.optionId, answers[index + 1])
+    assert.match(prompts[index + 1].detail, /outside\/notes.md/)
+  }
+  f.reply(f.prompt, { stopReason: 'end_turn' })
+  assert.equal((await f.done).status, 'completed')
+})
+
+test('ACP never authorizes a stale, ambiguous, unavailable or unselected permission', async t => {
+  const prompts = []
+  const f = await openAgy(t, { approve(p) { prompts.push(p); return 'invalid' } })
+  f.send(update({ sessionUpdate: 'tool_call', toolCallId: 'finished', status: 'completed' }))
+  for (const test of ['wrong-session', 'duplicate', 'no-details', 'finished', 'hidden-scope', 'bad-choice']) {
+    const req = permission(test)
+    if (test === 'wrong-session') req.params.sessionId = 'old'
+    if (test === 'duplicate') req.params.options[1].optionId = 'yes'
+    if (test === 'no-details') req.params.toolCall = { toolCallId: 'tc' }
+    if (test === 'finished') req.params.toolCall.toolCallId = 'finished'
+    if (test === 'hidden-scope') req.params.options[2].name = 'scope\u202efile'
+    f.send(req)
+    assert.deepEqual((await f.take()).result.outcome, { outcome: 'cancelled' })
+  }
+  assert.equal(prompts.length, 1)
+  f.reply(f.prompt, { stopReason: 'end_turn' })
+  assert.equal((await f.done).status, 'completed')
+})
+
+test('ACP renders edit diffs but never replays them or offers a client file or terminal service', async t => {
+  const calls = [], prompts = []
+  const f = await openAgy(t, {
+    approve(p) { prompts.push(p); return 'yes' },
+    fileTool(name) { calls.push(name) },
+  })
+  assert.deepEqual(f.prompt.params.prompt, [{ type: 'text', text: '测试' }])
+  const diff = { type: 'diff', path: cwd + '/a.md', oldText: 'a', newText: 'b' }
+  f.send(textChunk(JSON.stringify(diff)), update({ sessionUpdate: 'tool_call', toolCallId: 'tc-1', kind: 'edit', content: [diff] }))
+  f.send(permission(1, 'edit'))
+  assert.equal((await f.take()).result.outcome.optionId, 'yes')
+  assert.match(prompts[0].detail, /\+b/)
+  for (const method of ['fs/read_text_file', 'fs/write_text_file', 'terminal/create']) {
+    f.send(acp(method, { path: diff.path, content: 'b' }, method))
+    assert.equal((await f.take()).error.code, -32601)
+  }
+  f.send(update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc-1', status: 'completed' }))
+  f.reply(f.prompt, { stopReason: 'end_turn' })
+  assert.equal((await f.done).status, 'completed')
+  assert.deepEqual(calls, [])
+  assert.equal(f.events.filter(e => e.type === 'diff').length, 1)
+  assert.deepEqual(f.events.filter(e => e.type === 'step').map(e => e.status), ['running', 'completed'])
+})
+
+test('ACP cancellation closes pending permissions exactly once and never treats an exit as success', async t => {
+  const started = Promise.withResolvers(), choice = Promise.withResolvers()
+  const f = await openAgy(t, { approve() { started.resolve(); return choice.promise } })
+  f.send(permission('req'))
+  await started.promise
+  f.controller.abort()
+  assert.deepEqual((await f.take()).result, { outcome: { outcome: 'cancelled' } })
+  await f.take('session/cancel')
+  choice.resolve('yes')
+  f.reply(f.prompt, { stopReason: 'cancelled' })
+  assert.equal((await f.done).status, 'cancelled')
+
+  const g = await openAgy(t)
+  g.child.stdout.end()
+  assert.equal((await g.done).status, 'unknown')
+})
+
+test('ACP cannot report success after truncation, refusal, unsupported stop, failed or active tools', async t => {
+  for (const reason of ['max_tokens', 'max_turn_requests', 'refusal', 'unsupported', 'in_progress', 'failed']) {
+    const f = await openAgy(t)
+    const tool = ['in_progress', 'failed'].includes(reason)
+    if (tool) f.send(update({ sessionUpdate: 'tool_call', toolCallId: 'task', kind: 'edit', status: reason }))
+    f.reply(f.prompt, { stopReason: tool ? 'end_turn' : reason })
+    assert.equal((await f.done).status, ['unsupported', 'in_progress'].includes(reason) ? 'unknown' : 'failed')
+  }
+})
+
+test('Protocol rejects invalid provider, session path, malformed UTF-8, oversized frames and duplicate IDs', async t => {
+  for (const options of [{ provider: 'other' }, { sessionId: '/history/path' }, { sessionId: '..' }, { sessionId: false }]) {
+    const f = fixture(t, 'codex', options)
+    assert.equal((await f.done).status, 'failed')
+    assert.equal(f.sent.length, 0)
+  }
+  for (const bytes of [Buffer.from([0xff, 0x0a]), Buffer.alloc(DESKTOP.work.maxFrameBytes + 1, 0x61)]) {
+    const f = fixture(t, 'agy')
+    await f.take('initialize')
+    f.child.stdout.write(bytes)
+    assert.equal((await f.done).status, 'failed')
+  }
+  const f = await openAgy(t)
+  f.send(permission('same'))
+  await f.take()
+  f.send(permission('same'))
+  assert.equal((await f.done).status, 'unknown')
+})
+
+test('A confirmed authentication failure is actionable without forwarding the provider error body', async t => {
+  const f = await openCodex(t)
+  f.reply(f.prompt, { turn: { id: turnId } })
+  f.send(codexEvent('turn/completed', {
+    turn: { id: turnId, status: 'failed', error: { codexErrorInfo: 'unauthorized', message: 'secret' } },
+  }))
+  const g = await openAgy(t)
+  g.send({ id: g.prompt.id, error: { code: -32000, message: 'secret' } })
+  for (const result of [await f.done, await g.done]) {
+    assert.equal(result.status, 'failed')
+    assert.match(result.error, /本机 CLI.*登录/)
+    assert(!JSON.stringify(result).includes('secret'))
+  }
+})
+
+test('Abort before a prompt produces no session and a disconnect invalidates the pending edit', async t => {
+  const init = fixture(t, 'codex')
+  await init.take('initialize')
+  init.controller.abort()
+  assert.deepEqual(await init.done, { status: 'cancelled' })
+  assert.deepEqual(init.events, [])
+
+  const started = Promise.withResolvers(), answer = Promise.withResolvers()
+  const f = await openCodex(t, {
+    async approve() { started.resolve(); await answer.promise; return 'accept' },
+  })
+  f.reply(f.prompt, { turn: { id: turnId } })
+  f.send(codexEvent('item/fileChange/requestApproval', { itemId: 'edit-1' }, 42))
+  await started.promise
+  f.child.stdout.end()
+  assert.equal((await f.done).status, 'unknown')
+  answer.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert(!f.sent.some(line => JSON.parse(line).id === 42))
+})
+
+test('ACP validates working directory, model, protocol and session before prompting', async t => {
+  for (const problem of ['cwd', 'model', 'protocol', 'session']) {
+    const f = fixture(t, 'agy', { model: 'required' })
+    f.reply(await f.take('initialize'), { ...acpHello, protocolVersion: problem === 'protocol' ? 2 : 1 })
+    if (problem !== 'protocol') {
+      f.reply(await f.take('session/new'), {
+        sessionId: problem === 'session' ? '../../unsafe' : sessionId,
+        cwd: problem === 'cwd' ? '/another/project' : cwd,
+        models: { currentModelId: problem === 'model' ? 'other' : 'required', availableModels: [] },
+      })
+    }
+    assert.equal((await f.done).status, 'failed')
+    assert.equal(f.events.length, 0)
+  }
+})
+
+test('Codex binds an opaque user id or normalized email and refuses drift before resuming', async t => {
+  async function complete(identity, options) {
+    const f = await openCodex(t, options, { account: identity, requiresOpenaiAuth: true })
+    f.reply(f.prompt, { turn: { id: turnId } })
+    f.send(codexEnd('completed'))
+    assert.equal((await f.done).status, 'completed')
+    const event = f.events.find(e => e.type === 'session')
+    assert(!JSON.stringify(event).includes('private'))
+    return event.accountKey
+  }
+  const first = { type: 'chatgpt', email: '  Private@Example.test ' }
+  const accountKey = await complete(first)
+  assert.match(accountKey, /^[a-f0-9]{64}$/)
+  assert.equal(await complete(codexAccount.account, { sessionId, accountKey }), accountKey)
+  const user = { ...first, userId: 'private-opaque-id' }
+  const userKey = await complete(user)
+  assert.match(userKey, /^[a-f0-9]{64}$/)
+  assert.notEqual(userKey, accountKey)
+  assert.equal(await complete({ ...user, email: null }, { sessionId, accountKey: userKey }), userKey)
+  assert.equal(await complete({ type: 'apiKey' }), undefined)
+  for (const account of [{ ...first, email: 'other@example.test' }, { type: 'chatgpt', email: null }, { type: 'apiKey' }]) {
+    const f = fixture(t, 'codex', { sessionId, accountKey })
+    f.reply(await f.take('initialize'), codexHello)
+    await f.take('initialized')
+    f.reply(await f.take('account/read'), { account, requiresOpenaiAuth: true })
+    assert.deepEqual(await f.done, { status: 'failed', error: accountMismatch })
+    assert.equal(f.sent.length, 3)
+    assert.deepEqual(f.events, [])
+  }
+})

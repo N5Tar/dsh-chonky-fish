@@ -1,0 +1,744 @@
+#import "WorkWindow.h"
+#import "WorkHostProcess.h"
+#import "WorkVisualStore.h"
+#import "PetBuildConfig.h"
+#import "PetHostProcess.h"
+#import "PetMenu.h"
+#import <WebKit/WebKit.h>
+#import <Intents/Intents.h>
+#import <fcntl.h>
+#import <sys/stat.h>
+#import <unistd.h>
+
+static BOOL WorkEnabled(void) {
+    return [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK];
+}
+
+static BOOL ValidIdentifier(id value) {
+    if (![value isKindOfClass:NSString.class] || ![value length] || [value length] > CHONKYFISH_WORK_MAX_REQUEST_ID) return NO;
+    static NSCharacterSet *invalid;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        invalid = [NSCharacterSet characterSetWithCharactersInString:
+            @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-"].invertedSet;
+    });
+    return [value rangeOfCharacterFromSet:invalid].location == NSNotFound;
+}
+
+// Both work projects and pre-send drafts use canonical lowercase UUIDs.
+static BOOL ValidWorkUUID(id value) {
+    if (![value isKindOfClass:NSString.class] || [value length] != 36) return NO;
+    NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:value];
+    if (![uuid.UUIDString.lowercaseString isEqualToString:value]) return NO;
+    uuid_t bytes;
+    [uuid getUUIDBytes:bytes];
+    return (bytes[6] >> 4) == 4 && (bytes[8] & 0xc0) == 0x80;
+}
+
+static BOOL ValidDraft(id value) {
+    return [value isKindOfClass:NSString.class] && [value length] <= CHONKYFISH_WORK_MAX_DRAFT &&
+        [value rangeOfCharacterFromSet:[NSCharacterSet characterSetWithRange:NSMakeRange(0, 1)]].location == NSNotFound &&
+        [value canBeConvertedToEncoding:NSUTF8StringEncoding];
+}
+
+// An empty string selects the CLI default. The work host checks catalog membership.
+static BOOL ValidModelID(id value) {
+    if (![value isKindOfClass:NSString.class] || [value length] > CHONKYFISH_WORK_MAX_REQUEST_ID) return NO;
+    return ![value length] || [value rangeOfString:@"\\A[A-Za-z0-9][A-Za-z0-9_.:/-]*\\z"
+        options:NSRegularExpressionSearch].location == 0;
+}
+
+static BOOL ValidWorkFlag(id value) {
+    return value == (__bridge id)kCFBooleanTrue || value == (__bridge id)kCFBooleanFalse;
+}
+
+// Only use existing files inside a host-validated checkout. Check both the
+// clicked path and the resolved target, including links in parent directories.
+static NSURL *WorkLinkDestination(NSString *href, NSArray<NSString *> *roots, BOOL image) {
+    NSString *decoded = href.stringByRemovingPercentEncoding;
+    if (!decoded || [decoded rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+        [decoded rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) return nil;
+    NSURLComponents *url = [NSURLComponents componentsWithString:href];
+    if (url.user || url.password) return nil;
+    NSString *scheme = url.scheme.lowercaseString;
+    if (!image && ([scheme isEqual:@"https"] || [scheme isEqual:@"http"])) return url.host.length ? url.URL : nil;
+    if (![scheme isEqual:(image ? @CHONKYFISH_WORK_IMAGE_SCHEME : @"file")] || url.host.length || url.port || url.query) return nil;
+    NSString *path = url.path;
+    if (![path hasPrefix:@"/"] || path.length > CHONKYFISH_WORK_MAX_PATH ||
+        [path.pathComponents containsObject:@".."] || [path.pathComponents containsObject:@"."]) return nil;
+    for (NSString *root in roots) {
+        if (![root isKindOfClass:NSString.class] || root.length <= 1 || !root.absolutePath) continue;
+        NSString *prefix = [root stringByAppendingString:@"/"];
+        if (![path hasPrefix:prefix] && ![path isEqual:root]) continue;
+        char resolved[PATH_MAX];
+        if (!realpath(path.fileSystemRepresentation, resolved)) return nil;
+        NSString *target = @(resolved);
+        if ([target hasPrefix:prefix] || [target isEqual:root]) return [NSURL fileURLWithPath:target];
+    }
+    return nil;
+}
+
+// Never follow a replacement symlink between validation and opening the file.
+// Read a bounded regular file, with a matching extension and raster signature.
+static NSData *WorkImageData(NSURL *file, NSString **mime) {
+    NSString *ext = file.pathExtension.lowercaseString;
+    if (![@[@"png", @"jpg", @"jpeg", @"gif", @"webp"] containsObject:ext]) return nil;
+    int fd = open(file.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW_ANY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) return nil;
+    struct stat info;
+    if (fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_nlink != 1 ||
+        info.st_size < 12 || info.st_size > CHONKYFISH_WORK_MAX_IMAGE_BYTES) {
+        close(fd);
+        return nil;
+    }
+    NSFileHandle *handle = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+    NSData *data = [handle readDataUpToLength:info.st_size error:NULL];
+    [handle closeAndReturnError:NULL];
+    if (data.length != info.st_size) return nil;
+    const unsigned char *b = data.bytes;
+    if ([ext isEqual:@"png"] && !memcmp(b, "\x89PNG\r\n\x1a\n", 8)) *mime = @"image/png";
+    else if (([ext isEqual:@"jpg"] || [ext isEqual:@"jpeg"]) && !memcmp(b, "\xff\xd8\xff", 3)) *mime = @"image/jpeg";
+    else if ([ext isEqual:@"gif"] && (!memcmp(b, "GIF87a", 6) || !memcmp(b, "GIF89a", 6))) *mime = @"image/gif";
+    else if ([ext isEqual:@"webp"] && !memcmp(b, "RIFF", 4) && !memcmp(b + 8, "WEBP", 4)) *mime = @"image/webp";
+    else return nil;
+    return data;
+}
+
+// Ref names may contain slashes and Unicode. Only the work host resolves
+// them against Git and maps a selection to a checkout on disk.
+static BOOL ValidBranch(id value) {
+    return [value isKindOfClass:NSString.class] && [value length] <= CHONKYFISH_WORK_MAX_PATH &&
+        [value canBeConvertedToEncoding:NSUTF8StringEncoding] && ![value hasPrefix:@"-"] &&
+        ![value hasPrefix:@"/"] && ![value containsString:@".."] &&
+        [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location == NSNotFound;
+}
+
+// The page can request a chooser but cannot supply a filesystem path or an executable.
+static BOOL ValidWorkMessage(NSDictionary *body) {
+    NSString *type = body[@"type"];
+    if ([type isEqual:@"openCompanion"] && body.count == 1) return YES;
+    if (!ValidIdentifier(body[@"requestId"])) return NO;
+    if (body.count == 2) return [@[@"snapshot", @"loadModels", @"refreshModels", @"chooseProject", @"openCompanion", @"listWorktrees"] containsObject:type];
+    if ([type isEqual:@"cleanWorktrees"]) {
+        NSArray *ids = body[@"worktreeIds"];
+        if (body.count != 3 || ![ids isKindOfClass:NSArray.class] || !ids.count || ids.count > CHONKYFISH_WORK_MAX_ENTRIES) return NO;
+        for (id identifier in ids) if (!ValidWorkUUID(identifier)) return NO;
+        return [NSSet setWithArray:ids].count == ids.count;
+    }
+    if ([type isEqual:@"loadRefs"]) return body.count == 3 && ValidWorkUUID(body[@"projectId"]);
+    if ([type isEqual:@"removeProject"]) return body.count == 3 && ValidIdentifier(body[@"projectId"]);
+    if ([type isEqual:@"deleteThread"]) return body.count == 3 && ValidIdentifier(body[@"threadId"]);
+    if ([type isEqual:@"setSettled"]) return body.count == 4 && ValidWorkUUID(body[@"threadId"]) &&
+        ValidWorkFlag(body[@"settled"]);
+    if ([type isEqual:@"createThread"]) return body.count == 4 && ValidIdentifier(body[@"projectId"]) &&
+        [@[@"codex", @"agy"] containsObject:body[@"provider"]];
+    if ([type isEqual:@"setNotice"]) return body.count == 3 && [@[@"off",@"attention",@"all"] containsObject:body[@"level"]];
+    if (!ValidIdentifier(body[@"threadId"])) return NO;
+    if ([type isEqual:@"setWorkspace"] || [type isEqual:@"switchBranch"]) {
+        if (!ValidWorkUUID(body[@"threadId"]) || !ValidWorkUUID(body[@"projectId"]) ||
+            !ValidBranch(body[@"branch"]) || !ValidWorkFlag(body[@"isRemote"])) return NO;
+        if ([type isEqual:@"switchBranch"]) return body.count == 7 &&
+            [body[@"branch"] length] && ValidWorkFlag(body[@"create"]);
+        return body.count == 9 && [@[@"worktree", @"local"] containsObject:body[@"envMode"]] &&
+            ValidWorkFlag(body[@"startFromOrigin"]) &&
+            ([body[@"previousThreadId"] isEqual:@""] || ValidWorkUUID(body[@"previousThreadId"]));
+    }
+    if ([type isEqual:@"moveSessionDraft"]) return body.count == 5 && ValidWorkUUID(body[@"threadId"]) &&
+        ValidWorkUUID(body[@"projectId"]) && ValidWorkUUID(body[@"targetProjectId"]) &&
+        ![body[@"targetProjectId"] isEqual:body[@"projectId"]];
+    if ([type isEqual:@"history"]) return body.count == 4 && [body[@"before"] isKindOfClass:NSString.class] &&
+        ([body[@"before"] isEqual:@"latest"] || [[NSUUID alloc] initWithUUIDString:body[@"before"]]);
+    if ([type isEqual:@"stepOutput"] || [type isEqual:@"agentThread"]) return body.count == 4 && ValidWorkUUID(body[@"messageId"]);
+    if ([type isEqual:@"saveSessionDraft"] || [type isEqual:@"saveDraft"]) {
+        if (!ValidDraft(body[@"draft"]) || (body[@"model"] && !ValidModelID(body[@"model"]))) return NO;
+        id effort = body[@"effort"];
+        if (effort && (![effort isKindOfClass:NSString.class] || [effort length] > CHONKYFISH_WORK_MAX_REQUEST_ID ||
+            ([effort length] && [effort rangeOfString:@"\\A[a-z][a-z0-9_-]*\\z" options:NSRegularExpressionSearch].location != 0))) return NO;
+        NSUInteger fields = 4 + (body[@"model"] != nil) + (effort != nil);
+        if ([type isEqual:@"saveSessionDraft"]) return body.count == fields + 2 && ValidWorkUUID(body[@"threadId"]) &&
+            ValidWorkUUID(body[@"projectId"]) && [@[@"codex", @"agy"] containsObject:body[@"provider"]];
+        if (body[@"provider"]) return body.count == fields + 1 && body[@"model"] &&
+            [@[@"codex", @"agy"] containsObject:body[@"provider"]];
+        return body.count == fields;
+    }
+    if ([type isEqual:@"startTurn"]) return body.count == 5 && ValidDraft(body[@"draft"]) && [body[@"draft"] length] > 0 &&
+        [body[@"inputId"] isKindOfClass:NSString.class] && [[NSUUID alloc] initWithUUIDString:body[@"inputId"]];
+    if (!ValidIdentifier(body[@"turnId"])) return NO;
+    if ([type isEqual:@"cancel"] || [type isEqual:@"resolveUnknown"]) return body.count == 4;
+    if ([type isEqual:@"answer"]) return body.count == 6 && ValidIdentifier(body[@"approvalId"]) && ValidIdentifier(body[@"optionId"]);
+    return NO;
+}
+
+static BOOL ConfirmWorkAction(NSString *title, NSString *detail, NSString *action) {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = title;
+    alert.informativeText = detail;
+    [alert addButtonWithTitle:@"取消"];
+    [alert addButtonWithTitle:action];
+    return [alert runModal] == NSAlertSecondButtonReturn;
+}
+
+static BOOL ConfirmWorktreeCleanup(NSArray<NSString *> *paths) {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = [NSString stringWithFormat:@"清理 %lu 个工作树？", (unsigned long)paths.count];
+    NSString *detail = @"将移除选中的工作树目录，保留 Git 分支和会话。关联的空闲会话会在下次发送时恢复工作树。";
+    NSString *directories = [paths componentsJoinedByString:@"\n"];
+    if (paths.count <= 3 && directories.length <= 240) {
+        alert.informativeText = [NSString stringWithFormat:@"%@\n\n%@", detail, directories];
+    } else {
+        alert.informativeText = detail;
+        NSScrollView *scroll = [NSTextView scrollableTextView];
+        scroll.frame = NSMakeRect(0, 0, 420, 144);
+        NSTextView *text = (NSTextView *)scroll.documentView;
+        text.editable = NO;
+        text.font = [NSFont monospacedSystemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightRegular];
+        text.string = directories;
+        alert.accessoryView = scroll;
+    }
+    [alert addButtonWithTitle:@"取消"];
+    [alert addButtonWithTitle:@"清理工作树"].hasDestructiveAction = YES;
+    return [alert runModal] == NSAlertSecondButtonReturn;
+}
+
+@interface WorkWindowController : NSObject <WKNavigationDelegate, WKScriptMessageHandler, WKURLSchemeHandler, NSWindowDelegate>
+@property(nonatomic, strong) NSWindow *window;
+@property(nonatomic, strong) WKWebView *web;
+@property(nonatomic, strong) NSURL *document;
+@property(nonatomic, strong) WorkHostProcess *host;
+@property(nonatomic, strong) WorkVisualStore *visuals;
+@property(nonatomic) BOOL initialLoad;
+@property(nonatomic) BOOL quitting;
+@property(nonatomic) BOOL disconnected;
+@property(nonatomic, copy) NSNumber *revision;
+@property(nonatomic, copy) NSArray<NSDictionary *> *projects;
+@property(nonatomic, copy) NSArray<NSDictionary *> *threads;
+@property(nonatomic, strong) NSOperationQueue *imageReads;
+@property(nonatomic, strong) NSMapTable<id<WKURLSchemeTask>, NSOperation *> *imageTasks;
+@property(nonatomic, copy) NSString *noticeLevel;
+@property(nonatomic, strong) NSMutableSet<NSString *> *pendingStarts;
+@property(nonatomic, copy) NSString *worktreeScan;
+@property(nonatomic, copy) NSString *worktreeCleanup;
+@property(nonatomic, copy) NSDictionary<NSString *, NSString *> *cleanablePaths;
+- (BOOL)hasLiveWork;
+@end
+
+static WorkWindowController *CurrentWork;
+static NSString *const LastWorkSelection = @"PanelWorkSelection";
+static void (^NoticeHandler)(WorkNoticeKind);
+
+@implementation WorkWindowController
+
+- (instancetype)init {
+    self = [super init];
+    if (!self) return nil;
+    _document = [NSBundle.mainBundle URLForResource:@"work" withExtension:@"html"];
+    if (!_document) return nil;
+    _window = PetPanelWindow();
+    _window.delegate = self;
+    _pendingStarts = [NSMutableSet set];
+    _imageReads = [NSOperationQueue new];
+    _imageReads.maxConcurrentOperationCount = 1;
+    _imageTasks = [NSMapTable strongToStrongObjectsMapTable];
+    WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+    if ([PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_VISUAL]) {
+        _visuals = [[WorkVisualStore alloc] initWithDocument:_document configuration:config];
+    }
+    [config setURLSchemeHandler:self forURLScheme:@CHONKYFISH_WORK_IMAGE_SCHEME];
+    config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+    config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
+    [config.userContentController addScriptMessageHandler:self name:@"work"];
+    [config.userContentController addScriptMessageHandler:self contentWorld:WKContentWorld.defaultClientWorld name:@"workLink"];
+    _web = [[WKWebView alloc] initWithFrame:_window.contentView.bounds configuration:config];
+    _web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _web.navigationDelegate = self;
+    __weak WorkWindowController *weakSelf = self;
+    _host = [[WorkHostProcess alloc] initWithReply:^(NSDictionary *reply) { [weakSelf receiveFromHost:reply]; }];
+    _host.notice = ^(WorkNoticeKind kind) { [weakSelf presentNotice:kind]; };
+    [self loadDocument];
+    return self;
+}
+
+- (void)loadDocument {
+    [_visuals reset];
+    _cleanablePaths = nil;
+    _worktreeScan = nil;
+    // Keep project and thread IDs out of the companion document, URLs and work commands.
+    WKUserContentController *controller = _web.configuration.userContentController;
+    [controller removeAllUserScripts];
+    // Scripted anchor.click() can also look like link activation. Keep the
+    // trusted-gesture check and its handler outside the page's script world.
+    NSString *links = @"document.addEventListener('click', e => {"
+        "const a = e.target.closest?.('#messages a[href], #agentFeed a[href]');"
+        "if (!a || a.target || a.hasAttribute('download') || e.target.closest('button')) return;"
+        "const href = a.getAttribute('href');"
+        "if (!/^(?:https?|file):\\/\\//i.test(href)) return;"
+        "e.preventDefault();"
+        "if (e.isTrusted && e.button === 0) window.webkit.messageHandlers.workLink.postMessage(href);"
+        "}, true)";
+    [controller addUserScript:[[WKUserScript alloc] initWithSource:links injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+        forMainFrameOnly:YES inContentWorld:WKContentWorld.defaultClientWorld]];
+    NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:LastWorkSelection];
+    id project = saved[@"projectId"], thread = saved[@"threadId"];
+    if (ValidWorkUUID(project) && (!thread || ValidWorkUUID(thread))) {
+        NSDictionary *selection = @{@"projectId":project, @"threadId":thread ?: NSNull.null};
+        NSData *data = [NSJSONSerialization dataWithJSONObject:selection options:0 error:NULL];
+        NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        NSString *source = [@"window.initialWorkSelection = " stringByAppendingString:json];
+        [controller addUserScript:[[WKUserScript alloc] initWithSource:source
+            injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+    }
+    _initialLoad = YES;
+    [_web loadFileURL:_document allowingReadAccessToURL:_document];
+}
+
+- (void)rememberSelection:(NSDictionary *)body {
+    if (body.count != 3) return;
+    id project = body[@"projectId"], thread = body[@"threadId"];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (project == NSNull.null && thread == NSNull.null) {
+        [defaults removeObjectForKey:LastWorkSelection];
+    } else if (ValidWorkUUID(project)) {
+        if (thread == NSNull.null) {
+            [defaults setObject:@{@"projectId":project} forKey:LastWorkSelection];
+        } else if (ValidWorkUUID(thread) && [[self thread:thread][@"projectId"] isEqual:project]) {
+            [defaults setObject:@{@"projectId":project, @"threadId":thread} forKey:LastWorkSelection];
+        }
+    }
+}
+
+- (BOOL)isForeground {
+    return _window.contentView == _web && _window.isKeyWindow;
+}
+
+- (BOOL)hasLiveWork {
+    if (_pendingStarts.count) return YES;
+    for (NSDictionary *thread in _threads) {
+        if ([@[@"starting", @"running", @"waiting", @"cancelling"] containsObject:thread[@"status"]]) return YES;
+    }
+    return NO;
+}
+
+- (BOOL)windowShouldClose:(id)sender {
+    if ([self hasLiveWork] && !ConfirmWorkAction(@"工作仍在进行", @"关闭窗口后会继续运行。可从菜单栏重新打开工作台，处理待确认的步骤。", @"在后台继续")) return NO;
+    // The controller and its pipe outlive the hidden window, including any in-flight save.
+    FlushWorkDrafts(^(BOOL saved) { });
+    return YES;
+}
+
+- (void)show {
+    PetShowPanelPage(_web, YES);
+}
+
+- (void)invalidate {
+    _window.delegate = nil;
+    [_visuals reset];
+    [_web.configuration.userContentController removeScriptMessageHandlerForName:@"workVisual"];
+    [_web.configuration.userContentController removeScriptMessageHandlerForName:@"work"];
+    [_web.configuration.userContentController removeScriptMessageHandlerForName:@"workLink" contentWorld:WKContentWorld.defaultClientWorld];
+    [_web stopLoading];
+    if (_window.contentView == _web) _window.contentView = nil;
+    [_imageReads cancelAllOperations];
+    [_imageTasks removeAllObjects];
+    _web = nil; // The web view configuration retains its scheme handler.
+    [_host stop];
+}
+
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
+    if (self != CurrentWork || _quitting || !WorkEnabled() || webView != _web) return;
+    // Rebuild the projection from a snapshot only. Never replay the last submitted command.
+    [self loadDocument];
+}
+
+- (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action
+        decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
+    BOOL allowed = _initialLoad && webView == _web && action.targetFrame.isMainFrame &&
+                   [action.request.URL isEqual:_document] && WorkEnabled();
+    if (allowed) _initialLoad = NO;
+    else if (webView == _web && !_quitting && WorkEnabled() && [_web.URL isEqual:_document])
+        allowed = [_visuals allowsFrame:action];
+    decisionHandler(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+
+// Only the pipe's reply to the outstanding scan can authorize a cleanup
+// prompt. Never accept a path, a permission flag or a display name from JS.
+- (void)receiveFromHost:(NSDictionary *)reply {
+    if ([_worktreeScan isEqual:reply[@"requestId"]]) {
+        _worktreeScan = nil;
+        NSArray *rows = reply[@"worktrees"];
+        if (reply[@"ok"] == (__bridge id)kCFBooleanTrue && [rows isKindOfClass:NSArray.class]) {
+            NSMutableDictionary *paths = [NSMutableDictionary dictionary];
+            for (NSDictionary *row in rows) {
+                if (![row isKindOfClass:NSDictionary.class] || row[@"canClean"] != (__bridge id)kCFBooleanTrue) continue;
+                NSString *identifier = row[@"id"], *path = row[@"path"];
+                if (!ValidWorkUUID(identifier) || paths[identifier] || ![path isKindOfClass:NSString.class] ||
+                    !path.absolutePath || [path rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) {
+                    paths = nil;
+                    break;
+                }
+                paths[identifier] = path;
+            }
+            self.cleanablePaths = paths;
+        }
+    }
+    if ([_worktreeCleanup isEqual:reply[@"requestId"]]) _worktreeCleanup = nil;
+    [self respond:reply];
+}
+
+- (void)respond:(NSDictionary *)reply {
+    if (self != CurrentWork || !WorkEnabled()) return;
+    if (reply[@"requestId"]) [_pendingStarts removeObject:reply[@"requestId"]];
+    if ([reply[@"type"] isEqual:@"disconnected"]) {
+        _disconnected = YES;
+        _worktreeScan = nil;
+        _worktreeCleanup = nil;
+        _cleanablePaths = nil;
+        _revision = nil;
+        _noticeLevel = nil;
+    }
+    NSDictionary *state = reply[@"state"];
+    if ([state isKindOfClass:NSDictionary.class] && [state[@"threads"] isKindOfClass:NSArray.class]) {
+        // A buffered push can trail the reply to a newer command. Match the page's revision guard.
+        NSNumber *revision = state[@"revision"];
+        if ([revision isKindOfClass:NSNumber.class] && (!_revision || [revision compare:_revision] != NSOrderedAscending)) {
+            _revision = revision;
+            _disconnected = NO;
+            _projects = [state[@"projects"] isKindOfClass:NSArray.class] ? state[@"projects"] : nil;
+            _threads = state[@"threads"];
+            _noticeLevel = state[@"noticeEnabled"] == (__bridge id)kCFBooleanTrue ? state[@"noticeLevel"] : nil;
+        }
+    }
+    if (![_web.URL isEqual:_document]) return;
+    // Marshal data as a WebKit argument. Drafts and filenames are never evaluated as JavaScript.
+    [_web callAsyncJavaScript:@"window.receiveWork(response)" arguments:@{@"response":reply}
+                      inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+}
+
+- (BOOL)desktopAvailable {
+    NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
+    if (![session[(__bridge NSString *)kCGSessionOnConsoleKey] boolValue] ||
+        [session[@"CGSSessionScreenIsLocked"] boolValue] || CGDisplayIsAsleep(CGMainDisplayID())) return NO;
+    INFocusStatusCenter *focus = INFocusStatusCenter.defaultCenter;
+    return focus.authorizationStatus != INFocusStatusAuthorizationStatusAuthorized || !focus.focusStatus.isFocused.boolValue;
+}
+
+- (BOOL)allowsNotice:(WorkNoticeKind)kind {
+    if (self != CurrentWork || !NoticeHandler || self.isForeground || NSApp.modalWindow || _quitting || _disconnected) return NO;
+    if (![_noticeLevel isEqual:@"all"] && !(kind == WorkNoticeAttention && [_noticeLevel isEqual:@"attention"])) return NO;
+    return WorkEnabled() && !PetHostProcess.shared.isCompanionReadOnly &&
+        [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_NOTICE] && [self desktopAvailable];
+}
+
+- (void)presentNotice:(WorkNoticeKind)kind {
+    if (![self allowsNotice:kind]) return;
+    __weak WorkWindowController *weakSelf = self;
+    [PetHostProcess.shared ifPetAvailable:^{
+        if ([weakSelf allowsNotice:kind]) NoticeHandler(kind);
+    }];
+}
+
+- (NSURL *)chooseDirectory {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.title = @"选择工作项目";
+    panel.prompt = @"打开项目";
+    panel.canChooseDirectories = YES;
+    panel.canChooseFiles = NO;
+    panel.allowsMultipleSelection = NO;
+    panel.canCreateDirectories = YES;
+    return [panel runModal] == NSModalResponseOK ? panel.URL : nil;
+}
+
+- (NSDictionary *)thread:(NSString *)identifier {
+    for (NSDictionary *thread in _threads) if ([thread[@"id"] isEqual:identifier]) return thread;
+    return nil;
+}
+
+- (NSDictionary *)confirmedRemoval:(NSDictionary *)body {
+    if ([body[@"type"] isEqual:@"removeProject"]) {
+        return ConfirmWorkAction(@"从工作台移除这个项目？",
+            @"工作台会删除这个项目下的会话和草稿。项目文件和本机 CLI 登录状态不受影响，CLI 和云端历史需另行管理。",
+            @"移除项目") ? body : nil;
+    }
+    NSDictionary *thread = [self thread:body[@"threadId"]];
+    NSString *path = thread[@"worktreePath"];
+    if (thread[@"canDeleteWorktree"] == (__bridge id)kCFBooleanTrue && ValidWorkUUID(thread[@"workspaceId"]) &&
+        [path isKindOfClass:NSString.class] && path.absolutePath) {
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"删除这条会话时也删除工作树？";
+        alert.informativeText = [NSString stringWithFormat:
+            @"只有这条会话使用此工作树。\n%@\n\n删除工作树会移除该目录并保留 Git 分支。若存在未提交的改动或其他会话正在使用，工作树会保留。", path];
+        [alert addButtonWithTitle:@"取消"];
+        [alert addButtonWithTitle:@"只删除会话"];
+        [alert addButtonWithTitle:@"同时删除工作树"].hasDestructiveAction = YES;
+        NSModalResponse choice = [alert runModal];
+        if (choice == NSAlertSecondButtonReturn) return body;
+        if (choice != NSAlertThirdButtonReturn) return nil;
+        // A snapshot can arrive while the modal is open. Authorize only the
+        // binding shown in the dialog. The host checks references again.
+        NSDictionary *current = [self thread:body[@"threadId"]];
+        if (current[@"canDeleteWorktree"] != (__bridge id)kCFBooleanTrue ||
+            ![current[@"workspaceId"] isEqual:thread[@"workspaceId"]] ||
+            ![current[@"worktreePath"] isEqual:path]) return nil;
+        NSMutableDictionary *command = [body mutableCopy];
+        command[@"expectedWorkspaceId"] = thread[@"workspaceId"];
+        command[@"deleteWorktree"] = @YES;
+        return command;
+    }
+    if ([thread[@"isDraft"] isEqual:@YES]) {
+        return ConfirmWorkAction(@"丢弃这份草稿？",
+            @"工作台会永久删除这份草稿。项目文件会保留。", @"丢弃草稿") ? body : nil;
+    }
+    return ConfirmWorkAction(@"删除这条工作会话？",
+        @"工作台会删除这条会话和草稿。项目文件和本机 CLI 登录状态不受影响，CLI 和云端历史需另行管理。",
+        @"删除会话") ? body : nil;
+}
+
+- (BOOL)canAnswer:(NSDictionary *)request {
+    NSDictionary *thread = [self thread:request[@"threadId"]];
+    if (![thread[@"status"] isEqual:@"waiting"] || ![thread[@"turnId"] isEqual:request[@"turnId"]]) return NO;
+    for (NSDictionary *approval in thread[@"approvals"]) {
+        if (![approval[@"id"] isEqual:request[@"approvalId"]]) continue;
+        for (NSDictionary *option in approval[@"options"]) if ([option[@"id"] isEqual:request[@"optionId"]]) return YES;
+    }
+    return NO;
+}
+
+- (NSArray<NSString *> *)workLinkRoots {
+    NSDictionary *selection = [NSUserDefaults.standardUserDefaults dictionaryForKey:LastWorkSelection];
+    NSDictionary *thread = [self thread:selection[@"threadId"]];
+    NSMutableArray *roots = [NSMutableArray array];
+    for (NSDictionary *project in _projects) {
+        if (![project[@"id"] isEqual:selection[@"projectId"]] || ![project[@"unavailable"] isEqual:@NO]) continue;
+        if (project[@"path"]) [roots addObject:project[@"path"]];
+        if ([thread[@"projectId"] isEqual:project[@"id"]] && [thread[@"worktreeUnavailable"] isEqual:@NO] &&
+            [thread[@"worktreeCleaned"] isEqual:@NO] && thread[@"worktreePath"]) [roots addObject:thread[@"worktreePath"]];
+        break;
+    }
+    return roots;
+}
+
+- (void)webView:(WKWebView *)webView startURLSchemeTask:(id<WKURLSchemeTask>)task {
+    NSURL *url = task.request.URL;
+    if (self != CurrentWork || !WorkEnabled() || _quitting || _disconnected ||
+        webView != _web || ![_web.URL isEqual:_document] || ![task.request.HTTPMethod isEqual:@"GET"]) {
+        [task didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNoPermissionsToReadFile userInfo:nil]];
+        return;
+    }
+    NSArray *roots = self.workLinkRoots;
+    NSOperation *operation = [NSBlockOperation blockOperationWithBlock:^{
+        NSURL *file = WorkLinkDestination(url.absoluteString, roots, YES);
+        NSString *mime = nil;
+        NSData *data = file ? WorkImageData(file, &mime) : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![self.imageTasks objectForKey:task]) return;
+            [self.imageTasks removeObjectForKey:task];
+            if (!data || self.disconnected || ![self.workLinkRoots isEqual:roots]) {
+                [task didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCannotOpenFile userInfo:nil]];
+                return;
+            }
+            [task didReceiveResponse:[[NSURLResponse alloc] initWithURL:url MIMEType:mime
+                expectedContentLength:data.length textEncodingName:nil]];
+            [task didReceiveData:data];
+            [task didFinish];
+        });
+    }];
+    [_imageTasks setObject:operation forKey:task];
+    [_imageReads addOperation:operation];
+}
+
+- (void)webView:(WKWebView *)webView stopURLSchemeTask:(id<WKURLSchemeTask>)task {
+    [[_imageTasks objectForKey:task] cancel];
+    [_imageTasks removeObjectForKey:task];
+}
+
+- (void)activateWorkLink:(NSString *)href {
+    if (_quitting || _disconnected || !self.isForeground) return;
+    NSURL *url = WorkLinkDestination(href, self.workLinkRoots, NO);
+    if (url.isFileURL) [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[url]];
+    else if (url) [NSWorkspace.sharedWorkspace openURL:url];
+}
+
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+    if (self != CurrentWork || !WorkEnabled() ||
+        message.webView != _web || !message.frameInfo.isMainFrame ||
+        ![message.frameInfo.request.URL isEqual:_document] || ![_web.URL isEqual:_document]) return;
+    if ([message.name isEqual:@"workLink"] && message.world == WKContentWorld.defaultClientWorld &&
+        [message.body isKindOfClass:NSString.class]) {
+        [self activateWorkLink:message.body];
+        return;
+    }
+    if (![message.name isEqual:@"work"]) return;
+    NSDictionary *body = message.body;
+    if (![body isKindOfClass:NSDictionary.class] || ![body[@"type"] isKindOfClass:NSString.class]) return;
+    if ([body[@"type"] isEqual:@"rememberSelection"]) {
+        [self rememberSelection:body];
+        return;
+    }
+    NSString *identifier = body[@"requestId"];
+    if (!ValidWorkMessage(body)) {
+        if (ValidIdentifier(identifier)) [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"工作台请求无效。"}];
+        return;
+    }
+    NSString *type = body[@"type"];
+    if ([type isEqual:@"openCompanion"]) {
+        if (self.isForeground && !_quitting) PetBringCompanionForward();
+        return;
+    }
+    BOOL scan = [type isEqual:@"listWorktrees"], clean = [type isEqual:@"cleanWorktrees"];
+    BOOL passive = scan || [type isEqual:@"snapshot"] || [type isEqual:@"loadRefs"] || [type isEqual:@"loadModels"] || [type isEqual:@"refreshModels"] || [type isEqual:@"saveSessionDraft"] ||
+        [type isEqual:@"saveDraft"] || [type isEqual:@"history"] || [type isEqual:@"stepOutput"] || [type isEqual:@"agentThread"];
+    if ((_disconnected && ![type isEqual:@"snapshot"]) || (!passive && (_quitting || !self.isForeground))) {
+        [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":_disconnected ? @"请先重新连接工作台。" : @"请在工作台前台操作。"}];
+        return;
+    }
+    BOOL choose = [type isEqual:@"chooseProject"];
+    BOOL remove = [type isEqual:@"removeProject"];
+    BOOL allowed = YES;
+    if ((scan || clean) && (_worktreeScan || _worktreeCleanup)) {
+        [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"工作树正在更新，请稍后重试。"}];
+        return;
+    }
+    if (scan) {
+        _cleanablePaths = nil;
+        _worktreeScan = identifier;
+    } else if (clean) {
+        NSDictionary *current = _cleanablePaths;
+        NSMutableArray *paths = [NSMutableArray array];
+        for (NSString *key in body[@"worktreeIds"]) {
+            if (!current[key]) {
+                [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"工作树不可清理或列表已过期，请刷新后重新选择。"}];
+                return;
+            }
+            [paths addObject:current[key]];
+        }
+        // runModal spins the event loop. Reject another scan or cleanup while
+        // this dialog is open and consume the selection only after consent.
+        _worktreeCleanup = identifier;
+        allowed = ConfirmWorktreeCleanup(paths) && current == _cleanablePaths;
+        if (allowed && self.isForeground && !_quitting && !_disconnected) _cleanablePaths = nil;
+        else _worktreeCleanup = nil;
+    } else if (choose) {
+        NSURL *folder = [self chooseDirectory];
+        allowed = folder.isFileURL;
+        if (allowed) body = @{@"requestId":identifier, @"type":@"openProject", @"path":folder.path};
+    } else if (remove || [type isEqual:@"deleteThread"]) {
+        body = [self confirmedRemoval:body];
+        allowed = body != nil;
+    } else if ([type isEqual:@"setSettled"]) {
+        NSDictionary *thread = [self thread:body[@"threadId"]];
+        if (thread[@"isDraft"] != (__bridge id)kCFBooleanFalse || !ValidWorkUUID(thread[@"turnId"]) ||
+            ![@[@"idle", @"completed", @"failed", @"cancelled"] containsObject:thread[@"status"]]) {
+            [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"只能收尾或恢复已发送且空闲的会话。"}];
+            return;
+        }
+    } else if ([type isEqual:@"setWorkspace"] || [type isEqual:@"switchBranch"]) {
+        NSDictionary *thread = [self thread:body[@"threadId"]];
+        NSString *previous = body[@"previousThreadId"];
+        if (![thread[@"projectId"] isEqual:body[@"projectId"]] ||
+            ([type isEqual:@"setWorkspace"] && ![thread[@"isDraft"] isEqual:@YES]) ||
+            (previous.length && ![[self thread:previous][@"projectId"] isEqual:body[@"projectId"]])) {
+            [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"工作区已变化，请重新选择。"}];
+            return;
+        }
+    } else if ([type isEqual:@"moveSessionDraft"]) {
+        NSDictionary *draft = [self thread:body[@"threadId"]];
+        if (![draft[@"isDraft"] isEqual:@YES] || ![draft[@"projectId"] isEqual:body[@"projectId"]]) {
+            [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"草稿已变化，请重新选择。"}];
+            return;
+        }
+    } else if ([type isEqual:@"startTurn"]) {
+        NSDictionary *thread = [self thread:body[@"threadId"]];
+        NSString *provider = thread[@"provider"];
+        if (!ValidWorkUUID(thread[@"projectId"])) {
+            [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"无法确认工作项目，请刷新后重试。"}];
+            return;
+        }
+        if (!(([provider isEqual:@"codex"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_CODEX]) ||
+              ([provider isEqual:@"agy"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_AGY]))) {
+            [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"该执行器未启用，请在插件管理中检查。"}];
+            return;
+        }
+        // Bind the send to the native snapshot. The host rejects stale selections.
+        NSMutableDictionary *turn = [body mutableCopy];
+        turn[@"expectedProvider"] = provider;
+        turn[@"expectedProjectId"] = thread[@"projectId"];
+        turn[@"expectedModel"] = thread[@"model"] ?: @"";
+        turn[@"expectedEffort"] = thread[@"effort"] ?: @"";
+        if (ValidWorkUUID(thread[@"workspaceId"])) turn[@"expectedWorkspaceId"] = thread[@"workspaceId"];
+        body = turn;
+    } else if ([type isEqual:@"answer"] && ![self canAnswer:body]) {
+        [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"这项确认已失效，请刷新工作台。"}];
+        return;
+    } else if ([type isEqual:@"resolveUnknown"]) {
+        NSDictionary *thread = [self thread:body[@"threadId"]];
+        allowed = [thread[@"status"] isEqual:@"unknown"] && [thread[@"turnId"] isEqual:body[@"turnId"]] &&
+            ConfirmWorkAction(@"已核实这轮工作停止了吗？",
+                @"请先确认原执行器已经停止，并检查项目文件。解除占用后可以再次发送，已发生的文件改动会保留。", @"已核实，解除占用");
+    } else if ([type isEqual:@"setNotice"] && ![body[@"level"] isEqual:@"off"]) {
+        if (PetHostProcess.shared.isCompanionReadOnly || ![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_NOTICE]) {
+            [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"当前无法启用工作提醒。"}];
+            return;
+        }
+        if ([NSBundle.mainBundle objectForInfoDictionaryKey:@"NSFocusStatusUsageDescription"] &&
+            INFocusStatusCenter.defaultCenter.authorizationStatus == INFocusStatusAuthorizationStatusNotDetermined) {
+            [INFocusStatusCenter.defaultCenter requestAuthorizationWithCompletionHandler:nil];
+        }
+    }
+    if (!allowed || (!passive && (_quitting || _disconnected || !self.isForeground))) {
+        [self respond:@{@"requestId":identifier, @"ok":@NO, @"cancelled":@YES, @"error":@"已取消操作"}];
+        return;
+    }
+    if (self == CurrentWork && WorkEnabled() && [_web.URL isEqual:_document]) {
+        if ([type isEqual:@"startTurn"]) [_pendingStarts addObject:identifier];
+        [_host send:body];
+    }
+}
+
+@end
+
+void OpenWorkWindow(void) {
+    if (!WorkEnabled()) return;
+    if (!CurrentWork) CurrentWork = [WorkWindowController new];
+    if (!CurrentWork) {
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"找不到工作台页面，请重新构建大肥鱼。";
+        [alert runModal];
+        return;
+    }
+    [CurrentWork show];
+}
+
+void CloseWorkWindow(void) {
+    [CurrentWork invalidate];
+    CurrentWork = nil;
+}
+
+BOOL ConfirmWorkQuit(void) {
+    if ([CurrentWork hasLiveWork] &&
+        !ConfirmWorkAction(@"还有工作正在进行", @"退出会请求停止所有工作并保存草稿。无法确认是否停止的任务，下次打开时需要核实结果。", @"停止工作并退出")) return NO;
+    CurrentWork.quitting = YES;
+    return YES;
+}
+
+void CancelWorkQuit(void) {
+    CurrentWork.quitting = NO;
+}
+
+void SetWorkNoticeHandler(void (^handler)(WorkNoticeKind)) {
+    NoticeHandler = [handler copy];
+}
+
+void FlushWorkDrafts(void (^completion)(BOOL)) {
+    if (!CurrentWork) { completion(YES); return; }
+    __block BOOL finished = NO;
+    void (^finish)(BOOL) = ^(BOOL saved) {
+        if (finished) return;
+        finished = YES;
+        completion(saved);
+    };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, CHONKYFISH_SHUTDOWN_TIMEOUT_MS * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{ finish(NO); });
+    [CurrentWork.web callAsyncJavaScript:@"return window.flushWorkDrafts ? await window.flushWorkDrafts() : true"
+        arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
+            finish(!error && [result isEqual:@YES]);
+        }];
+}

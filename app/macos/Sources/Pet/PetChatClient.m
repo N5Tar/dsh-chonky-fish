@@ -32,14 +32,9 @@
 }
 
 - (void)start {
-    if (_started) return;
+    if (_started || ![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_QUICK_CHAT]) return;
     _started = YES;
     _stopped = NO;
-
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(onHostReady:)
-                                                 name:ChonkyFishHostReadyNotification
-                                               object:nil];
 
     NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
     config.timeoutIntervalForRequest = 3600;
@@ -60,7 +55,6 @@
 - (void)stop {
     _stopped = YES;
     _started = NO;
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self cancelReconnectTimer];
     [_streamTask cancel];
     _streamTask = nil;
@@ -68,16 +62,6 @@
     [_streamSession invalidateAndCancel];
     _streamSession = nil;
     [_sseBuffer setLength:0];
-}
-
-- (void)onHostReady:(NSNotification *)notification {
-    if (_stopped) return;
-    NSNumber *portNum = notification.userInfo[@"port"];
-    NSInteger port = portNum ? portNum.integerValue : [PetHostProcess.shared currentPort];
-    if (port > 0 && (!_streamTask || port != _connectedPort)) {
-        [self cancelReconnectTimer];
-        [self connectStreamOnPort:port];
-    }
 }
 
 - (void)cancelReconnectTimer {
@@ -112,7 +96,7 @@
 }
 
 - (void)connectStreamOnPort:(NSInteger)port {
-    if (_stopped || !_streamSession || port <= 0) return;
+    if (_stopped || !_streamSession || port <= 0 || ![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_QUICK_CHAT]) return;
     if (_streamTask) {
         NSURLSessionDataTask *oldTask = _streamTask;
         _streamTask = nil;
@@ -190,65 +174,48 @@
 
 - (void)sendText:(NSString *)text {
     NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (trimmed.length == 0) return;
+    if (trimmed.length == 0 || _stopped || !_streamSession) return;
+    // The native contribution is bound to this launch. A send must never relaunch a stopped host.
+    NSInteger port = PetHostProcess.shared.currentPort;
+    if (port <= 0 || ![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_QUICK_CHAT]) {
+        [self.delegate petChatClient:self didFailToSend:@"桌面宿主未启动，暂时连不上大肥鱼"];
+        return;
+    }
+    if (!_streamTask || _connectedPort != port) [self connectStreamOnPort:port];
+
+    NSString *urlString = [NSString stringWithFormat:@"http://127.0.0.1:%ld%@", (long)port, @CHONKYFISH_ROUTE_CHAT_SEND];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]];
+    req.HTTPMethod = @"POST";
+    req.timeoutInterval = 15;
+    [req setValue:@"application/json; charset=utf-8" forHTTPHeaderField:@"Content-Type"];
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{ @"text": trimmed } options:0 error:NULL];
 
     __weak PetChatClient *weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSInteger port = [PetHostProcess.shared ensureRunningPort];
-        if (port <= 0) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                PetChatClient *strongSelf = weakSelf;
-                if (strongSelf && !strongSelf->_stopped) {
-                    [strongSelf.delegate petChatClient:strongSelf didFailToSend:@"桌面宿主未启动，暂时连不上大肥鱼"];
-                }
-            });
-            return;
+    NSURLSessionDataTask *task = [_streamSession dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        PetChatClient *strongSelf = weakSelf;
+        if (!strongSelf || strongSelf->_stopped) return;
+        NSHTTPURLResponse *http = [response isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)response : nil;
+        if (!error && http && http.statusCode < 400) return;
+        NSString *msg = error.localizedDescription ?: @"发送失败";
+        if (data.length > 0) {
+            id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+            if ([parsed isKindOfClass:NSDictionary.class] && [parsed[@"error"] isKindOfClass:NSString.class]) {
+                msg = parsed[@"error"];
+            }
         }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            PetChatClient *strongSelf = weakSelf;
-            if (strongSelf && !strongSelf->_stopped && (!strongSelf->_streamTask || strongSelf->_connectedPort != port)) {
-                [strongSelf connectStreamOnPort:port];
-            }
-        });
-
-        NSString *urlString = [NSString stringWithFormat:@"http://127.0.0.1:%ld%@", (long)port, @CHONKYFISH_ROUTE_CHAT_SEND];
-        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]];
-        req.HTTPMethod = @"POST";
-        req.timeoutInterval = 15;
-        [req setValue:@"application/json; charset=utf-8" forHTTPHeaderField:@"Content-Type"];
-        req.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{ @"text": trimmed } options:0 error:nil];
-
-        NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:req
-                                                                     completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-            NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
-            if (error || !http || http.statusCode >= 400) {
-                NSString *msg = error.localizedDescription ?: @"发送失败";
-                if (data.length > 0) {
-                    id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-                    if ([parsed isKindOfClass:[NSDictionary class]] && [parsed[@"error"] isKindOfClass:[NSString class]]) {
-                        msg = parsed[@"error"];
-                    }
-                }
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    PetChatClient *strongSelf = weakSelf;
-                    if (strongSelf && !strongSelf->_stopped) {
-                        [strongSelf.delegate petChatClient:strongSelf didFailToSend:msg];
-                    }
-                });
-            }
-        }];
-        [task resume];
-    });
+        [strongSelf.delegate petChatClient:strongSelf didFailToSend:msg];
+    }];
+    [task resume];
 }
 
 - (void)stopGeneration {
     NSInteger port = [PetHostProcess.shared currentPort];
-    if (port <= 0) return;
+    if (_stopped || port <= 0 || ![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_QUICK_CHAT]) return;
     NSString *urlString = [NSString stringWithFormat:@"http://127.0.0.1:%ld%@", (long)port, @CHONKYFISH_ROUTE_CHAT_STOP];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]];
     req.HTTPMethod = @"POST";
     req.timeoutInterval = 5;
-    [[[NSURLSession sharedSession] dataTaskWithRequest:req] resume];
+    [[_streamSession dataTaskWithRequest:req] resume];
 }
 
 @end

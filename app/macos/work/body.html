@@ -1,0 +1,275 @@
+<template id="folder-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></template>
+<template id="sidebar-codex"><img width="14" height="14" alt="Codex" src="data:image/svg+xml;base64,{{CODEX}}"></template>
+<template id="sidebar-agy"><img width="14" height="14" alt="agy" src="data:image/png;base64,{{AGY}}"></template>
+<template id="sidebar-laptop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10M4 16h16l2 3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z"/></svg></template>
+<template id="sidebar-chevron"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></template>
+<template id="sidebar-settle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg></template>
+<template id="sidebar-restore"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 14-6-6 6-6M3 8h12a6 6 0 0 1 0 12h-3"/></svg></template>
+<header class="topbar">
+  <div class="brand">
+    <button id="menu" class="cf-btn is-ghost is-sm" aria-expanded="false" aria-controls="sidebar" aria-label="项目与会话">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+    </button>
+    <img class="cf-sidebar-avatar" src="{{AVATAR}}" width="30" height="30" alt="">
+    <strong>大肥鱼</strong>
+  </div>
+  <nav class="cf-segmented" aria-label="切换页面">
+    <button class="cf-seg-btn" id="companion">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20 4 12C-2 5 7 0 12 6 17 0 26 5 20 12Z"/></svg>宠物陪伴
+    </button>
+    <span class="cf-seg-btn is-active" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M8 6V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v1M3 12h18M12 11v3"/></svg>工作台
+    </span>
+  </nav>
+  <div class="utilities">
+    <label id="reminder" hidden>鱼鱼提醒
+      <select id="notice" aria-label="鱼鱼的工作提醒">
+        <option value="off">关闭</option>
+        <option value="attention">仅待我处理</option>
+        <option value="all">待处理和结束</option>
+      </select>
+    </label>
+    <button class="tool-icon" id="refresh" aria-label="刷新工作记录与执行器状态" title="刷新工作记录与执行器状态">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8.25 8.25 0 1 0-.9 6M20 4v6h-6"/></svg>
+    </button>
+  </div>
+</header>
+<div class="workspace">
+  <button id="scrim" aria-label="关闭项目列表" tabindex="-1"></button>
+  <aside id="sidebar" class="cf-sidebar" aria-label="项目与会话">
+    <div class="thread-tools">
+      <label class="thread-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="8"/><path d="m16.5 16.5 5 5"/></svg>
+        <input id="findThread" type="search" autocomplete="off" placeholder="搜索" aria-label="搜索会话" aria-controls="projects">
+      </label>
+      <button class="tool-icon" id="choose" title="筛选或添加项目" aria-label="筛选或添加项目" aria-expanded="false" aria-controls="projectScope" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+      </button>
+      <button id="new" class="tool-icon" aria-keyshortcuts="Meta+N" aria-label="新建会话" title="新建会话（⌘ N）" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M17 4a2 2 0 0 1 3 3l-8 8-4 1 1-4Z"/></svg>
+      </button>
+    </div>
+    <section id="projectScope" class="sidebar-popup" aria-label="筛选项目" hidden>
+      <input id="findProject" type="search" placeholder="搜索项目" autocomplete="off" aria-label="搜索项目">
+      <div id="scopeOptions"></div>
+      <button class="scope-add" id="addProject"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10V8a2 2 0 0 0-2-2h-7L9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7M15 16h7m-3.5-3.5v7"/></svg>添加项目</button>
+    </section>
+    <div id="projects" role="region" aria-label="会话列表" data-page="{{PAGE}}" data-more="{{MORE}}"></div>
+    <section id="health" class="sidebar-popup" aria-label="执行器状态" hidden>
+      <div class="cf-sidebar-label">执行器</div>
+      <div id="codexHealth"></div>
+      <div id="agyHealth"></div>
+    </section>
+    <footer class="thread-footer">
+      <button id="settings" class="tool-icon" aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="workSettings" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.6 2-.5 2.3-2.4 1.4-2.2-.8L2 9.1l1.8 1.6v2.6L2 14.9l2.5 4.2 2.2-.8 2.4 1.4.5 2.3h4.8l.5-2.3 2.4-1.4 2.2.8 2.5-4.2-1.8-1.6v-2.6L22 9.1l-2.5-4.2-2.2.8-2.4-1.4-.5-2.3Z"/><circle cx="12" cy="12" r="3.5"/></svg>
+      </button>
+      <button id="sidebarBranch" class="tool-icon" aria-label="切换分支" title="切换分支（⌘⇧G）" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="M6 8v13M18 16v-2a5 5 0 0 0-5-5 5 5 0 0 1-5-5M15 5l3-3 3 3M18 2v8"/></svg>
+      </button>
+      <button id="showHealth" class="tool-icon" title="执行器状态" aria-label="执行器状态" aria-expanded="false" aria-controls="health">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-4M10 20V8M16 20V4M22 20V12"/></svg>
+      </button>
+    </footer>
+  </aside>
+  <main>
+    <header class="bar">
+      <div class="title"><strong id="title">工作台</strong><span id="location"></span></div>
+      <span id="status" class="cf-pill" role="status" hidden></span>
+      <div id="layouts" class="cf-segmented" role="group" aria-label="审阅布局" hidden>
+        <button class="cf-seg-btn" data-layout="inline" aria-keyshortcuts="1" title="对话内审阅（1）">对话内</button>
+        <button class="cf-seg-btn" data-layout="split" aria-keyshortcuts="2" title="并排审阅（2）">并排</button>
+        <button class="cf-seg-btn" data-layout="full" aria-keyshortcuts="3" title="全宽审阅（3）">全宽</button>
+      </div>
+      <button class="cf-btn is-ghost is-sm" id="quickNew" title="新建会话（⌘ N）" aria-label="新建会话" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="tool-icon" id="remove" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3m3 0-1 15H7L6 6m4 4v7m4-7v7"/></svg>
+      </button>
+    </header>
+    <div class="feedback" id="feedback" role="alert" hidden>
+      <span id="error"></span>
+      <button id="reconnect" class="cf-btn is-ghost is-sm" hidden>重新连接</button>
+    </div>
+    <div class="panes">
+      <section id="conversation" aria-label="工作对话">
+        <div id="feed" tabindex="0" aria-label="工作记录">
+          <section id="empty">
+            <div class="illustration" aria-hidden="true">{{FOLDER}}</div>
+            <h1 id="heading">正在读取本机记录…</h1>
+            <p id="hint"></p>
+            <button class="cf-btn is-primary" id="start" hidden>选择项目文件夹</button>
+          </section>
+          <button class="cf-btn is-ghost is-sm" id="earlier" hidden>加载更早记录</button>
+          <div id="messages" hidden></div>
+        </div>
+        <footer class="composer" id="composer" hidden>
+          <h1 id="draftHeading" hidden>
+            <span>想在</span>
+            <label class="project-picker">
+              <span id="projectName" class="truncate"></span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              <select id="draftProject" aria-label="选择草稿所属项目"></select>
+            </label>
+            <span>做些什么？</span>
+          </h1>
+          <button class="cf-btn is-ghost is-sm" id="latest" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>回到底部
+          </button>
+          <div id="attention" hidden>
+            <div id="turnError" role="status" hidden></div>
+            <div id="unknown" hidden>
+              <span>请先核实进程已经结束，并检查项目文件。</span>
+              <button class="cf-btn is-ghost is-sm" id="resolve">核实结果</button>
+            </div>
+            <div id="approvals" aria-label="待处理请求"></div>
+          </div>
+          <div id="handoff" role="status" hidden></div>
+          <div class="cf-card">
+            <div id="draftBox" hidden>
+              <textarea id="draft" rows="1" aria-label="工作指令" placeholder="描述你想完成的任务…" maxlength="{{MAX}}" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+              <div class="tools">
+                <button type="button" id="modelPicker" aria-label="选择模型和思考强度" aria-haspopup="dialog" aria-controls="modelMenu" aria-expanded="false">
+                  <span id="modelIcon"></span><span id="modelLabel" class="truncate"></span>
+                  <span id="effortGlyph" aria-hidden="true"></span>
+                </button>
+                <button class="cf-btn is-primary" id="send" aria-label="发送" aria-keyshortcuts="Enter Meta+Enter" title="发送（Enter），换行（Shift + Enter）" disabled>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+                </button>
+                <button class="cf-btn is-primary" id="cancel" aria-label="停止" title="停止" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="note">
+            <div id="branchToolbar" role="group" aria-label="工作区和分支" hidden>
+              <button id="workspacePicker" type="button" aria-haspopup="menu" aria-controls="workspaceMenu" aria-expanded="false" aria-keyshortcuts="Meta+Shift+X">
+                <span id="workspaceIcon"></span>
+                <span id="workspaceLabel" class="truncate"></span>
+                <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <button id="branchPicker" type="button" aria-haspopup="dialog" aria-controls="branchMenu" aria-expanded="false" aria-keyshortcuts="Meta+Shift+G">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12m3 3a9 9 0 0 0 9-9"/></svg>
+                <span id="branchLabel" class="truncate"></span>
+                <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+            </div>
+            <div id="projectPath">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+              <span id="directory" class="truncate"></span>
+            </div>
+            <span id="saveStatus" role="status" aria-live="polite"></span>
+            <button id="save" class="cf-btn is-ghost is-sm" disabled hidden>重试保存</button>
+            <span id="privacy">云端模型可能接收指令和文件内容</span>
+          </div>
+          <div id="readiness" hidden>
+            <span id="reason"></span>
+            <button id="retry" class="cf-btn is-ghost is-sm">重新检查</button>
+          </div>
+        </footer>
+      </section>
+      <aside id="agentPane" aria-label="子智能体对话" hidden>
+        <header>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M3 21v-2a7 6 0 0 1 14 0v2M17 5a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 5"/></svg>
+          <strong class="truncate" id="agentName"></strong>
+          <button id="closeAgent" class="tool-icon" aria-label="关闭子会话" title="关闭子会话（Esc）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        </header>
+        <div class="agent-info">
+          <span id="agentNote" role="status"></span>
+          <button id="retryAgent" class="cf-btn is-ghost is-sm" hidden>重试</button>
+        </div>
+        <div id="agentFeed" tabindex="0" aria-label="子会话消息"></div>
+        <footer>
+          <strong id="agentProvider"></strong>
+          <span id="agentState" class="agent-status"></span>
+          <span class="agent-readonly"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/></svg>只读</span>
+        </footer>
+      </aside>
+      <section id="review" aria-labelledby="reviewTitle" hidden>
+        <header>
+          <strong id="reviewTitle">审阅改动</strong>
+          <button class="cf-btn is-ghost is-sm" id="return">返回对话</button>
+        </header>
+        <div id="changes" tabindex="0" aria-label="文件差异"></div>
+      </section>
+    </div>
+  </main>
+</div>
+<dialog id="workSettings" aria-labelledby="settingsTitle">
+  <header>
+    <strong id="settingsTitle">工作台设置</strong>
+    <button id="closeSettings" class="tool-icon" aria-label="关闭设置" title="关闭设置（Esc）" autofocus>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+    </button>
+  </header>
+  <div class="tree-heading">
+    <h1 id="treesTitle">工作树</h1><span id="treeCount"></span>
+    <button id="refreshWorktrees" class="cf-btn is-ghost is-sm" aria-label="刷新工作树">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8.25 8.25 0 1 0-.9 6M20 4v6h-6"/></svg>刷新
+    </button>
+  </div>
+  <p>清理会移除本地目录，保留 Git 分支和会话。下次发送消息时会自动恢复关联的工作树。</p>
+  <div id="treeFeedback" role="status"></div>
+  <div id="treeList" role="region" aria-labelledby="treesTitle" tabindex="0"></div>
+  <footer>
+    <label><input type="checkbox" id="selectWorktrees"><span id="selectWorktreesLabel">全选可清理项</span></label>
+    <button class="cf-btn is-primary" id="cleanWorktrees" disabled>清理所选</button>
+  </footer>
+</dialog>
+<template id="check-icon"><span class="cf-dropdown-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></span></template>
+<template id="worktree-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v3M3 7v11a1 1 0 0 0 1 1h5M14 17v-6m2 8a4 4 0 0 0 4-4"/><circle cx="14" cy="19" r="2"/><circle cx="20" cy="13" r="2"/></svg></template>
+<template id="new-worktree-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v3M3 7v11a1 1 0 0 0 1 1h5m7-6v8m-4-4h8"/></svg></template>
+<section id="workspaceMenu" role="menu" aria-label="工作区" class="cf-dropdown-menu is-open is-flipped" hidden>
+  <div class="cf-sidebar-label">工作区</div>
+  <button type="button" class="cf-dropdown-option" role="menuitemradio" data-mode="local"></button>
+  <button type="button" class="cf-dropdown-option" role="menuitemradio" data-mode="worktree"></button>
+  <button type="button" class="cf-dropdown-option" role="menuitem" data-mode="previous" aria-keyshortcuts="Meta+Shift+L" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v5h5m-4 0a9 9 0 1 1 0 7m8-9v5l3 2"/></svg>
+    <span class="truncate">上一个工作树<small class="truncate" id="previousBranch"></small></span>
+  </button>
+</section>
+<section id="branchMenu" class="cf-dropdown-menu is-open is-flipped" role="dialog" aria-label="选择引用" hidden>
+  <div class="model-search">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M16 16l5 5"/></svg>
+    <input id="branchSearch" type="search" role="combobox" aria-controls="branchList" aria-expanded="true" aria-autocomplete="list" aria-label="搜索引用" placeholder="搜索引用…" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">
+  </div>
+  <div id="branchList" role="listbox" aria-label="可选引用"></div>
+  <div id="branchNotice" role="status" hidden></div>
+  <label id="originOption" hidden title="使用基准分支所跟踪的远程分支的最新提交。未跟踪远程分支时，使用 origin 上的同名分支。远程分支不存在时，使用本地分支。">
+    从远程分支开始
+    <input type="checkbox" role="switch" id="startFromOrigin" aria-label="从远端创建工作树">
+  </label>
+</section>
+<section id="modelMenu" class="cf-dropdown-menu is-open is-flipped" role="dialog" aria-label="选择模型和思考强度" hidden>
+  <div id="modelGroups" role="group" aria-label="按执行器分组">
+    <button type="button" data-cli="codex" aria-pressed="false">
+      <svg class="cli-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="6"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
+      Codex
+    </button>
+    <button type="button" data-cli="agy" aria-pressed="false">
+      <svg class="cli-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 19c5-1 5-14 10-14s5 13 10 14" stroke-width="3"/><path d="M8 17q4-4 8 0"/></svg>
+      agy
+    </button>
+  </div>
+  <div class="model-options">
+    <div class="model-search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+      <input id="modelSearch" type="search" role="combobox" aria-expanded="true" aria-controls="modelList" aria-autocomplete="list" aria-label="搜索模型" placeholder="搜索模型…" spellcheck="false" autocomplete="off">
+      <button type="button" id="refreshModels" title="刷新模型列表" aria-label="刷新模型列表">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8.25 8.25 0 1 0-.9 6M20 4v6h-6"/></svg>
+      </button>
+    </div>
+    <div id="modelList" role="listbox" aria-label="可选模型"></div>
+  </div>
+  <section class="effort-column" aria-labelledby="effortTitle">
+    <header><span id="effortTitle">思考强度</span><span id="effortModel" class="truncate"></span></header>
+    <div id="effortList" role="radiogroup" aria-labelledby="effortTitle"></div>
+  </section>
+  <footer>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4 5 8 8 9 3-1 8-5 8-9V6Z"/><path d="m9 12 2 2 4-4"/></svg>
+    <span id="permission" title="使用本机 CLI 登录状态。默认可执行命令、联网和读写项目外的文件，无需逐次确认。"></span>
+    <span>鱼鱼只接收你允许的状态提醒</span>
+  </footer>
+</section>

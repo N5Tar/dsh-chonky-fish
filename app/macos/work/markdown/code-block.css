@@ -1,0 +1,39 @@
+.chat-markdown-codeblock {
+  margin-block: .65rem; min-width: 0; overflow: hidden; text-align: start;
+  color: var(--cf-ink); background: var(--cf-bg-sidebar); border: 1px solid var(--cf-ring); border-radius: 8px;
+}
+.chat-markdown-codeblock-header, .chat-markdown-codeblock-header :is(.code-title, [role="toolbar"]) {
+  display: flex; align-items: center;
+}
+.chat-markdown-codeblock-header {
+  justify-content: space-between; gap: 8px; color: var(--cf-ink-secondary);
+  padding: 6px 6px 0 12px; -webkit-user-select: none; user-select: none;
+}
+.chat-markdown-codeblock-header .code-title { gap: 6px; min-width: 0; font: 11px/16px var(--cf-mono); }
+.chat-markdown-codeblock-header [role="toolbar"] { flex: none; gap: 2px; margin-inline-start: auto; }
+.chat-markdown-codeblock-header button {
+  display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
+  color: inherit; background: none; border: 0; border-radius: 5px;
+}
+.chat-markdown-codeblock-header button[aria-pressed="true"] { background: var(--cf-surface-solid); color: var(--cf-pond); }
+.chat-markdown-codeblock-header button:hover { background: var(--cf-accent-soft); color: var(--cf-accent); }
+.chat-markdown-codeblock-header button svg {
+  flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor;
+  stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.9;
+}
+.chat-markdown-codeblock .chat-markdown-shiki pre {
+  margin: 0; max-width: 100%; overflow: auto; padding: .8rem .9rem; tab-size: 4;
+  border: 0; border-radius: 0; background: transparent; white-space: pre; font: 12.5px/1.6 var(--cf-mono);
+}
+.chat-markdown-codeblock .chat-markdown-shiki pre code {
+  display: inline; padding: 0; border: none; background: none; color: inherit; font: inherit; white-space: inherit;
+}
+.chat-markdown-codeblock[data-wrap="true"] > .chat-markdown-shiki pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-markdown-codeblock:is([data-language="md" i], [data-language="markdown" i], [data-language="mdx" i]) pre {
+  unicode-bidi: plaintext; font-variant-ligatures: none;
+}
+.chat-markdown-codeblock[data-diagram="true"] { background: transparent; border-color: transparent; }
+.chat-markdown-codeblock[data-diagram="true"] > .chat-markdown-codeblock-header .code-title { display: none; }
+.chat-markdown-codeblock[data-diagram="false"] > .code-preview {
+  margin-top: 4px; padding: 12px; border-top: 1px solid var(--cf-ring); background: var(--cf-surface-solid);
+}

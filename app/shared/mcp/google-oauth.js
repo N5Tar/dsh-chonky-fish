@@ -2,6 +2,7 @@
  * 谷歌 MCP 的 OAuth。授权服务器是 accounts.google.com，没有动态客户端注册。
  * 桌面用本机回环地址收回授权码，并带 PKCE 和 offline，以便拿到刷新令牌。
  */
+import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createHash, randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
@@ -28,7 +29,8 @@ export function authorizationUrl({ clientId, redirectUri, scopes, state, codeCha
   return url.toString()
 }
 
-export async function exchangeCode({ clientId, clientSecret, code, redirectUri, codeVerifier, fetchImpl = fetch }) {
+export async function exchangeCode({ clientId, clientSecret, code, redirectUri, codeVerifier, fetchImpl = fetch, signal }) {
+  signal?.throwIfAborted()
   const body = new URLSearchParams({
     code,
     client_id: clientId,
@@ -41,13 +43,16 @@ export async function exchangeCode({ clientId, clientSecret, code, redirectUri, 
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body,
+    ...(signal ? { signal } : {}),
   })
   const payload = await response.json()
+  signal?.throwIfAborted()
   if (!response.ok) throw new Error(payload.error_description || payload.error || 'Google 登录失败')
   return payload
 }
 
-export async function refreshAccess({ clientId, clientSecret, refreshToken, fetchImpl = fetch }) {
+export async function refreshAccess({ clientId, clientSecret, refreshToken, fetchImpl = fetch, signal }) {
+  signal?.throwIfAborted()
   const body = new URLSearchParams({
     client_id: clientId,
     client_secret: clientSecret,
@@ -58,13 +63,16 @@ export async function refreshAccess({ clientId, clientSecret, refreshToken, fetc
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body,
+    ...(signal ? { signal } : {}),
   })
   const payload = await response.json()
+  signal?.throwIfAborted()
   if (!response.ok) throw new Error(payload.error_description || payload.error || 'Google 登录已失效')
   return payload
 }
 
-export async function revokeToken({ token, fetchImpl = fetch }) {
+export async function revokeToken({ token, fetchImpl = fetch, signal }) {
+  signal?.throwIfAborted()
   if (!token) return false
   try {
     const body = new URLSearchParams({ token })
@@ -72,9 +80,12 @@ export async function revokeToken({ token, fetchImpl = fetch }) {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body,
+      ...(signal ? { signal } : {}),
     })
+    signal?.throwIfAborted()
     return Boolean(response?.ok)
   } catch {
+    signal?.throwIfAborted()
     return false
   }
 }
@@ -84,52 +95,64 @@ function openSystemBrowser(url) {
   spawn(command, [url], { stdio: 'ignore', detached: true }).unref()
 }
 
-export function beginGoogleLogin({ clientId, clientSecret, scopes, fetchImpl, openImpl = openSystemBrowser, timeoutMs = 180000 }) {
+export async function beginGoogleLogin({ clientId, clientSecret, scopes, fetchImpl, openImpl = openSystemBrowser, timeoutMs = 180000, signal }) {
+  signal?.throwIfAborted()
   const verifier = base64url(randomBytes(32))
   const challenge = base64url(createHash('sha256').update(verifier).digest())
   const state = base64url(randomBytes(16))
   const server = createServer()
-  const closed = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      server.close()
-      reject(new Error('Google 登录超时'))
-    }, timeoutMs)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const redirectUri = `http://127.0.0.1:${server.address().port}/callback`
+  let url
+  try {
+    // 绑定端口期间也可能被取消，此时不要再打开系统浏览器。
+    signal?.throwIfAborted()
+    url = authorizationUrl({ clientId, redirectUri, scopes, state, codeChallenge: challenge })
+  } catch (error) {
+    server.close()
+    throw error
+  }
+  const callback = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => cancel(new Error('Google 登录超时')), timeoutMs)
     timer.unref?.()
+    const onAbort = () => cancel(signal.reason)
+    function close() {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      server.close()
+    }
+    function cancel(reason) {
+      close()
+      server.closeAllConnections?.()
+      reject(reason)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    server.once('error', cancel)
     server.on('request', (request, response) => {
-      const url = new URL(request.url || '/', 'http://127.0.0.1')
-      if (url.pathname !== '/callback') {
+      const callbackUrl = new URL(request.url || '/', 'http://127.0.0.1')
+      if (callbackUrl.pathname !== '/callback') {
         response.writeHead(404)
         response.end()
         return
       }
-      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-      response.end('<!doctype html><meta charset="utf-8"><title>大肥鱼</title><p>Google 登录完成，可以回到大肥鱼。</p>')
-      clearTimeout(timer)
-      server.close()
-      if (url.searchParams.get('state') !== state) {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', connection: 'close' })
+      response.end('<!doctype html><meta charset="utf-8"><title>大肥鱼</title><p>Google 登录完成，可以回到大肥鱼。</p>',
+        () => server.closeAllConnections?.())
+      close()
+      if (callbackUrl.searchParams.get('state') !== state) {
         reject(new Error('Google 登录状态不一致'))
         return
       }
-      const error = url.searchParams.get('error')
+      const error = callbackUrl.searchParams.get('error')
       if (error) {
-        reject(new Error(url.searchParams.get('error_description') || error))
+        reject(new Error(callbackUrl.searchParams.get('error_description') || error))
         return
       }
-      resolve(url.searchParams.get('code'))
+      resolve(callbackUrl.searchParams.get('code'))
     })
+    try { openImpl(url) } catch (error) { cancel(error) }
   })
-  return new Promise((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address()
-      const redirectUri = `http://127.0.0.1:${port}/callback`
-      const url = authorizationUrl({ clientId, redirectUri, scopes, state, codeChallenge: challenge })
-      openImpl(url)
-      resolve({
-        url,
-        redirectUri,
-        done: closed.then(code => exchangeCode({ clientId, clientSecret, code, redirectUri, codeVerifier: verifier, fetchImpl })),
-      })
-    })
-  })
+  const done = callback.then(code => exchangeCode({ clientId, clientSecret, code, redirectUri, codeVerifier: verifier, fetchImpl, signal }))
+  return { url, redirectUri, done }
 }

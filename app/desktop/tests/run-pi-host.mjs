@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir, homedir } from 'node:os'
 import { join } from 'node:path'
 import { profilePrompt } from '../../../core/modules/persona/profile-prompt.js'
@@ -99,6 +99,48 @@ await test('人格文本来自 core，不在桌面里再写一份', () => {
     assert.equal(prompt.includes(profilePrompt.render({ profileDirectory })), true)
     const source = readFileSync(new URL('../pi-host.js', import.meta.url), 'utf8')
     assert.equal(source.includes('我的个人资料放在这里'), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await test('每轮人格只包含启用的工具和记忆，日记不会引用已停用的日程', () => {
+  const disabled = new Set()
+  const memoryRoot = join(tmpdir(), 'chonkyfish-test-memory')
+  const host = createPiHost({
+    personaContext: { memoryRoot, isActive: id => !disabled.has(id) },
+  })
+  const prompt = () => host.args.at(-1)
+  assert.ok(prompt().includes(memoryRoot))
+  assert.match(prompt(), /fish_schedule/)
+  disabled.add('companion.memory')
+  assert.equal(prompt().includes(memoryRoot), false)
+  assert.match(prompt(), /fish_skill/)
+  disabled.delete('companion.memory')
+  disabled.add('companion.skills')
+  disabled.add('companion.schedule')
+  disabled.add('companion.perception')
+  assert.equal(prompt().includes(memoryRoot), false)
+  assert.doesNotMatch(prompt(), /fish_skill|fish_schedule|perception_get_owner_state/)
+  assert.match(prompt(), /### 日记/)
+  disabled.add('companion.diary')
+  disabled.add('companion.tools')
+  assert.doesNotMatch(prompt(), /### 日记|### 我的个人资料/)
+})
+
+await test('停用 Pi 或模型连接后不拉起进程，也不创建会话目录', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'chonkyfish-pi-'))
+  const sessionDir = join(dir, 'sessions')
+  try {
+    for (const inactive of ['companion.pi', 'connections.models']) {
+      const host = createPiHost({
+        sessionDir,
+        personaContext: { isActive: id => id !== inactive },
+        spawnImpl() { assert.fail('不得启动 Pi') },
+      })
+      assert.throws(() => host.send('你好'), /已停用/)
+      assert.equal(existsSync(sessionDir), false)
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

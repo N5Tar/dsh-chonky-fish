@@ -1,0 +1,10 @@
+#import "WorkNotice.h"
+
+// All requests and replies are confined to the main queue. Only pipe I/O and waiting run in the background.
+@interface WorkHostProcess : NSObject
+@property(nonatomic, copy) void (^notice)(WorkNoticeKind kind);
+- (instancetype)initWithReply:(void (^)(NSDictionary *))reply;
+- (void)send:(NSDictionary *)command;
+- (void)stop;
++ (void)waitForShutdown;
+@end

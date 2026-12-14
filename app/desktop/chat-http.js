@@ -39,13 +39,22 @@ export function registerChatRoutes(runtime, { onOwnerText } = {}) {
   const routes = DESKTOP.routes
   const limit = DESKTOP.chat.maxBodyBytes
   const stops = []
+  const register = ({ handler, ...spec }) => runtime.routes.register({
+    ...spec,
+    handler(request, response) {
+      if (runtime.readOnly && request.method === 'POST') {
+        return sendJson(response, 409, { ok: false, error: 'CHAT_HOSTED_BY_DSH' })
+      }
+      return handler(request, response)
+    },
+  })
 
-  stops.push(runtime.routes.register({ kind: 'exact', path: routes.chat, handler: (request, response) => {
+  stops.push(register({ kind: 'exact', path: routes.chat, handler: (request, response) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') { sendJson(response, 405, { ok: false, error: 'method-not-allowed' }); return }
     sendJson(response, 200, runtime.snapshot())
   } }))
 
-  stops.push(runtime.routes.register({ kind: 'exact', path: routes.chatSend, handler: async (request, response) => {
+  stops.push(register({ kind: 'exact', path: routes.chatSend, handler: async (request, response) => {
     if (request.method !== 'POST') { sendJson(response, 405, { ok: false, error: 'method-not-allowed' }); return }
     const body = await readJson(request, limit)
     const text = String(body.text || '').trim()
@@ -56,7 +65,7 @@ export function registerChatRoutes(runtime, { onOwnerText } = {}) {
     sendJson(response, 202, { ok: true, accepted: true })
   } }))
 
-  stops.push(runtime.routes.register({ kind: 'exact', path: routes.chatStream, handler: (request, response) => {
+  stops.push(register({ kind: 'exact', path: routes.chatStream, handler: (request, response) => {
     response.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-store',
@@ -94,19 +103,19 @@ export function registerChatRoutes(runtime, { onOwnerText } = {}) {
     })
   } }))
 
-  stops.push(runtime.routes.register({ kind: 'exact', path: routes.chatReset, handler: (request, response) => {
+  stops.push(register({ kind: 'exact', path: routes.chatReset, handler: (request, response) => {
     if (request.method !== 'POST') { sendJson(response, 405, { ok: false, error: 'method-not-allowed' }); return }
     runtime.reset()
     sendJson(response, 200, runtime.snapshot())
   } }))
 
-  stops.push(runtime.routes.register({ kind: 'exact', path: routes.chatStop, handler: (request, response) => {
+  stops.push(register({ kind: 'exact', path: routes.chatStop, handler: (request, response) => {
     if (request.method !== 'POST') { sendJson(response, 405, { ok: false, error: 'method-not-allowed' }); return }
     runtime.stop()
     sendJson(response, 200, { ok: true })
   } }))
 
-  stops.push(runtime.routes.register({ kind: 'exact', path: routes.turn, handler: async (request, response) => {
+  stops.push(register({ kind: 'exact', path: routes.turn, handler: async (request, response) => {
     if (request.method !== 'POST') { sendJson(response, 405, { ok: false, error: 'method-not-allowed' }); return }
     const body = await readJson(request, limit)
     const text = String(body.text || '').trim()

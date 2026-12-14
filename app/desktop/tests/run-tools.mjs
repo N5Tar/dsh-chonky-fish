@@ -300,6 +300,41 @@ await test('MCP 工具：本地假 HTTP MCP 服务完成 tools/list + tools/call
   }
 })
 
+await test('MCP 工具刷新遇同名冲突时回滚整批，旧工具与原所有者均能继续工作', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'cf-mcp-conflict-'))
+  const runtime = createFishRuntime({ sessionFile: join(home, 'session.json') })
+  try {
+    const resources = createResources({ homeRoot: home })
+    await resources.ensureLayout()
+    saveServers(resources.paths.mcp, [{ id: 'example', name: 'example', transport: 'http', url: 'https://example.test/mcp' }])
+    let names = ['old']
+    const fetchImpl = async (_, options) => {
+      const { method, id, params } = JSON.parse(options.body)
+      const result = method === 'tools/list'
+        ? { tools: names.map(name => ({ name })) }
+        : { content: [{ type: 'text', text: params?.name || 'ok' }] }
+      return Response.json({ jsonrpc: '2.0', id, result })
+    }
+    const mod = await installMcpTools(runtime, { resources, fetchImpl })
+    runtime.track(mod.close)
+    const release = runtime.tools.register({ name: 'mcp__example__other', execute: () => 'original' })
+    names = ['new', 'other']
+    await assert.rejects(mod.refresh(), /DUPLICATE_TOOL/)
+    assert.deepEqual(mod.listRegistered(), ['mcp__example__old'])
+    assert.equal(runtime.tools.has('mcp__example__new'), false)
+    assert.equal(await runtime.tools.execute('mcp__example__other', {}), 'original')
+    assert.equal(await runtime.tools.execute('mcp__example__old', {}), 'old')
+    release()
+    assert.deepEqual(await mod.refresh(), ['mcp__example__new', 'mcp__example__other'])
+    assert.equal(runtime.tools.has('mcp__example__old'), false)
+    mod.close()
+    assert.equal(runtime.tools.available().length, 0)
+  } finally {
+    await runtime.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 await test('MCP 工具：Google 服务自动刷新过期 OAuth 令牌，未登录跳过，mcp.json 变更自动刷新缓存', async () => {
   const home = mkdtempSync(join(tmpdir(), 'cf-mcp-google-'))
   try {

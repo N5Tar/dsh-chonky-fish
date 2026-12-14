@@ -2,10 +2,31 @@
  * 桌面端设置与资料迁移页（/desktop/settings）。
  */
 import { DESKTOP, LIMITS, ROUTES } from '../../../core/contracts/spec.js'
+import { isPluginActive } from '../nav.js'
 import { SCHEDULE_LIST_CLIENT_JS, escapeHtml, renderPageShell, safeJsonScript } from './page-shell.js'
 
 export function settingsPageHtml({ notice, hostMode }) {
   const readOnly = Boolean(hostMode?.readOnly)
+  const active = id => isPluginActive(hostMode, id)
+  const preferences = active('desktop.preferences')
+  const voice = active('companion.voice')
+  const schedule = active('companion.schedule')
+  const migration = active('desktop.migration')
+  const transfer = migration || (readOnly && hostMode?.catalog?.plugins.some(plugin =>
+    plugin.id === 'desktop.migration' && plugin.enabled && plugin.status === 'blocked'))
+  const tabs = [
+    ['voice', '语音设置', voice],
+    ['schedule', '鱼鱼的日程', schedule],
+    ['transfer', '资料导入 / 导出', transfer],
+  ].filter(([, , available]) => available)
+  const switches = [
+    { key: 'proactive', title: '主动搭话', desc: '允许大肥鱼在合适时机主动发起问候与消息。' },
+    { key: 'eventEngine', title: '事件引擎', desc: '提取对话与行为事件，用于长期记忆与复盘。' },
+    { key: 'diary', title: '日记', desc: '允许大肥鱼用工具写下每日心情与日记。' },
+    { key: 'skills', title: '技能', desc: '允许大肥鱼阅读、记录与修订技能指南。' },
+    { key: 'perception', title: '感知', desc: '采集本机窗口活动摘要，按周期自动过期清理。' },
+    { key: 'memory', title: '记忆', desc: '维护活跃会话索引与长期记忆目录。' },
+  ].filter(item => active('companion.' + (item.key === 'eventEngine' ? 'events' : item.key)))
   const extraCss = `
   .switches-grid {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px;
@@ -97,7 +118,7 @@ export function settingsPageHtml({ notice, hostMode }) {
     <div class="card-head">
       <div>
         <h2>通用开关</h2>
-        <p class="lead" style="margin-top:3px;font-size:12.5px">控制大肥鱼各项能力的启用状态，修改立即写入 config.json。</p>
+        <p class="lead" style="margin-top:3px;font-size:12.5px">${switches.length ? '这里只调整已加载插件的功能开关，修改会自动保存。' : '当前没有可调整的开关。请先在插件管理中启用相关功能。'}</p>
       </div>
       <span class="pill" id="config-status-pill">正在读取配置…</span>
     </div>
@@ -105,7 +126,7 @@ export function settingsPageHtml({ notice, hostMode }) {
     <div class="switches-grid" id="config-switches"></div>
   </section>
 
-  <section class="card section-main" aria-label="桌面运行">
+${preferences ? `  <section class="card section-main" aria-label="桌面运行">
     <div class="card-head">
       <div>
         <h2>桌面运行</h2>
@@ -120,19 +141,16 @@ export function settingsPageHtml({ notice, hostMode }) {
       </div>
       <button type="button" class="switch-btn" role="switch" id="desktop-sleep-switch" aria-checked="false" aria-label="锁屏保持运行（不休眠）" disabled></button>
     </div>
-  </section>
+  </section>` : ''}
 
-  <section class="card section-sub" aria-label="详细设置">
+${tabs.length ? `  <section class="card section-sub" aria-label="详细设置">
     <div class="tabs-header">
       <div class="tabs-seg" role="tablist" aria-label="设置分类">
-        <button type="button" class="tab-btn" role="tab" id="tab-btn-voice" data-tab="voice" aria-controls="panel-voice" aria-selected="true">语音设置</button>
-        <button type="button" class="tab-btn" role="tab" id="tab-btn-schedule" data-tab="schedule" aria-controls="panel-schedule" aria-selected="false">鱼鱼的日程</button>
-        <button type="button" class="tab-btn" role="tab" id="tab-btn-transfer" data-tab="transfer" aria-controls="panel-transfer" aria-selected="false">资料导入 / 导出</button>
+        ${tabs.map(([id, label], index) => `<button type="button" class="tab-btn" role="tab" id="tab-btn-${id}" data-tab="${id}" aria-controls="panel-${id}" aria-selected="${index === 0}">${label}</button>`).join('')}
       </div>
-      <span class="pill is-muted" id="settings-tab-hint">语音 · 日程 · 迁移</span>
     </div>
 
-    <!-- Tab 1: 语音设置 -->
+${voice ? `    <!-- Tab 1: 语音设置 -->
     <div id="panel-voice" role="tabpanel" aria-labelledby="tab-btn-voice">
       <div id="voice-error" class="error-banner" role="alert" hidden style="margin-bottom:12px"></div>
       <div id="voice-notice" class="info-banner" role="status" hidden style="margin-bottom:12px"></div>
@@ -223,9 +241,9 @@ export function settingsPageHtml({ notice, hostMode }) {
           </div>
         </div>
       </div>
-    </div>
+    </div>` : ''}
 
-    <!-- Tab 2: 鱼鱼的日程 -->
+${schedule ? `    <!-- Tab 2: 鱼鱼的日程 -->
     <div id="panel-schedule" role="tabpanel" aria-labelledby="tab-btn-schedule" hidden>
       <div class="card-head">
         <div>
@@ -239,9 +257,9 @@ export function settingsPageHtml({ notice, hostMode }) {
       </div>
       <div id="settings-schedule-error" class="error-banner" role="alert" hidden style="margin-bottom:12px"></div>
       <div id="settings-schedule-list"><div class="empty-state">正在读取日程…</div></div>
-    </div>
+    </div>` : ''}
 
-    <!-- Tab 3: 资料导入 / 导出 -->
+${transfer ? `    <!-- Tab 3: 资料导入 / 导出 -->
     <div id="panel-transfer" role="tabpanel" aria-labelledby="tab-btn-transfer" hidden>
       <div class="form-stack">
         <div>
@@ -252,14 +270,14 @@ export function settingsPageHtml({ notice, hostMode }) {
           包含：身份与人格、钱包与账本、日记、活动技能库、通用偏好，以及已经整理好的记忆。<br/>
           不包含：聊天、工作区、事件记忆、本机会话索引、社交连接和定时任务。资料含私人数据请妥善保管。
         </div>
-        <div id="migration-status-note" class="field-hint"></div>
+        <div id="migration-status-note" class="field-hint">${!migration ? '只读模式下无法检查或迁移资料。' : ''}</div>
         <div id="migration-error" class="error-banner" role="alert" hidden></div>
         <div id="migration-notice" class="info-banner" role="status" hidden></div>
 
         <div class="head-controls">
           <button type="button" class="btn btn-primary" id="migration-export-btn"${readOnly ? ' disabled' : ''}>导出资料</button>
           <button type="button" class="btn btn-ghost" id="migration-import-btn"${readOnly ? ' disabled' : ''}>导入资料（.fishpack）</button>
-          <button type="button" class="btn btn-ghost btn-compact" id="migration-status-btn">检查迁移状态</button>
+          <button type="button" class="btn btn-ghost btn-compact" id="migration-status-btn"${!migration ? ' disabled' : ''}>检查迁移状态</button>
           <input type="file" id="migration-file-input" accept=".fishpack,application/zip" hidden aria-label="选择 .fishpack 文件"/>
         </div>
 
@@ -280,34 +298,31 @@ export function settingsPageHtml({ notice, hostMode }) {
           </div>
         </div>
       </div>
-    </div>
-  </section>`
+    </div>` : ''}
+
+  </section>` : ''}`
 
   const inlineScript = `
   var CONFIG_URL = ${safeJsonScript(ROUTES.config)}
-  var DESKTOP_PREFS_URL = ${safeJsonScript(DESKTOP.routes.preferences)}
-  var VOICE_SETTINGS_URL = ${safeJsonScript(ROUTES.voiceSettings)}
+${preferences ? `  var DESKTOP_PREFS_URL = ${safeJsonScript(DESKTOP.routes.preferences)}` : ''}
+
+${voice ? `  var VOICE_SETTINGS_URL = ${safeJsonScript(ROUTES.voiceSettings)}
   var VOICE_CAPABILITIES_URL = ${safeJsonScript(ROUTES.voiceCapabilities)}
-  var VOICE_PREVIEW_URL = ${safeJsonScript(ROUTES.voicePreview)}
-  var SCHEDULE_URL = ${safeJsonScript(ROUTES.schedule)}
-  var MIGRATION_EXPORT_URL = ${safeJsonScript(ROUTES.migrationExport)}
+  var VOICE_PREVIEW_URL = ${safeJsonScript(ROUTES.voicePreview)}` : ''}
+
+${schedule ? `  var SCHEDULE_URL = ${safeJsonScript(ROUTES.schedule)}` : ''}
+
+${migration ? `  var MIGRATION_EXPORT_URL = ${safeJsonScript(ROUTES.migrationExport)}
   var MIGRATION_INSPECT_URL = ${safeJsonScript(ROUTES.migrationImportInspect)}
   var MIGRATION_COMMIT_URL = ${safeJsonScript(ROUTES.migrationImportCommit)}
   var MIGRATION_CANCEL_URL = ${safeJsonScript(ROUTES.migrationImportCancel)}
   var MIGRATION_STATUS_URL = ${safeJsonScript(ROUTES.migrationStatus)}
-  var MIGRATION_MAX_BYTES = ${safeJsonScript(LIMITS.migrationArchiveBytes)}
+  var MIGRATION_MAX_BYTES = ${safeJsonScript(LIMITS.migrationArchiveBytes)}` : ''}
 
-  ${SCHEDULE_LIST_CLIENT_JS}
+  ${schedule ? SCHEDULE_LIST_CLIENT_JS : ''}
 
   /* ---------------- 通用开关 ---------------- */
-  var SWITCH_ITEMS = [
-    { key: 'proactive', title: '主动搭话', desc: '允许大肥鱼在合适时机主动发起问候与消息。' },
-    { key: 'eventEngine', title: '事件引擎', desc: '提取对话与行为事件，用于长期记忆与复盘。' },
-    { key: 'diary', title: '日记', desc: '允许大肥鱼用工具写下每日心情与日记。' },
-    { key: 'skills', title: '技能', desc: '允许大肥鱼阅读、记录与修订技能指南。' },
-    { key: 'perception', title: '感知', desc: '采集本机窗口活动摘要，按周期自动过期清理。' },
-    { key: 'memory', title: '记忆', desc: '维护活跃会话索引与长期记忆目录。' },
-  ]
+  var SWITCH_ITEMS = ${safeJsonScript(switches)}
   var configState = { config: null, revision: '', busyKey: '', unavailable: false }
 
   function renderConfigSwitches() {
@@ -364,6 +379,7 @@ export function settingsPageHtml({ notice, hostMode }) {
     var btn = event.target.closest('[data-config-key]')
     if (!btn || HOST_MODE.readOnly || configState.busyKey || !configState.config) return
     var key = btn.getAttribute('data-config-key')
+    if (!SWITCH_ITEMS.some(function (item) { return item.key === key })) return
     var current = !configState.config[key] || configState.config[key].enabled !== false
     var next = !current
     configState.busyKey = key
@@ -401,7 +417,7 @@ export function settingsPageHtml({ notice, hostMode }) {
     }
   })
 
-  /* ---------------- 桌面端防休眠开关 ---------------- */
+${preferences ? `  /* ---------------- 桌面端防休眠开关 ---------------- */
   var desktopPrefState = { loaded: false, preventIdleSleep: true, busy: false }
   function renderDesktopSleepSwitch() {
     var btn = document.getElementById('desktop-sleep-switch')
@@ -451,11 +467,11 @@ export function settingsPageHtml({ notice, hostMode }) {
         renderDesktopSleepSwitch()
       }
     })
-  }
+  }` : ''}
 
   /* ---------------- Tabs ---------------- */
-  var activeTab = 'voice'
-  var tabOrder = ['voice', 'schedule', 'transfer']
+  var tabOrder = ${safeJsonScript(tabs.map(([id]) => id))}
+  var activeTab = tabOrder[0]
   function switchTab(tab) {
     activeTab = tab
     tabOrder.forEach(function (name) {
@@ -466,8 +482,8 @@ export function settingsPageHtml({ notice, hostMode }) {
       btn.tabIndex = selected ? 0 : -1
       panel.hidden = !selected
     })
-    if (tab === 'schedule') loadSettingsSchedule(false)
-    if (tab === 'transfer') loadMigrationStatus()
+    ${schedule ? "if (tab === 'schedule') loadSettingsSchedule(false)" : ''}
+    ${migration ? "if (tab === 'transfer') loadMigrationStatus()" : ''}
   }
   tabOrder.forEach(function (name, idx) {
     var btn = document.getElementById('tab-btn-' + name)
@@ -486,7 +502,7 @@ export function settingsPageHtml({ notice, hostMode }) {
     })
   })
 
-  /* ---------------- 语音设置 ---------------- */
+${voice ? `  /* ---------------- 语音设置 ---------------- */
   var voiceState = { settings: null, capabilities: null, draft: null, voices: [], previewAbort: null, busy: false }
   function validWorkspace(id) {
     return /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/.test(String(id || ''))
@@ -831,9 +847,9 @@ export function settingsPageHtml({ notice, hostMode }) {
       voiceState.previewAbort = null
       btn.textContent = '生成试听'
     }
-  })
+  })` : ''}
 
-  /* ---------------- 设置页内嵌日程 ---------------- */
+${schedule ? `  /* ---------------- 设置页内嵌日程 ---------------- */
   async function loadSettingsSchedule(notify) {
     var wrap = document.getElementById('settings-schedule-list')
     var errEl = document.getElementById('settings-schedule-error')
@@ -858,9 +874,9 @@ export function settingsPageHtml({ notice, hostMode }) {
   }
   document.getElementById('settings-schedule-refresh').addEventListener('click', function () {
     loadSettingsSchedule(true)
-  })
+  })` : ''}
 
-  /* ---------------- 导入导出 ---------------- */
+${migration ? `  /* ---------------- 导入导出 ---------------- */
   var migState = { busy: false, exportId: null, importId: null, preview: null }
   var WARNING_TEXT = {
     'custom-profile-path-not-included': '自定义资料目录未包含',
@@ -1068,20 +1084,19 @@ export function settingsPageHtml({ notice, hostMode }) {
       } catch (_) {}
     }
     loadMigrationStatus()
-  })
+  })` : ''}
 
-  document.getElementById('settings-refresh').addEventListener('click', function () {
+  function refreshSettings() {
     loadConfig()
-    loadDesktopPreferences()
-    loadVoice()
-    if (activeTab === 'schedule') loadSettingsSchedule(false)
-    if (activeTab === 'transfer') loadMigrationStatus()
+    ${preferences ? 'loadDesktopPreferences()' : ''}
+    ${voice ? 'loadVoice()' : ''}
+    if (activeTab) switchTab(activeTab)
+  }
+  document.getElementById('settings-refresh').addEventListener('click', function () {
+    refreshSettings()
     showToast('已刷新')
   })
-
-  loadConfig()
-  loadDesktopPreferences()
-  loadVoice()
+  refreshSettings()
   `
 
   return renderPageShell({
@@ -1089,7 +1104,7 @@ export function settingsPageHtml({ notice, hostMode }) {
     title: '设置',
     eyebrow: 'Preferences & Transfer',
     heading: '设置',
-    lead: '管理大肥鱼的通用能力开关、语音服务、内部日程与资料导入导出。',
+    lead: '管理已加载的桌面功能与偏好。',
     headControlsHtml,
     bodyHtml,
     extraCss,

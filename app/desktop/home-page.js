@@ -1,8 +1,10 @@
 /**
  * 桌面端主页（/page）：统一使用桌面窗口外壳与设计系统 Token。
  */
+import { readFileSync } from 'node:fs'
+import { workWindow } from './work/manifest.js'
 import { DESKTOP, ROUTES } from '../../core/contracts/spec.js'
-import { MENUS, MENU_ICONS } from './nav.js'
+import { activeMenus, MENU_ICONS } from './nav.js'
 import { desktopUiHeadTags, renderDesktopWindow } from './ui/shell.js'
 
 function escapeHtml(text) {
@@ -13,15 +15,52 @@ function escapeHtml(text) {
     .replace(/"/g, '&quot;')
 }
 
-export function homePageHtml({ notice, avatarSrc, hostMode = null }) {
+function pageChoices(menus, petSrc) {
+  const pet = menus.find(([id]) => ['chat', 'wallet', 'settings', 'sense', 'diary', 'social'].includes(id))
+  const href = pet ? `${DESKTOP.routes.page}?view=${pet[0]}` : DESKTOP.routes.plugins
+  const art = readFileSync(new URL('../macos/work/folder.svg', import.meta.url), 'utf8')
+  const bubbles = '<span class="sparkles" aria-hidden="true"><i></i><i></i><i></i><i></i><b>✦</b><b>✦</b></span>'
+  return `<section class="doors" aria-label="选择页面">
+    <a class="door cf-card is-interactive" href="${href}">
+      <span class="art">${bubbles}${petSrc ? `<img class="welcome" alt="" src="${escapeHtml(petSrc)}">` : ''}</span>
+      <span class="door-copy"><strong>宠物陪伴</strong>
+        <small>${pet ? '回到鱼鱼身边，看看今天的日常。' : '在插件管理中开启陪伴功能。'}</small>
+        <span class="cf-btn is-primary">${pet ? '去陪鱼鱼' : '管理陪伴插件'}</span></span>
+    </a>
+    <button type="button" class="door cf-card is-interactive" id="open-work" disabled>
+      <span class="art work">${bubbles}${art}</span>
+      <span class="door-copy"><strong>工作台</strong>
+        <small>按项目整理对话，交给 Codex 或 agy 处理，逐项审阅改动。</small>
+        <span class="cf-btn is-primary" id="open-work-label">请从 macOS 应用打开</span></span>
+    </button>
+  </section>`
+}
+
+export function homePageHtml({ notice, avatarSrc, petSrc, hostMode = null }) {
+  const work = hostMode?.catalog?.active.includes(workWindow.id)
   const chevron = '<svg class="card-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>'
+  const menus = activeMenus(hostMode)
+  const visible = new Set(menus.map(([view]) => view))
+  const safeNotice = escapeHtml(notice)
+  const avatarImg = avatarSrc
+    ? `<img class="hero-avatar" src="${avatarSrc}" width="68" height="68" alt="大肥鱼头像"/>`
+    : `<div class="hero-avatar hero-avatar-fallback" aria-hidden="true">🐟</div>`
+  const badgeRoutes = Object.fromEntries(Object.entries({
+    abs: ROUTES.abs,
+    models: ROUTES.models,
+    mcp: ROUTES.mcp,
+    schedule: ROUTES.schedule,
+    skills: ROUTES.skills,
+  }).filter(([view]) => visible.has(view)))
   const card = ([view, title, detail, iconKey, href]) => {
-    const isLink = Boolean(href)
-    const badge = isLink
-      ? (view === 'ui-kit'
-        ? '<span class="card-badge is-ready">组件规范</span>'
-        : `<span class="card-badge" data-count-for="${view}" aria-live="polite"></span>`)
-      : ''
+    let badge = ''
+    if (view === 'ui-kit') badge = '<span class="card-badge is-ready">组件规范</span>'
+    else if (view === 'plugins' && hostMode?.catalog) {
+      const pending = hostMode.catalog.plugins.some(plugin => plugin.pendingRestart)
+      badge = `<span class="card-badge is-ready">${pending ? '待重启' : '已加载 ' + hostMode.catalog.active.length + ' 项'}</span>`
+    } else if (badgeRoutes[view]) {
+      badge = `<span class="card-badge" data-count-for="${view}" aria-live="polite"></span>`
+    }
     return `<a class="home-card" data-view="${view}" href="${href || `${DESKTOP.routes.page}?view=${view}`}">
       <div class="card-head">
         <span class="home-icon icon-${iconKey}" aria-hidden="true">${MENU_ICONS[iconKey] || ''}</span>
@@ -34,19 +73,8 @@ export function homePageHtml({ notice, avatarSrc, hostMode = null }) {
       </div>
     </a>`
   }
-  const places = MENUS.filter(item => !item[4]).map(card).join('')
-  const links = MENUS.filter(item => item[4]).map(card).join('')
-  const safeNotice = escapeHtml(notice)
-  const avatarImg = avatarSrc
-    ? `<img class="hero-avatar" src="${avatarSrc}" width="68" height="68" alt="大肥鱼头像"/>`
-    : `<div class="hero-avatar hero-avatar-fallback" aria-hidden="true">🐟</div>`
-  const badgeRoutes = {
-    abs: ROUTES.abs,
-    models: ROUTES.models,
-    mcp: ROUTES.mcp,
-    schedule: ROUTES.schedule,
-    skills: ROUTES.skills,
-  }
+  const places = menus.filter(item => !item[4]).map(card).join('')
+  const links = menus.filter(item => item[4]).map(card).join('')
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -124,6 +152,36 @@ ${desktopUiHeadTags()}
     font-size: 14px;
     line-height: 1.5;
   }
+
+  .doors { display: grid; gap: 20px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .door.cf-card { display: flex; flex-direction: column; align-items: stretch; padding: 0; overflow: hidden;
+    text-align: left; border: 0; color: inherit; border-radius: var(--cf-radius-xl); font: inherit; text-decoration: none; }
+  .door:disabled, .door:disabled .cf-btn { cursor: default; transform: none; }
+  .door:disabled .cf-btn { background: var(--cf-surface-subtle); color: var(--cf-ink-secondary); }
+  .door:focus-visible { outline: 2px solid var(--cf-accent); outline-offset: 3px; }
+  .art { position: relative; isolation: isolate; height: clamp(170px, 22vw, 252px); overflow: hidden;
+    display: grid; place-items: center; background: radial-gradient(ellipse at 48% 87%, #fff9, transparent 72%), linear-gradient(150deg, #e1f4ff, #c4e2ff); }
+  .art::before,.art::after { content: ''; position: absolute; border-radius: 50%; z-index: -1; }
+  .art::before { width: 128%; height: 43%; left: -42%; bottom: -30%; background: #fff6; transform: rotate(8deg); }
+  .art::after { width: 134%; height: 57%; right: -32%; bottom: -40%; background: #fff7; transform: rotate(-9deg); }
+  .art.work { background: radial-gradient(ellipse at 45% 85%, #fff8, transparent 62%), linear-gradient(140deg, #e8f2ff, #ccddfa); }
+  .art .welcome { position: absolute; width: auto; height: 104%; bottom: -4%; filter: drop-shadow(0 6px 8px #4082cc18); }
+  .art .folio { position: absolute; width: 94%; height: 96%; top: 2%; left: 3%; }
+  .sparkles { position: absolute; inset: 0; z-index: -1; }
+  .sparkles i { position: absolute; aspect-ratio: 1; border-radius: 50%; border: 1px solid #fffd;
+    background: radial-gradient(circle at 33% 26%, #fffe 0 8%, #fff0 19%), linear-gradient(145deg, #fff1, #fff8); }
+  .sparkles i:first-child { left: 15%; top: 18%; width: 21px; }
+  .sparkles i:nth-child(2) { left: 10%; top: 42%; width: 11px; }
+  .sparkles i:nth-child(3) { right: 10%; top: 62%; width: 26px; }
+  .sparkles i:nth-child(4) { right: 18%; top: 30%; width: 13px; }
+  .sparkles b { position: absolute; color: white; font-size: 24px; font-weight: 500; line-height: 1; }
+  .sparkles b:nth-last-child(2) { top: 64%; left: 12%; }
+  .sparkles b:last-child { right: 12%; top: 14%; }
+  .door-copy { display: flex; flex: 1; flex-direction: column; align-items: flex-start; padding: 18px clamp(18px, 2vw, 26px) 22px; }
+  .door-copy strong { font-size: 22px; letter-spacing: -.02em; line-height: 1.35; }
+  .door-copy small { margin: 6px 0 16px; font-size: 13px; }
+  .door-copy .cf-btn { margin-top: auto; align-self: stretch; }
+  @media (max-width: 620px) { .doors { grid-template-columns: 1fr; } }
 
   /* Honest full-access disclosure */
   .notice {
@@ -242,6 +300,7 @@ ${desktopUiHeadTags()}
   .icon-skills { background: #fef2ee; color: #c45735; }
   .icon-abs { background: #eaf6f4; color: #1b7a72; }
   .icon-preferences { background: #f1f3f8; color: #4f637f; }
+  .icon-plugins { background: var(--cf-accent-soft); color: var(--cf-accent); }
   .icon-models { background: #ebf2ff; color: #2d5fb3; }
   .icon-mcp { background: #edf7f5; color: #1f7d6e; }
   .icon-uikit { background: linear-gradient(155deg, #eef6ff, #d9ebff); color: #0a66d6; }
@@ -346,45 +405,54 @@ ${renderDesktopWindow({
   title: '主页',
   notice,
   hostMode,
-  rightExtra: `<a class="cf-btn is-primary is-sm" href="${DESKTOP.routes.page}?view=chat"><span>悄悄话</span></a>`,
+  rightExtra: !work && visible.has('chat') ? `<a class="cf-btn is-primary is-sm" href="${DESKTOP.routes.page}?view=chat"><span>悄悄话</span></a>` : '',
   bodyHtml: `<div class="cf-main-scroll"><main>
-  <section class="hero" aria-label="欢迎与权限说明">
+  ${work ? pageChoices(menus, petSrc || avatarSrc) : `<section class="hero" aria-label="欢迎与权限说明">
     <div class="hero-main">
       ${avatarImg}
       <div class="hero-copy">
         <div class="hero-eyebrow">ChonkyFish Desktop</div>
         <h1>大肥鱼</h1>
-        <p class="lead">先选要去的地方，或直接和鱼鱼说句悄悄话。</p>
+        <p class="lead">${visible.has('chat') ? '先选要去的地方，或直接和鱼鱼说句悄悄话。' : '选一个入口，看看鱼鱼的日常。'}</p>
       </div>
     </div>
+    `}
     <div class="notice" role="note">
       <span class="notice-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.6 3 8.1 7 9.5 4-1.4 7-4.9 7-9.5V6l-7-3Z"/><path d="M12 8.5v4M12 15.5h.01"/></svg></span>
       <div class="notice-body">
-        <strong>本机权限说明</strong>
+        <strong>${work ? '宠物陪伴的本机权限' : '本机权限说明'}</strong>
         <span>${safeNotice}</span>
       </div>
     </div>
-  </section>
+  ${work ? '' : '</section>'}
 
-  <section class="group-places">
+  ${places ? `<section class="group-places">
     <div class="section-head">
       <h2>页面</h2>
       <span class="section-hint">日常陪伴与记忆</span>
     </div>
     <nav class="places" aria-label="页面入口">${places}</nav>
-  </section>
+  </section>` : ''}
 
-  <section class="group-links">
+  ${links ? `<section class="group-links">
     <div class="section-head">
       <h2>实验与接入</h2>
-      <span class="section-hint">ABS 行为引擎、模型、外部工具与组件库</span>
+      <span class="section-hint">桌面设置与可用功能</span>
     </div>
     <nav class="links" aria-label="实验与接入入口">${links}</nav>
-  </section>
+  </section>` : ''}
 </main></div>`,
 })}
 <script>
 (function () {
+  ${work ? `var openWork = document.getElementById('open-work')
+  if (typeof window.webkit?.messageHandlers?.openWork?.postMessage === 'function') {
+    openWork.disabled = false
+    document.getElementById('open-work-label').textContent = '打开工作台'
+    openWork.addEventListener('click', function () {
+      window.webkit.messageHandlers.openWork.postMessage({})
+    })
+  }` : ''}
   var R = ${JSON.stringify(badgeRoutes)}
   function setBadge(key, count, emptyText) {
     var node = document.querySelector('[data-count-for="' + key + '"]')
@@ -397,7 +465,7 @@ ${renderDesktopWindow({
       node.className = 'card-badge is-ready'
     }
   }
-  fetch(R.abs).then(function (r) { return r.json() }).then(function (b) {
+  if (R.abs) fetch(R.abs).then(function (r) { return r.json() }).then(function (b) {
     var node = document.querySelector('[data-count-for="abs"]')
     var mode = b && b.state && b.state.mode
     if (!node || !mode) return
@@ -405,15 +473,15 @@ ${renderDesktopWindow({
     node.textContent = labels[mode] || mode
     node.className = 'card-badge ' + (mode === 'active' ? 'is-connected' : 'is-ready')
   }).catch(function () {})
-  fetch(R.models).then(function (r) { return r.json() }).then(function (b) {
+  if (R.models) fetch(R.models).then(function (r) { return r.json() }).then(function (b) {
     setBadge('models', Array.isArray(b.providers) ? b.providers.length : 0, '待配置')
   }).catch(function () {})
-  fetch(R.mcp).then(function (r) { return r.json() }).then(function (b) {
+  if (R.mcp) fetch(R.mcp).then(function (r) { return r.json() }).then(function (b) {
     var servers = Array.isArray(b.servers) ? b.servers.length : 0
     var signed = b.google && Array.isArray(b.google.signedIn) ? b.google.signedIn.length : 0
     setBadge('mcp', Math.max(servers, signed), '待配置')
   }).catch(function () {})
-  fetch(R.schedule).then(function (r) { return r.json() }).then(function (b) {
+  if (R.schedule) fetch(R.schedule).then(function (r) { return r.json() }).then(function (b) {
     var items = Array.isArray(b.items) ? b.items : []
     var enabled = items.filter(function (item) { return item && item.enabled }).length
     var node = document.querySelector('[data-count-for="schedule"]')
@@ -421,7 +489,7 @@ ${renderDesktopWindow({
     node.textContent = enabled > 0 ? ('开启 ' + enabled + ' 条') : (items.length ? ('共 ' + items.length + ' 条') : '暂无安排')
     node.className = 'card-badge ' + (enabled > 0 ? 'is-connected' : 'is-ready')
   }).catch(function () {})
-  fetch(R.skills + '?action=list&limit=1').then(function (r) { return r.json() }).then(function (b) {
+  if (R.skills) fetch(R.skills + '?action=list&limit=1').then(function (r) { return r.json() }).then(function (b) {
     var total = b && b.data && typeof b.data.total === 'number' ? b.data.total : (Array.isArray(b?.data?.items) ? b.data.items.length : 0)
     var node = document.querySelector('[data-count-for="skills"]')
     if (!node) return

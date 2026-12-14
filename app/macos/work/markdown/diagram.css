@@ -1,0 +1,18 @@
+.diagram-math-probe { position: fixed; left: -9999px; visibility: hidden; display: inline-block; white-space: nowrap; }
+.diagram-loading, .diagram-error { padding: 10px 14px; font-size: 12px; color: var(--cf-ink-secondary); }
+.diagram-error { color: var(--cf-danger); }
+.chat-markdown-mermaid > button, .diagram-preview > div > button {
+  display: grid; place-items: center; width: 100%; border: none; background: transparent; padding: 0; cursor: zoom-in;
+}
+.chat-markdown-mermaid > button { padding: 10px; background: var(--cf-surface-solid); }
+.chat-markdown-mermaid > button > img { display: block; max-width: 100%; height: auto; }
+.diagram-preview {
+  width: 92vw; height: 90dvh; border: none; border-radius: var(--cf-radius-lg); padding: 0;
+  overflow: hidden; box-shadow: var(--cf-shadow-modal); background: var(--cf-surface-solid);
+}
+.diagram-preview::backdrop { background: rgba(15, 30, 52, .35); }
+.diagram-preview > .tool-icon { position: absolute; right: 5px; top: 5px; font-size: 21px; background: var(--cf-bg-canvas); }
+.diagram-preview > div { height: 100%; overflow: auto; overscroll-behavior: contain; }
+.diagram-preview > div > button { height: 100%; padding: 16px; }
+.diagram-preview > div > button[aria-pressed="true"] { width: 200%; height: 200%; cursor: zoom-out; }
+.diagram-preview > div > button > img { width: 100%; height: 100%; max-height: none; object-fit: contain; }

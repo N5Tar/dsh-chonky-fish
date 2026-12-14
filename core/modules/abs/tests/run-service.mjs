@@ -93,6 +93,15 @@ async function setup(overrides = {}, seed, options = {}) {
 let passed = 0
 async function test(name, fn) { await fn(); console.log('PASS', name); passed++ }
 
+await test('flush saves observations queued immediately before desktop shutdown', async () => {
+  const f = await setup({ mode: 'active' })
+  f.observe({ kind: 'owner_message', sessionId: 'fish', seq: 1, at: new Date(f.now()).toISOString() })
+  f.observe({ kind: 'owner_message', sessionId: 'fish', seq: 2, at: new Date(f.now()).toISOString() })
+  await f.service.flush()
+  await f.close()
+  assert.equal(f.state.lastOwnerMessage.seq, 2)
+})
+
 await test('rest blocks timer/manual/activation at 120x and resumes once at 08:00', async () => {
   const realStart = Date.parse('2026-11-07T23:00:00+08:00')
   const f = await setup({ mode: 'active', timeScale: 120, activationCooldownMinutes: 0 }, null, { realStart })

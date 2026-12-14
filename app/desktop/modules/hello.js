@@ -5,9 +5,7 @@
  * 只读模式（hostMode.readOnly）下只允许 GET 读取状态，拒绝任何写入。
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { lstat, mkdir, open, readdir, readFile, rename, unlink } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { readFile } from 'node:fs/promises'
 import { initialHelloState } from '../../../core/modules/hello/schema.js'
 import { createHelloService } from '../../../core/modules/hello/service.js'
 import { validateTimeScale } from '../../../core/modules/abs/clock.js'
@@ -21,40 +19,13 @@ import { createCollectionPreferences } from '../../shared/storage/perception/pre
 
 const unavailable = code => Object.assign(new Error(code), { code, outcome: 'not_applied' })
 
-async function hasUserData(path) {
-  let info
-  try {
-    info = await lstat(path)
-  } catch (error) {
-    if (error.code === 'ENOENT') return false
-    throw error
-  }
-  if (!info.isDirectory()) return true
-  for (const name of await readdir(path)) {
-    if (await hasUserData(join(path, name))) return true
-  }
-  return false
-}
-
-/**
- * 桌面 page-server 在安装模块前已运行 ensureLayout() 并打开了 events.db / abs / skills / schedule，
- * 因此在 hello/state.json 尚不存在时，只把真实用户业务数据视为已有安装，避免误判全新安装。
- */
-async function detectDesktopInstallation({ resources }) {
-  if (existsSync(resources.paths.hello)) {
-    return initializeHelloInstallation({ resources, syncDirectory: platform.syncDirectory })
-  }
-  const userKeys = ['state', 'diary', 'personalProfile', 'workspace', 'perceptionPreferences', 'socialConfig', 'socialBindings', 'socialPeerBindings']
-  for (const key of userKeys) {
-    if (await hasUserData(resources.paths[key])) return true
-  }
-  const store = createHelloRepository({ path: resources.paths.hello, syncDirectory: platform.syncDirectory })
-  await store.write(initialHelloState({ abs: resources.spec.DEFAULT_CONFIG.abs }), null)
-  return false
+/** 仅在可写宿主恢复迁移后、ensureLayout 和业务插件创建默认文件前调用。 */
+export function detectDesktopInstallation({ resources }) {
+  return initializeHelloInstallation({ resources, syncDirectory: platform.syncDirectory })
 }
 
 export async function install(runtime, context) {
-  const { resources, hostMode, ready = Promise.resolve(), absService = null, social = null, installed = {}, logger } = context
+  const { resources, hostMode, ready = Promise.resolve(), absService, social, perception, isActive = () => true, logger } = context
   const { routes, limits } = resources
   const readOnly = Boolean(hostMode?.readOnly || runtime.readOnly)
   const warn = (...args) => { try { logger?.warn?.(...args) } catch { /* best effort */ } }
@@ -62,95 +33,37 @@ export async function install(runtime, context) {
   let closed = false
   let helloService = null
   let helloFailure = null
-  let writeChain = Promise.resolve()
   const controlEpoch = randomUUID()
 
-  async function readPanelFile() {
-    try {
-      const saved = JSON.parse(await readFile(resources.paths.state, 'utf8'))
-      if (!saved.state || typeof saved.state !== 'object' || Array.isArray(saved.state)) throw new Error('INVALID_PANEL_STATE')
-      return { ...saved, generation: Number.isSafeInteger(saved.generation) ? saved.generation : 0 }
-    } catch (error) {
-      if (error.code === 'ENOENT') return { generation: 0, state: {} }
-      throw error
-    }
+  const hasPersona = () => isActive('companion.state') && isActive('companion.persona')
+  const hasAbs = () => isActive('companion.abs') && isActive('desktop.config')
+  function requireBasePlugins() {
+    if (!hasPersona()) throw unavailable('HELLO_PERSONA_UNAVAILABLE')
+    if (!hasAbs() || !absService) throw unavailable('ABS_UNAVAILABLE')
   }
 
-  async function readPanel() {
-    await ready
-    await writeChain
-    return resources.withMigrationRead(readPanelFile)
+  function readPanel() {
+    if (!hasPersona()) return { generation: 0, state: {} }
+    return context.panel.read()
   }
 
-  function writePanelIdentity({ expectedGeneration, name, prompt }) {
-    if (readOnly) return Promise.reject(unavailable('HELLO_HOSTED_BY_DSH'))
-    let pending
-    try {
-      pending = resources.withMigrationWrite(() => writeChain.then(async () => {
-        await ready
-        const latest = await readPanelFile()
-        if ((expectedGeneration ?? 0) !== latest.generation) throw unavailable('STALE_TARGET')
-        if (prompt !== undefined && latest.state.prompt?.trim() && latest.state.prompt !== prompt) {
-          throw unavailable('HELLO_PERSONA_EXISTS')
-        }
-        const payload = {
-          ...latest,
-          generation: latest.generation + 1,
-          state: {
-            ...latest.state,
-            name,
-            ...(prompt === undefined ? {} : { prompt }),
-          },
-        }
-        await mkdir(dirname(resources.paths.state), { recursive: true })
-        await mkdir(resources.paths.personalProfile, { recursive: true })
-        const temporary = `${resources.paths.state}.${process.pid}.${randomUUID()}.tmp`
-        let handle
-        let renamed = false
-        try {
-          handle = await open(temporary, 'wx', 0o600)
-          await handle.writeFile(JSON.stringify(payload), 'utf8')
-          await handle.sync()
-          await handle.close()
-          handle = null
-          await rename(temporary, resources.paths.state)
-          renamed = true
-          await platform.syncDirectory(dirname(resources.paths.state))
-          return payload
-        } catch (error) {
-          if (!renamed) error.outcome = 'not_applied'
-          throw error
-        } finally {
-          await handle?.close().catch(() => {})
-          await unlink(temporary).catch(() => {})
-        }
-      }))
-    } catch (error) {
-      pending = Promise.reject(error)
-    }
-    writeChain = pending.catch(error => { warn('[desktop/hello] 状态文件写入失败', error) })
-    return pending
+  function writePanelIdentity(identity) {
+    requireBasePlugins()
+    return context.panel.patchIdentity(identity)
   }
 
   async function inspectPerception() {
-    if (readOnly) {
-      const requested = await createCollectionPreferences(resources.paths.perceptionPreferences, {
-        syncDirectory: platform.syncDirectory,
-        withMigrationRead: resources.withMigrationRead,
-        withMigrationWrite: resources.withMigrationWrite,
-      }).read()
-      return { supported: false, requested, controlRevision: null, state: 'unsupported', reason: 'PERCEPTION_UNAVAILABLE' }
-    }
-    const perceptionMod = installed.perception
-    await perceptionMod?.ready
-    const service = perceptionMod?.getService?.()
+    const unsupported = { supported: false, requested: false, controlRevision: null, state: 'unsupported', reason: 'PERCEPTION_UNAVAILABLE' }
+    if (!isActive('companion.perception')) return unsupported
+    if (!readOnly) await perception?.ready
+    const service = !readOnly && perception?.getService?.()
     if (!service) {
       const requested = await createCollectionPreferences(resources.paths.perceptionPreferences, {
         syncDirectory: platform.syncDirectory,
         withMigrationRead: resources.withMigrationRead,
         withMigrationWrite: resources.withMigrationWrite,
       }).read()
-      return { supported: false, requested, controlRevision: null, state: 'unsupported', reason: 'PERCEPTION_UNAVAILABLE' }
+      return { ...unsupported, requested }
     }
     const status = service.getStatus()
     const control = service.getControlState()
@@ -165,11 +78,13 @@ export async function install(runtime, context) {
   }
 
   const readAbs = () => resources.withMigrationRead(() => {
-    const config = resources.getConfig().abs
-    return { revision: resources.configRevision(), timeScale: config.timeScale, restHours: config.restHours, mode: config.mode }
+    const active = hasAbs()
+    const config = active ? resources.getConfig().abs : resources.spec.DEFAULT_CONFIG.abs
+    return { revision: active ? resources.configRevision() : null, timeScale: config.timeScale, restHours: config.restHours, mode: config.mode }
   })
 
   async function inspectSocial() {
+    if (!isActive('companion.social')) return { configured: false, dingtalk: { connected: false, ownerBound: false } }
     return resources.withMigrationRead(async () => {
       let configured = false
       try {
@@ -253,7 +168,7 @@ export async function install(runtime, context) {
       return
     }
 
-    const installationExisting = await detectDesktopInstallation({ resources })
+    const installationExisting = context.installationExisting ?? await detectDesktopInstallation({ resources })
     if (closed) return
     const store = createHelloRepository({
       path: resources.paths.hello,
@@ -261,7 +176,7 @@ export async function install(runtime, context) {
       withMigrationWrite: resources.withMigrationWrite,
       syncDirectory: platform.syncDirectory,
     })
-    helloService = createHelloService({
+    const service = createHelloService({
       store,
       isMigrationBusy: resources.isMigrationBusy,
       installationExisting,
@@ -273,7 +188,7 @@ export async function install(runtime, context) {
       abs: {
         readSettings: readAbs,
         updateSettings: async ({ expectedRevision, timeScale, restHours }) => {
-          if (!absService) throw unavailable('ABS_UNAVAILABLE')
+          requireBasePlugins()
           try {
             validateTimeScale(timeScale)
             if (typeof restHours?.enabled !== 'boolean' || !validRestTime(restHours.start) || !validRestTime(restHours.end) || restHours.start === restHours.end) {
@@ -291,9 +206,10 @@ export async function install(runtime, context) {
         inspect: inspectPerception,
         setRequested: async (requested, { expectedControlRevision, expectedRequested } = {}) => {
           if (resources.isMigrationBusy()) throw unavailable('MIGRATION_BUSY')
+          if (!isActive('companion.perception')) throw unavailable('PERCEPTION_UNAVAILABLE')
           const before = await inspectPerception()
           await resources.withMigrationWrite(() => {
-            const service = installed.perception?.getService?.()
+            const service = perception?.getService?.()
             if (!service && (requested || before.requested)) throw unavailable('PERCEPTION_UNAVAILABLE')
             if (!service) {
               if (expectedControlRevision !== null || expectedRequested !== before.requested) throw unavailable('STALE_TARGET')
@@ -308,6 +224,12 @@ export async function install(runtime, context) {
       },
       social: { inspect: inspectSocial },
     })
+    // 一次提交必须依次更新身份和作息。在写入第一步前先核对两者，以免留下半次提交。
+    helloService = {
+      ...service,
+      async applyBase(input) { requireBasePlugins(); return service.applyBase(input) },
+      async resume(input) { requireBasePlugins(); return service.resume(input) },
+    }
   })().catch(error => {
     helloFailure = 'HELLO_STARTUP_FAILED'
     warn('[desktop/hello] startup failed', error)
@@ -317,6 +239,7 @@ export async function install(runtime, context) {
 
   return {
     ready: initialized,
+    getFailure: () => helloFailure,
     getService: () => (closed ? null : helloService),
     async close() {
       closed = true

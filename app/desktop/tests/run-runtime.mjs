@@ -8,7 +8,7 @@ import { createServer } from 'node:http'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { contextWindow, createFishRuntime, repairToolPairs, sanitizeAssistantText } from '../fish-runtime.js'
+import { contextWindow, createDesktopRegistry, createFishRuntime, repairToolPairs, sanitizeAssistantText } from '../fish-runtime.js'
 import { startPageServer } from '../page-server.js'
 
 const results = []
@@ -57,6 +57,143 @@ async function fakeModel(script) {
     close: () => new Promise(resolve => server.close(resolve)),
   }
 }
+
+await test('独立登记保留原所有者，拒绝工具、服务、精确与前缀路由冲突', async () => {
+  const registry = createDesktopRegistry()
+  const { tools, webServer: routes, get } = registry.shim()
+  const handler = () => 'first'
+  const def = { name: 'probe', execute: handler }
+  const remove = tools.register(def)
+  assert.throws(() => tools.register(def), /DUPLICATE_TOOL/)
+  assert.equal(await tools.execute('probe', {}), 'first')
+  remove()
+  tools.register(def)
+  remove()
+  assert.ok(tools.has(def.name))
+  registry.provide('probe', handler)
+  assert.throws(() => registry.provide('probe', () => 'other'), /DUPLICATE_SERVICE/)
+  assert.equal(get('probe'), handler)
+  const exact = { path: '/example/view', handler }
+  const prefix = { path: '/example/', kind: 'prefix', handler }
+  const unregister = routes.register(exact)
+  assert.throws(() => routes.register(exact), /OVERLAPPING_ROUTE/)
+  assert.throws(() => routes.register(prefix), /OVERLAPPING_ROUTE/)
+  unregister()
+  routes.register(prefix)
+  assert.throws(() => routes.register(exact), /OVERLAPPING_ROUTE/)
+  assert.throws(() => routes.register({ ...prefix, path: '/example/api/' }), /OVERLAPPING_ROUTE/)
+  assert.equal(routes.match(exact.path), handler)
+  await registry.close()
+  assert.equal(routes.match(exact.path), null)
+  assert.equal(get('probe'), undefined)
+  assert.equal(tools.has(def.name), false)
+  assert.throws(() => tools.register(def), /CLOSED/)
+})
+
+await test('聊天重开复用宿主登记，工具只在会话有效时获得最新身份', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-runtime-'))
+  const registry = createDesktopRegistry()
+  const sessionFile = join(dir, 'session.json')
+  const order = []
+  try {
+    registry.track(() => order.push('host'))
+    registry.tools.register({ name: 'identity', execute: (_, { epoch }) => epoch || 'detached' })
+    const identity = () => registry.tools.execute('identity', {})
+    assert.equal(await identity(), 'detached')
+    assert.deepEqual(readdirSync(dir), [])
+    const runtime = createFishRuntime({ sessionFile, registry })
+    assert.equal(runtime.tools, registry.tools)
+    assert.equal(runtime.routes, registry.routes)
+    assert.throws(() => createFishRuntime({ sessionFile, registry }), /DUPLICATE_DESKTOP_SESSION/)
+    assert.equal(await identity(), runtime.epoch)
+    const previous = runtime.epoch
+    let resets = 0
+    runtime.shim().on('reset', () => { resets++ })
+    runtime.provide('chat-service', runtime)
+    runtime.reset()
+    assert.equal(resets, 1)
+    assert.notEqual(runtime.epoch, previous)
+    assert.equal(await identity(), runtime.epoch)
+    runtime.track(() => order.push('first'))
+    runtime.track(async () => {
+      order.push('second')
+      await Promise.resolve()
+      order.push('done')
+      throw new Error('failure in cleanup')
+    })
+    await Promise.all([runtime.close(), runtime.close()])
+    assert.deepEqual(order, ['second', 'done', 'first'])
+    assert.equal(await identity(), 'detached')
+    const next = createFishRuntime({ sessionFile, registry })
+    assert.equal(next.shim().get('chat-service'), undefined)
+    next.reset()
+    assert.equal(resets, 1)
+    assert.equal(await identity(), next.epoch)
+    await next.close()
+    await registry.close()
+    assert.deepEqual(order, ['second', 'done', 'first', 'host'])
+  } finally {
+    await registry.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await test('只读会话不建文件、不归档、不接收主人消息或内部旁白', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-runtime-'))
+  const registry = createDesktopRegistry({ readOnly: true })
+  let sends = 0
+  const runtime = createFishRuntime({
+    sessionFile: join(dir, 'session.json'), registry, readOnly: false,
+    fallbackSend: async () => { sends += 1 },
+  })
+  try {
+    const epoch = runtime.epoch
+    const refused = { ok: false, error: 'read-only' }
+    assert.deepEqual(await runtime.send('你好'), refused)
+    assert.deepEqual(await runtime.deliver(runtime.sessionId, '提醒'), refused)
+    assert.deepEqual(runtime.reset(), refused)
+    assert.equal(runtime.epoch, epoch)
+    assert.deepEqual(runtime.getEntries(), [])
+    assert.equal(sends, 0)
+    assert.deepEqual(readdirSync(dir), [])
+  } finally {
+    await runtime.close()
+    await registry.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await test('停止聊天先取消正在执行和排队的轮次，再逆序等待清理', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-runtime-'))
+  const order = []
+  const runtime = createFishRuntime({
+    sessionFile: join(dir, 'session.json'),
+    fallbackSend(text, { signal }) {
+      order.push(text)
+      return new Promise((_, reject) => signal.addEventListener('abort', () => {
+        order.push('abort')
+        reject(signal.reason)
+      }, { once: true }))
+    },
+  })
+  try {
+    runtime.track(() => order.push('first'))
+    runtime.shim().effect(() => async () => {
+      await Promise.resolve()
+      order.push('second')
+    })
+    const active = runtime.send('active')
+    const queued = runtime.send('queued')
+    await runtime.close()
+    assert.equal((await active).ok, false)
+    assert.equal((await queued).error, 'closed')
+    assert.equal((await runtime.send('late')).error, 'closed')
+    assert.deepEqual(order, ['active', 'abort', 'second', 'first'])
+  } finally {
+    await runtime.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 await test('会话落盘：重开运行时仍是同一段对话（修复每次进悄悄话都是新对话）', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cf-runtime-'))

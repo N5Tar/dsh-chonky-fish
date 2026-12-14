@@ -1,0 +1,32 @@
+/** 在不可见的 WKWebView 中验证交互和布局。消息只发往测试收件箱，不启动执行器。 */
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { buildWorkPage } from '../build.mjs'
+import { petBuildConfig } from '../../native-plugin-config.mjs'
+
+if (process.platform !== 'darwin') {
+  console.log('SKIP work page WebKit test (macOS only)')
+  process.exit(0)
+}
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'cf-work-page-')))
+const local = name => fileURLToPath(new URL(name, import.meta.url))
+try {
+  const page = join(root, 'work.html'), binary = join(root, 'work-page')
+  buildWorkPage(page)
+  writeFileSync(join(root, 'PetBuildConfig.h'), petBuildConfig())
+  execFileSync('clang', [
+    '-fobjc-arc', '-Wall', '-Werror', '-mmacosx-version-min=14.0', '-framework', 'Cocoa', '-framework', 'WebKit',
+    '-I', root, '-I', local('../../Sources/Pet'), local('../../Sources/Pet/WorkVisualStore.m'), local('work-page.m'), '-o', binary,
+  ], { stdio: 'inherit' })
+  // 仅覆盖测试进程的滚动条偏好，常显滚动条会占用消息区的可用宽度。
+  for (const mode of ['WhenScrolling', 'Always']) {
+    execFileSync(binary, [page, local('work-page.js'), '-AppleShowScrollBars', mode], { timeout: 25000, stdio: 'inherit' })
+  }
+  execFileSync(binary, [page, local('rich-text.js')], { timeout: 25000, stdio: 'inherit' })
+  execFileSync(binary, [page, local('visual-page.js')], { timeout: 25000, stdio: 'inherit' })
+} finally {
+  rmSync(root, { recursive: true, force: true })
+}

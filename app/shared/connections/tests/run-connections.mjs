@@ -4,11 +4,12 @@
  *   node app/shared/connections/tests/run-connections.mjs
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
+import { ROUTES } from '../../../../core/contracts/spec.js'
 import { streamChat } from '../../models/openai-stream.js'
 import { listProviders, saveProviders } from '../../models/store.js'
 import { listMcpTools } from '../../mcp/client.js'
@@ -281,6 +282,144 @@ await test('MCP 支持断开 Google 授权（撤回令牌+清会话+移出服务
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+// 使用实际存储文件和本地回环回调，所有外部请求与子进程均由测试替身接管。
+async function withoutWrites(run) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'chonkyfish-connections-')))
+  const files = { modelsFile: join(dir, 'models.json'), mcpFile: join(dir, 'mcp.json') }
+  const snapshot = () => Object.values(files).map(path => [readFileSync(path), statSync(path, { bigint: true }).mtimeNs])
+  try {
+    saveProviders(files.modelsFile, [{ id: 'demo', name: '演示', baseUrl: 'https://model.test', model: 'test' }])
+    saveGoogleClient(files.mcpFile, { clientId: 'client', clientSecret: 'secret' })
+    saveSession(files.mcpFile, 'google-gmail', { refreshToken: 'old', expiresAt: 0 })
+    saveServers(files.mcpFile, [
+      GOOGLE_MCP.find(service => service.id === 'google-gmail'),
+      { id: 'local', name: '本机', transport: 'stdio', command: 'fake' },
+      { id: 'remote', name: '远程', transport: 'http', url: 'https://mcp.test' },
+    ])
+    const before = snapshot()
+    await run(files)
+    assert.deepEqual(snapshot(), before)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+function request(handler, path, method, body, onData) {
+  const req = Object.assign(new EventEmitter(), { url: path, method })
+  const res = {
+    writeHead(status) { this.status = status },
+    end(json) { this.body = JSON.parse(json) },
+  }
+  const done = handler(req, res)
+  req.emit('data', Buffer.from(JSON.stringify(body)))
+  if (onData) onData(req)
+  else req.emit('end')
+  return done.then(() => ({ status: res.status, body: res.body }))
+}
+
+const mutations = [
+  [ROUTES.models, 'PUT', { providers: [] }],
+  [ROUTES.modelsCatalog, 'POST', { id: 'demo' }],
+  [ROUTES.modelsProbe, 'POST', { id: 'demo' }],
+  [ROUTES.mcp, 'PUT', { servers: [] }],
+  [ROUTES.mcpGoogleClient, 'PUT', { clientId: 'changed' }],
+  [ROUTES.mcpGoogleAuth, 'POST', { id: 'google-gmail' }],
+  [ROUTES.mcpGoogleAuth, 'DELETE', { id: 'google-gmail' }],
+  [ROUTES.mcpTools, 'POST', { id: 'google-gmail' }],
+  [ROUTES.mcpTools, 'POST', { id: 'local' }],
+]
+const stopped = { status: 503, body: { ok: false, error: 'CONNECTION_STOPPED' } }
+
+await test('只读及已停用的连接不写入文件、发起网络请求、打开浏览器或启动进程', () => withoutWrites(async files => {
+  let calls = 0
+  const forbidden = () => { calls++; throw new Error('不应发起操作') }
+  const options = { ...files, fetchImpl: forbidden, spawnImpl: forbidden, openImpl: forbidden }
+  const readOnly = createConnectionHandler({ ...options, readOnly: true })
+  const cancelled = createConnectionHandler({ ...options, signal: AbortSignal.abort() })
+  for (const args of mutations) {
+    assert.deepEqual(await request(readOnly, ...args), { status: 409, body: { ok: false, error: 'READ_ONLY' } })
+    assert.deepEqual(await request(cancelled, ...args), stopped)
+  }
+  for (const path of [ROUTES.models, ROUTES.mcp]) assert.equal((await request(readOnly, path, 'GET', {})).status, 200)
+  assert.equal(calls, 0)
+}))
+
+await test('写请求读到一半或请求体刚结束时停用，均不提交写入', () => withoutWrites(async files => {
+  for (const args of mutations.filter(([, method]) => method === 'PUT')) {
+    for (const complete of [false, true]) {
+      const controller = new AbortController()
+      const handler = createConnectionHandler({ ...files, signal: controller.signal })
+      const result = await request(handler, ...args, req => {
+        if (complete) req.emit('end')
+        controller.abort()
+      })
+      assert.deepEqual(result, stopped)
+    }
+  }
+}))
+
+await test('模型目录、流式探测、远程 MCP 和 Google 令牌请求中途停用，晚到结果不落盘', () => withoutWrites(async files => {
+  for (const [path, method, id] of [
+    [ROUTES.modelsCatalog, 'POST', 'demo'], [ROUTES.modelsProbe, 'POST', 'demo'],
+    [ROUTES.mcpTools, 'POST', 'remote'], [ROUTES.mcpTools, 'POST', 'google-gmail'],
+    [ROUTES.mcpGoogleAuth, 'DELETE', 'google-gmail'],
+  ]) {
+    const controller = new AbortController()
+    const signals = []
+    const handler = createConnectionHandler({
+      ...files, signal: controller.signal,
+      async fetchImpl(url, options) {
+        signals.push(options.signal)
+        controller.abort()
+        if (id === 'remote') throw options.signal.reason
+        if (path === ROUTES.modelsProbe) return sse(['data: [DONE]\n'])
+        return { ok: true, json: async () => ({ data: [{ id: 'new' }], access_token: 'new' }) }
+      },
+    })
+    assert.deepEqual(await request(handler, path, method, { id }), stopped)
+    assert.deepEqual(signals, [controller.signal])
+  }
+}))
+
+await test('停用时终止正在等待初始化结果的本机 MCP 子进程', () => withoutWrites(async files => {
+  const controller = new AbortController()
+  const child = new EventEmitter()
+  child.stdout = new EventEmitter()
+  child.stdin = { write() { controller.abort() } }
+  let killed = false
+  child.kill = () => { killed = true }
+  const handler = createConnectionHandler({ ...files, signal: controller.signal, spawnImpl: () => child })
+  assert.deepEqual(await request(handler, ROUTES.mcpTools, 'POST', { id: 'local' }), stopped)
+  assert.equal(killed, true)
+}))
+
+await test('停用时关闭 Google OAuth 回调监听，换取令牌期间取消也不会保存会话', () => withoutWrites(async files => {
+  for (const exchange of [false, true]) {
+    const controller = new AbortController()
+    let callback, response, tokenSignal
+    const handler = createConnectionHandler({
+      ...files, signal: controller.signal,
+      openImpl(url) {
+        const params = new URL(url).searchParams
+        callback = new URL(params.get('redirect_uri'))
+        callback.searchParams.set('state', params.get('state'))
+        callback.searchParams.set('code', 'fake')
+        if (exchange) response = fetch(callback)
+        else queueMicrotask(() => controller.abort())
+      },
+      async fetchImpl(url, options) {
+        tokenSignal = options.signal
+        controller.abort()
+        return { ok: true, json: async () => ({ refresh_token: 'new', access_token: 'new' }) }
+      },
+    })
+    assert.deepEqual(await request(handler, ROUTES.mcpGoogleAuth, 'POST', { id: 'google-gmail' }), stopped)
+    if (exchange) assert.equal((await response).status, 200)
+    assert.equal(tokenSignal, exchange ? controller.signal : undefined)
+    await assert.rejects(fetch(callback), error => error.cause?.code === 'ECONNREFUSED')
+  }
+}))
 
 for (const item of results) {
   if (!item.ok) {
