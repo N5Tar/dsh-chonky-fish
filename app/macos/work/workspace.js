@@ -1,5 +1,7 @@
 /** 每个窗口只有一个在途操作。步骤详情独立按请求标识读取，不阻塞发送和停止。 */
 const running = thread => ['starting', 'running', 'waiting', 'cancelling'].includes(thread?.status)
+const active = item => !!item?.turnId && running(item) && item.status !== 'cancelling'
+const submitting = task => task?.type === 'startTurn' || task?.type === 'followUp'
 const locked = thread => running(thread) || thread?.status === 'unknown'
 const validState = value => Array.isArray(value?.projects) && Array.isArray(value?.threads)
 const providers = ['codex', 'agy']
@@ -33,7 +35,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
   const conflict = item => !newTree(item) && state.threads.find(t => t.id !== item.id && locked(t) && !newTree(t) &&
     (t.worktreePath || state.projects.find(p => p.id === t.projectId)?.path) ===
     (item.worktreePath || state.projects.find(p => p.id === item.projectId)?.path))
-  const waitingSend = id => [pending, ...queue].find(item => item?.type === 'startTurn' && item.body.threadId === id)
+  const waitingSend = id => [pending, ...queue].find(item => submitting(item) && item.body.threadId === id)
 
   function thread() {
     const item = findThread(threadId)
@@ -50,9 +52,14 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
       ['idle', 'completed', 'failed', 'cancelled'].includes(item.status) && !conflict(item)
   }
 
+  const canFollow = item => !!state.followUpMode && active(item)
   function validControl(type, body) {
     const current = stored(body.threadId)
     if (type === 'startTurn') return available(current) && current.draft === body.draft
+    if (type === 'followUp') return canFollow(current) && current.turnId === body.turnId && current.draft === body.draft
+    if (type === 'manageFollowUp') return current?.turnId === body.turnId &&
+      current.followUps?.some(item => item.id === body.inputId && item.state !== 'steering') &&
+      (body.action !== 'promote' || canFollow(current))
     if (type === 'moveSessionDraft') return current?.isDraft && current.projectId === body.projectId
     if (type === 'setWorkspace' || type === 'switchBranch') return current && !locked(current) &&
       current.projectId === body.projectId && (type !== 'setWorkspace' || current.isDraft)
@@ -132,7 +139,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
     if (pending?.edit === edit || queue.some(task => task.edit === edit)) return
     const task = { type: 'saveDraft', body: { threadId: id }, edit, selection }
     const slot = queue.findIndex((item, index) => savingDraft(item) && item.body.threadId === id &&
-      !queue.slice(index + 1).some(later => later.type === 'startTurn' && later.body.threadId === id))
+      !queue.slice(index + 1).some(later => (submitting(later) || later.type === 'manageFollowUp') && later.body.threadId === id))
     if (slot === -1) queue.push(task)
     else queue[slot] = task
     pump()
@@ -335,10 +342,20 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
       if (!current?.historyTruncated) return
       const before = current.messages[0]?.id || 'latest'
       Object.assign(body, { threadId, before })
-    } else if (type === 'startTurn') {
+    } else if (type === 'startTurn' || type === 'followUp') {
       const draft = textOf(current)
-      if (!available(current) || !draft.trim()) return
+      if (!draft.trim()) return
+      if (type === 'followUp') {
+        if (!canFollow(current) || !['steer', 'queue'].includes(value)) return
+        Object.assign(body, { turnId: current.turnId, mode: value })
+      } else if (!available(current)) return
       Object.assign(body, { threadId, draft, inputId: crypto.randomUUID() })
+    } else if (type === 'manageFollowUp') {
+      if (!current || !['promote', 'edit', 'remove', 'update', 'discard'].includes(value?.action)) return
+      Object.assign(body, { threadId, turnId: current.turnId, inputId: value.id, action: value.action })
+    } else if (type === 'setFollowUpMode') {
+      if (!state.followUpMode || !['steer', 'queue'].includes(value)) return
+      body.mode = value
     } else if (['cancel', 'answer', 'resolveUnknown'].includes(type)) {
       if (!current || value?.threadId !== threadId) return
       Object.assign(body, { threadId, turnId: value.turnId })
@@ -347,7 +364,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
       if (!state.noticeEnabled || !['off', 'attention', 'all'].includes(value)) return
       body.level = value
     } else if (!['snapshot', 'chooseProject'].includes(type)) return
-    if (type !== 'startTurn' && !validControl(type, body)) return
+    if (!['startTurn', 'followUp'].includes(type) && !validControl(type, body)) return
     save()
     if (!ready && type !== 'snapshot') return
     error = ''
@@ -489,7 +506,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
           if (task.moveOnChoose) moveDraft(reply.projectId)
           else openProject(reply.projectId)
           focus = true
-        } else if (type === 'moveSessionDraft' || type === 'startTurn' || (initial && thread()?.isDraft)) {
+        } else if (type === 'moveSessionDraft' || submitting(task) || type === 'manageFollowUp' || (initial && thread()?.isDraft)) {
           focus = true
         }
       }
@@ -507,7 +524,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
       }
       if (!confirmed) {
         const index = queue.findIndex(item => item.body.threadId === body.threadId &&
-          (changingCheckout(item) || ['setSettled', 'moveSessionDraft'].includes(item.type) || (item.type === 'startTurn' && item.body.draft === body.draft)))
+          (changingCheckout(item) || ['setSettled', 'moveSessionDraft', 'manageFollowUp'].includes(item.type) || (submitting(item) && item.body.draft === body.draft)))
         if (index !== -1) {
           queue.splice(index, 1)
           fail(body, '草稿未保存，已取消操作。')
@@ -540,6 +557,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
       const edit = edits.get(threadId)
       const saving = savingDraft(pending) && pending.body.threadId === threadId
       const sending = waitingSend(threadId)
+      const editing = current?.followUps?.find(item => item.savedDraft != null)
       const draft = edit?.draft ?? sending?.body.draft ?? current?.draft ?? ''
       return {
         state, project: project(), thread: current, ready, busy: busy(), disconnected,
@@ -549,7 +567,8 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
         modelUnavailable: missingModel(state.providers?.[current?.provider], current),
         canChooseModel: ready && !busy() && !!current && !locked(current) && !project()?.unavailable,
         running: running(current), conflict: current && conflict(current),
-        canSend: ready && !busy() && Boolean(available(current) && draft.trim()),
+        editing,
+        canSend: ready && !busy() && Boolean((editing || available(current) || canFollow(current)) && draft.trim()),
         canRemove: ready && !busy() && (current ? !locked(current) : !state.threads.some(t => t.projectId === projectId && locked(t))),
         saveError: edit?.error || '', failed: [...edits].filter(([, value]) => value.error).map(([key]) => key),
       }

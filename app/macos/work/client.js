@@ -2,11 +2,14 @@ import { createSidebar } from './sidebar.js'
 import { createModelPicker } from './model-picker.js'
 import { createBranchToolbar } from './branch-toolbar.js'
 import { createWorkSettings } from './settings.js'
+import { createFollowUpControls } from './follow-ups.js'
 import { createWorkspace } from './workspace.js'
+import { createInspector } from './inspector.jsx'
 import { createTimeline, element, get, patch, providerLabel, statusLabel } from './timeline.js'
 
 const bridge = window.webkit?.messageHandlers?.work
-const timeline = createTimeline(render, id => workspace.readStep(id), id => workspace.readAgent(id))
+const inspector = createInspector()
+const timeline = createTimeline(render, id => workspace.readStep(id), id => workspace.readAgent(id), inspector.close)
 const tones = { starting: 'is-accent', running: 'is-accent', waiting: 'is-warn', completed: 'is-ok', failed: 'is-danger', unknown: 'is-warn' }
 let lastSelection = window.initialWorkSelection
 let lastThread = null, lastApprovals = '', composing = false
@@ -18,6 +21,7 @@ const workspace = createWorkspace({
   changed: render,
 })
 
+const followUps = createFollowUpControls(workspace, () => composing)
 const modelPicker = createModelPicker(workspace)
 const branchToolbar = createBranchToolbar(workspace, modelPicker)
 const sidebar = createSidebar(workspace, { select, newSession, drawer })
@@ -132,10 +136,11 @@ function renderHealth({ state, ready, busy, thread, project, conflict, modelUnav
   get('reminder').hidden = !state.noticeEnabled
   get('notice').disabled = !ready || busy
   get('notice').value = state.noticeLevel || 'off'
-  get('reminder').title = '只分享状态。待处理时，鱼鱼可以提醒你「有一步在等你点头。」'
+  get('reminder').title = '鱼鱼提醒 · ' + get('notice').selectedOptions[0]?.textContent + '（只分享工作状态）'
+  get('reminder').classList.toggle('muted', get('notice').value === 'off')
 }
 
-function renderAttention({ thread, ready, busy }) {
+function renderAttention({ thread, project, ready, busy }) {
   const unknown = thread?.status === 'unknown'
   const approvals = ready && thread?.status === 'waiting' ? thread.approvals || [] : []
   const identity = { threadId: thread?.id, turnId: thread?.turnId }
@@ -145,7 +150,8 @@ function renderAttention({ thread, ready, busy }) {
   get('unknown').hidden = !unknown
   get('resolve').disabled = !ready || busy
   get('resolve').onclick = () => workspace.action('resolveUnknown', identity)
-  const key = JSON.stringify([identity, approvals])
+  const cwd = thread?.worktreePath || project?.path
+  const key = JSON.stringify([identity, approvals, cwd])
   const list = get('approvals')
   if (key !== lastApprovals) {
     lastApprovals = key
@@ -153,7 +159,7 @@ function renderAttention({ thread, ready, busy }) {
     for (const request of approvals) {
       const card = element('section', '', 'approval')
       card.append(element('strong', request.title || '等待你的确认'))
-      if (request.detail) card.append(request.detail.startsWith('--- ') ? patch(request.detail) : element('pre', request.detail))
+      if (request.detail) card.append(request.detail.startsWith('--- ') ? patch(request.detail, cwd) : element('pre', request.detail))
       const actions = element('div', '', 'options')
       for (const option of request.options) {
         const button = element('button', option.label, 'cf-btn is-ghost is-sm')
@@ -169,7 +175,8 @@ function renderAttention({ thread, ready, busy }) {
   for (const button of list.querySelectorAll('button')) button.disabled = busy
 }
 
-function renderControls({ ready, busy, thread, draft, dirty, saving, saveError, running, sending, canSend }) {
+function renderControls(view) {
+  const { ready, busy, thread, draft, dirty, saving, saveError, running, sending } = view
   const status = saveError || (sending ? '正在发送…' : saving ? '正在保存…' : dirty ? '' : draft ? '草稿已保存' : '')
   if (get('saveStatus').textContent !== status) get('saveStatus').textContent = status
   get('saveStatus').classList.toggle('problem', !!saveError)
@@ -177,9 +184,8 @@ function renderControls({ ready, busy, thread, draft, dirty, saving, saveError, 
   get('save').disabled = !ready || !dirty || saving
   get('privacy').hidden = !!saveError
   get('projectPath').hidden = !!saveError
-  get('send').hidden = running
-  get('send').disabled = !canSend || composing
-  get('cancel').hidden = !running
+  followUps.render(view)
+  get('cancel').hidden = !running || !get('send').hidden
   get('cancel').disabled = !ready || busy || thread?.status === 'cancelling'
   get('cancel').onclick = () => workspace.action('cancel', { threadId: thread?.id, turnId: thread?.turnId })
 }
@@ -214,6 +220,7 @@ function render(reason) {
   get('status').hidden = !status || status === 'idle'
   get('status').className = 'cf-pill ' + (tones[status] || '')
   const statusText = thread?.preparingWorktree ? '正在准备工作树' : statusLabel[status] || ''
+  get('status').title = statusText
   if (get('status').textContent !== statusText) get('status').textContent = statusText
   get('quickNew').hidden = !project
   get('quickNew').disabled = get('new').disabled
@@ -240,8 +247,6 @@ function render(reason) {
   get('composer').hidden = !thread
   get('draftBox').hidden = !thread
   const editor = get('draft')
-  editor.placeholder = view.running ? '可先写下下一条指令，本轮结束后再发送…'
-    : thread?.isDraft ? '描述你想完成的任务…' : '继续这段对话…'
   if (lastThread !== thread?.id || (!composing && editor.value !== draft)) {
     lastThread = thread?.id
     editor.value = draft
@@ -249,6 +254,7 @@ function render(reason) {
     fitDraft()
   }
   timeline.show(thread, view.state.threads, cwd)
+  inspector.sync(view, cwd)
   if (reason === 'focus' && thread && !get('conversation').hidden && !composing) editor.focus({ preventScroll: true })
 }
 
@@ -319,12 +325,12 @@ get('draft').addEventListener('keydown', event => {
     if (!event.repeat) workspace.save()
   } else if (event.key === 'Enter') {
     const view = workspace.view()
-    if (event.repeat || view.sending || view.canSend) event.preventDefault()
-    if (!event.repeat && view.canSend) workspace.action('startTurn')
+    if (event.repeat || view.sending || view.canSend || view.editing) event.preventDefault()
+    if (!event.repeat) followUps.submit(event.metaKey)
   }
 })
 get('save').addEventListener('click', () => workspace.save())
-get('send').addEventListener('click', () => workspace.action('startTurn'))
+get('send').addEventListener('click', event => followUps.submit(event.metaKey))
 window.addEventListener('pagehide', () => workspace.flush())
 window.receiveWork = reply => workspace.receive(reply)
 window.flushWorkDrafts = () => workspace.flush()

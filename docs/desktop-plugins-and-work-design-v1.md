@@ -207,6 +207,7 @@ sequenceDiagram
 | --- | --- | --- |
 | `work.workspace` | 项目选择、线程、时间线、工作台、审批、产物审阅和工作记录 | 鱼鱼会话、人格、陪伴工具、个人资料与记忆 |
 | `work.visual` | 随工作台加载的本机预览、发布和交互看板 | 页面不能访问工作台桥接接口、磁盘文件、网络或陪伴数据 |
+| `work.inspector` | 项目文件树、只读本机文件预览、浏览器标签页和当前轮次的网页操作 | 陪伴数据、其他会话的网页控制权 |
 | `work.codex`、`work.agy` | 各自的协议、会话句柄、能力协商与事件转换，按需启动 | 任意 CLI 入口、其它执行器的认证和历史、直接发气泡 |
 | `work.notice` | 订阅受限的状态变更、提醒偏好与去重 | 内容、路径、命令、审批选项、控制接口 |
 | `pet.avatar` 的提醒贡献 | 用本地文案展示状态，点击激活工作台 | 工作数据库、线程详情、回复与审批接口 |
@@ -220,6 +221,16 @@ sequenceDiagram
 **工作对话渲染**　沿用 T3 Code 的 [ChatMarkdown](https://github.com/pingdotgg/t3code/blob/18890592b7090a6e89a36efdc97f11cc642090bb/apps/web/src/components/ChatMarkdown.tsx#L2026-L2112) 和 [Words 解析流程](https://github.com/pingdotgg/t3code/blob/18890592b7090a6e89a36efdc97f11cc642090bb/apps/web/src/markdown/wordsHast.ts)。[工作台渲染器](../app/macos/work/markdown/message.jsx)使用上游随仓分发的 Pierre Words 分支包（`7c04b7f1`），将解析结果转换为 HAST，过滤后交给 React。流式消息按完整块复用，完成后保留选区与代码块状态。Pierre Highlights 增量高亮，Pierre Trees 提供文件图标，Pele 绘制 Mermaid。主对话、只读子智能体与展开的分析共用同一套渲染组件。命令输出和文件差异保留原文。
 
 工作台页面将脚本、WASM 和图标打包在本地。用户消息对 HTML 转义，助手正文仅保留许可的结构和属性，普通 HTML 代码片段按源码显示。原生窗口校验链接点击来源和本机文件范围。
+
+**右侧栏**　参照 T3 Code 的 [FileBrowserPanel](https://github.com/pingdotgg/t3code/blob/fdc395d273183b97767df56a567509480dec4ae0/apps/web/src/components/files/FileBrowserPanel.tsx)、[FilePreviewPanel](https://github.com/pingdotgg/t3code/blob/fdc395d273183b97767df56a567509480dec4ae0/apps/web/src/components/files/FilePreviewPanel.tsx) 和 [HostedBrowserWebview](https://github.com/pingdotgg/t3code/blob/fdc395d273183b97767df56a567509480dec4ae0/apps/web/src/browser/HostedBrowserWebview.tsx)。[侧栏](../app/macos/work/inspector.jsx)按会话保留文件和网页标签。对话、子智能体、文件操作和差异共用链接入口，默认在窗口内查看。相对路径从当前工作树或项目目录解析，[原生读取器](../app/macos/Sources/Pet/WorkPreviewFiles.m)在用户主动打开时遵循 macOS 账户的读取权限。项目外的绝对路径、隐藏文件和符号链接均可查看。超过 16 MiB 的文件通过内嵌 QLPreviewView 读取。对话内自动加载的缩略图仍校验工作目录，内置 HTML 文件预览沿用离线看板沙箱。
+
+[浏览器](../app/macos/Sources/Pet/WorkBrowser.m)按标签创建独立的 WKWebView，使用临时网站数据存储，不注册工作台的脚本消息接口，阻止对陪伴宿主端口的请求。参考 T3 Code 的 [preview 操作](https://github.com/pingdotgg/t3code/blob/fdc395d273183b97767df56a567509480dec4ae0/apps/server/src/mcp/toolkits/preview/handlers.ts)、[会话与标签绑定](https://github.com/pingdotgg/t3code/blob/fdc395d273183b97767df56a567509480dec4ae0/apps/server/src/mcp/PreviewAutomationBroker.ts)和[设备尺寸](https://github.com/pingdotgg/t3code/blob/fdc395d273183b97767df56a567509480dec4ae0/packages/shared/src/previewViewport.ts)。工作台与网页分别持有独立的 WebKit 配置。网页没有工作台的本机文件读取、CLI 或控制通道。
+
+工作宿主按轮次为 Codex、agy 提供 [FishBrowser](../app/macos/work/browser-cli.js) 的命令路径和临时 Unix 域套接字。Codex 通过应用上下文、agy 通过 ACP 消息获取操作说明。[请求转发](../app/desktop/work/browser.js)复用原生宿主的标准输入输出，无需 MCP、TCP 服务或全局技能。浏览器指令以工作线程、当前轮次和标签 ID 定位。页面快照生成元素引用，换页、再次快照或接管后应重新定位。浏览器操作没有逐步确认，接管时保留状态查询、快照和等待，暂停写操作及脚本执行。临时截图和控制套接字在本轮结束或取消时清理，显式保存的截图保留。
+
+虚拟鼠标参照 [T3 Code 的 AgentBrowserCursor](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/preview/AgentBrowserCursor.tsx)。智能体接手标签时显示实心蓝色指针，两次操作之间保持可见，手动接管时淡化。WebKit 独立脚本环境将操作目标的 CSS 坐标交给标签的原生覆盖层。普通点击等指针到达后再派发，移动期间若用户接管或切走标签则取消点击。文件选择保留 WebKit 要求的同步触发。覆盖层跟随网页缩放和标签切换，忽略鼠标命中测试，不进入网页截图。
+
+网页操作基于 WebKit DOM 事件，同源框架及开放的 Shadow DOM 可使用元素引用。跨域子框架、要求真实硬件输入的网站和浏览器原生弹窗可能需要人工处理。
 
 **交互看板**　参考 T3 Code 的 [HtmlRenderFrame](https://github.com/pingdotgg/t3code/blob/18890592b7090a6e89a36efdc97f11cc642090bb/apps/web/src/components/chat/HtmlRenderFrame.tsx) 和 [htmlRender](https://github.com/pingdotgg/t3code/blob/18890592b7090a6e89a36efdc97f11cc642090bb/packages/shared/src/htmlRender.ts)。工作台按轮次向 Codex 和 agy 提供使用说明和本地工具路径。CLI 通过现有命令行运行 `FishVisual preview` 查看截图、高度和脚本诊断，再用 `FishVisual render` 发布。无需新增 MCP、常驻服务或全局技能。发布的 HTML 作为独立的 `visual` 消息保存在当前工作线程，跨 CLI 交接不携带这类消息，临时截图随轮次清理。
 
@@ -281,6 +292,8 @@ flowchart TD
 
 工作库负责去重，适配器转发 CLI 仍要求人工处理的请求，拒绝过期或无法核实来源的审批。主动停止和正常完成可能竞速，以确认的最终结果为准。图中略去待决提醒、取消前尚未发出请求以及多项目并行。存在未结束的后台写入时不得提前释放锁或发送完成提醒。
 
+工作库 v13 新增待发消息表与默认发送方式。参照 [T3 Code 的插话与排队](https://github.com/pingdotgg/t3code/blob/main/docs/user/composer.md#send-while-the-agent-is-working)，运行时 Enter 默认插话，⌘Enter 使用另一种方式。插话和排队都绑定当前工作线程、轮次和输入 ID。先持久化再投递，收到对应回执后分开前后两段回复。只有正常结束才依次启动排队任务，仍走原有执行器和工作区校验。停止、异常退出和恢复时保留未发或未确认的文字，避免重复执行。
+
 ### 4.4 两种执行器
 
 | 环节 | [Codex App Server](https://developers.openai.com/codex/app-server/) | [Google Antigravity CLI](https://antigravity.google/docs/ide/extensions/acp/) |
@@ -289,7 +302,8 @@ flowchart TD
 | 建立与继续 | `thread/start`、`thread/resume`，记录返回的线程 ID | `session/new`。依[会话能力](https://agentclientprotocol.com/protocol/v1/session-setup)选择 `session/load` 回放或 `session/resume` 重连 |
 | 输入与增量 | `turn/start`、item 增量、`turn/diff/updated` | [`session/prompt` 与 `session/update`](https://agentclientprotocol.com/protocol/v1/prompt-turn)，按工具调用关联内容与差异 |
 | 默认权限 | 新建和恢复均传 `sandbox: "danger-full-access"`、`approvalPolicy: "never"` | 启动 ACP 时传 `--dangerously-skip-permissions`，不强制切换会话模式 |
-| 待决与停止 | 转发当前轮及其子智能体的命令、文件、额外权限和 MCP 确认请求，`turn/interrupt` | `session/request_permission`，`session/cancel`。运行中追加 prompt 可能改变当前轮，首版仅保留草稿 |
+| 运行中插话 | `turn/steer` 绑定原生轮次，按 `userMessage.clientId` 确认接收 | agy 1.5.0 起在同一会话追加 `session/prompt`，按 `usage_update` 和后续输出分段，等待所有请求结束 |
+| 待决与停止 | 转发当前轮及其子智能体的命令、文件、额外权限和 MCP 确认请求，`turn/interrupt` | `session/request_permission`，`session/cancel`。只在主动停止时取消会话 |
 | 判定结果 | 校验匹配的 `turn/completed` 及其 status，区分失败、中断与完成 | 按 prompt 返回原因、错误与工具状态判定。截断、拒绝、后台仍运行分别显示，不以退出码推断成功 |
 
 认证、续期和退出由本机 CLI 管理。启动前只检查签名和插件授权。Codex 在发送前读取账号状态，有可用的稳定身份时继续核对账号指纹。agy 通过 ACP 报告认证失败。登录失效时提示主人在终端恢复对应 CLI 的登录，工作台不代为登录、不自动重发，也不切换到其它执行器。

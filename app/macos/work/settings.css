@@ -62,3 +62,10 @@
   .tree-heading, #treeList, #workSettings footer { padding-inline: 12px; }
   #workSettings > p, #treeFeedback { margin-inline: 12px; }
 }
+
+#workSettings #followUpSetting {
+  flex: none; justify-content: space-between; padding: 14px 22px; border-bottom: 1px solid var(--cf-ring);
+  color: var(--cf-ink); font-weight: 530;
+}
+#followUpSetting small { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--cf-ink-secondary); }
+#followUpMode { font: inherit; color: inherit; background: var(--cf-bg-toolbar); border: 1px solid var(--cf-ring); border-radius: 7px; padding: 4px 7px; }

@@ -1,5 +1,5 @@
 import { mountMessage } from './markdown/message.jsx'
-import { element, patch } from './elements.js'
+import { element, patch, workFileLink } from './elements.js'
 import { diffSummary, formatDuration, groupLabel } from './algorithms/activity.js'
 
 // Local paths only. Tool names, output and file paths never become markup.
@@ -46,13 +46,14 @@ export function workingRow() {
   return { row, update({ text }) { label.textContent = text } }
 }
 
-export function diffHeading(summary, item) {
+export function diffHeading(summary, item, cwd) {
   const stats = diffSummary(item.text)
   const paths = stats.paths
   const pending = item.title?.startsWith('待确认')
   const label = pending || !paths.length ? item.title || '文件改动' :
     paths.length === 1 ? paths[0] : paths.length + ' 个文件改动'
   const file = element('span', label, 'work-subject')
+  if (!pending && paths.length === 1) file.replaceChildren(workFileLink(label, cwd))
   file.title = paths.join('\n') || label
   summary.replaceChildren(icon('diff'), file)
   counts(summary, stats)
@@ -77,9 +78,9 @@ function checklist(text) {
   return plan
 }
 
-function outputPanel(item, text) {
+function outputPanel(item, text, cwd) {
   if (item.kind === 'plan') return checklist(text)
-  if (item.kind === 'edit' && /^(--- |diff --git )/.test(text)) return patch(text)
+  if (item.kind === 'edit' && /^(--- |diff --git )/.test(text)) return patch(text, cwd)
   const panel = element('pre', '', 'work-output')
   panel.tabIndex = 0
   if (item.kind === 'command' && item.summary) {
@@ -92,7 +93,7 @@ function outputPanel(item, text) {
   return panel
 }
 
-function stepLabel(line, item, expandable) {
+function stepLabel(line, item, expandable, cwd) {
   const { kind = 'tool', title, summary, status, exitCode, durationMs } = item
   const live = status === 'running', failed = status === 'failed'
   line.dataset.status = status || ''
@@ -100,7 +101,17 @@ function stepLabel(line, item, expandable) {
   const label = element('span', '', 'work-label')
   const subject = summary && summary !== title ? summary : ''
   if (kind !== 'reasoning' || !subject) label.append(element('span', title || '工具步骤', 'work-action'))
-  if (subject) label.append(element('span', subject, 'work-subject'))
+  if (subject) {
+    const text = element('span', subject, 'work-subject')
+    if (['edit', 'read', 'list'].includes(kind)) {
+      text.replaceChildren()
+      subject.split('、').forEach((path, i) => {
+        if (i) text.append('、')
+        text.append(workFileLink(path, cwd))
+      })
+    }
+    label.append(text)
+  }
   const time = item.startedAt ? new Date(item.startedAt).toLocaleTimeString('zh-CN', { hour12: false }) : ''
   label.title = [time, title, subject].filter(Boolean).join('  ')
   line.append(label)
@@ -138,7 +149,7 @@ function createStep(item, position, expandable) {
     const top = previous?.scrollTop ?? 0, left = previous?.scrollLeft ?? 0
     const follow = previous && previous.scrollHeight - top - previous.clientHeight <= 4
     const rich = current.kind === 'reasoning' || (current.kind === 'plan' && !/^\s*[-*] \[[ xX>]\] /m.test(text))
-    const next = rich && prose ? previous : rich ? element('div', '', 'work-prose') : outputPanel(current, text)
+    const next = rich && prose ? previous : rich ? element('div', '', 'work-prose') : outputPanel(current, text, cwd)
     if (previous !== next) {
       prose?.dispose()
       prose = null
@@ -156,6 +167,7 @@ function createStep(item, position, expandable) {
     node.open = position.open.get(key) ?? (item.kind === 'plan' && item.status === 'running')
     line.addEventListener('click', event => {
       event.preventDefault()
+      if (event.target.closest('a')) return
       node.open = !node.open
       position.open.set(key, node.open)
       if (node.open) updateBody()
@@ -166,7 +178,7 @@ function createStep(item, position, expandable) {
     current = next
     cwd = directory
     node.dataset.kind = next.kind || 'tool'
-    stepLabel(line, next, expandable)
+    stepLabel(line, next, expandable, cwd)
     updateBody()
   } }
 }

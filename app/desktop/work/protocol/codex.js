@@ -86,15 +86,33 @@ export async function codex(rpc) {
   const input = []
   if (handoff) input.push({ type: 'text', text: handoff + '\n\n' })
   input.push({ type: 'text', text })
-  const visual = rpc.options.visualInstructions
+  const context = {}
+  if (rpc.options.visualInstructions) context.fish_visual = { kind: 'application', value: rpc.options.visualInstructions }
+  if (rpc.options.browserInstructions) context.fish_browser = { kind: 'application', value: rpc.options.browserInstructions }
   const id = rpc.start('turn/start', { threadId, input, ...(effort && { effort }),
-    ...(visual && { additionalContext: { fish_visual: { kind: 'application', value: visual } } }) })
+    ...(Object.keys(context).length && { additionalContext: context }) })
   rpc.deadline(DESKTOP.work.setupTimeoutMs, 'Codex 未能确认开始本轮。')
   let turnId, agents, steps, bufferedBytes = 0
   const buffered = [], streamed = new Set()
+  const steers = new Set(), requests = new Map()
+  function steer(clientUserMessageId, text) {
+    steers.add(clientUserMessageId)
+    const request = rpc.send('turn/steer', {
+      threadId, expectedTurnId: turnId, clientUserMessageId, input: [{ type: 'text', text }],
+    })
+    requests.set(request, clientUserMessageId)
+  }
   for (;;) {
     const msg = turnId && buffered.length ? buffered.shift() : await rpc.next()
     if (!msg.method) {
+      // An ACK can precede a Stop that drops the steer. Only a userMessage
+      // recorded in this exact thread/turn proves delivery, even before ACK.
+      if (requests.has(msg.id)) {
+        const input = requests.get(msg.id)
+        requests.delete(msg.id)
+        if (msg.error && steers.delete(input)) rpc.emit({ type: 'steerFailed', id: input })
+        continue
+      }
       if (msg.id !== id || turnId) continue
       if (msg.error) return failedTurn(msg.error.data)
       turnId = msg.result?.turn?.id
@@ -103,7 +121,10 @@ export async function codex(rpc) {
       steps = codexSteps(rpc, agents)
       rpc.interrupt = () => rpc.send('turn/interrupt', { threadId, turnId })
       if (rpc.signal.aborted) rpc.interrupt()
-      else rpc.deadline(0)
+      else {
+        rpc.deadline(0)
+        rpc.options.onSteerReady?.(steer)
+      }
       continue
     }
     const { params: p } = msg
@@ -121,6 +142,10 @@ export async function codex(rpc) {
     if (handleCodexApproval(rpc, msg, matches)) continue
     if (msg.id != null) { rpc.unsupported(msg); continue }
     if (!matches || p.threadId !== threadId) continue
+    if (['item/started', 'item/completed'].includes(msg.method) && p.item?.type === 'userMessage') {
+      if (steers.delete(p.item.clientId)) rpc.emit({ type: 'steered', id: p.item.clientId })
+      continue
+    }
     if (msg.method === 'turn/completed' && p.turn?.id === turnId) {
       steps(msg)
       if (p.turn.status === 'completed') return { status: 'completed' }

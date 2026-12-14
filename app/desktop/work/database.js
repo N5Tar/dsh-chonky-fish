@@ -157,6 +157,20 @@ export function openDatabase(directory) {
     if (version < 12 && !db.prepare('PRAGMA table_info(thread)').all().some(c => c.name === 'settledAt')) {
       db.exec('ALTER TABLE thread ADD COLUMN settledAt TEXT')
     }
+    if (version < 13) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS followUp(
+          seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL,
+          threadId TEXT NOT NULL REFERENCES thread(id) ON DELETE CASCADE,
+          turnId TEXT NOT NULL REFERENCES turn(id) ON DELETE CASCADE,
+          text TEXT NOT NULL, savedDraft TEXT, state TEXT NOT NULL CHECK(state IN ('queued','steering','held','unconfirmed'))
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS followUp_thread ON followUp(threadId,seq);
+      `)
+      if (!db.prepare('PRAGMA table_info(settings)').all().some(c => c.name === 'followUpMode')) {
+        db.exec("ALTER TABLE settings ADD COLUMN followUpMode TEXT NOT NULL DEFAULT 'steer'")
+      }
+    }
     if (version < DESKTOP.work.schema) db.exec(`PRAGMA user_version = ${DESKTOP.work.schema}`)
     // Crash recovery is a view-only transition. Replaying a prompt or old approval is unsafe.
     db.exec(`
@@ -165,6 +179,8 @@ export function openDatabase(directory) {
         WHERE status IN ('starting','running','waiting','cancelling');
       UPDATE message SET status='failed' WHERE status='running';
       DELETE FROM pending;
+      UPDATE followUp SET state='unconfirmed' WHERE state='steering';
+      UPDATE followUp SET state='held' WHERE state='queued';
       UPDATE settings SET revision = revision + 1;
       COMMIT;
     `)

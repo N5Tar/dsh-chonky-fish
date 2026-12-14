@@ -8,6 +8,7 @@ import { DESKTOP } from '../../../../../core/contracts/spec.js'
 import { runTurn } from '../index.js'
 import { accountMismatch } from '../rpc.js'
 import { visualInstructions } from '../../visuals.js'
+import { browserInstructions } from '../../browser.js'
 
 const cwd = '/workspace/本地项目'
 const sessionId = 'sid-1'
@@ -82,16 +83,19 @@ async function openCodex(t, options = {}, identity = codexAccount, result = code
   const prompt = await f.take('turn/start')
   assert.deepEqual(prompt.params, {
     threadId: sessionId, input: [{ type: 'text', text: '测试' }], ...(options.effort && { effort: options.effort }),
-    ...(options.visualInstructions && { additionalContext: { fish_visual: { kind: 'application', value: options.visualInstructions } } }),
+    ...((options.visualInstructions || options.browserInstructions) && { additionalContext: {
+      ...(options.visualInstructions && { fish_visual: { kind: 'application', value: options.visualInstructions } }),
+      ...(options.browserInstructions && { fish_browser: { kind: 'application', value: options.browserInstructions } }),
+    } }),
   })
   return { ...f, prompt, thread }
 }
 
-async function openAgy(t, options = {}) {
+async function openAgy(t, options = {}, helloResult = acpHello) {
   const f = fixture(t, 'agy', options)
   const hello = await f.take('initialize')
   assert.deepEqual(hello.params.clientCapabilities, {})
-  f.reply(hello, acpHello)
+  f.reply(hello, helloResult)
   const req = await f.take('session/new')
   assert.deepEqual(req.params, { cwd, mcpServers: [] })
   f.reply(req, { sessionId })
@@ -133,6 +137,22 @@ test('visual instructions stay out of user input, CLI configuration and MCP serv
   assert.deepEqual(a.prompt.params.prompt.map(part => part.text), ['<fish_visual>\n' + instructions + '\n</fish_visual>\n\n', '测试'])
   a.reply(a.prompt, { stopReason: 'end_turn' })
   assert.equal((await a.done).status, 'completed')
+})
+
+test('Codex and agy receive the browser command for the current turn without new MCP servers', async t => {
+  const context = { browserInstructions, visualInstructions: visualInstructions(true) }
+  assert.match(browserInstructions, /CHONKYFISH_BROWSER.+status.+snapshot.+act/)
+  assert.match(browserInstructions, /act with snapshot refs.+built-in pointer/)
+  for (const resume of [false, true]) {
+    const f = await openCodex(t, { ...context, ...(resume && { sessionId }) })
+    f.reply(f.prompt, { turn: { id: turnId } })
+    f.send(codexEnd('completed'))
+    assert.equal((await f.done).status, 'completed')
+  }
+  const agy = await openAgy(t, context)
+  assert.equal(agy.prompt.params.prompt[1].text, '<fish_browser>\n' + browserInstructions + '\n</fish_browser>\n\n')
+  agy.reply(agy.prompt, { stopReason: 'end_turn' })
+  assert.equal((await agy.done).status, 'completed')
 })
 
 test('Codex applies explicit reasoning effort to new and resumed turns, leaving CLI defaults unset', async t => {
@@ -813,4 +833,65 @@ test('Codex binds an opaque user id or normalized email and refuses drift before
     assert.equal(f.sent.length, 3)
     assert.deepEqual(f.events, [])
   }
+})
+
+test('Codex steer binds to confirmed parent, accepts receipt before ACK once and handles rejection', async t => {
+  const ready = Promise.withResolvers()
+  const f = await openCodex(t, { onSteerReady: ready.resolve })
+  f.reply(f.prompt, { turn: { id: turnId } })
+  const steer = await ready.promise
+  steer('input1', '再检查一下')
+  const first = await f.take('turn/steer')
+  assert.deepEqual(first.params, { threadId: sessionId, expectedTurnId: turnId, clientUserMessageId: 'input1',
+    input: [{ type: 'text', text: '再检查一下' }] })
+  const item = { type: 'userMessage', clientId: 'input1' }
+  f.send(codexEvent('item/started', { item, threadId: 'other' }), codexEvent('item/completed', { item, turnId: 'old' }),
+    codexEvent('item/agentMessage/delta', { itemId: 'm', delta: '先前' }),
+    codexEvent('item/started', { item }), codexEvent('item/completed', { item }))
+  f.reply(first, { turnId })
+  steer('input2', '被拒绝')
+  steer('input3', '仅收到 ACK')
+  const second = await f.take('turn/steer')
+  f.send({ id: second.id, error: { code: -32600 } })
+  f.reply(await f.take('turn/steer'), { turnId })
+  f.send(codexEnd('completed'))
+  assert.equal((await f.done).status, 'completed')
+  assert.deepEqual(f.events.slice(1), [
+    { type: 'delta', text: '先前' }, { type: 'steered', id: 'input1' }, { type: 'steerFailed', id: 'input2' },
+  ])
+})
+
+const modernAgy = { ...acpHello, agentInfo: { ...acpHello.agentInfo, version: '1.5.30' } }
+for (const reverse of [false, true]) test('agy steers on the same session across usage_update, reverse=' + reverse, async t => {
+  let steer
+  const f = await openAgy(t, { onSteerReady: fn => { steer = fn } }, modernAgy)
+  f.send(textChunk('之前'))
+  steer('input', '补充')
+  const extra = await f.take('session/prompt')
+  assert.deepEqual(extra.params, { sessionId, prompt: [{ type: 'text', text: '补充' }] })
+  f.send(textChunk('还有'), update({ sessionUpdate: 'usage_update' }))
+  f.reply(reverse ? extra : f.prompt, { stopReason: 'end_turn' })
+  f.send(textChunk('之后'))
+  f.reply(reverse ? f.prompt : extra, { stopReason: 'end_turn' })
+  assert.equal((await f.done).status, 'completed')
+  assert.deepEqual(f.events.slice(1), [
+    { type: 'delta', text: '之前' }, { type: 'delta', text: '还有' }, { type: 'steered', id: 'input' },
+    { type: 'delta', text: '之后' },
+  ])
+})
+
+test('agy rejects a follow-up without killing the original turn, older versions only queue', async t => {
+  let steer
+  const opts = { onSteerReady: fn => { steer = fn } }
+  const f = await openAgy(t, opts, modernAgy)
+  steer('input', '补充')
+  const extra = await f.take('session/prompt')
+  f.send({ id: extra.id, error: { code: -32600 } }, textChunk('原回复'))
+  f.reply(f.prompt, { stopReason: 'end_turn' })
+  assert.equal((await f.done).status, 'completed')
+  assert.deepEqual(f.events.slice(1), [{ type: 'steerFailed', id: 'input' }, { type: 'delta', text: '原回复' }])
+  const legacy = await openAgy(t, opts, { ...acpHello, agentInfo: { version: '1.4.9' } })
+  assert.equal(steer, null)
+  legacy.reply(legacy.prompt, { stopReason: 'end_turn' })
+  assert.equal((await legacy.done).status, 'completed')
 })

@@ -22,7 +22,7 @@
   const b = { id: 'b', projectId: 'p', title: '汇总', provider: 'agy', draft: '本机草稿', messages: [], status: 'idle' }
   const state = {
     projects: [{ id: 'p', name: '项目', path: '/δοκιμή/文档' }], threads: [b, a], revision: 0,
-    noticeEnabled: true, noticeLevel: 'off',
+    noticeEnabled: true, noticeLevel: 'off', followUpMode: 'steer',
     providers: { codex: { available: true, model: '工作模型' }, agy: { available: false, reason: '未启用' } },
   }
   const reply = (command, fields) => window.receiveWork({ requestId: command.requestId, ok: true, state: structuredClone(state), ...fields })
@@ -40,6 +40,11 @@
   check(get('title').textContent === a.title && !window.selections.length, 'did not restore the saved selection')
   check(get('readiness').hidden && !get('login') && !window.calls.length, 'unexpected per-session login')
   check(get('permission').textContent === '本机 CLI · 默认全权限' && !get('reminder').hidden, 'local CLI and notice controls')
+  if (narrow) get('menu').click()
+  const pages = query('.page-switch').getBoundingClientRect()
+  check(pages.width && pages.top + pages.height / 2 === query('.bar').offsetHeight / 2 &&
+    query('#sidebar #companion') && query('.thread-footer #notice') && query('.thread-footer #refresh'), 'global tools not in sidebar')
+  if (narrow) get('scrim').click()
   const draft = get('draft')
   draft.dispatchEvent(new CompositionEvent('compositionstart'))
   draft.value = '整理访谈'
@@ -60,6 +65,62 @@
   reply(start)
   check(!draft.value && !get('cancel').hidden && get('remove').disabled, 'send acknowledgement')
   check(get('modelPicker').disabled, 'changed model while running')
+  for (const mode of ['steer', 'queue']) {
+    draft.value = '补充 ' + mode
+    draft.dispatchEvent(new Event('input'))
+    check(!get('send').hidden && get('send').dataset.action === 'steer' && get('cancel').hidden,
+      'steer did not replace stop')
+    check(key(draft, 'Enter', { shiftKey: true }) && !window.calls.length, 'line break sent a steer')
+    key(draft, 'Enter', { metaKey: mode === 'queue' })
+    const save = next('saveDraft')
+    a.draft = save.draft
+    reply(save)
+    const extra = next('followUp')
+    check(extra.turnId === 't' && extra.threadId === a.id && extra.draft === a.draft && extra.mode === mode,
+      'wrong follow-up mode or target')
+    a.followUps = [{ id: extra.inputId, text: extra.draft, state: mode === 'queue' ? 'queued' : 'steering' }]
+    a.draft = ''
+    reply(extra)
+    check(!draft.value && !get('followUps').hidden && get('followUps').textContent.includes(extra.draft), 'missing pending input')
+    if (mode === 'queue') {
+      key(draft, 'ArrowUp', { altKey: true })
+      const edit = next('manageFollowUp')
+      check(edit.action === 'edit' && edit.inputId === extra.inputId, 'did not edit latest queued message')
+      a.followUps[0].savedDraft = ''
+      a.draft = extra.draft
+      reply(edit)
+      check(draft.value === extra.draft && get('send').dataset.action === 'update', 'missing queued editor')
+      draft.value = '改好的指令'
+      draft.dispatchEvent(new Event('input'))
+      key(draft, 'Enter')
+      const saveEdit = next('saveDraft')
+      a.draft = saveEdit.draft
+      reply(saveEdit)
+      const update = next('manageFollowUp')
+      check(update.action === 'update' && update.inputId === extra.inputId, 'queued edit sent as steer')
+      a.followUps[0].savedDraft = null
+      a.followUps[0].text = a.draft
+      a.draft = ''
+      reply(update)
+      key(draft, 'Enter', { ctrlKey: true })
+      const promote = next('manageFollowUp')
+      check(promote.inputId === extra.inputId && promote.action === 'promote', 'did not promote oldest message')
+      a.followUps = []
+      reply(promote)
+    }
+    push({ followUps: [] })
+  }
+  check(get('followUps').hidden && !get('cancel').hidden && get('send').hidden, 'empty running composer')
+  state.followUpMode = 'queue'
+  push({ draft: '/Users/me/file 用这个文件' })
+  check(get('send').dataset.action === 'queue', 'did not honor queue setting')
+  key(draft, 'Meta', { metaKey: true })
+  check(get('send').dataset.action === 'steer', 'did not offer alternate action for an absolute path')
+  push({ draft: '/compact' })
+  check(get('send').dataset.action === 'queue', 'slash commands should start a turn')
+  window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Meta' }))
+  state.followUpMode = 'steer'
+  push({ draft: '' })
   check(!query('#messages img, #messages button, #messages [onerror]') &&
     query('#messages .chat-markdown a')?.href === 'https://example.invalid/' &&
     get('messages').textContent.includes('允许') && !get('messages').textContent.includes('onerror'), 'message injection')
@@ -98,6 +159,8 @@
   check(get('review').hidden, 'typed digit changed layout')
   key(document.body, '2')
   check(!get('review').hidden && get('conversation').hidden === stacked, 'split layout did not adapt')
+  const alignedHeader = panel => query(panel + ' header').getBoundingClientRect().bottom === query('.bar').getBoundingClientRect().bottom
+  check(alignedHeader('#review'), 'split review added a second title bar')
   if (!stacked) {
     checkMessageEdges('split review')
     const picker = get('modelPicker').getBoundingClientRect()
@@ -106,6 +169,7 @@
   }
   key(document.body, '3')
   check(get('conversation').hidden && query('#changes .added'), 'full review')
+  check(alignedHeader('#review') && get('changes').offsetHeight && get('return').offsetWidth, 'full review title or return control missing')
   choose(0)
   remembered('p', 'b')
   check(get('review').hidden && draft.value === b.draft && get('send').disabled, 'offline draft')
@@ -185,6 +249,7 @@
   group().click()
   const childRead = next('agentThread')
   check(childRead.messageId === 'child-0' && !agentPane.hidden && agentPane.textContent.includes('正在读取'), 'open single child')
+  check(alignedHeader('#agentPane'), 'child pane added a second title bar')
   checkMessageEdges('agent pane')
   await answerChild(childRead, null)
   check(!get('retryAgent').hidden, 'missing retry feedback')

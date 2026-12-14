@@ -4,6 +4,7 @@ import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
 import { wordsHast } from './t3/wordsHast.ts'
 import { shouldPreserveAssistantLineBreaks } from './t3/prose.ts'
+import { linkProseFiles } from './destination.js'
 
 export function createMarkdownRenderer(components) {
   const cache = new Map()
@@ -21,6 +22,7 @@ export function createMarkdownRenderer(components) {
       math: !user, breaks, escapeHtml: user, insights: !user && source.includes('★ Insight'),
       extensions: user ? { userMessage: true, leadingWhitespace: true } : {},
     })
+    linkProseFiles(tree)
     const result = toJsxRuntime(tree, {
       Fragment, jsx, jsxs, components, passKeys: true, passNode: true, ignoreInvalidStyle: true,
     })

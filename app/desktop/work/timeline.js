@@ -3,6 +3,7 @@ import { DESKTOP } from '../../../core/contracts/spec.js'
 import { locked, now, reject, WorkError } from './database.js'
 import { handoffText } from './algorithms/handoff.js'
 import { stepContent } from './algorithms/step.js'
+import { followUps } from './follow-ups.js'
 import { recordAgents } from './agent-threads.js'
 
 const limits = DESKTOP.work
@@ -27,6 +28,7 @@ export function assertModel(info, model, effort) {
 // Replies and cancellation are dispatched after COMMIT, never while rolling back.
 export function timeline({ db, transaction, available, runner, push, notice, workspaces }) {
   const live = new Map()
+  const follow = followUps({ db, transaction, live, push })
   const message = db.prepare('INSERT INTO message(id,threadId,turnId,role,title,text,status) VALUES(?,?,?,?,?,?,?)')
   const saveStep = db.prepare(`INSERT INTO stepInfo(messageId,kind,summary,startedAt,exitCode,durationMs)
     VALUES(?,?,?,?,?,?) ON CONFLICT(messageId) DO UPDATE SET kind=excluded.kind,summary=excluded.summary,
@@ -40,7 +42,7 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
       AND t.provider<>? AND t.status='completed' AND m.role IN ('user','assistant') AND m.text<>''
     ORDER BY m.seq DESC`)
 
-  function start({ threadId, inputId, draft, expectedProvider, expectedProjectId, expectedModel, expectedEffort, expectedWorkspaceId }) {
+  function start({ threadId, inputId, draft, expectedProvider, expectedProjectId, expectedModel, expectedEffort, expectedWorkspaceId }, fromQueue = false) {
     // The draft may change between the native snapshot and acceptance.
     const thread = db.prepare('SELECT * FROM thread WHERE id=?').get(threadId)
     if (!thread || (expectedProvider !== undefined && thread.provider !== expectedProvider) ||
@@ -48,12 +50,15 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
       reject('项目或执行器已变化，请核对后重新发送。')
     }
     const prior = db.prepare(`SELECT turn.id,turn.threadId,message.text FROM turn JOIN message
-      ON message.turnId=turn.id AND message.role='user' WHERE inputId=?`).get(inputId)
+      ON message.turnId=turn.id AND message.role='user' WHERE inputId=? ORDER BY message.seq LIMIT 1`).get(inputId)
     if (prior) {
       if (prior.threadId !== threadId || prior.text !== draft) reject('此发送标识已用于其他输入。')
       return { threadId, turnId: prior.id }
     }
-    if (!draft.trim() || thread.draft !== draft) reject('草稿已变化，请核对后重新发送。')
+    if (db.prepare('SELECT 1 FROM followUp WHERE id=? UNION ALL SELECT 1 FROM message WHERE id=?').get(inputId, inputId)) {
+      reject('此发送标识已用于其他输入。')
+    }
+    if (!draft.trim() || (!fromQueue && (thread.draft !== draft || follow.editing(threadId)))) reject('草稿已变化，请核对后重新发送。')
     const { provider, model, effort } = thread
     if (expectedModel !== undefined && model !== expectedModel) reject('模型已变化，请核对后重新发送。')
     if (expectedEffort !== undefined && effort !== expectedEffort) reject('思考强度已变化，请核对后重新发送。')
@@ -74,8 +79,8 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
     const turnId = randomUUID(), time = now()
     db.prepare("INSERT INTO turn(id,threadId,inputId,provider,status,updatedAt) VALUES(?,?,?,?,'starting',?)")
       .run(turnId, threadId, inputId, provider, time)
-    db.prepare("UPDATE thread SET draft='',turnId=?,updatedAt=?,settledAt=NULL,title=CASE WHEN title='' THEN ? ELSE title END WHERE id=?")
-      .run(turnId, time, titleOf(draft), threadId)
+    db.prepare("UPDATE thread SET draft=?,turnId=?,updatedAt=?,settledAt=NULL,title=CASE WHEN title='' THEN ? ELSE title END WHERE id=?")
+      .run(fromQueue ? thread.draft : '', turnId, time, titleOf(draft), threadId)
     message.run(randomUUID(), threadId, turnId, 'user', '', draft, '')
     return { turnId, threadId, afterCommit() {
       const task = { threadId, turnId, provider, model, effort, sessionId, accountKey, plan, project: plan.target, handoff, text: draft,
@@ -160,6 +165,12 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
             .run(threadId, provider, event.sessionId, event.accountKey || null)
           db.prepare('UPDATE thread SET model=? WHERE id=?').run(event.model || model, threadId)
           setStatus.run(running(turnId), '', now(), turnId)
+        } else if (type === 'steered' || type === 'steerFailed') {
+          const item = follow.receipt(task, event)
+          if (item) {
+            assistant = null
+            message.run(item.id, threadId, turnId, 'user', '', item.text, '')
+          }
         } else if (type === 'visual') {
           // One immutable page, kept outside the text replay sent across providers.
           if (!text || Buffer.byteLength(text) > limits.visualMaxBytes) throw new Error()
@@ -249,7 +260,8 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
       else {
         launched = true
         result = await runner.run({
-          provider, project, threadId, model, effort, sessionId, accountKey, handoff: task.handoff, text, signal, onEvent, approve,
+          provider, project, threadId, turnId, model, effort, sessionId, accountKey, handoff: task.handoff, text, signal, onEvent, approve,
+          onSteerReady: steer => follow.ready(task, steer),
           onProcess(pid) { update(() => db.prepare('UPDATE turn SET pid=? WHERE id=?').run(pid, turnId)) },
         })
       }
@@ -261,9 +273,12 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
     if (fault || questions.size || !terminal.has(result?.status)) result = { status: 'unknown', error: '本轮结果未确认，请核实。' }
     live.delete(turnId)
     abandon()
+    const advance = result.status === 'completed' && !signal.aborted
+    let continued = false
     try {
       transaction(() => {
         clearPending(turnId)
+        follow.settle(turnId, advance)
         db.prepare("UPDATE message SET status=? WHERE turnId=? AND role='agent' AND status='running'")
           .run(result.status === 'completed' ? 'unknown' : result.status, turnId)
         db.prepare("UPDATE message SET status='failed' WHERE turnId=? AND status='running'").run(turnId)
@@ -275,20 +290,21 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
         }
         db.prepare('UPDATE thread SET updatedAt=? WHERE id=?').run(now(), threadId)
       })
+      if (advance) continued = follow.advance(turnId, start)
     } catch {
       // Never publish a terminal state we could not persist. Recovery retains the lock.
       push(true)
       return
     }
     push()
-    if (result.status === 'completed' || result.status === 'failed') notice(result.status)
+    if (!continued && (result.status === 'completed' || result.status === 'failed')) notice(result.status)
   }
 
   async function shutdown() {
     for (const task of live.values()) task.controller.abort()
     await Promise.allSettled([...live.values()].map(task => task.done))
   }
-  return { start, control, assertIdle, shutdown }
+  return { start, control, followUp: follow.request, canSteer: id => live.get(id)?.steer !== null, assertIdle, shutdown }
 }
 
 function* segments(value) {

@@ -44,6 +44,8 @@ const commands = new Map([
   ['saveSessionDraft', ['threadId', 'projectId', 'provider', 'draft']],
   ['moveSessionDraft', ['threadId', 'projectId', 'targetProjectId']],
   ['saveDraft', ['threadId', 'draft']], ['startTurn', ['threadId', 'inputId', 'draft']],
+  ['setFollowUpMode', ['mode']], ['followUp', ['threadId', 'turnId', 'inputId', 'draft', 'mode']],
+  ['manageFollowUp', ['threadId', 'turnId', 'inputId', 'action']],
   ['cancel', ['threadId', 'turnId']], ['answer', ['threadId', 'turnId', 'approvalId', 'optionId']],
   ['resolveUnknown', ['threadId', 'turnId']], ['setNotice', ['level']],
 ])
@@ -59,6 +61,7 @@ function validField(key, value) {
     new Set(value).size === value.length && value.every(identifier)
   if (['startFromOrigin', 'isRemote', 'create', 'deleteWorktree', 'settled'].includes(key)) return typeof value === 'boolean'
   if (typeof value !== 'string') return false
+  if (key === 'mode') return value === 'queue' || value === 'steer'
   if (key === 'envMode') return value === 'local' || value === 'worktree'
   if (key === 'branch') return value.length <= limits.maxPathChars && value.isWellFormed() &&
     !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(value)
@@ -163,6 +166,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled }) 
     const projects = db.prepare('SELECT * FROM project ORDER BY rowid').all().map(row => ({
       id: row.id, name: row.name, path: row.path, unavailable: !available(row),
     }))
+    const followUps = db.prepare('SELECT id,text,state,savedDraft FROM followUp WHERE threadId=? ORDER BY seq')
     const questions = db.prepare('SELECT body FROM pending WHERE turnId=? ORDER BY rowid')
     const projectThread = workspaces.projectThreads(projects)
     const nextSidebar = new Map()
@@ -180,7 +184,8 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled }) 
       const usedProviders = cached?.usedProviders ?? (row.turnId
         ? providerHistory.all(row.id).map(r => r.provider).filter(id => Object.hasOwn(health, id)) : [])
       if (row.turnId) nextSidebar.set(row.turnId, { usedProviders, startedAt })
-      return { ...row, ...projectThread(row), approvals, startedAt, usedProviders, isDraft: row.turnId === null,
+      return { ...row, ...projectThread(row), approvals, followUps: followUps.all(row.id),
+        canSteer: turns.canSteer(row.turnId), startedAt, usedProviders, isDraft: row.turnId === null,
         title: row.title || titleOf(row.draft) || '新会话' }
     })
     sidebar = nextSidebar
@@ -303,6 +308,11 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled }) 
         if (!result.changes) reject('此记录已不存在。')
         return {}
       }
+      case 'setFollowUpMode':
+        db.prepare('UPDATE settings SET followUpMode=?').run(request.mode)
+        return {}
+      case 'manageFollowUp':
+      case 'followUp': return turns.followUp(request)
       case 'startTurn': return turns.start(request)
       case 'answer':
       case 'cancel':
@@ -360,7 +370,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled }) 
         after = afterCommit
         const state = snapshot()
         // Reserve space for future live requests. A large saved draft cannot break an approval.
-        if (['saveDraft', 'saveSessionDraft', 'createThread', 'openProject'].includes(request.type)) {
+        if (['saveDraft', 'saveSessionDraft', 'createThread', 'openProject', 'followUp', 'manageFollowUp'].includes(request.type)) {
           const base = state.threads.map(({ messages, approvals, ...thread }) => thread)
           if (size([base, state.projects]) > limits.maxResponseBytes - limits.maxApprovalBytes - limits.maxRequestBytes) {
             reject('工作记录空间不足，请清理不需要的草稿。')

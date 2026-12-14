@@ -5,7 +5,7 @@ import { getActiveProvider } from '../../shared/models/store.js'
 import { createPiHost, personaPrompt } from '../pi-host.js'
 import { createFishRuntime } from '../fish-runtime.js'
 import { registerChatRoutes } from '../chat-http.js'
-import { workPlugins, workVisual, workWindow } from '../work/manifest.js'
+import { workInspector, workPlugins, workVisual, workWindow } from '../work/manifest.js'
 import { contributions } from './contributions.js'
 import { installPage, installUiAssets } from './pages.js'
 import { install as installPreferences } from './preferences.js'
@@ -186,7 +186,7 @@ export const desktopPlugins = [
     feature(installTasks), { requires: [...chat, 'connections.models'], writeOnly: true }),
   ...workPlugins.map(entry => plugin(entry.id, entry.title, entry.permissions, null,
     { ...native(entry.native, entry.requires), version: entry.version, defaultEnabled: false, activation: 'window',
-      ...(entry === workVisual && { required: true, follows: workWindow.id }) })),
+      ...((entry === workVisual || entry === workInspector) && { required: true, follows: workWindow.id }) })),
   plugin('pet.avatar', '桌面大肥鱼', ['native.avatar'], null, native('avatar')),
   plugin('pet.quick-chat', '快捷对话与气泡', ['native.input', 'chat.send'], null, native('quickChat', ['pet.avatar', ...chat])),
 ]

@@ -41,7 +41,7 @@ function liveDocument({ LiveTokenizer }, options) {
 
 // Keep completed lines mounted during streaming. Only trusted token styles are
 // applied, and each token's contents remain text even in an HTML fence.
-const Line = memo(function Line({ tokens }) {
+export const Line = memo(function Line({ tokens }) {
   return <span className="line">{tokens.map(({ content, color, bgColor, fontStyle }, i) => (
     <span key={i} style={{
       color, backgroundColor: bgColor,

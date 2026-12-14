@@ -22,7 +22,7 @@ static NSString *promptPaths;
 static NSUInteger prompts;
 @interface TestPicker : NSObject
 @property(nonatomic, copy) NSString *title, *prompt;
-@property(nonatomic) BOOL canChooseDirectories, canChooseFiles, allowsMultipleSelection, canCreateDirectories;
+@property(nonatomic) BOOL showsHiddenFiles, canChooseDirectories, canChooseFiles, allowsMultipleSelection, canCreateDirectories;
 @end
 @implementation TestPicker
 + (instancetype)openPanel { return [self new]; }
@@ -122,6 +122,7 @@ static BOOL imageLoads(WKWebView *web, NSURL *file) {
 
 static int checkWorkLinks(WKWebView *web, NSURL *project) {
     CHECK(CurrentWork.visuals && [script(web,@"!!window.webkit.messageHandlers.workVisual") boolValue]);
+    CHECK(CurrentWork.browser && [script(web,@"!!window.webkit.messageHandlers.workInspector") boolValue]);
     CHECK([script(web,@"!window.webkit.messageHandlers.workLink") boolValue]);
     CHECK([script(web,@"(()=>{const a=document.createElement('a');a.href='https://example.invalid';"
         "document.getElementById('messages').append(a);const ok=!a.dispatchEvent(new MouseEvent('click',"
@@ -132,10 +133,10 @@ static int checkWorkLinks(WKWebView *web, NSURL *project) {
         CHECK(!WorkLinkDestination(invalid, CurrentWork.workLinkRoots, NO));
     }
     testWindowKey = NO;
-    [CurrentWork activateWorkLink:@"https://example.invalid/"];
+    [CurrentWork activateWorkLink:@{@"href":@"https://example.invalid/",@"external":@YES,@"line":@0}];
     CHECK(!openedLink);
     testWindowKey = YES;
-    [web evaluateJavaScript:@"window.webkit.messageHandlers.workLink.postMessage('https://example.invalid/test')"
+    [web evaluateJavaScript:@"window.webkit.messageHandlers.workLink.postMessage({href:'https://example.invalid/test',external:true,line:0})"
         inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:nil];
     CHECK(waitUntil(^BOOL {return [openedLink.absoluteString isEqual:@"https://example.invalid/test"];}, 2));
     NSData *png = [[NSData alloc] initWithBase64EncodedString:
@@ -146,11 +147,45 @@ static int checkWorkLinks(WKWebView *web, NSURL *project) {
     NSURL *wrong = [project URLByAppendingPathComponent:@"mismatch.gif"];
     CHECK([png writeToURL:inside atomically:YES] && [png writeToURL:outside atomically:YES] && [png writeToURL:wrong atomically:YES]);
     CHECK([NSFileManager.defaultManager createSymbolicLinkAtURL:link withDestinationURL:outside error:NULL]);
-    [CurrentWork activateWorkLink:outside.absoluteString];
-    [CurrentWork activateWorkLink:link.absoluteString];
+    [CurrentWork activateWorkLink:@{@"href":outside.absoluteString,@"external":@YES,@"line":@0}];
+    CHECK([revealedPath.path isEqual:outside.path]);
+    [CurrentWork activateWorkLink:@{@"href":link.absoluteString,@"external":@YES,@"line":@0}];
+    CHECK([revealedPath.path isEqual:link.path]);
+    revealedPath = nil;
+    [CurrentWork activateWorkLink:@{@"href":inside.absoluteString,@"external":@NO,@"line":@0}];
+    CHECK(waitUntil(^BOOL { return [script(web,@"document.querySelector('#inspector .preview-media img')?.naturalWidth===1") boolValue]; }, 4));
     CHECK(!revealedPath);
-    [CurrentWork activateWorkLink:inside.absoluteString];
+    [CurrentWork activateWorkLink:@{@"href":inside.absoluteString,@"external":@YES,@"line":@0}];
     CHECK([revealedPath.path isEqual:inside.path]);
+    NSURL *source = [project URLByAppendingPathComponent:@"example.js"];
+    CHECK([@"const n = 2;\nconsole.log(n)" writeToURL:source atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
+    [web callAsyncJavaScript:@"window.webkit.messageHandlers.workLink.postMessage({href,external:false,line:2})"
+        arguments:@{@"href":source.absoluteString} inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:nil];
+    CHECK(waitUntil(^BOOL { return [script(web,@"document.querySelector('#inspector .is-selected[data-line]')?.textContent==='console.log(n)'") boolValue]; }, 4));
+    CHECK([script(web,@"document.getElementById('showFiles').click(); true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(web,@"!!document.querySelector('#inspector .file-tree-row button[title$=\"example.js\"]')") boolValue]; }, 4));
+    CHECK([script(web,@"document.querySelector('#inspector .file-tree-row button[title$=\"example.js\"]').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(web,@"!!document.querySelector('#inspector .preview-source')") boolValue]; }, 4));
+    CHECK([script(web,@"document.querySelectorAll('#inspector .tab-picker optgroup:first-child option').length===3") boolValue]);
+    [CurrentWork activateWorkLink:@{@"href":outside.absoluteString,@"external":@NO,@"line":@0}];
+    CHECK(waitUntil(^BOOL { return [script(web,@"document.querySelector('#inspector .preview-media img')?.naturalWidth===1") boolValue]; }, 4));
+    // A temporary sparse file exercises the native large-file fallback.
+    NSURL *large = [outside.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"large.txt"];
+    CHECK([[NSData data] writeToURL:large atomically:NO]);
+    NSFileHandle *largeFile = [NSFileHandle fileHandleForWritingToURL:large error:NULL];
+    CHECK([largeFile truncateAtOffset:CHONKYFISH_WORK_PREVIEW_BYTES + 1 error:NULL]);
+    [largeFile closeAndReturnError:NULL];
+    CHECK([script(web,@"Object.defineProperty(document,'hidden',{value:false,configurable:true});true") boolValue]);
+    [CurrentWork activateWorkLink:@{@"href":large.absoluteString,@"external":@NO,@"line":@0}];
+    CHECK(waitUntil(^BOOL { return [CurrentWork.quickLook.previewItem.previewItemURL.path isEqual:large.path]; },4));
+    CHECK(CurrentWork.quickLook.superview == web);
+    openedLink = nil;
+    [CurrentWork activateWorkLink:@{@"href":@"http://127.0.0.1:1/",@"external":@NO,@"line":@0}];
+    CHECK(waitUntil(^BOOL { return [script(web,@"document.querySelector('#inspector input[type=url]')?.value==='http://127.0.0.1:1/'") boolValue]; }, 4));
+    CHECK(!CurrentWork.quickLook);
+    CHECK([script(web,@"delete document.hidden") boolValue]);
+    CHECK(!openedLink);
+    CHECK([script(web,@"document.querySelector('#inspector button[aria-label=关闭侧栏]').click();document.getElementById('inspector').hidden") boolValue]);
     CHECK(imageLoads(web, inside));
     CHECK(!imageLoads(web, link) && !imageLoads(web, outside) && !imageLoads(web, wrong));
     // A checkout is a separate allowed root only for the selected live binding.
@@ -250,7 +285,8 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK(worker.standardInput != pet.standardInput && worker.standardOutput != pet.standardOutput);
     CHECK(!worker.environment[@"COMPANION_TEST_ONLY"] && [worker.environment[@"PATH"] isEqual:@"/usr/bin:/bin"]);
     CHECK([worker.environment[@"CODEX_HOME"] isEqual:[worker.environment[@"HOME"] stringByAppendingPathComponent:@"custom-codex"]]);
-    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_BROWSER"] hasSuffix:@"/" CHONKYFISH_WORK_BROWSER_TOOL]);
     CHECK([worker.environment[@"CHONKYFISH_WORK_VISUAL"] hasSuffix:@"/" CHONKYFISH_WORK_VISUAL_TOOL]);
     CHECK(!worker.environment[@"CHONKYFISH_WORK_MUTE"] && !companion.isCompanionReadOnly);
     CHECK([script(work,@"const receive=window.receiveWork;window.receiveWork=r=>{if(r.requestId==='integration')window.sample=r;else receive(r)};true") boolValue]);
@@ -549,7 +585,7 @@ static int runBridge(BOOL muted) {
     NSTask *worker = [CurrentWork.host valueForKey:@"task"];
     CHECK([worker.environment[@"CHONKYFISH_WORK_MUTE"] boolValue] == muted);
     CHECK(!worker.environment[@"FIXTURE_MODE"] && !worker.environment[@"COMPANION_TEST_ONLY"]);
-    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.codex,work.agy,work.notice,work.visual"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.codex,work.agy,work.notice,work.visual,work.inspector"]);
 
     __block NSUInteger count = 0;
     __block WorkNoticeKind received;
@@ -612,6 +648,15 @@ static int runBridge(BOOL muted) {
     CHECK([request(web,start)[@"ok"] boolValue] && CurrentWork.hasLiveWork && !prompts);
     CHECK(waitUntil(^BOOL {return [script(web,@"window.updates") intValue] == 2;}, 2));
     CHECK([[CurrentWork thread:@"codex"][@"status"] isEqual:@"waiting"]);
+    NSDictionary *steer = @{@"type":@"followUp", @"threadId":@"codex", @"inputId":input.lowercaseString,
+        @"turnId":@"turn", @"draft":@"additional input", @"mode":@"steer"};
+    CHECK([request(web,steer)[@"ok"] boolValue] && !prompts);
+    NSMutableDictionary *invalidMode = [steer mutableCopy];
+    invalidMode[@"mode"] = @"other";
+    CHECK([request(web,invalidMode)[@"ok"] isEqual:@NO]);
+    CHECK([request(web,@{@"type":@"manageFollowUp", @"threadId":@"codex", @"turnId":@"turn",
+        @"inputId":input.lowercaseString, @"action":@"promote"})[@"ok"] boolValue]);
+    CHECK([request(web,@{@"type":@"setFollowUpMode", @"mode":@"queue"})[@"ok"] boolValue]);
     NSMutableDictionary *stale = [answer mutableCopy];
     stale[@"optionId"] = @"unlisted";
     CHECK([request(web,stale)[@"ok"] isEqual:@NO]);

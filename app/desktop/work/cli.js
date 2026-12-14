@@ -194,14 +194,13 @@ export async function codexBranchNameOutput({ cwd, model, prompt, schema, output
   return true
 }
 
-export function launchCli(provider, cwd, signal, visual) {
+export function launchCli(provider, cwd, signal, tools) {
   if (!isAbsolute(cwd)) throw new Error()
   const path = verifiedPath(provider)
   signal?.throwIfAborted()
   const env = environment(provider)
-  if (visual) {
-    env.CHONKYFISH_VISUAL = visual.CHONKYFISH_VISUAL
-    env.CHONKYFISH_VISUAL_DIR = visual.CHONKYFISH_VISUAL_DIR
+  for (const key of ['CHONKYFISH_VISUAL', 'CHONKYFISH_VISUAL_DIR', 'CHONKYFISH_BROWSER', 'CHONKYFISH_BROWSER_SOCKET']) {
+    if (tools?.[key]) env[key] = tools[key]
   }
   const child = spawn(path, identities[provider].args, { cwd, env, stdio: 'pipe' })
   const exited = new Promise(resolve => {

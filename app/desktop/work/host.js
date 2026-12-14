@@ -6,12 +6,13 @@ import { fileURLToPath } from 'node:url'
 import { DESKTOP, HOME_DIR } from '../../../core/contracts/spec.js'
 import { desktopDataDirectory, detectSharedHostMode, resolveDefaultDshHome } from '../host-lock.js'
 import { workRunner } from './runner.js'
+import { browserBroker } from './browser.js'
 import { openWorkspace } from './store.js'
 
 const invalid = { requestId: '', ok: false, error: '工作请求格式无效或过长。' }
 const decoder = new TextDecoder('utf-8', { fatal: true })
 
-export async function serveWorkspace(input, output, workspace) {
+export async function serveWorkspace(input, output, workspace, browser) {
   let pieces = [], length = 0, queued
   function write(value) {
     const data = JSON.stringify(value)
@@ -49,6 +50,10 @@ export async function serveWorkspace(input, output, workspace) {
       }
       pieces = []
       length = 0
+      if (browser && request?.type === 'browserResult') {
+        browser.receive(request)
+        continue
+      }
       const result = request ? workspace.handle(request) : invalid
       // A history lookup can take longer than a cancel or a draft save.
       if (result instanceof Promise) {
@@ -67,7 +72,8 @@ async function main() {
   const mode = detectSharedHostMode({ dshRunning: false })
   const directory = desktopDataDirectory(mode)
   const activated = new Set((process.env.CHONKYFISH_WORK_PLUGINS || '').split(','))
-  const runner = workRunner(directory, activated, process.env.CHONKYFISH_WORK_MUTE === '1')
+  const browser = browserBroker(request => process.stdout.write(JSON.stringify(request) + '\n'))
+  const runner = workRunner(directory, activated, process.env.CHONKYFISH_WORK_MUTE === '1', browser)
   const workspace = openWorkspace({
     directory, runner,
     protectedRoots: [
@@ -79,7 +85,7 @@ async function main() {
   process.once('SIGTERM', stop)
   process.once('SIGINT', stop)
   process.stdout.on('error', stop)
-  try { await serveWorkspace(process.stdin, process.stdout, workspace) }
+  try { await serveWorkspace(process.stdin, process.stdout, workspace, browser) }
   finally { await workspace.close() }
 }
 

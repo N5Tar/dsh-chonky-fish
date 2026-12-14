@@ -87,13 +87,12 @@ details:not([open]) > summary .work-exit { display: none; }
 .agent-status[data-status="completed"]::before { background: var(--cf-success); }
 .agent-status[data-status="running"]::before { background: var(--cf-pond); }
 .agent-status[data-status="failed"]::before { background: var(--cf-danger); }
-.panes { position: relative; }
 #agentPane {
   display: flex; flex-direction: column; flex: 0 0 min(46%, 580px); min-width: 0;
   background: var(--cf-bg-canvas); border-left: 1px solid var(--cf-ring);
 }
 #agentPane header, #agentPane footer, .agent-readonly, .agent-info { display: flex; gap: 8px; align-items: center; }
-#agentPane header { padding: 8px 12px 8px 18px; font-size: 13px; }
+#agentPane header { padding-inline: 18px 12px; font-size: 13px; }
 #agentPane header > svg, .agent-readonly svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.75; fill: none; flex: none; }
 #closeAgent, .agent-readonly { margin-left: auto; }
 #agentPane footer {

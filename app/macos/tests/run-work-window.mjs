@@ -12,6 +12,7 @@ import { desktopPlugins } from '../../desktop/modules/index.js'
 import { petBuildConfig } from '../native-plugin-config.mjs'
 import { buildWorkPage } from '../work/build.mjs'
 import { buildWorkVisual } from '../build-work-visual.mjs'
+import { buildWorkBrowser } from '../build-work-browser.mjs'
 
 if (process.platform !== 'darwin') {
   console.log('SKIP macOS work window')
@@ -39,9 +40,10 @@ function compile(config) {
   writeFileSync(join(temp, 'PetBuildConfig.h'), config)
   execFileSync('clang', [
     '-fobjc-arc', '-Wall', '-Werror', '-mmacosx-version-min=14.0', '-I', src, '-I', temp,
-    ...['Cocoa', 'WebKit', 'IOKit', 'Intents', 'QuartzCore'].flatMap(name => ['-framework', name]),
+    ...['Cocoa', 'WebKit', 'IOKit', 'Intents', 'QuartzCore', 'CoreGraphics', 'ImageIO', 'QuickLookUI'].flatMap(name => ['-framework', name]),
+    '-larchive', join(src, 'WorkPreviewOffice.m'),
     '-o', join(temp, 'work-test'), fileURLToPath(new URL('./work-window.m', import.meta.url)),
-    ...['PetPowerGuard', 'PetHostProcess', 'WorkHostProcess', 'WorkVisualStore', 'PetChatClient', 'PetOverlayLayout',
+    ...['PetPowerGuard', 'PetHostProcess', 'WorkHostProcess', 'WorkVisualStore', 'WorkBrowser', 'WorkPreviewFiles', 'PetChatClient', 'PetOverlayLayout',
       'PetQuickInputView', 'PetSpeechBubbleView'].map(name => join(src, name + '.m')),
   ], { stdio: 'inherit' })
 }
@@ -51,6 +53,7 @@ try {
   writeFileSync(selection, JSON.stringify({ schema: DESKTOP.plugins.schema, revision: 'initial', selection: {} }))
   buildWorkPage(join(temp, 'work.html'))
   buildWorkVisual(temp)
+  buildWorkBrowser(temp)
   compile(petBuildConfig())
   const configure = async (id, enabled = true) => {
     const host = await startPageServer({ homeRoot: data, dshRunning: false })

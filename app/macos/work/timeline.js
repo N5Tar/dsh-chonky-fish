@@ -35,11 +35,11 @@ function createRow(message, provider, position, review) {
     const body = element('div')
     details.append(summary, body)
     row.append(details)
-    return { row, update(item) {
-      diffHeading(summary, item)
+    return { row, update(item, _streaming, cwd) {
+      diffHeading(summary, item, cwd)
       const previous = body.firstElementChild
       const top = previous?.scrollTop, left = previous?.scrollLeft
-      const next = patch(item.text)
+      const next = patch(item.text, cwd)
       body.replaceChildren(next)
       if (previous) {
         next.scrollTop = top
@@ -88,7 +88,7 @@ function reconcile(container, entries, thread, messages, position, review, cwd) 
   }
 }
 
-export function createTimeline(render, readStep, readAgent) {
+export function createTimeline(render, readStep, readAgent, closeInspector) {
   const feed = get('feed'), messages = get('messages'), changes = get('changes')
   const rows = new Map(), reviewRows = new Map(), positions = new Map()
   const narrow = window.matchMedia('(max-width: 1040px)')
@@ -99,6 +99,7 @@ export function createTimeline(render, readStep, readAgent) {
   const agents = createAgentView(readAgent, (feed, view, items) => {
     reconcile(feed, view.entries, view.item, activityRows(items), view, false, cwd)
   }, providerLabel, () => {
+    closeInspector()
     if (position.layout !== 'inline') { position.layout = 'inline'; render() }
   })
 
@@ -114,6 +115,7 @@ export function createTimeline(render, readStep, readAgent) {
 
   function choose(layout) {
     if (!position || get('layouts').hidden) return
+    closeInspector()
     agents.close(false)
     position.layout = layout
     render()
@@ -197,7 +199,7 @@ export function createTimeline(render, readStep, readAgent) {
   }, true)
   narrow.addEventListener('change', () => render())
   document.addEventListener('keydown', event => {
-    if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+    if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
         event.target.matches('input, textarea, select, [contenteditable]') || document.body.classList.contains('show-nav')) return
     if (/^[123]$/.test(event.key)) choose(buttons[Number(event.key) - 1].dataset.layout)
     if (event.key === 'Escape' && !get('agentPane').hidden) return agents.close()

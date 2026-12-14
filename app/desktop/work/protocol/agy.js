@@ -88,6 +88,8 @@ async function openSession(rpc) {
   if (!isReference(id) || (sessionId && id !== sessionId)) throw new ProtocolError('agy 会话不匹配。')
   const current = await selectModel(rpc, result, id, model)
   rpc.session(id, current, 'agy')
+  const version = /^v?(\d+)\.(\d+)\./.exec(hello.agentInfo?.version)
+  return !!version && (+version[1] > 1 || (+version[1] === 1 && +version[2] >= 5))
 }
 
 // ACP tool calls are executed by agy. Diffs are reports, never write instructions.
@@ -215,12 +217,15 @@ export async function agy(rpc) {
   if (rpc.options.effort != null && rpc.options.effort !== '') {
     throw new ProtocolError('请使用 agy 模型对应的思考强度。')
   }
-  await openSession(rpc)
+  const supportsSteer = await openSession(rpc)
   const { sessionId } = rpc.identity
   const prompt = []
   // ACP has no developer context field. Leave native slash commands first.
   if (rpc.options.visualInstructions && !rpc.options.text.trimStart().startsWith('/')) {
     prompt.push({ type: 'text', text: '<fish_visual>\n' + rpc.options.visualInstructions + '\n</fish_visual>\n\n' })
+  }
+  if (rpc.options.browserInstructions && !rpc.options.text.trimStart().startsWith('/')) {
+    prompt.push({ type: 'text', text: '<fish_browser>\n' + rpc.options.browserInstructions + '\n</fish_browser>\n\n' })
   }
   if (rpc.options.handoff) prompt.push({ type: 'text', text: rpc.options.handoff + '\n\n' })
   prompt.push({ type: 'text', text: rpc.options.text })
@@ -229,10 +234,37 @@ export async function agy(rpc) {
   let plan
   const id = rpc.start('session/prompt', { sessionId, prompt })
   rpc.interrupt = () => rpc.notify('session/cancel', { sessionId })
+  // agy >= 1.5 reads another prompt on the same ACP session as a steer.
+  // Both prompts get responses, in either order. Never cancel to steer.
+  const prompts = new Map([[id, null]])
+  const deferred = new Set()
+  let boundary = false, last, failure
+  function release() {
+    for (const input of deferred) rpc.emit({ type: 'steered', id: input })
+    deferred.clear()
+  }
+  function steer(inputId, text) {
+    const request = rpc.send('session/prompt', { sessionId, prompt: [{ type: 'text', text }] })
+    prompts.set(request, inputId)
+    deferred.add(inputId)
+  }
+  rpc.options.onSteerReady?.(supportsSteer ? steer : null)
   for (;;) {
     const msg = await rpc.next()
-    if (!msg.method && msg.id === id) {
-      const result = terminal(msg, [...tools.values()])
+    if (!msg.method && prompts.has(msg.id)) {
+      const input = prompts.get(msg.id)
+      prompts.delete(msg.id)
+      if (input && msg.error) {
+        if (deferred.delete(input)) rpc.emit({ type: 'steerFailed', id: input })
+      } else {
+        const reason = msg.result?.stopReason
+        if (reason !== 'cancelled' && reason !== 'end_turn') failure = msg
+        if (!last || msg.id > last.id) last = msg
+        if (msg.id === id) boundary = true
+      }
+      if (prompts.size) continue
+      const result = terminal(failure || last, [...tools.values()])
+      if (result.status === 'completed') release()
       if (plan?.status === 'running') rpc.emit({ ...plan, status: result.status === 'completed' ? 'completed' : 'failed' })
       return result
     }
@@ -245,7 +277,16 @@ export async function agy(rpc) {
         agents.receive(msg.params?.sessionId, event)
         continue
       }
-      if (event?.sessionUpdate === 'plan') {
+      // usage_update ends a model reply. Do not split that reply at the
+      // keystroke or mistake progress from an existing tool for a new reply.
+      const kind = event?.sessionUpdate
+      if (kind === 'usage_update') boundary = true
+      if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk' ||
+          (['tool_call', 'tool_call_update'].includes(kind) && !tools.has(event.toolCallId))) {
+        if (boundary) release()
+        boundary = false
+      }
+      if (kind === 'plan') {
         const next = agyPlan(event.entries)
         if (!next) continue
         plan = next

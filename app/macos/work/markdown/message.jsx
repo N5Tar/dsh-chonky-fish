@@ -4,7 +4,7 @@ import { Info, Lightbulb, MessageSquareWarning, OctagonAlert, Star, TriangleAler
 import { copyText } from './actions.js'
 import { createPortal, flushSync } from 'react-dom'
 import { createMarkdownRenderer, preserveBreaks } from './algorithms/render.js'
-import { destination } from './algorithms/destination.js'
+import { destination, referenceHref } from './algorithms/destination.js'
 import { splitMarkdownBlocks } from './algorithms/t3/markdownStreamBlocks.ts'
 import { handleMarkdownFragmentClick } from './algorithms/t3/markdownFragments.ts'
 import { hastPlainTextDeep } from './algorithms/t3/markdownHast.logic.ts'
@@ -28,17 +28,17 @@ function Link({ href, children, id, 'data-footnote-ref': ref, 'data-footnote-bac
   }
   const target = destination(href, cwd)
   if (!target) return <>{children}</>
-  return <a href={target.href} title={target.path || target.href}
+  return <a href={target.href} title={target.path || target.href} data-line={target.line}
     className={target.path ? 'chat-markdown-file-link' : undefined}>{target.path && <FileIcon path={target.path} />}{children}</a>
 }
 
 function InlineCode({ children, node }) {
   const cwd = useContext(Directory)
   const text = typeof children === 'string' ? children : ''
-  const file = node.properties.dataInlineCode !== undefined && /^(?:\.{0,2}\/|file:\/\/)[^\n]+\.[\w-]+(?::\d+(?::\d+)?)?$/.test(text)
-    ? destination(text, cwd) : null
-  return file?.path
-    ? <Link href={file.href}>{text.split('/').at(-1)}</Link>
+  const href = node.properties.dataInlineCode !== undefined && referenceHref(text)
+  const file = href && destination(href, cwd)
+  return file
+    ? <Link href={href}>{file.path ? text.split('/').at(-1) || text : text}</Link>
     : <code>{children}</code>
 }
 
@@ -54,8 +54,10 @@ function Image({ src, alt, node }) {
   if (!image || failed === image) {
     return target ? <Link href={target.href}>{name}</Link> : <span>{name}</span>
   }
+  const sidebar = target?.path && window.webkit?.messageHandlers?.workInspector
   return <>
-    <button type="button" className="markdown-image" aria-label={'放大' + name} onClick={() => setExpanded(true)}>
+    <button type="button" className="markdown-image" data-preview-href={sidebar ? target.href : undefined}
+      aria-label={(sidebar ? '在侧栏打开' : '放大') + name} onClick={sidebar ? undefined : () => setExpanded(true)}>
       <img src={image} alt={name} onError={() => setFailed(image)} />
     </button>
     {expanded && <Preview src={image} alt={name} close={() => setExpanded(false)} />}
@@ -147,6 +149,12 @@ class MessageBoundary extends Component {
   render() {
     return this.state.failed ? <div className="markdown-fallback">{this.props.text}</div> : this.props.children
   }
+}
+
+export function FileMarkdown({ text, cwd }) {
+  return <MessageBoundary text={text}><Directory.Provider value={cwd}>
+    <Markdown text={maskMarkdownFrontmatter(text)} />
+  </Directory.Provider></MessageBoundary>
 }
 
 // The native timeline measures scroll anchors immediately after reconciling each reply.

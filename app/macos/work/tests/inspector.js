@@ -1,0 +1,142 @@
+(async () => {
+  const get = id => document.getElementById(id)
+  const q = s => document.querySelector(s)
+  function check(ok, reason) { if (!ok) throw new Error(reason) }
+  const channel = new MessageChannel()
+  async function wait(test, reason) {
+    const until = performance.now() + 1600
+    while (!test()) {
+      if (performance.now() > until) throw new Error(reason + ' · ' + get('inspector').innerText.slice(0, 150))
+      await new Promise(resolve => {
+        channel.port1.onmessage = resolve
+        channel.port2.postMessage(null)
+      })
+    }
+  }
+  const calls = []
+  const handlers = window.webkit.messageHandlers
+  Object.defineProperty(document, 'hidden', {value:false})
+  Object.defineProperty(handlers, 'workInspector', { value: {
+    async postMessage(m) {
+      calls.push(m)
+      if (m.action === 'list') return { kind: 'directory', entries: m.href.endsWith('/src')
+        ? [{ name: 'app.js', directory: false }] : [{name: 'src', directory: true}] }
+      if (m.action === 'read') return { kind:'text', text:'first\nsecond' }
+      return true
+    }
+  } })
+  const project = { id:'p', name:'测试', path:'/project' }
+  const a = { id:'a', projectId:'p', title:'主对话', worktreePath:'/tree', provider:'codex', status:'completed', draft:'未发送的内容',
+    messages:[
+      {id:'u', role:'user', text:'读一下 doc/说明.md'},
+      {id:'s', role:'step', kind:'read', title:'读取文件', summary:'src/main.js、README.md', text:'ok'},
+      {id:'d', role:'diff', text:'--- a/src/test.js\n+++ b/src/test.js\n+true'},
+      {id:'m', role:'assistant', text:'[源码](src/app.js:2:4) 与 [文档](README.md#L18) 和 https://example.org\n\n' +
+        '查看：reports/week.csv、文档.pdf。 localhost:8080\n\n' +
+        '\x60src/page.ts:32\x60 \x60readme.txt\x60 \x60cat main.js\x60\n\n~~~js\nlet a = "foo.js"\n~~~'}
+    ] }
+  const b = {id:'b',projectId:'p',title:'另一个对话',status:'completed',provider:'agy',draft:'另外一份草稿',messages:[]}
+  const state = { revision:0, projects:[project], threads:[a,b], providers:{codex:{available:true},agy:{available:true}} }
+  window.receiveWork({requestId:window.calls.shift().requestId,ok:true,state:structuredClone(state)})
+  const panel = get('inspector')
+  const tabs = () => panel.querySelectorAll('.tab-picker optgroup:first-child option')
+  function pick(value) {
+    const menu = q('.tab-picker select')
+    menu.value = value
+    check(menu.value === value, 'tab action missing')
+    menu.dispatchEvent(new Event('change', { bubbles:true }))
+  }
+  function singleToolbar() {
+    const bar = q('.bar').getBoundingClientRect(), tools = q('.inspector-bar')
+    const rect = tools.getBoundingClientRect()
+    check(bar.top === 0 && rect.top === bar.top && rect.height === bar.height &&
+      rect.bottom === get('inspectorBody').getBoundingClientRect().top, 'stacked inspector toolbar')
+    check(tools.scrollWidth <= tools.clientWidth && q('.bar').scrollWidth <= q('.bar').clientWidth, 'toolbar overflow')
+    if (innerWidth > 1040) check(Math.abs(bar.right - panel.getBoundingClientRect().left) < 1, 'thread header covers panel')
+  }
+  check(panel.hidden && !get('inspectButtons').hidden, 'initial state')
+  check(q('#messages .user-message-markdown a[href*="/doc/"]') && !q('a[href*="cat%20main.js"]'), 'user file or inline command')
+  check(q('#messages a[href="file:///tree/src/app.js"]')?.dataset.line === '2' &&
+        q('#messages a[href="file:///tree/README.md"][data-line="18"]') &&
+        q('#messages a[href="file:///tree/src/page.ts"]')?.dataset.line === '32', 'line references')
+  check(q('#messages a[href="file:///tree/reports/week.csv"]') && q('#messages a[href="file:///tree/readme.txt"]') &&
+        q('#messages a[href="http://localhost:8080/"]') && !q('pre a[href$="foo.js"]'), 'plain and inline links')
+  check(q('.step-file[href="file:///tree/src/main.js"]') && q('.patch a[href="file:///tree/src/test.js"]'), 'tool and patch links')
+  get('showFiles').click()
+  await wait(() => q('.file-tree-row button'), 'file tree')
+  singleToolbar()
+  q('.file-tree-row button').click()
+  await wait(() => q('.tree-children button'), 'expand')
+  q('.tree-children button').click()
+  await wait(() => q('.preview-source'), 'read file')
+  check(calls.find(m => m.action==='read')?.href === 'file:///tree/src/app.js', 'worktree root')
+  check(panel.clientWidth > 284 && panel.getBoundingClientRect().right <= innerWidth + 1 &&
+    q('.bar').scrollWidth <= q('.bar').clientWidth, 'panel bounds')
+  window.openWorkPreview('file:///tree/src/app.js',2)
+  await wait(() => q('.preview-source .is-selected')?.textContent==='second', 'jump to line')
+  singleToolbar()
+  check(tabs().length === 2, 'duplicate file tab')
+  get('showBrowser').click()
+  await wait(() => q('.web-tools input'), 'new tab')
+  const address = q('.web-tools input')
+  function navigate(value) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(address,value)
+    address.dispatchEvent(new Event('input',{bubbles:true}))
+    address.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))
+  }
+  navigate('javascript:alert(1)')
+  await wait(() => q('.web-error:not([hidden])'), 'address policy')
+  check(!calls.some(m => m.action === 'show'), 'unexpected site')
+  navigate('localhost:8173')
+  await wait(() => calls.some(m => m.action === 'show'), 'browser was not mounted')
+  const frame = calls.find(m => m.action==='show')
+  singleToolbar()
+  check(frame.url==='http://localhost:8173/' && frame.width > 275 && frame.height > 160 &&
+    frame.x+frame.width <= innerWidth && frame.y+frame.height <= innerHeight &&
+    frame.y === q('.bar').getBoundingClientRect().bottom, 'frame bounds')
+  check(address.value === frame.url && q('.web-host').textContent === 'localhost:8173', 'address field lost URL')
+  get('workSettings').showModal()
+  await wait(() => calls.at(-1).action==='hide', 'settings should cover native page')
+  get('workSettings').close()
+  await wait(() => calls.at(-1).action==='show', 'restore after settings')
+  window.workBrowserChanged({tab:frame.tab,title:'开发站',url:frame.url,loading:false,canGoBack:true})
+  await wait(() => q('#inspector [aria-label="后退"]:enabled') && panel.textContent.includes('开发站'), 'browser state')
+  q('#inspector [aria-label="后退"]').click()
+  check(calls.at(-1).action==='back','browser command')
+  if (innerWidth > 1040) {
+    const grip = get('inspectorGrip')
+    for (let i = 0; i < 10; i++) grip.dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight' }))
+    window.workBrowserChanged({tab:frame.tab,canGoForward:true,human:true,agent:'Codex',colorScheme:'dark'})
+    await wait(() => q('.takeover')?.textContent === '交还控制', 'handoff controls')
+    singleToolbar()
+    check(panel.offsetWidth === 300 && address.clientWidth > 40 &&
+      q('.web-tools').getBoundingClientRect().right <= get('inspectorTabs').getBoundingClientRect().left,
+      'address field or controls squeezed out during takeover')
+    window.workBrowserChanged({tab:frame.tab,human:false,agent:null,colorScheme:'system'})
+    grip.dispatchEvent(new MouseEvent('dblclick'))
+    await wait(() => !q('.takeover'), 'restore toolbar')
+  }
+  pick('files')
+  await wait(() => calls.at(-1).action==='list' && calls.some(m=>m.action==='hide'), 'hide on switching')
+  get('showBrowser').click()
+  await wait(() => calls.at(-1).action==='show' && calls.at(-1).tab===frame.tab, 'resume same browser')
+  q('[aria-label="关闭侧栏"]').click()
+  check(panel.hidden && get('draft').value===a.draft, 'close lost draft')
+  window.openWorkPreview('http://localhost:8173/')
+  await wait(() => q('.web-tools input'), 'reopen link')
+  check(tabs().length === 3, 'duplicate browser tab')
+  pick('expand')
+  await wait(() => panel.classList.contains('is-wide') && !q('.bar').offsetWidth, 'expand panel')
+  pick('expand')
+  await wait(() => !panel.classList.contains('is-wide') && q('.bar').offsetWidth, 'restore panel')
+  pick('new')
+  await wait(() => tabs().length === 4 && !q('.web-tools input').value, 'create from tab menu')
+  pick(frame.tab)
+  await wait(() => q('.web-tools input')?.value === frame.url, 'select by tab ID')
+  pick('close')
+  await wait(() => calls.some(m=>m.action==='close' && m.tab===frame.tab), 'native tab not released')
+  check(!window.calls.length && handlers === window.webkit.messageHandlers, 'unexpected work command')
+  channel.port1.close()
+  channel.port2.close()
+  return true
+})()

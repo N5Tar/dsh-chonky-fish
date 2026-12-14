@@ -1,3 +1,5 @@
+import { destination } from './markdown/algorithms/destination.js'
+
 export function element(tag, text = '', className = '') {
   const node = document.createElement(tag)
   node.className = className
@@ -5,13 +7,33 @@ export function element(tag, text = '', className = '') {
   return node
 }
 
-export function patch(text) {
+export function workFileLink(path, cwd) {
+  const target = cwd && destination(path.replaceAll('%', '%25').replaceAll('#', '%23').replaceAll('?', '%3F'), cwd)
+  if (!target?.path || path === '/dev/null') return document.createTextNode(path)
+  const link = element('a', path, 'step-file')
+  link.href = target.href
+  link.title = target.path
+  if (target.line) link.dataset.line = target.line
+  return link
+}
+
+export function patch(text, cwd) {
   const pre = element('pre', '', 'patch')
   pre.tabIndex = 0
   // 合并相邻同色行，长文件不为每一行创建节点。
   let kind, lines = []
   const append = () => {
-    if (lines.length) pre.append(element('span', lines.join('\n'), kind))
+    if (lines.length) {
+      const span = element('span', '', kind)
+      if (kind !== 'header' || !cwd) span.textContent = lines.join('\n')
+      else lines.forEach((line, i) => {
+        if (i) span.append('\n')
+        const match = /^((?:--- |\+\+\+ )(?:[ab]\/)?)([^\t]+)(.*)$/.exec(line)
+        if (match) span.append(match[1], workFileLink(match[2], cwd), match[3])
+        else span.append(line)
+      })
+      pre.append(span)
+    }
     lines = []
   }
   for (const line of text.split('\n')) {

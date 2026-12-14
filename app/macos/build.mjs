@@ -7,6 +7,7 @@ import { petBuildConfig } from './native-plugin-config.mjs'
 import { buildWorkPage } from './work/build.mjs'
 import { buildWorkFiles } from './build-work-files.mjs'
 import { buildWorkVisual } from './build-work-visual.mjs'
+import { buildWorkBrowser } from './build-work-browser.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -60,6 +61,7 @@ if (iconutil.status !== 0) throw new Error(iconutil.stderr?.toString() || 'iconu
 writeFileSync(join(here, '.build/PetBuildConfig.h'), petBuildConfig())
 buildWorkFiles(macos)
 buildWorkVisual(macos)
+buildWorkBrowser(macos)
 buildWorkPage(join(resources, 'work.html'))
 
 writeFileSync(join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
@@ -85,12 +87,19 @@ const compiled = spawnSync('clang', [
   '-framework', 'JavaScriptCore',
   '-framework', 'QuartzCore',
   '-framework', 'WebKit',
+  '-framework', 'CoreGraphics',
+  '-framework', 'ImageIO',
+  '-framework', 'QuickLookUI',
+  '-larchive',
   '-framework', 'Intents',
   '-I', join(here, '.build'),
   '-o', join(macos, 'ChonkyFishPet'),
   ...[
     'WorkHostProcess.m',
     'WorkWindow.m',
+    'WorkPreviewFiles.m',
+    'WorkPreviewOffice.m',
+    'WorkBrowser.m',
     'WorkVisualStore.m',
     'PetPowerGuard.m',
     'PetHostProcess.m',

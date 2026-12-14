@@ -43,6 +43,35 @@ static dispatch_group_t ClosingHosts(void) {
 
 - (void)receive:(NSDictionary *)response bytes:(NSUInteger)bytes task:(NSTask *)task {
     if (!task || _task != task) return;
+    if ([response[@"type"] isEqual:@"browser"]) {
+        NSString *identifier = response[@"id"];
+        if (!_browserRequest || ![identifier isKindOfClass:NSString.class] ||
+            ![[NSUUID alloc] initWithUUIDString:identifier] || ![response[@"command"] isKindOfClass:NSDictionary.class]) return;
+        __weak WorkHostProcess *weakSelf = self;
+        _browserRequest(response, ^(NSDictionary *result) {
+            WorkHostProcess *host = weakSelf;
+            if (!host || host->_task != task) return;
+            // Keep image data off the UI thread and within the existing pipe frame limit.
+            dispatch_async(host->_writer, ^{
+                NSData *bytes = [NSJSONSerialization isValidJSONObject:result] ?
+                    [NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingWithoutEscapingSlashes error:NULL] : nil;
+                if (!bytes) bytes = [@"{\"error\":\"Invalid browser response\"}" dataUsingEncoding:NSUTF8StringEncoding];
+                NSString *encoded = [bytes base64EncodedStringWithOptions:0];
+                NSUInteger size = CHONKYFISH_WORK_MAX_REQUEST_BYTES / 2;
+                for (NSUInteger offset = 0; offset < encoded.length; offset += size) {
+                    NSRange range = NSMakeRange(offset, MIN(size, encoded.length - offset));
+                    NSDictionary *reply = @{@"type":@"browserResult", @"id":identifier,
+                        @"data":[encoded substringWithRange:range], @"more":@(NSMaxRange(range) < encoded.length)};
+                    NSMutableData *chunk = [[NSJSONSerialization dataWithJSONObject:reply
+                        options:NSJSONWritingWithoutEscapingSlashes error:NULL] mutableCopy];
+                    [chunk appendBytes:"\n" length:1];
+                    NSPipe *pipe = task.standardInput;
+                    if (![pipe.fileHandleForWriting writeData:chunk error:NULL]) break;
+                }
+            });
+        });
+        return;
+    }
     if (response[@"v"] || response[@"kind"]) {
         NSNumber *version = response[@"v"];
         if (!_notice || bytes > CHONKYFISH_WORK_MAX_NOTICE_BYTES || response.count != 2 ||
@@ -81,10 +110,15 @@ static dispatch_group_t ClosingHosts(void) {
     PetHostProcess *host = PetHostProcess.shared;
     NSMutableArray *plugins = [NSMutableArray array];
     for (NSString *plugin in @[@CHONKYFISH_PLUGIN_WORK, @CHONKYFISH_PLUGIN_WORK_CODEX,
-                               @CHONKYFISH_PLUGIN_WORK_AGY, @CHONKYFISH_PLUGIN_WORK_NOTICE, @CHONKYFISH_PLUGIN_WORK_VISUAL]) {
+                               @CHONKYFISH_PLUGIN_WORK_AGY, @CHONKYFISH_PLUGIN_WORK_NOTICE, @CHONKYFISH_PLUGIN_WORK_VISUAL,
+                               @CHONKYFISH_PLUGIN_WORK_INSPECTOR]) {
         if ([host isPluginActive:plugin]) [plugins addObject:plugin];
     }
     environment[@"CHONKYFISH_WORK_PLUGINS"] = [plugins componentsJoinedByString:@","];
+    if ([plugins containsObject:@CHONKYFISH_PLUGIN_WORK_INSPECTOR]) {
+        NSURL *tool = [NSBundle.mainBundle URLForAuxiliaryExecutable:@CHONKYFISH_WORK_BROWSER_TOOL];
+        if (tool) environment[@"CHONKYFISH_WORK_BROWSER"] = tool.path;
+    }
     if ([plugins containsObject:@CHONKYFISH_PLUGIN_WORK_VISUAL]) {
         NSURL *tool = [NSBundle.mainBundle URLForAuxiliaryExecutable:@CHONKYFISH_WORK_VISUAL_TOOL];
         if (tool) environment[@"CHONKYFISH_WORK_VISUAL"] = tool.path;
@@ -167,6 +201,7 @@ static dispatch_group_t ClosingHosts(void) {
 - (void)stop {
     _reply = nil;
     _notice = nil;
+    _browserRequest = nil;
     [_pending removeAllObjects];
     NSTask *task = _task;
     _task = nil;

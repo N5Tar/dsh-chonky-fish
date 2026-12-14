@@ -1,12 +1,12 @@
 import { isPluginGranted } from '../plugin-host.js'
-import { workWindow, providers, workNotice, workVisual } from './manifest.js'
+import { workWindow, providers, workNotice, workVisual, workInspector } from './manifest.js'
 import { createInstallationMonitor, launchCli } from './cli.js'
 import { createModelCatalog } from './models.js'
 import { runTurn } from './protocol/index.js'
 import { Connection } from './protocol/rpc.js'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 
-export function workRunner(directory, plugins, muted) {
+export function workRunner(directory, plugins, muted, broker) {
   const enabled = entry => plugins.has(entry.id) && isPluginGranted(directory, entry)
   if (!enabled(workWindow)) throw new Error()
   const monitor = createInstallationMonitor()
@@ -57,23 +57,29 @@ export function workRunner(directory, plugins, muted) {
       const { provider, project, signal, onProcess } = options
       const info = health(provider)
       if (!info.available) return { status: 'failed', error: info.reason }
-      let cli, visual
+      let cli, visual, browser
       try {
         if (plugins.has(workVisual.id)) {
           const { createVisualSession } = await import('./visuals.js')
           visual = createVisualSession(process.env.CHONKYFISH_WORK_VISUAL, options.onEvent, signal)
         }
-        cli = launchCli(provider, project.path, signal, visual?.environment)
+        if (plugins.has(workInspector.id)) {
+          const { createBrowserSession } = await import('./browser.js')
+          browser = await createBrowserSession(process.env.CHONKYFISH_WORK_BROWSER, broker, options)
+        }
+        cli = launchCli(provider, project.path, signal, { ...visual?.environment, ...browser?.environment })
         if (!cli.child.pid) return { status: 'failed', error: '无法启动本机执行器。' }
         onProcess(cli.child.pid)
         const result = await runTurn({ ...options, child: cli.child, cwd: project.path,
-          visualInstructions: visual?.instructions, onEvent: visual?.onEvent ?? options.onEvent })
+          browserInstructions: browser?.instructions, visualInstructions: visual?.instructions,
+          onEvent: visual?.onEvent ?? options.onEvent })
         if (result.status === 'completed') visual?.collect?.()
         return result
       } catch {
         if (cli) return { status: 'unknown', error: '执行器意外中断，请核实本轮操作。' }
         return signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: '无法验证或启动本机执行器。' }
       } finally {
+        browser?.close()
         try { await cli?.close() } finally { visual?.close?.() }
       }
     },

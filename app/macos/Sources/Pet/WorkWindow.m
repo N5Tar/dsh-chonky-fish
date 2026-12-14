@@ -1,10 +1,13 @@
 #import "WorkWindow.h"
 #import "WorkHostProcess.h"
 #import "WorkVisualStore.h"
+#import "WorkBrowser.h"
+#import "WorkPreviewFiles.h"
 #import "PetBuildConfig.h"
 #import "PetHostProcess.h"
 #import "PetMenu.h"
 #import <WebKit/WebKit.h>
+#import <QuickLookUI/QuickLookUI.h>
 #import <Intents/Intents.h>
 #import <fcntl.h>
 #import <sys/stat.h>
@@ -132,6 +135,7 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
         ValidWorkFlag(body[@"settled"]);
     if ([type isEqual:@"createThread"]) return body.count == 4 && ValidIdentifier(body[@"projectId"]) &&
         [@[@"codex", @"agy"] containsObject:body[@"provider"]];
+    if ([type isEqual:@"setFollowUpMode"]) return body.count == 3 && [@[@"steer",@"queue"] containsObject:body[@"mode"]];
     if ([type isEqual:@"setNotice"]) return body.count == 3 && [@[@"off",@"attention",@"all"] containsObject:body[@"level"]];
     if (!ValidIdentifier(body[@"threadId"])) return NO;
     if ([type isEqual:@"setWorkspace"] || [type isEqual:@"switchBranch"]) {
@@ -164,6 +168,10 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
     if ([type isEqual:@"startTurn"]) return body.count == 5 && ValidDraft(body[@"draft"]) && [body[@"draft"] length] > 0 &&
         [body[@"inputId"] isKindOfClass:NSString.class] && [[NSUUID alloc] initWithUUIDString:body[@"inputId"]];
     if (!ValidIdentifier(body[@"turnId"])) return NO;
+    if ([type isEqual:@"followUp"]) return body.count == 7 && ValidWorkUUID(body[@"inputId"]) &&
+        ValidDraft(body[@"draft"]) && [body[@"draft"] length] && [@[@"steer",@"queue"] containsObject:body[@"mode"]];
+    if ([type isEqual:@"manageFollowUp"]) return body.count == 6 && ValidWorkUUID(body[@"inputId"]) &&
+        [@[@"promote",@"remove",@"edit",@"update",@"discard"] containsObject:body[@"action"]];
     if ([type isEqual:@"cancel"] || [type isEqual:@"resolveUnknown"]) return body.count == 4;
     if ([type isEqual:@"answer"]) return body.count == 6 && ValidIdentifier(body[@"approvalId"]) && ValidIdentifier(body[@"optionId"]);
     return NO;
@@ -200,12 +208,15 @@ static BOOL ConfirmWorktreeCleanup(NSArray<NSString *> *paths) {
     return [alert runModal] == NSAlertSecondButtonReturn;
 }
 
-@interface WorkWindowController : NSObject <WKNavigationDelegate, WKScriptMessageHandler, WKURLSchemeHandler, NSWindowDelegate>
+@interface WorkWindowController : NSObject <WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKURLSchemeHandler, NSWindowDelegate>
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) WKWebView *web;
 @property(nonatomic, strong) NSURL *document;
 @property(nonatomic, strong) WorkHostProcess *host;
 @property(nonatomic, strong) WorkVisualStore *visuals;
+@property(nonatomic, strong) WorkBrowser *browser;
+@property(nonatomic, strong) QLPreviewView *quickLook;
+@property(nonatomic, strong) NSOperationQueue *previewReads;
 @property(nonatomic) BOOL initialLoad;
 @property(nonatomic) BOOL quitting;
 @property(nonatomic) BOOL disconnected;
@@ -252,14 +263,40 @@ static void (^NoticeHandler)(WorkNoticeKind);
     _web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _web.navigationDelegate = self;
     __weak WorkWindowController *weakSelf = self;
+    if ([PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_INSPECTOR]) {
+        _previewReads = [NSOperationQueue new];
+        _previewReads.maxConcurrentOperationCount = 2;
+        _browser = [[WorkBrowser alloc] initWithWebView:_web foreground:^BOOL {
+            return weakSelf.window.contentView == weakSelf.web && weakSelf.window.isVisible;
+        }];
+        [config.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"workInspector"];
+    }
     _host = [[WorkHostProcess alloc] initWithReply:^(NSDictionary *reply) { [weakSelf receiveFromHost:reply]; }];
+    _host.browserRequest = ^(NSDictionary *request, void (^finish)(NSDictionary *)) {
+        WorkWindowController *work = weakSelf;
+        if (!work || work != CurrentWork || !work.browser || work.quitting || work.disconnected ||
+            ![work.web.URL isEqual:work.document] || !ValidWorkUUID(request[@"threadId"]) ||
+            !ValidWorkUUID(request[@"turnId"])) {
+            finish(@{@"error":@"Browser unavailable in this workbench."});
+            return;
+        }
+        [work.browser automate:request reply:finish];
+    };
     _host.notice = ^(WorkNoticeKind kind) { [weakSelf presentNotice:kind]; };
     [self loadDocument];
     return self;
 }
 
+- (void)closeQuickLook {
+    [_quickLook removeFromSuperview];
+    [_quickLook close];
+    _quickLook = nil;
+}
+
 - (void)loadDocument {
+    [self closeQuickLook];
     [_visuals reset];
+    [_browser reset];
     _cleanablePaths = nil;
     _worktreeScan = nil;
     // Keep project and thread IDs out of the companion document, URLs and work commands.
@@ -268,12 +305,15 @@ static void (^NoticeHandler)(WorkNoticeKind);
     // Scripted anchor.click() can also look like link activation. Keep the
     // trusted-gesture check and its handler outside the page's script world.
     NSString *links = @"document.addEventListener('click', e => {"
-        "const a = e.target.closest?.('#messages a[href], #agentFeed a[href]');"
-        "if (!a || a.target || a.hasAttribute('download') || e.target.closest('button')) return;"
-        "const href = a.getAttribute('href');"
+        "const a = e.target.closest?.('a[href],button[data-preview-href],button[data-external-href]');"
+        "if (!a || a.target || a.hasAttribute('download')) return;"
+        "const external = a.matches('#inspector button[data-external-href]');"
+        "if (!external && !a.closest('#messages,#agentFeed,#changes,#approvals')) return;"
+        "const href = external ? a.dataset.externalHref : a.dataset.previewHref || a.getAttribute('href');"
         "if (!/^(?:https?|file):\\/\\//i.test(href)) return;"
         "e.preventDefault();"
-        "if (e.isTrusted && e.button === 0) window.webkit.messageHandlers.workLink.postMessage(href);"
+        "if (e.isTrusted && e.button === 0) window.webkit.messageHandlers.workLink.postMessage("
+        "{href,external,line:Number(a.dataset.line)||0});"
         "}, true)";
     [controller addUserScript:[[WKUserScript alloc] initWithSource:links injectionTime:WKUserScriptInjectionTimeAtDocumentStart
         forMainFrameOnly:YES inContentWorld:WKContentWorld.defaultClientWorld]];
@@ -330,7 +370,11 @@ static void (^NoticeHandler)(WorkNoticeKind);
 }
 
 - (void)invalidate {
+    [self closeQuickLook];
     _window.delegate = nil;
+    [_browser reset];
+    [_previewReads cancelAllOperations];
+    [_web.configuration.userContentController removeScriptMessageHandlerForName:@"workInspector"];
     [_visuals reset];
     [_web.configuration.userContentController removeScriptMessageHandlerForName:@"workVisual"];
     [_web.configuration.userContentController removeScriptMessageHandlerForName:@"work"];
@@ -389,6 +433,8 @@ static void (^NoticeHandler)(WorkNoticeKind);
     if (reply[@"requestId"]) [_pendingStarts removeObject:reply[@"requestId"]];
     if ([reply[@"type"] isEqual:@"disconnected"]) {
         _disconnected = YES;
+        [self closeQuickLook];
+        [_browser reset];
         _worktreeScan = nil;
         _worktreeCleanup = nil;
         _cleanablePaths = nil;
@@ -550,11 +596,88 @@ static void (^NoticeHandler)(WorkNoticeKind);
     [_imageTasks removeObjectForKey:task];
 }
 
-- (void)activateWorkLink:(NSString *)href {
-    if (_quitting || _disconnected || !self.isForeground) return;
-    NSURL *url = WorkLinkDestination(href, self.workLinkRoots, NO);
-    if (url.isFileURL) [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[url]];
-    else if (url) [NSWorkspace.sharedWorkspace openURL:url];
+- (void)activateWorkLink:(NSDictionary *)request {
+    NSString *href = request[@"href"];
+    if (_quitting || _disconnected || !self.isForeground || ![href isKindOfClass:NSString.class] ||
+        href.length > CHONKYFISH_WORK_BROWSER_MAX_URL || !ValidWorkFlag(request[@"external"]) ||
+        ![request[@"line"] isKindOfClass:NSNumber.class]) return;
+    // Only a separate, explicit toolbar gesture may leave the workbench.
+    if ([request[@"external"] boolValue] || !_browser) {
+        NSURL *url = WorkPreviewURL(href) ?: WorkLinkDestination(href, @[], NO);
+        if (url.isFileURL) [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[url]];
+        else if (url) [NSWorkspace.sharedWorkspace openURL:url];
+        return;
+    }
+    if (![href hasPrefix:@"file:///"] && !WorkLinkDestination(href, @[], NO)) return;
+    [_web callAsyncJavaScript:@"window.openWorkPreview(href,line)" arguments:@{@"href":href,@"line":request[@"line"]}
+                      inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+}
+
+// Files and network pages share a tab strip, never a WebKit configuration.
+// This handler is installed on the trusted workbench document only.
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message
+                 replyHandler:(void (^)(id, NSString *))reply {
+    NSDictionary *body = message.body;
+    if (self != CurrentWork || !_browser || _quitting || _disconnected || !WorkEnabled() ||
+        ![message.name isEqual:@"workInspector"] || message.webView != _web || !message.frameInfo.isMainFrame ||
+        ![message.frameInfo.request.URL isEqual:_document] || ![_web.URL isEqual:_document] ||
+        ![body isKindOfClass:NSDictionary.class] || ![body[@"action"] isKindOfClass:NSString.class]) {
+        reply(nil, @"工作台已断开。");
+        return;
+    }
+    NSString *action = body[@"action"];
+    if ([action isEqual:@"hideQuickLook"]) {
+        [self closeQuickLook];
+        reply(@YES, nil);
+        return;
+    }
+    if ([action isEqual:@"quickLook"]) {
+        NSURL *file = WorkPreviewURL(body[@"href"]);
+        NSRect frame = WorkInspectorFrame(body, _web);
+        if (!file || NSIsEmptyRect(frame)) { reply(nil, @"暂时无法快速查看文件"); return; }
+        if (!_quickLook || ![_quickLook.previewItem.previewItemURL isEqual:file]) {
+            [self closeQuickLook];
+            _quickLook = [[QLPreviewView alloc] initWithFrame:frame style:QLPreviewViewStyleCompact];
+            _quickLook.autostarts = NO;
+            _quickLook.shouldCloseWithWindow = NO;
+            [_web addSubview:_quickLook positioned:NSWindowAbove relativeTo:nil];
+            _quickLook.previewItem = (id<QLPreviewItem>)file;
+        }
+        _quickLook.frame = frame;
+        reply(@YES, nil);
+        return;
+    }
+    if ([action isEqual:@"chooseFile"] && self.isForeground) {
+        NSOpenPanel *picker = [NSOpenPanel openPanel];
+        picker.canChooseFiles = YES;
+        picker.canChooseDirectories = YES;
+        picker.showsHiddenFiles = YES;
+        picker.prompt = @"查看";
+        reply([picker runModal] == NSModalResponseOK ? picker.URL.absoluteString : @"", nil);
+        return;
+    }
+    BOOL directory = [action isEqual:@"list"];
+    if (!directory && ![action isEqual:@"read"]) {
+        [_browser handle:body reply:reply];
+        return;
+    }
+    NSString *href = body[@"href"];
+    NSNumber *page = body[@"page"];
+    if (![href isKindOfClass:NSString.class] || href.length > CHONKYFISH_WORK_BROWSER_MAX_URL ||
+        ![page isKindOfClass:NSNumber.class] || page.integerValue < 1 ||
+        _previewReads.operationCount >= CHONKYFISH_WORK_MAX_ENTRIES) {
+        reply(nil, @"无法打开文件。");
+        return;
+    }
+    [_previewReads addOperationWithBlock:^{
+        NSDictionary *result = WorkReadPreview(href, directory, page.integerValue);
+        [NSOperationQueue.mainQueue addOperationWithBlock:^{
+            if (self != CurrentWork || self.quitting || self.disconnected) {
+                reply(nil, @"工作台已断开。");
+            } else if ([result[@"kind"] isEqual:@"unsupported"]) reply(@{@"kind":@"quicklook"}, nil);
+            else reply(result, nil);
+        }];
+    }];
 }
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
@@ -562,7 +685,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
         message.webView != _web || !message.frameInfo.isMainFrame ||
         ![message.frameInfo.request.URL isEqual:_document] || ![_web.URL isEqual:_document]) return;
     if ([message.name isEqual:@"workLink"] && message.world == WKContentWorld.defaultClientWorld &&
-        [message.body isKindOfClass:NSString.class]) {
+        [message.body isKindOfClass:NSDictionary.class]) {
         [self activateWorkLink:message.body];
         return;
     }

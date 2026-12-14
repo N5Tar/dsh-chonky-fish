@@ -32,7 +32,9 @@ function workNotices(inputs) {
 
 export function buildWorkPage(outputFile) {
   const css = [read('../../desktop/ui/tokens.css'), read('../../desktop/ui/components.css'),
-    read('work.css'), read('activity.css'), read('branch-toolbar.css'), read('settings.css'), read('sidebar.css'),
+    read('work.css').replace('{{TOOLBAR_HEIGHT}}', String(DESKTOP.work.inspectorToolbarHeight)),
+    read('activity.css'), read('branch-toolbar.css'), read('settings.css'), read('sidebar.css'),
+    read('inspector.css'), read('preview-content.css'),
     ...['message', 'code-block', 'table', 'diagram', 'visual-frame'].map(name => read('markdown/' + name + '.css'))].join('\n')
   const bundle = buildSync({
     metafile: true,
@@ -48,6 +50,9 @@ export function buildWorkPage(outputFile) {
       __TABLE_IMAGE_LIMIT__: String(DESKTOP.work.tableImageLimit),
       __IMAGE_SCHEME__: JSON.stringify(DESKTOP.work.imageScheme),
       __WORK_PATH_LIMIT__: String(DESKTOP.work.maxPathChars),
+      __WORK_PREVIEW_LIMITS__: JSON.stringify(DESKTOP.work.previewLimits),
+      __WORK_BROWSER_TABS__: String(DESKTOP.work.browserMaxTabs),
+      __WORK_BROWSER_URL__: String(DESKTOP.work.browserMaxUrl),
       __VISUAL_LAYOUT__: JSON.stringify(DESKTOP.work.visualLayout),
       __VISUAL_PREVIEW__: JSON.stringify(DESKTOP.work.visualPreview),
       __VISUAL_SCHEME__: JSON.stringify(DESKTOP.work.visualScheme),
@@ -58,7 +63,7 @@ export function buildWorkPage(outputFile) {
   writeFileSync(join(dirname(outputFile), DESKTOP.files.workNotices), workNotices(bundle.metafile.inputs))
   const policy = [
     "default-src 'none'", "script-src 'wasm-unsafe-eval' " + hash(js), 'style-src ' + hash(css),
-    'img-src data: ' + DESKTOP.work.imageScheme + ':', "connect-src 'none'", "object-src 'none'", 'frame-src ' + DESKTOP.work.visualScheme + ':', "base-uri 'none'", "form-action 'none'",
+    'img-src data: ' + DESKTOP.work.imageScheme + ':', 'media-src data:', "connect-src 'none'", "object-src 'none'", 'frame-src ' + DESKTOP.work.visualScheme + ':', "base-uri 'none'", "form-action 'none'",
   ].join('; ')
   const { avatar } = JSON.parse(read('../../../' + ASSETS.file))
   if (!/^data:image\/(webp|png);base64,[a-zA-Z0-9+/=]+$/.test(avatar)) throw new Error('工作台头像资源无效')

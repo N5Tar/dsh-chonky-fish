@@ -12,7 +12,12 @@ export function createWorkSettings(workspace, beforeOpen) {
   const all = get('selectWorktrees'), clean = get('cleanWorktrees')
   let pending = false, choices = [], limit = 0
 
+  const mode = get('followUpMode')
+  mode.addEventListener('change', () => workspace.action('setFollowUpMode', mode.value))
   function sync({ ready, busy, state }) {
+    get('followUpSetting').hidden = !state.followUpMode
+    mode.disabled = !ready || busy
+    mode.value = state.followUpMode || 'steer'
     entry.hidden = !state.supportsWorktrees
     entry.disabled = !ready || busy || pending
     if (dialog.open && (!ready || entry.hidden)) dialog.close()
