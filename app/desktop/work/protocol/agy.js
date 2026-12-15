@@ -285,6 +285,7 @@ export async function agy(rpc) {
       const isText = ['agent_message_chunk', 'agent_message', 'agent_thought_chunk', 'agent_thought'].includes(kind)
       const newTool = ['tool_call', 'tool_call_update'].includes(kind) && !tools.has(event.toolCallId)
       if (kind === 'usage_update') {
+        if (Number.isFinite(event.used) && Number.isFinite(event.size)) rpc.options.onUsage?.({ used:event.used, size:event.size })
         stream.close()
         boundary = true
       }

@@ -33,7 +33,7 @@ function workNotices(inputs) {
 export function buildWorkPage(outputFile) {
   const css = [read('../../desktop/ui/tokens.css'), read('../../desktop/ui/components.css'),
     read('work.css').replace('{{TOOLBAR_HEIGHT}}', String(DESKTOP.work.inspectorToolbarHeight)),
-    read('composer.css'), read('activity.css'), read('branch-toolbar.css'), read('settings.css'), read('sidebar.css'),
+    read('details/details.css'), read('composer.css'), read('activity.css'), read('branch-toolbar.css'), read('settings.css'), read('sidebar.css'),
     read('inspector.css'), read('preview-content.css'),
     ...['message', 'code-block', 'table', 'diagram', 'visual-frame'].map(name => read('markdown/' + name + '.css'))].join('\n')
   const bundle = buildSync({
@@ -50,6 +50,7 @@ export function buildWorkPage(outputFile) {
       __MARKDOWN_ENTRY_OVERHEAD__: String(DESKTOP.work.markdownEntryOverheadChars),
       __TABLE_IMAGE_LIMIT__: String(DESKTOP.work.tableImageLimit),
       __IMAGE_SCHEME__: JSON.stringify(DESKTOP.work.imageScheme),
+      __DETAILS__: JSON.stringify(DESKTOP.work.details),
       __WORK_COMPOSER__: JSON.stringify(DESKTOP.work.composer),
       __WORK_PATH_LIMIT__: String(DESKTOP.work.maxPathChars),
       __WORK_PREVIEW_LIMITS__: JSON.stringify(DESKTOP.work.previewLimits),

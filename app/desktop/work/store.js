@@ -37,6 +37,7 @@ const commands = new Map([
   ['stepOutput', ['threadId', 'messageId']], ['agentThread', ['threadId', 'messageId']],
   ['openProject', ['path']], ['removeProject', ['projectId']],
   ['loadRefs', ['projectId']],
+  ['threadDetails', ['threadId', 'projectId', 'workspaceId', 'input']],
   ['listWorktrees', []], ['cleanWorktrees', ['worktreeIds']],
   ['setWorkspace', ['threadId','projectId','envMode','branch','isRemote','startFromOrigin','previousThreadId']],
   ['switchBranch', ['threadId','projectId','branch','isRemote','create']],
@@ -57,6 +58,8 @@ const disabled = {
 }
 
 function validField(key, value) {
+  if (key === 'input') return value && typeof value === 'object' && !Array.isArray(value) && identifier(value.action) && size(value) < limits.maxRequestBytes / 2
+  if (key === 'workspaceId' && !value) return value === ''
   if (key === 'worktreeIds') return Array.isArray(value) && value.length > 0 && value.length <= limits.maxEntries &&
     new Set(value).size === value.length && value.every(identifier)
   if (['startFromOrigin', 'isRemote', 'create', 'deleteWorktree', 'settled'].includes(key)) return typeof value === 'boolean'
@@ -95,7 +98,7 @@ function validate(request) {
   }
 }
 
-export function openWorkspace({ directory, protectedRoots, runner = disabled }) {
+export function openWorkspace({ directory, protectedRoots, runner = disabled, details, detailsEnabled }) {
   const database = openDatabase(directory)
   const { db, transaction } = database
   const policy = { protectedRoots: [...protectedRoots, directory] }
@@ -128,6 +131,8 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled }) 
     } catch { /* Losing a bubble must never affect execution. */ }
   }
   const workspaces = checkouts({ ...database, directory, policy, available, push, runner })
+  const panel = details?.({ db, workspaces, enabled: detailsEnabled, runner })
+  workspaces.details = panel
   const turns = timeline({ ...database, available, runner, push, notice, workspaces })
   runner.onHealthChange?.(() => push())
   // Stream live output. Once settled, fetch longer logs only on expansion.
@@ -191,6 +196,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled }) 
     sidebar = nextSidebar
     const state = { ...meta, projects, threads, deviceName: deviceName(), providers: health,
       supportsWorktrees: true, supportsSettlement: true, noticeEnabled: runner.notices() }
+    if (panel) state.details = true
     // Page older rows instead of truncating diffs, losing a draft or overflowing the pipe.
     let bytes = Math.min(limits.maxTimelineBytes, limits.maxResponseBytes - size(state) - limits.maxRequestBytes)
     for (const thread of threads) {
@@ -294,6 +300,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled }) 
           const time = now()
           db.prepare('UPDATE thread SET settledAt=?,updatedAt=? WHERE id=?')
             .run(request.settled ? time : null, time, threadId)
+          if (request.settled && panel) return { threadId, afterCommit: () => panel.settled(threadId) }
         }
         return { threadId }
       }
@@ -306,7 +313,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled }) 
         const result = type === 'deleteThread' ? db.prepare('DELETE FROM thread WHERE id=?').run(threadId)
           : db.prepare('DELETE FROM project WHERE id=?').run(projectId)
         if (!result.changes) reject('此记录已不存在。')
-        return {}
+        return { afterCommit: () => panel?.removed(ids) }
       }
       case 'setFollowUpMode':
         db.prepare('UPDATE settings SET followUpMode=?').run(request.mode)
@@ -332,6 +339,13 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled }) 
     try {
       if (closing || broken) reject('请重新连接工作台，核实运行状态。')
       validate(request)
+      if (request.type === 'threadDetails') {
+        if (!panel) reject('会话详情插件未启用。')
+        return panel.handle(request).then(data => {
+          if (size(data) > limits.maxResponseBytes - limits.maxRequestBytes) reject('内容过大，请缩小范围后重试。')
+          return { requestId, ok: true, data }
+        }).catch(error => ({ requestId, ok: false, error: error instanceof WorkError ? error.message : '项目操作失败，请检查目录、工具和登录状态。' }))
+      }
       if (request.type === 'listWorktrees' || request.type === 'cleanWorktrees') {
         const listing = request.type === 'listWorktrees'
         const operation = listing ? workspaces.manager.list() : workspaces.manager.clean(request.worktreeIds)
@@ -345,7 +359,10 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled }) 
       if (request.type === 'setWorkspace' || request.type === 'switchBranch' || request.deleteWorktree === true) {
         turns.assertIdle([request.threadId])
         return workspaces.update(request)
-          .then(result => ({ requestId, ok: true, ...result, state: snapshot() }))
+          .then(result => {
+            if (request.type === 'deleteThread') panel?.removed([request.threadId])
+            return { requestId, ok: true, ...result, state: snapshot() }
+          })
           .catch(error => ({ requestId, ok: false, error: error instanceof WorkError ? error.message : '无法更新工作区，请核对 Git 状态。' }))
       }
       if (request.type === 'agentThread') return readAgent(request).catch(() => ({ requestId, ok: false }))
@@ -393,6 +410,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled }) 
       clearTimeout(timer)
       // Cancel discovery and ongoing turns together within the native quit timeout.
       const stopping = turns.shutdown()
+      panel?.close()
       try { await runner.close?.() }
       finally {
         await Promise.allSettled([stopping, workspaces.close()])

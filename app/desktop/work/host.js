@@ -7,7 +7,7 @@ import { DESKTOP, HOME_DIR } from '../../../core/contracts/spec.js'
 import { desktopDataDirectory, detectSharedHostMode, resolveDefaultDshHome } from '../host-lock.js'
 import { workRunner } from './runner.js'
 import { createPluginGrantReader } from '../plugin-host.js'
-import { workAutomation, workPlugins, workWindow } from './manifest.js'
+import { workAutomation, workDetails, workPlugins, workWindow } from './manifest.js'
 import { openWorkspace } from './store.js'
 
 const invalid = { requestId: '', ok: false, error: '工作请求格式无效或过长。' }
@@ -79,7 +79,9 @@ async function main() {
     ? (await import('./browser.js')).browserBroker(request => process.stdout.write(JSON.stringify(request) + '\n'))
     : null
   const runner = workRunner(directory, enabled, process.env.CHONKYFISH_WORK_MUTE === '1', browser)
+  const details = enabled(workDetails) ? (await import('./details/index.js')).createDetails : null
   const workspace = openWorkspace({
+    details, detailsEnabled: () => enabled(workDetails),
     directory, runner,
     protectedRoots: [
       join(mode.homeRoot, HOME_DIR), join(resolve(resolveDefaultDshHome()), HOME_DIR),

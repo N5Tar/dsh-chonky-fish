@@ -137,6 +137,7 @@ export const DESKTOP = Object.freeze({
     workDirectory: 'work',
     worktrees: 'worktrees',
     gitModules: '.gitmodules',
+    gitMetadata: '.git',
     t3Project: 't3.json',
     branchTempPrefix: 'cf-branch-',
     branchSchema: 'branch-schema.json',
@@ -166,6 +167,13 @@ export const DESKTOP = Object.freeze({
   work: Object.freeze({
     schema: 14,
     maxFollowUps: 32,
+    details: Object.freeze({
+      maxFiles: 3000, maxPatchBytes: 384 * 1024, maxStatBytes: 8 * 1024 * 1024, maxScripts: 50,
+      maxCommandChars: 8192, maxLabelChars: 100, maxLogChars: 64000, maxJobs: 24,
+      maxConfigBytes: 256 * 1024, statusIntervalMs: 6000, terminalIntervalMs: 650,
+      scanTimeoutMs: 3500, serviceCacheMs: 30000, stopTimeoutMs: 2500, maxSubrepos: 16,
+      cardWidth: 280, cardGap: 12, clearance: 32, minChatWidth: 640, minCardHeight: 160,
+    }),
     gitTimeoutMs: 60000,
     gitMaxBytes: 8388608,
     branchNameTimeoutMs: 20000,
@@ -265,7 +273,8 @@ export const DESKTOP = Object.freeze({
     maxTitleChars: 48,
   }),
   plugins: Object.freeze({
-    schema: 3,
+    schema: 4,
+    preDetailsSchema: 3,
     preComposerSchema: 2,
     legacySchema: 1,
     api: 1,

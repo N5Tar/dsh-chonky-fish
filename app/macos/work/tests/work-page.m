@@ -28,6 +28,12 @@ static BOOL test(NSURL *page, NSString *testScript, NSSize size) {
     NSString *bridge = @"window.calls = []; window.selections = []; window.initialWorkSelection = {projectId:'p', threadId:'a'};"
         "Object.defineProperty(window.webkit.messageHandlers, 'work', {value: {"
         "postMessage: m => (m.type === 'rememberSelection' ? window.selections : window.calls).push(m)}})";
+    if ([testScript containsString:@"window.detailCalls"]) {
+        bridge = [bridge stringByAppendingString:@";window.detailCalls=[];"
+            "Object.defineProperty(window.webkit.messageHandlers,'workDetails',{value:{postMessage:async m=>{"
+            "window.detailCalls.push(m);return {settings:{},editors:[{id:'cursor',label:'Cursor'},{id:'terminal',label:'终端'}]}"
+            "}}})"];
+    }
     if ([testScript containsString:@"window.workSpeechEvent"]) {
         bridge = [bridge stringByAppendingString:@"; window.voice=[];window.imported=[];"
             "Object.defineProperties(window.webkit.messageHandlers,{"
@@ -75,6 +81,7 @@ int main(int argc, const char **argv) {
         [NSApplication sharedApplication];
         NSURL *page = [NSURL fileURLWithPath:@(argv[1])];
         NSString *tests = [NSString stringWithContentsOfFile:@(argv[2]) encoding:NSUTF8StringEncoding error:nil];
+        if ([tests containsString:@"window.detailCalls"] && !test(page, tests, NSMakeSize(1500,920))) return 1;
         return (test(page, tests, NSMakeSize(1140, 780)) && test(page, tests, NSMakeSize(1041, 600)) &&
             test(page, tests, NSMakeSize(720, 490))) ? 0 : 1;
     }

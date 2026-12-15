@@ -1,4 +1,4 @@
-import { providers, workAttachments, workNotice, workVisual, workAutomation } from './manifest.js'
+import { providers, workAttachments, workDetails, workNotice, workVisual, workAutomation } from './manifest.js'
 import { createInstallationMonitor, launchCli } from './cli.js'
 import { createModelCatalog } from './models.js'
 import { runTurn } from './protocol/index.js'
@@ -64,7 +64,8 @@ export function workRunner(directory, enabled, muted, broker) {
           const { createBrowserSession } = await import('./browser.js')
           browser = await createBrowserSession(process.env.CHONKYFISH_WORK_BROWSER, broker, options)
         }
-        cli = launchCli(provider, project.path, signal, { ...visual?.environment, ...browser?.environment })
+        cli = launchCli(provider, project.path, signal, { ...visual?.environment, ...browser?.environment,
+          ...(enabled(workDetails) && { CHONKYFISH_WORK_THREAD: options.threadId }) })
         if (!cli.child.pid) return { status: 'failed', error: '无法启动本机执行器。' }
         onProcess(cli.child.pid)
         const result = await runTurn({ ...options, child: cli.child, cwd: project.path,

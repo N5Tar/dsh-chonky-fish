@@ -552,6 +552,17 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
 
   return {
     select, action, editDraft, save, flush, receive, loadRefs,
+    async details(input) {
+      if (!ready || !state.details || !thread()) throw new Error('请重新连接工作台。')
+      const requestId = prefix + '-' + ++serial
+      const reply = await new Promise(resolve => {
+        reads.set(requestId, { resolve })
+        try { post({ type:'threadDetails', requestId, projectId, threadId, workspaceId:thread().workspaceId || '', input }) }
+        catch { reads.delete(requestId); resolve(null) }
+      })
+      if (!reply?.ok) throw new Error(reply?.error || '工作台连接已断开。')
+      return reply.data
+    },
     listWorktrees: () => manageWorktrees('listWorktrees'),
     cleanWorktrees: worktreeIds => manageWorktrees('cleanWorktrees', { worktreeIds }),
     readStep: id => readDetail('stepOutput', id),

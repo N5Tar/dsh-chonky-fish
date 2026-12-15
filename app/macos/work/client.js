@@ -1,3 +1,4 @@
+import { createThreadDetails } from './details/panel.jsx'
 import { createComposer } from './composer.js'
 import { createSidebar } from './sidebar.js'
 import { createModelPicker } from './model-picker.js'
@@ -30,6 +31,7 @@ const composer = createComposer(workspace, {
 })
 const modelPicker = createModelPicker(workspace)
 const branchToolbar = createBranchToolbar(workspace, modelPicker)
+const details = createThreadDetails(workspace, branchToolbar, timeline)
 const sidebar = createSidebar(workspace, { select, newSession, drawer })
 const settings = createWorkSettings(workspace, () => {
   sidebar.close()
@@ -263,6 +265,7 @@ function render(reason) {
   }
   timeline.show(thread, view.state.threads, cwd)
   inspector.sync(view, cwd)
+  details.sync(view)
   if (reason === 'focus' && thread && !get('conversation').hidden && !composing) editor.focus({ preventScroll: true })
 }
 

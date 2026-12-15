@@ -149,7 +149,7 @@ export function createAgentView(read, renderChild, providers, onOpen) {
 
   closeButton.addEventListener('click', () => close())
   retry.addEventListener('click', () => { if (active) { paint(active); refresh(active) } })
-  return { card, close, sync(thread) {
+  return { card, close, open, sync(thread) {
     if (owner !== thread?.id) { close(false); owner = thread?.id }
     if (!active) return
     const next = thread.messages.find(item => item.role === 'agent' && item.id === active.item.id)

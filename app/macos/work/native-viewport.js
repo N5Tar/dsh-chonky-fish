@@ -10,7 +10,7 @@ export function trackViewport(area, show, hide, changed, alternatives = []) {
     if (disposed) return
     const rect = (areas.find(node => node.clientWidth && node.clientHeight) || area).getBoundingClientRect()
     const blocked = !rect.width || !rect.height || document.hidden ||
-      document.querySelector('dialog:modal,body.show-nav,#modelMenu:not([hidden]),#branchMenu:not([hidden]),#workspaceMenu:not([hidden]),.table-copy-menu')
+      document.querySelector('dialog:modal,body.show-nav,#modelMenu:not([hidden]),#branchMenu:not([hidden]),#workspaceMenu:not([hidden]),.table-copy-menu,.dt-menu,.dt-card.popover')
     const bounds = browserBounds(rect, innerWidth, innerHeight)
     const next = blocked ? 'hide' : JSON.stringify(bounds)
     if (prev === next) return
@@ -27,7 +27,7 @@ export function trackViewport(area, show, hide, changed, alternatives = []) {
   const observer = new ResizeObserver(place)
   for (const node of areas) observer.observe(node)
   const menus = new MutationObserver(place)
-  for (const node of [document.body, get('modelMenu'), get('branchMenu'), get('workspaceMenu'), get('feedback')]) {
+  for (const node of [document.body, get('modelMenu'), get('branchMenu'), get('workspaceMenu'), get('feedback'), get('threadDetails')]) {
     menus.observe(node, { attributes: true, attributeFilter: ['class','hidden'], childList: true })
   }
   menus.observe(document.documentElement, { subtree: true, attributeFilter: ['open'] })

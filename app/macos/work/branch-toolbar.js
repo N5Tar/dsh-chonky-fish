@@ -41,7 +41,8 @@ export function createBranchToolbar(workspace, modelPicker) {
     const rect = trigger.getBoundingClientRect()
     const left = trigger === scope ? rect.left : rect.right - menu.offsetWidth
     menu.style.left = Math.max(8, Math.min(left, innerWidth - menu.offsetWidth - 8)) + 'px'
-    menu.style.top = Math.max(8, rect.top - menu.offsetHeight - 5) + 'px'
+    const anchored = trigger.closest('#threadDetails') && rect.bottom + menu.offsetHeight + 8 < innerHeight
+    menu.style.top = (anchored ? rect.bottom + 4 : Math.max(8, rect.top - menu.offsetHeight - 5)) + 'px'
   }
 
   function close(focus = false) {
@@ -152,12 +153,12 @@ export function createBranchToolbar(workspace, modelPicker) {
     get('draft').focus({ preventScroll: true })
   }
 
-  function toggle(button) {
+  function toggle(button, anchor = button) {
     if (strip.hidden || button.disabled) return
-    if (menu && trigger === button) return close(true)
+    if (menu && trigger === anchor) return close(true)
     close()
     modelPicker.close()
-    trigger = button
+    trigger = anchor
     menu = button === scope ? modes : picker
     trigger.setAttribute('aria-expanded', 'true')
     menu.hidden = false
@@ -260,5 +261,5 @@ export function createBranchToolbar(workspace, modelPicker) {
   window.addEventListener('blur', () => close())
   get('conversation').addEventListener('scroll', place)
   new ResizeObserver(place).observe(strip)
-  return { sync, close }
+  return { sync, close, openBranch: anchor => toggle(branch, anchor), openWorkspace: anchor => toggle(scope, anchor) }
 }

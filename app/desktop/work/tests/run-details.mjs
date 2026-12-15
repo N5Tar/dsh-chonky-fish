@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { execFileSync, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, realpathSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
+import { DESKTOP } from '../../../../core/contracts/spec.js'
+import { openWorkspace } from '../store.js'
+import { once } from 'node:events'
+import { createDetails } from '../details/index.js'
+import { quickAction } from '../algorithms/detail-git.js'
+import { cardLayout } from '../../../macos/work/algorithms/details.js'
+
+async function fixture(t) {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(),'fish-details-')))
+  const repo = join(root,'项目'), directory = join(root,'store')
+  mkdirSync(repo)
+  mkdirSync(directory)
+  const git = (...args)=>execFileSync('/usr/bin/git',args,{cwd:repo,encoding:'utf8',env:{PATH:'/usr/bin:/bin',HOME:root}}).trim()
+  git('init','-qb','main')
+  git('config','user.name','Test')
+  git('config','user.email','test@example.invalid')
+  git('config','commit.gpgsign','false')
+  git('config','core.hooksPath','/dev/null')
+  const runs = []
+  const runner = {inspect:()=>({available:true}),notices:()=>false,run:async options=>{
+    runs.push(options.project.path)
+    options.onUsage({size:500,used:70})
+    options.onEvent({type:'session',sessionId:randomUUID(),accountKey:'a'.repeat(64)})
+    return {status:'completed'}
+  }}
+  let enabled = true
+  const host = openWorkspace({directory,protectedRoots:[],runner,details:createDetails,detailsEnabled:()=>enabled})
+  t.after(async()=>{await host.close();rmSync(root,{recursive:true,force:true})})
+  async function send(type,body={},ok=true) {
+    const res = await host.handle({requestId:randomUUID(),type,...body})
+    assert.equal(res.ok,ok,type+': '+(res.error||''))
+    return res
+  }
+  const {projectId} = await send('openProject',{path:repo})
+  const {threadId} = await send('createThread',{projectId,provider:'codex'})
+  const ctx = {projectId,threadId,workspaceId:''}
+  const panel = async(input,ok=true,params={})=>(await send('threadDetails',{...ctx,...params,input},ok)).data
+  return {root,repo,git,ctx,panel,send,runs,disable(){enabled=false}}
+}
+
+async function until(read,done) {
+  const deadline = Date.now()+9000
+  while (Date.now()<deadline) {
+    const result = await read()
+    if (done(result)) return result
+    await wait(70)
+  }
+  assert.fail('timeout')
+}
+
+test('details: inline card threshold, split-button actions, diverged and PR states',()=>{
+  assert.equal(cardLayout(986,700,DESKTOP.work.details).inline,false)
+  assert.equal(cardLayout(987,700,DESKTOP.work.details).inline,true)
+  const main = {repo:true,branch:'main',primary:true,head:'x',remote:'origin',forge:'gh',dirty:1}
+  assert.equal(quickAction(main),'commitPush')
+  assert.equal(quickAction({...main,behind:1}),'commit')
+  assert.equal(quickAction({...main,primary:false}),'commitPushPR')
+  assert.equal(quickAction({...main,primary:false,pr:{}}),'commitPush')
+  assert.equal(quickAction({...main,dirty:0,behind:1,ahead:1}),'diverged')
+  assert.equal(quickAction({...main,dirty:0,behind:1}),'pull')
+})
+
+test('details: exact literal partial commit, local remote, patches and invalidation',async t=>{
+  const {repo,root,git,panel,disable} = await fixture(t)
+  writeFileSync(join(repo,'file'),'original\n')
+  git('add','file')
+  git('commit','-qm','initial')
+  const remote = join(root,'remote.git')
+  git('init','--bare','-qb','main',remote)
+  git('remote','add','origin',remote)
+  git('push','-qu','origin','main')
+  writeFileSync(join(repo,'file'),'line\nnext\n')
+  git('add','file')
+  const name = ':(glob)* 你好'
+  writeFileSync(join(repo,name),'abc\n')
+  const info = async()=> (await panel({action:'info'})).git
+  const state = await info()
+  assert.equal(state.quick,'commitPush')
+  assert.equal(state.compare,'origin/main')
+  assert.deepEqual([state.added,state.deleted,state.count],[3,1,2])
+  const request = {action:'patch',path:name,version:state.version,base:state.base}
+  assert.match((await panel(request)).text,/\+abc/)
+  await panel({...request,path:'../other'},false)
+  const commit = {action:'git',op:'commit',files:[name],message:'partial',version:state.version}
+  await panel({...commit,files:['.git/config']},false)
+  await panel(commit)
+  assert.equal(git('diff','--cached','--name-only'),'file')
+  assert.equal(git('log','-1','--format=%s'),'partial')
+  await panel(commit,false)
+  const next = await info()
+  await panel({...commit,op:'commitPush',version:next.version,files:['file']})
+  assert.equal(git('rev-parse','origin/main'),git('rev-parse','HEAD'))
+  assert.equal((await info()).quick,'clean')
+  await panel({action:'info'},false,{workspaceId:randomUUID()})
+  disable()
+  await panel({action:'info'},false)
+})
+
+test('details: reviewed import, isolated script output, lifecycle and bound checkout cwd',async t=>{
+  const {repo,git,ctx,panel,send,runs} = await fixture(t)
+  const config = {scripts:[{name:'setup',command:'pwd > setup.txt',runOnWorktreeCreate:true,async:false}]}
+  writeFileSync(join(repo,DESKTOP.files.t3Project),JSON.stringify(config))
+  git('add','.')
+  git('commit','-qm','initial')
+  const {scripts} = await panel({action:'imports'})
+  assert.equal(existsSync(join(repo,'setup.txt')),false)
+  const {id} = await panel({action:'saveScript',script:scripts[0]})
+  await panel({action:'saveScript',script:{name:'finish',command:'touch done',runOnSettle:true}})
+  const {id:job} = await panel({action:'run',id})
+  const runtime = await until(()=>panel({action:'runtime',id:job}),r=>r.jobs[0]?.finished)
+  assert.equal(runtime.jobs[0].code,0)
+  assert.equal(readFileSync(join(repo,'setup.txt'),'utf8').trim(),repo)
+  assert.equal((await panel({action:'runtime',id:job},true,{threadId:randomUUID()})).jobs.length,0)
+  const {projectId,threadId} = ctx
+  const {state} = await send('setWorkspace',{projectId,threadId,envMode:'worktree',branch:'main',isRemote:false,startFromOrigin:false,previousThreadId:''})
+  ctx.workspaceId = state.threads[0].workspaceId
+  await send('saveDraft',{threadId,draft:'hello'})
+  await send('startTurn',{threadId,draft:'hello',inputId:randomUUID(),expectedWorkspaceId:ctx.workspaceId})
+  const item = await until(async()=> (await send('snapshot')).state.threads[0],row=>['completed','failed'].includes(row.status))
+  assert.equal(item.status,'completed',JSON.stringify(item.messages))
+  ctx.workspaceId = item.workspaceId
+  assert.equal(runs[0],item.worktreePath)
+  assert.equal(readFileSync(join(item.worktreePath,'setup.txt'),'utf8').trim(),item.worktreePath)
+  const info = await panel({action:'info'})
+  assert.equal(info.cwd,item.worktreePath)
+  assert.equal(info.usage.used,70)
+  await send('setSettled',{threadId,settled:true})
+  await until(()=>existsSync(join(item.worktreePath,'done')),Boolean)
+  assert.equal(existsSync(join(repo,'done')),false)
+})
+
+test('details: listener belongs to the launching thread, revalidate pid and port before stop',
+  {skip:process.platform!=='darwin'},async t=>{
+    const {panel} = await fixture(t)
+    const command = '"'+process.execPath+'" -e \'require("node:net").createServer().listen(0,"127.0.0.1")\''
+    const {id} = await panel({action:'saveScript',script:{name:'dev',command}})
+    const {id:job} = await panel({action:'run',id})
+    const status = await until(()=>panel({action:'runtime',id:job}),r=>r.servers.length>0 || r.jobs[0]?.finished)
+    const [server] = status.servers
+    assert.equal(server?.jobId,job,status.jobs[0]?.log)
+    const stop = {action:'stopServer',pid:server.pid,port:server.port}
+    await panel(stop,false,{threadId:randomUUID()})
+    await panel({...stop,port:-1},false)
+    await panel(stop)
+    await until(()=>panel({action:'runtime'}),r=>!r.servers.length && r.jobs[0]?.finished)
+  })
+
+test('details: nested repositories stay under the current working directory and have independent changes',async t=>{
+  const {repo,panel,git} = await fixture(t)
+  const child = join(repo,'tools')
+  mkdirSync(child)
+  git('init','-qb','tooling',child)
+  writeFileSync(join(child,'script.sh'),'pwd\n')
+  const {repositories} = await panel({action:'info'})
+  assert.deepEqual(repositories.map(r=>r.name),['tools'])
+  await panel({action:'pin',repository:'tools',pinned:true})
+  assert.ok((await panel({action:'info'})).repositories[0].pinned)
+  const nested = await panel({action:'info',repository:'tools'})
+  assert.equal(nested.cwd,child)
+  assert.equal(nested.git.added,1)
+  await panel({action:'info',repository:'../store'},false)
+  await panel({action:'patch',repository:'tools',path:'../file'},false)
+})
+
+test('details: initialize a plain directory and commit a new branch without a remote',async t=>{
+  const {repo,panel,git} = await fixture(t)
+  rmSync(join(repo,'.git'),{recursive:true,force:true})
+  const initial = (await panel({action:'info'})).git
+  assert.equal(initial.quick,'init')
+  await panel({action:'git',op:'init',version:initial.version})
+  git('config','user.name','Test')
+  git('config','user.email','test@example.invalid')
+  git('config','commit.gpgsign','false')
+  git('config','core.hooksPath','/dev/null')
+  writeFileSync(join(repo,'new file'),'hello')
+  const state = (await panel({action:'info'})).git
+  assert.equal(state.quick,'commit')
+  await panel({action:'git',op:'commit',version:state.version,branch:'fish/new',message:'first',files:['new file']})
+  assert.equal(git('branch','--show-current'),'fish/new')
+  assert.equal((await panel({action:'info'})).git.quick,'publish')
+})
+
+test('details: CLI listener survives its original session and remains scoped by the inherited marker',
+  {skip:process.platform!=='darwin'},async t=>{
+    const {panel,ctx,repo} = await fixture(t)
+    const child = spawn(process.execPath,['-e','require("node:net").createServer().listen(0,"127.0.0.1",()=>console.log("ready"))'],
+      {cwd:repo,env:{CHONKYFISH_WORK_THREAD:ctx.threadId},stdio:['ignore','pipe','ignore']})
+    t.after(()=>{if(child.exitCode===null && !child.signalCode) child.kill()})
+    await once(child.stdout,'data',{signal:AbortSignal.timeout(4000)})
+    const {servers} = await panel({action:'runtime'})
+    assert.equal(servers[0]?.pid,child.pid)
+    assert.equal(servers[0].source,'智能体')
+    assert.equal((await panel({action:'runtime'},true,{threadId:randomUUID()})).servers.length,0)
+  })

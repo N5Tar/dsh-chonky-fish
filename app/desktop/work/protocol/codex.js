@@ -148,6 +148,14 @@ export async function codex(rpc) {
       buffered.push(msg)
       continue
     }
+    if (msg.method === 'thread/tokenUsage/updated' && p?.threadId === threadId && p.tokenUsage) {
+      const {last,total,modelContextWindow} = p.tokenUsage
+      rpc.options.onUsage?.({used:last?.totalTokens,size:modelContextWindow,total:total?.totalTokens})
+    }
+    if (msg.method === 'account/rateLimits/updated' && p?.rateLimits) {
+      const {primary,secondary} = p.rateLimits
+      rpc.options.onUsage?.({primary:primary?.usedPercent,secondary:secondary?.usedPercent})
+    }
     const matches = agents?.matches(msg)
     if (handleCodexApproval(rpc, msg, matches)) continue
     if (msg.id != null) { rpc.unsupported(msg); continue }

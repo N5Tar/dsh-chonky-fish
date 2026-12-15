@@ -117,6 +117,14 @@ async function verifyWorkGrants() {
   await host.close()
 
   const original = JSON.parse(readFileSync(file, 'utf8'))
+  const panel = { ...byId('work.details'), start() {} }
+  for (const patch of [{}, { 'work.details': false }, { [owner]: false }]) {
+    writeFileSync(file, JSON.stringify({ schema: DESKTOP.plugins.preDetailsSchema, revision: 'previous',
+      selection: { ...original.selection, ...patch } }))
+    host = await launch([...definitions, panel])
+    assert.equal(active(host, panel.id), active(host, owner) && patch[panel.id] !== false)
+    await host.close()
+  }
   const additions = ['work.attachments', 'work.dictation'].map(id => ({ ...byId(id), start() {} }))
   for (const patch of [{}, { 'work.dictation': false }, { [owner]: false }, { [side]: false }]) {
     writeFileSync(file, JSON.stringify({ schema: DESKTOP.plugins.preComposerSchema, revision: 'previous',

@@ -38,7 +38,7 @@ async function git(cwd, args, { optional, signal, error } = {}) {
   }
 }
 
-async function repository(cwd, requireLinked = false) {
+export async function repository(cwd, requireLinked = false) {
   const result = await git(cwd, ['rev-parse', '--path-format=absolute', '--show-toplevel',
     '--git-common-dir', '--absolute-git-dir'], { optional: true })
   if (!result) return null

@@ -1,5 +1,6 @@
 #import "WorkWindow.h"
 #import "WorkComposer.h"
+#import "WorkDetails.h"
 #import "WorkDictation.h"
 #import "WorkHostProcess.h"
 #import "WorkVisualStore.h"
@@ -75,6 +76,9 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
         for (id identifier in ids) if (!ValidWorkUUID(identifier)) return NO;
         return [NSSet setWithArray:ids].count == ids.count;
     }
+    if ([type isEqual:@"threadDetails"]) return body.count == 6 && ValidWorkUUID(body[@"threadId"]) &&
+        ValidWorkUUID(body[@"projectId"]) && ([body[@"workspaceId"] isEqual:@""] || ValidWorkUUID(body[@"workspaceId"])) &&
+        [body[@"input"] isKindOfClass:NSDictionary.class] && ValidIdentifier(body[@"input"][@"action"]);
     if ([type isEqual:@"loadRefs"]) return body.count == 3 && ValidWorkUUID(body[@"projectId"]);
     if ([type isEqual:@"removeProject"]) return body.count == 3 && ValidIdentifier(body[@"projectId"]);
     if ([type isEqual:@"deleteThread"]) return body.count == 3 && ValidIdentifier(body[@"threadId"]);
@@ -207,6 +211,9 @@ static void (^NoticeHandler)(WorkNoticeKind);
         _dictation = [WorkDictation new];
         [config.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"workDictation"];
     }
+    if ([plugins isPluginActive:@CHONKYFISH_PLUGIN_WORK_DETAILS]) {
+        [config.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"workDetails"];
+    }
     BOOL inspector = [plugins isPluginActive:@CHONKYFISH_PLUGIN_WORK_INSPECTOR];
     if (inspector && [plugins isPluginActive:@CHONKYFISH_PLUGIN_WORK_FILES]) {
         _files = [[WorkFilePanel alloc] initWithConfiguration:config imageRoots:^NSArray *(WKWebView *webView) {
@@ -334,7 +341,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
     [_files reset];
     _window.delegate = nil;
     [_browser reset];
-    for (NSString *name in @[@"workFiles", @"workBrowser", @"workAutomation", @"workAttachments", @"workDictation"])
+    for (NSString *name in @[@"workFiles", @"workBrowser", @"workAutomation", @"workAttachments", @"workDictation", @"workDetails"])
         [_web.configuration.userContentController removeScriptMessageHandlerForName:name];
     [_visuals reset];
     [_web.configuration.userContentController removeScriptMessageHandlerForName:@"workVisual"];
@@ -553,7 +560,10 @@ static void (^NoticeHandler)(WorkNoticeKind);
         reply(nil, @"工作台已断开。");
         return;
     }
-    if ([message.name isEqual:@"workAttachments"] && _attachments && self.isForeground) {
+    if ([message.name isEqual:@"workDetails"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_DETAILS] &&
+        (self.isForeground || [body[@"action"] isEqual:@"settings"])) {
+        [WorkDetails handle:body directory:self.workLinkRoots.lastObject reply:reply];
+    } else if ([message.name isEqual:@"workAttachments"] && _attachments && self.isForeground) {
         [_attachments handle:body window:_window roots:self.workLinkRoots reply:reply];
     } else if ([message.name isEqual:@"workDictation"] && _dictation && (self.isForeground || ![body[@"action"] isEqual:@"start"])) {
         [_dictation handle:body web:_web reply:reply];
@@ -593,7 +603,18 @@ static void (^NoticeHandler)(WorkNoticeKind);
         return;
     }
     BOOL scan = [type isEqual:@"listWorktrees"], clean = [type isEqual:@"cleanWorktrees"];
-    BOOL passive = scan || [type isEqual:@"snapshot"] || [type isEqual:@"loadRefs"] || [type isEqual:@"loadModels"] || [type isEqual:@"refreshModels"] || [type isEqual:@"saveSessionDraft"] ||
+    BOOL readDetails = NO;
+    if ([type isEqual:@"threadDetails"]) {
+        NSDictionary *selected = [NSUserDefaults.standardUserDefaults dictionaryForKey:LastWorkSelection];
+        if (![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_DETAILS] ||
+            ![selected[@"projectId"] isEqual:body[@"projectId"]] ||
+            (selected[@"threadId"] && ![selected[@"threadId"] isEqual:body[@"threadId"]])) {
+            [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"会话已切换或插件未启用。"}];
+            return;
+        }
+        readDetails = [@[@"info", @"patch", @"runtime", @"shortcuts"] containsObject:body[@"input"][@"action"]];
+    }
+    BOOL passive = readDetails || scan || [type isEqual:@"snapshot"] || [type isEqual:@"loadRefs"] || [type isEqual:@"loadModels"] || [type isEqual:@"refreshModels"] || [type isEqual:@"saveSessionDraft"] ||
         [type isEqual:@"saveDraft"] || [type isEqual:@"history"] || [type isEqual:@"stepOutput"] || [type isEqual:@"agentThread"];
     if ((_disconnected && ![type isEqual:@"snapshot"]) || (!passive && (_quitting || !self.isForeground))) {
         [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":_disconnected ? @"请先重新连接工作台。" : @"请在工作台前台操作。"}];

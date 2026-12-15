@@ -272,7 +272,10 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
     signal.addEventListener('abort', abandon, { once: true })
     let result, launched = false
     try {
-      if (task.plan.row) await workspaces.prepare(task)
+      if (task.plan.row) {
+        await workspaces.prepare(task)
+        if (task.plan.row.mode === 'worktree' && !task.plan.row.path) await workspaces.details?.created(task)
+      }
       const { project } = task
       if (signal.aborted) result = { status: 'cancelled' }
       else if (!available(project)) result = { status: 'failed', error: '项目目录已变化，未启动执行器。' }
@@ -280,6 +283,7 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
         launched = true
         result = await runner.run({
           provider, project, threadId, turnId, model, effort, sessionId, accountKey, handoff: task.handoff, text, signal, onEvent, approve,
+          onUsage: value => workspaces.details?.record(threadId, value),
           onSteerReady: steer => follow.ready(task, steer),
           onProcess(pid) { update(() => db.prepare('UPDATE turn SET pid=? WHERE id=?').run(pid, turnId)) },
         })

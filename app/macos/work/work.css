@@ -67,9 +67,9 @@ h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; font-weight: 670; }
 #hint { margin: 8px 0 18px; font-size: 14px; color: var(--cf-ink-secondary); line-height: 1.7; overflow-wrap: anywhere; }
 /* 以对话面板为基准居中，避免常显滚动条单独挤窄消息区。 */
 #messages, .composer {
-  --column-width: min(var(--column-limit, 744px), 100cqi - 2 * var(--gutter, 23px));
+  --column-width: min(var(--column-limit, 744px), 100cqi - var(--details-inset, 0px) - 2 * var(--gutter, 23px));
   width: var(--column-width);
-  margin-inline-start: calc((100cqi - var(--column-width)) / 2);
+  margin-inline-start: calc((100cqi - var(--details-inset, 0px) - var(--column-width)) / 2);
 }
 #earlier { flex: none; margin: 0 auto 18px; }
 .message { margin: 0 0 22px; }

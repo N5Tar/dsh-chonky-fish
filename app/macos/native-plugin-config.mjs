@@ -18,6 +18,7 @@ const factories = {
   workInspector: 'WORK_INSPECTOR',
   workAttachments: 'WORK_ATTACHMENTS',
   workDictation: 'WORK_DICTATION',
+  workDetails: 'WORK_DETAILS',
   workFiles: 'WORK_FILES',
   workBrowser: 'WORK_BROWSER',
   workAutomation: 'WORK_AUTOMATION',

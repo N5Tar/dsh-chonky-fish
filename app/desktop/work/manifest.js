@@ -27,6 +27,9 @@ export const workAttachments = entry('work.attachments', '附件与文件引用'
   ['work.read', 'work.drafts'], [workWindow.id], composer)
 export const workDictation = entry('work.dictation', '工作台语音输入', 'workDictation',
   ['microphone', 'network'], [workWindow.id], composer)
+export const workDetails = entry('work.details', '会话详情与项目操作', 'workDetails',
+  ['work.read', 'work.edit', 'work.execute', 'process', 'network'], [workWindow.id],
+  { ...initial, introducedAfter: DESKTOP.plugins.preDetailsSchema })
 export const workNotice = entry('work.notice', '鱼鱼工作提醒', 'workNotice', ['work.notify'], [workWindow.id, 'pet.avatar'])
 export const workPlugins = Object.freeze([workWindow, workVisual, workInspector, workFiles, workBrowser,
-  workAutomation, ...Object.values(providers), workNotice, workAttachments, workDictation])
+  workAutomation, ...Object.values(providers), workNotice, workAttachments, workDictation, workDetails])

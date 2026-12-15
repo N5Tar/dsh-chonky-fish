@@ -1,5 +1,8 @@
 T3 Code · provider icons, sidebar presentation, chat Markdown rendering, styles and streaming algorithms
 https://github.com/pingdotgg/t3code/tree/18890592b7090a6e89a36efdc97f11cc642090bb
+ThreadDetailsPanel, threadDetailsCardLayout, GitActionsControl, ProjectScriptsControl, ThreadServersPanel and PortScanner
+https://github.com/pingdotgg/t3code/tree/v0.1.13/apps/web/src/components
+https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/preview/PortScanner.ts
 Composer attachment intake, text paste, speech controls and dictation shortcuts
 https://github.com/pingdotgg/t3code/tree/1b6f3fbea43a5a723a66c6b3a0f20e8dbaf5f468/apps/web/src/components/chat
 https://github.com/pingdotgg/t3code/blob/1b6f3fbea43a5a723a66c6b3a0f20e8dbaf5f468/apps/web/src/components/chat/VoiceLevelLine.tsx

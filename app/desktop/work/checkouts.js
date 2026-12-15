@@ -273,6 +273,24 @@ export function checkouts({ db, transaction, directory, policy, available, push,
     return withProject(id, () => request.type === 'deleteThread' ? remove(request) : change(request))
   }
 
-  return { plan, prepare, projectThreads, refs, update, assertReady, manager,
+  // Bind every details request to a host-owned directory. Unsaved drafts
+  // have no database row and may only target their selected project root.
+  function detailsContext({ projectId, threadId, workspaceId }, write = false) {
+    const base = resolve(projectId)
+    const item = thread.get(threadId)
+    const row = checkout.get(threadId)
+    if ((item && item.projectId !== projectId) || (row?.id || '') !== workspaceId || row?.cleaned) reject(changed)
+    const target = directoryOf(base, row)
+    if (!available(target)) reject(unavailable)
+    manager.assertOutsideRemoval(target.path)
+    if (write) {
+      assertReady(projectId)
+      if (pendingTree(row)) reject('请先创建工作树，或在当前工作副本中操作。')
+      checkFree(target)
+    }
+    return { projectId, threadId, base: base.path, cwd: target.path, tree: !!row?.path, item }
+  }
+
+  return { plan, prepare, projectThreads, refs, update, assertReady, manager, detailsContext, withProject,
     close: () => Promise.allSettled([manager.close(), ...busy.values(), ...reads.values()]) }
 }

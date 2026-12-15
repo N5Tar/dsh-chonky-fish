@@ -217,5 +217,5 @@ export function createTimeline(render, readStep, readAgent, closeInspector) {
     if (event.key === 'Escape' && !get('agentPane').hidden) return agents.close()
     if (event.key === 'Escape' && !get('review').hidden) choose('inline')
   })
-  return { capture, show }
+  return { capture, show, openAgent: agents.open }
 }

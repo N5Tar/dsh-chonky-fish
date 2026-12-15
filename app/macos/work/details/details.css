@@ -1,0 +1,97 @@
+#conversation { position: relative; }
+#conversation #feed { margin-inline-end: var(--details-inset, 0px); }
+#toggleDetails[aria-expanded="true"] { color: var(--cf-accent); background: var(--cf-accent-soft); }
+.dt-card, .dt-menu, .dt-dialog {
+  color: var(--cf-ink); border: 0; text-align: left; font-size: 13px; font-weight: 450;
+  line-height: 1.45; overscroll-behavior: contain; overflow: auto;
+  background: color-mix(in srgb, var(--cf-bg-toolbar) 78%, transparent);
+  backdrop-filter: blur(32px) saturate(1.25); -webkit-backdrop-filter: blur(32px) saturate(1.25);
+}
+.dt-card {
+  position: absolute; top: 12px; right: 12px; width: min(280px, 100% - 24px); max-height: calc(100% - 24px);
+  border-radius: 16px; z-index: 3; box-shadow: 0 0 0 1px var(--cf-ring-strong);
+}
+.dt-card.popover { box-shadow: var(--cf-shadow-floating); background: var(--cf-surface-elevated); }
+.dt-card section { padding: 9px 10px; }
+.dt-card section:empty { display: none; }
+.dt-card section:first-child { padding-top: 8px; }
+.dt-card section + section:not(:empty) { border-top: 1px solid var(--cf-ring); }
+.dt-card h4 { margin: 7px 8px 12px; font-size: 11.5px; font-weight: 550; color: var(--cf-ink-secondary); }
+.dt-card:is([data-density=compact],[data-density=essential]) :is(.dt-environment,.dt-agents,.dt-stats,section:has(.dt-listener)),
+.dt-card[data-density=essential] :is(.dt-open,.dt-repositories) { display: none; }
+.dt-row, .dt-line, .dt-counts, .dt-dialog footer, .dt-dialog header { display: flex; min-width: 0; align-items: center; }
+:is(.dt-card,.dt-menu,.dt-dialog) button {
+  background: none; display: flex; align-items: center; min-width: 0; gap: 9px; text-align: left;
+  border: 0; padding: 5px 9px; color: inherit; font: inherit; border-radius: 7px; min-height: 32px;
+}
+:is(.dt-card,.dt-menu,.dt-dialog) button:is(:hover:enabled,:focus-visible,[aria-expanded=true],[aria-pressed=true]) {
+  background: var(--cf-ring); color: var(--cf-ink);
+}
+.dt-row > button:first-child, .dt-menu .dt-line > button:first-child { flex: 1; }
+.dt-row > button + button { width: 30px; padding: 0; justify-content: center; flex: none; }
+.dt-row > button + button svg { width: 15px; }
+.dt-row :is(svg,img) { flex: none; color: var(--cf-ink-secondary); }
+.dt-row button:disabled { cursor: default; opacity: 1; }
+.dt-counts { flex: none; gap: 8px; font-family: ui-monospace, monospace; white-space: nowrap; }
+.dt-counts b { color: var(--cf-success); font-weight: 500; }
+.dt-counts b+b { color: var(--cf-danger); }
+:is(.dt-card,.dt-menu,.dt-dialog) small, .dt-muted, .dt-caption {
+  font-size: 12px; color: var(--cf-ink-secondary); font-weight: 400;
+}
+.dt-card .dt-row small { margin-left: 3px; }
+.dt-server { display: flex; flex: 1; gap: 1px; flex-direction: column; min-width: 0; font-size: 14px; }
+.dt-server .truncate + .truncate { font-size: 11.5px; color: var(--cf-ink-secondary); }
+.dt-listener button { padding-block: 6px; }
+.dt-row:not(:hover,:focus-within) :is(.dt-stop,.dt-import) { opacity: 0; }
+.dt-card .dt-more { font-size: 12px; color: var(--cf-ink-secondary); margin: auto; }
+.dt-menu {
+  position: fixed; z-index: 120; max-height: min(480px,100dvh - 12px); min-width: 200px; max-width: min(345px,100vw - 12px);
+  padding: 5px; border-radius: 12px; box-shadow: var(--cf-shadow-floating); background: var(--cf-surface-elevated);
+}
+.dt-gap { width: 16px; }
+.dt-repo-actions { margin: 2px 0 5px 12px; border-left: 1px solid var(--cf-ring-strong); padding-left: 4px; }
+.dt-repositories small { max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dt-menu > button, .dt-diff button { width: 100%; }
+.dt-menu hr { border: 0; border-bottom: 1px solid var(--cf-ring); margin: 4px; }
+.dt-menu button, .dt-dialog button { min-height: 30px; }
+.dt-menu button:disabled, .dt-dialog button:disabled { opacity: .55; }
+.dt-menu .dt-line { gap: 1px; }
+.dt-dialog {
+  width: min(472px,100vw - 36px); max-height: 90dvh; padding: 18px; border-radius: 16px;
+  background: var(--cf-surface-solid); box-shadow: var(--cf-shadow-modal);
+}
+.dt-dialog[open] { display: flex; flex-direction: column; gap: 11px; }
+.dt-dialog::backdrop { background: rgb(20 38 63 / 21%); }
+.dt-dialog header { font-size: 15px; justify-content: space-between; }
+.dt-dialog p, .dt-card p { margin: 2px 7px; overflow-wrap: anywhere; }
+.dt-card p { padding: 10px; }
+.dt-dialog footer { justify-content: flex-end; }
+.dt-dialog :is(input:not([type=checkbox]),textarea,select) {
+  appearance: auto; font: inherit; padding: 7px 10px; border: 1px solid var(--cf-ring-strong); background: var(--cf-surface);
+  border-radius: 8px; min-width: 0; color: var(--cf-ink); max-width: 100%; outline-color: var(--cf-accent);
+}
+.dt-dialog input:not([type=checkbox]), .dt-dialog textarea { width: 100%; }
+.dt-dialog textarea { resize: vertical; min-height: 60px; }
+.dt-dialog label:not(.dt-check) { display: grid; gap: 5px; }
+.dt-check, .dt-dialog .dt-line { display: flex; align-items: center; gap: 8px; }
+.dt-dialog input[type=checkbox] { accent-color: var(--cf-accent); }
+.dt-dialog .dt-list { flex: none; max-height: 26dvh; overflow: auto; padding: 8px; background: var(--cf-surface-subtle); border-radius: 9px; }
+.dt-dialog .dt-list label { line-height: 2; }
+.dt-dialog .dt-primary:enabled { background: var(--cf-accent); color: white; padding: 7px 14px; }
+.dt-dialog .dt-primary:hover:enabled { filter: brightness(1.07); }
+.dt-dialog .dt-warn { color: var(--cf-warn); }
+.dt-dialog [role=alert], .dt-card .dt-error { color: var(--cf-danger); overflow-wrap: anywhere; white-space: pre-wrap; }
+.dt-dialog.dt-changes { width: min(1080px,96vw); height: 84dvh; }
+.dt-diff { flex: 1; display: grid; min-height: 0; grid-template-columns: minmax(164px,28%) minmax(0,1fr); gap: 12px; }
+.dt-diff > div { overflow: auto; min-width: 0; }
+.dt-diff > div + div { border-left: 1px solid var(--cf-ring); }
+.dt-diff button { font-size: 12px; }
+.dt-diff .dt-counts { font-size: 11px; }
+.dt-patch .patch { max-height: none; margin: 0; font: 12px/1.7 ui-monospace, monospace; white-space: pre; }
+.dt-patch, .dt-dialog pre { user-select: text; -webkit-user-select: text; }
+.dt-dialog.dt-terminal { width: min(790px,92vw); }
+.dt-dialog pre.dt-terminal {
+  white-space: pre-wrap; overflow-wrap: anywhere; height: 50dvh; overflow: auto; margin: 0; font: 12px/1.6 ui-monospace, monospace;
+  background: var(--cf-ink); color: var(--cf-surface-solid); padding: 12px; border-radius: 10px;
+}
+.dt-terminal button { flex: none; }

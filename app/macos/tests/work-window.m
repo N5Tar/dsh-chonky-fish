@@ -130,7 +130,7 @@ static id attachmentRequest(WKWebView *web, NSDictionary *request) {
 
 static int checkWorkLinks(WKWebView *web, NSURL *project) {
     CHECK(CurrentWork.visuals && [script(web,@"!!window.webkit.messageHandlers.workVisual") boolValue]);
-    CHECK(CurrentWork.browser && [script(web,@"['workFiles','workBrowser','workAutomation','workDictation','workAttachments'].every(k=>!!window.webkit.messageHandlers[k])") boolValue]);
+    CHECK(CurrentWork.browser && [script(web,@"['workFiles','workBrowser','workAutomation','workDictation','workAttachments','workDetails'].every(k=>!!window.webkit.messageHandlers[k])") boolValue]);
     CHECK([script(web,@"!window.webkit.messageHandlers.workLink") boolValue]);
     CHECK([script(web,@"(()=>{const a=document.createElement('a');a.href='https://example.invalid';"
         "document.getElementById('messages').append(a);const ok=!a.dispatchEvent(new MouseEvent('click',"
@@ -313,7 +313,7 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK(worker.standardInput != pet.standardInput && worker.standardOutput != pet.standardOutput);
     CHECK(!worker.environment[@"COMPANION_TEST_ONLY"] && [worker.environment[@"PATH"] isEqual:@"/usr/bin:/bin"]);
     CHECK([worker.environment[@"CODEX_HOME"] isEqual:[worker.environment[@"HOME"] stringByAppendingPathComponent:@"custom-codex"]]);
-    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.attachments,work.dictation"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.attachments,work.dictation,work.details"]);
     CHECK([worker.environment[@"CHONKYFISH_WORK_BROWSER"] hasSuffix:@"/" CHONKYFISH_WORK_BROWSER_TOOL]);
     CHECK([worker.environment[@"CHONKYFISH_WORK_VISUAL"] hasSuffix:@"/" CHONKYFISH_WORK_VISUAL_TOOL]);
     CHECK(!worker.environment[@"CHONKYFISH_WORK_MUTE"] && !companion.isCompanionReadOnly);
@@ -341,6 +341,26 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK([response[@"ok"] boolValue] && [response[@"state"][@"projects"][0][@"path"] isEqual:project.path]);
     CHECK(![response[@"state"][@"threads"] count]);
     NSString *projectID = response[@"state"][@"projects"][0][@"id"];
+    CHECK([response[@"state"][@"details"] boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(work,@"!document.getElementById('toggleDetails').hidden") boolValue]; }, 4));
+    CHECK([script(work,@"if (!document.querySelector('.dt-card')) document.getElementById('toggleDetails').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL {
+        return [script(work,@"!!document.querySelector('.dt-open img') && !!document.querySelector('.dt-import') && "
+            @"!document.querySelector('.dt-card .dt-muted,.dt-card .dt-error')") boolValue];
+    }, 4));
+    NSDictionary *query = @{@"type":@"threadDetails", @"projectId":projectID, @"threadId":NSUUID.UUID.UUIDString.lowercaseString,
+        @"workspaceId":@"", @"input":@{@"action":@"info"}};
+    CHECK([request(work,query)[@"data"][@"cwd"] isEqual:project.path]);
+    NSMutableDictionary *invalidDetails = [query mutableCopy];
+    invalidDetails[@"projectId"] = NSUUID.UUID.UUIDString.lowercaseString;
+    CHECK([request(work,invalidDetails)[@"ok"] isEqual:@NO]);
+    testWindowKey = NO;
+    invalidDetails = [query mutableCopy];
+    invalidDetails[@"input"] = @{@"action":@"saveScript",@"script":@{@"name":@"ignored",@"command":@"pwd"}};
+    CHECK([request(work,invalidDetails)[@"ok"] isEqual:@NO]);
+    testWindowKey = YES;
+    CHECK([script(work,@"document.getElementById('toggleDetails').click();true") boolValue]);
+    NSLog(@"PASS native details, installed editors, current directory and foreground-only mutations");
 
     NSDictionary *session = @{@"type":@"saveSessionDraft", @"threadId":@"86c71f0c-cb37-48f4-94bd-92125f95efce",
         @"projectId":projectID, @"provider":@"codex", @"draft":@"桥接校验"};
@@ -613,7 +633,7 @@ static int runBridge(BOOL muted) {
     NSTask *worker = [CurrentWork.host valueForKey:@"task"];
     CHECK([worker.environment[@"CHONKYFISH_WORK_MUTE"] boolValue] == muted);
     CHECK(!worker.environment[@"FIXTURE_MODE"] && !worker.environment[@"COMPANION_TEST_ONLY"]);
-    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.codex,work.agy,work.notice,work.attachments,work.dictation"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.codex,work.agy,work.notice,work.attachments,work.dictation,work.details"]);
 
     __block NSUInteger count = 0;
     __block WorkNoticeKind received;

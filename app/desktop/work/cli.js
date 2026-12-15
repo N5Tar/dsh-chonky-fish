@@ -199,7 +199,7 @@ export function launchCli(provider, cwd, signal, tools) {
   const path = verifiedPath(provider)
   signal?.throwIfAborted()
   const env = environment(provider)
-  for (const key of ['CHONKYFISH_VISUAL', 'CHONKYFISH_VISUAL_DIR', 'CHONKYFISH_BROWSER', 'CHONKYFISH_BROWSER_SOCKET']) {
+  for (const key of ['CHONKYFISH_VISUAL', 'CHONKYFISH_VISUAL_DIR', 'CHONKYFISH_BROWSER', 'CHONKYFISH_BROWSER_SOCKET', 'CHONKYFISH_WORK_THREAD']) {
     if (tools?.[key]) env[key] = tools[key]
   }
   const child = spawn(path, identities[provider].args, { cwd, env, stdio: 'pipe' })
