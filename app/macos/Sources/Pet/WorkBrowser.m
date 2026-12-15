@@ -1,4 +1,5 @@
 #import "WorkBrowser.h"
+#import "algorithms/WorkInspectorFrame.h"
 #import "WorkMiniPlayer.h"
 #import "algorithms/WorkMiniPlayerLayout.h"
 #import "PetBuildConfig.h"
@@ -16,28 +17,6 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
         parts.user || parts.password || (parts.port && (parts.port.integerValue < 1 ||
         parts.port.integerValue > UINT16_MAX || parts.port.integerValue == privatePort))) return nil;
     return parts.URL;
-}
-
-// Convert DOM client coordinates to AppKit points. Don't let a stale resize
-// update or a fabricated viewport place a site over the workbench's toolbar.
-NSRect WorkInspectorFrame(NSDictionary *message, WKWebView *parent) {
-    for (NSString *key in @[@"x", @"y", @"width", @"height", @"viewportWidth", @"viewportHeight"]) {
-        NSNumber *value = message[key];
-        if (![value isKindOfClass:NSNumber.class] || value == (__bridge id)kCFBooleanTrue ||
-            value == (__bridge id)kCFBooleanFalse || !isfinite(value.doubleValue)) return NSZeroRect;
-    }
-    CGFloat x = [message[@"x"] doubleValue], y = [message[@"y"] doubleValue];
-    CGFloat w = [message[@"width"] doubleValue], h = [message[@"height"] doubleValue];
-    CGFloat vw = [message[@"viewportWidth"] doubleValue], vh = [message[@"viewportHeight"] doubleValue];
-    NSRect bounds = parent.bounds;
-    if (vw <= 0 || vh <= 0 || fabs(vw * parent.pageZoom - NSWidth(bounds)) > 1 ||
-        fabs(vh * parent.pageZoom - NSHeight(bounds)) > 1 || w < 1 || h < 1 ||
-        x < (vw > 1040 ? 210 : 0) || y < CHONKYFISH_WORK_INSPECTOR_TOOLBAR_HEIGHT ||
-        x + w > vw + 1 || y + h > vh + 1) return NSZeroRect;
-    CGFloat sx = NSWidth(bounds) / vw, sy = NSHeight(bounds) / vh;
-    NSRect frame = NSMakeRect(NSMinX(bounds) + x * sx,
-        NSMinY(bounds) + (parent.isFlipped ? y : vh - y - h) * sy, w * sx, h * sy);
-    return NSIntersectionRect(frame, bounds);
 }
 
 // One click-through surface per tab. Only the isolated automation world
@@ -250,9 +229,10 @@ NSRect WorkInspectorFrame(NSDictionary *message, WKWebView *parent) {
     BOOL _compiling;
 }
 
-- (instancetype)initWithWebView:(WKWebView *)parent foreground:(BOOL (^)(void))foreground {
+- (instancetype)initWithWebView:(WKWebView *)parent automation:(BOOL)automation foreground:(BOOL (^)(void))foreground {
     if ((self = [super init])) {
         _parent = parent;
+        _automation = automation;
         _foreground = [foreground copy];
         _tabs = [NSMutableDictionary dictionary];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(hostStopped:)
@@ -420,7 +400,7 @@ NSRect WorkInspectorFrame(NSDictionary *message, WKWebView *parent) {
         surface.layer.borderColor = [NSColor colorWithWhite:0 alpha:.15].CGColor;
         [_parent addSubview:surface positioned:_floating ? NSWindowBelow : NSWindowAbove relativeTo:_floating.player.backdrop];
         [surface addSubview:web];
-        [_parent addSubview:web.pointer positioned:NSWindowAbove relativeTo:surface];
+        if (web.pointer) [_parent addSubview:web.pointer positioned:NSWindowAbove relativeTo:surface];
     }
     if (floating) {
         _floating = web;
@@ -432,9 +412,16 @@ NSRect WorkInspectorFrame(NSDictionary *message, WKWebView *parent) {
     [self changed:web];
 }
 
++ (BOOL)requiresAutomation:(NSDictionary *)body {
+    return body[@"floating"] == (__bridge id)kCFBooleanTrue || [body[@"action"] isEqual:@"control"];
+}
+
 - (void)handle:(NSDictionary *)body reply:(void (^)(id, NSString *))reply {
     NSString *action = body[@"action"], *key = body[@"tab"];
     BOOL floating = body[@"floating"] == (__bridge id)kCFBooleanTrue;
+    if (!_automation && [WorkBrowser requiresAutomation:body]) {
+        reply(nil, @"网页自动化未启用。"); return;
+    }
     if ([action isEqual:@"hide"]) {
         BrowserTab *shown = floating ? _floating : _current;
         if (!key) [self hide];
@@ -458,7 +445,7 @@ NSRect WorkInspectorFrame(NSDictionary *message, WKWebView *parent) {
     BOOL show = [action isEqual:@"show"];
     if (!show && ![self presented:web]) { reply(nil, @"请先打开标签"); return; }
     if ([action isEqual:@"control"]) {
-        web.owner = body[@"owner"];
+        web.owner = _automation ? body[@"owner"] : @"unclaimed";
         [web.pointer setOwner:web.owner];
         [web.player setHuman:[web.owner isEqual:@"human"]];
     } else if (show || [action isEqual:@"navigate"]) {
@@ -494,9 +481,12 @@ NSRect WorkInspectorFrame(NSDictionary *message, WKWebView *parent) {
                 configuration.preferences.javaScriptCanOpenWindowsAutomatically = NO;
                 configuration.preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicySuspend;
                 if (_rules) [configuration.userContentController addContentRuleList:_rules];
-                AgentPointer *pointer = [[AgentPointer alloc] initWithFrame:frame];
-                [configuration.userContentController addScriptMessageHandlerWithReply:pointer
-                    contentWorld:WKContentWorld.defaultClientWorld name:@"agentPointer"];
+                AgentPointer *pointer = nil;
+                if (_automation) {
+                    pointer = [[AgentPointer alloc] initWithFrame:frame];
+                    [configuration.userContentController addScriptMessageHandlerWithReply:pointer
+                        contentWorld:WKContentWorld.defaultClientWorld name:@"agentPointer"];
+                }
                 web = [[BrowserTab alloc] initWithFrame:(NSRect){NSZeroPoint, size} configuration:configuration];
                 web.pointer = pointer;
                 web.tabKey = key;
@@ -505,7 +495,7 @@ NSRect WorkInspectorFrame(NSDictionary *message, WKWebView *parent) {
                 _tabs[key] = web;
                 [self observe:web enabled:YES];
             }
-            web.owner = body[@"owner"];
+            web.owner = _automation ? body[@"owner"] : @"unclaimed";
             [self present:web floating:floating];
             if (floating) {
                 [web.player setHuman:[web.owner isEqual:@"human"]];
@@ -536,7 +526,7 @@ NSRect WorkInspectorFrame(NSDictionary *message, WKWebView *parent) {
 - (void)automate:(NSDictionary *)request reply:(void (^)(NSDictionary *))reply {
     NSDictionary *command = request[@"command"];
     NSString *op = command[@"operation"];
-    if (!_parent || !_foreground() || ![op isKindOfClass:NSString.class]) {
+    if (!_automation || !_parent || !_foreground() || ![op isKindOfClass:NSString.class]) {
         reply(@{@"error":@"Open the workbench for this conversation."});
         return;
     }

@@ -53,6 +53,8 @@ if (!existsSync('attempt')) {
 }
 const active = ['pet.avatar', 'pet.quick-chat', 'desktop.preferences']
 const plugins = ${JSON.stringify(native.map(({ id, native, version }) => ({ id, native, version })))}
+active.push(...plugins.filter(row => row.id.startsWith('work.')).map(row => row.id))
+plugins.find(row => row.native === 'workBrowser').version = 'stale'
 plugins.find(row => row.native === 'avatar').title = '鱼鱼'
 plugins.find(row => row.native === 'quickChat').version = 'stale'
 plugins.find(row => row.native === 'preferences').native = 'other'
@@ -92,6 +94,10 @@ int main(void) {
         assert([host isPluginActive:@"pet.avatar"]);
         assert(![host isPluginActive:@"pet.quick-chat"]);
         assert(![host isPluginActive:@"desktop.preferences"]);
+        assert([host isPluginActive:@"work.workspace"]);
+        assert([host isPluginActive:@"work.files"]);
+        assert(![host isPluginActive:@"work.browser"]);
+        assert(![host isPluginActive:@"work.browser.automation"]);
         assert(!PetPowerGuard.shared.preventIdleSleep);
         assert([[host plugin:@"pet.avatar" revision:@"a"][@"title"] isEqual:@"鱼鱼"]);
         assert(![host requestPlugin:@"unknown" enabled:YES revision:@"a"]);

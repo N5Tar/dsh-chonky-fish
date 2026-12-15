@@ -115,7 +115,7 @@ function QuickLook({ reveal }) {
   const area = useRef()
   const [error, setError] = useState('')
   useLayoutEffect(() => {
-    const host = window.webkit.messageHandlers.workInspector
+    const host = window.webkit.messageHandlers.workFiles
     return trackViewport(area.current,
       bounds => host.postMessage({ action: 'quickLook', href: reveal, ...bounds }),
       () => host.postMessage({ action: 'hideQuickLook' }).catch(() => {}), setError)

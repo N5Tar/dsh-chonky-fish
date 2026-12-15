@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { DESKTOP, ROUTES } from '../../../core/contracts/spec.js'
 import { createResources } from '../../shared/resources/index.js'
 import { desktopPlugins } from '../modules/index.js'
-import { createPluginHost, planPlugins } from '../plugin-host.js'
+import { createPluginHost, createPluginGrantReader, planPlugins } from '../plugin-host.js'
 import { startPageServer } from '../page-server.js'
 import { activeMenus } from '../nav.js'
 
@@ -28,6 +28,8 @@ const testEntry = (id, patch) => ({ ...blank, id, ...patch })
 async function verifyHost() {
   const a = testEntry('a'), b = testEntry('b')
   assert.throws(() => planPlugins([a, a]), /重复/)
+  assert.throws(() => planPlugins([a, { ...b, required: true }]), /授权所有者/)
+  assert.throws(() => planPlugins([a, { ...b, defaultWith: a.id }]), /默认启用组/)
   assert.throws(() => planPlugins([a, { ...b, api: -1 }]), /无效/)
   assert.throws(() => planPlugins([{ ...a, requires: ['b'] }, { ...b, requires: ['a'] }]), /循环/)
   for (const patch of [{ tools: ['test'] }, { views: ['test'] }, { native: 'test' }]) {
@@ -85,6 +87,110 @@ async function verifyHost() {
   console.log('ok 清单冲突、依赖失败、权限变更、局部回滚和逆序释放')
 }
 
+async function verifyWorkGrants() {
+  const dir = join(root, 'work-grants')
+  mkdirSync(dir)
+  const file = join(dir, files.pluginState)
+  const owner = 'work.workspace', visual = 'work.visual', side = 'work.inspector'
+  const filesId = 'work.files', browser = 'work.browser', automation = 'work.browser.automation'
+  const ids = [owner, visual, side, filesId, browser, automation]
+  const definitions = ids.map(id => ({ ...byId(id), start() {} }))
+  const reader = (entries = definitions, activated = ids) => createPluginGrantReader(dir, entries, new Set(activated))
+  const enabled = reader()
+  const row = (host, id) => host.catalog.plugins.find(item => item.id === id)
+  const launch = async (entries = definitions) => {
+    const host = createPluginHost({ definitions: entries, directory: dir, logger })
+    await host.start()
+    return host
+  }
+  assert.throws(() => planPlugins([{ ...byId(side), requires: [] }]), /附属插件/)
+  let host = await launch()
+  assert.deepEqual(host.catalog.active, ids)
+  assert.ok(ids.every(id => !row(host, id).pendingRestart && enabled(byId(id))))
+  assert.ok(!reader(definitions, ids.filter(id => id !== visual))(byId(owner)))
+  const noBrowser = reader(definitions, ids.filter(id => id !== browser))
+  assert.ok(noBrowser(byId(filesId)) && !noBrowser(byId(automation)))
+  set(host, browser, false)
+  assert.ok(enabled(byId(filesId)) && !enabled(byId(automation)))
+  set(host, browser, true)
+  assert.ok(enabled(byId(automation)))
+  await host.close()
+
+  const original = JSON.parse(readFileSync(file, 'utf8'))
+  const legacy = selection => writeFileSync(file, JSON.stringify({
+    schema: DESKTOP.plugins.legacySchema, revision: 'old', selection,
+  }))
+  for (const attached of [{}, { [side]: false, [visual]: false }]) {
+    legacy({ [owner]: original.selection[owner], ...attached })
+    assert.ok(!enabled(byId(owner)))
+    host = await launch()
+    assert.deepEqual(host.catalog.active, ids)
+    assert.ok(enabled(byId(automation)))
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(saved.schema, DESKTOP.plugins.schema)
+    assert.deepEqual(saved.selection, original.selection)
+    assert.notEqual(saved.revision, 'old')
+    await host.close()
+    host = await launch()
+    assert.equal(host.catalog.revision, saved.revision)
+    await host.close()
+  }
+  legacy({ [owner]: original.selection[owner], [automation]: false })
+  host = await launch()
+  assert.deepEqual(host.catalog.active, ids.slice(0, -1))
+  await host.close()
+  for (const disabled of [false, '0'.repeat(64)]) {
+    legacy({ [owner]: disabled })
+    host = await launch()
+    assert.deepEqual(host.catalog.active, [])
+    assert.ok(!row(host, automation).enabled)
+    await host.close()
+  }
+  // Once upgraded, lost grants and changed permissions must not be re-created.
+  writeFileSync(file, JSON.stringify({ ...original, selection: { [owner]: original.selection[owner] } }))
+  host = await launch()
+  assert.deepEqual(host.catalog.active, [])
+  assert.throws(() => set(host, automation, true), /请先启用/)
+  assert.ok(!enabled(byId(owner)))
+  assert.match(row(host, owner).error, /重新授权/)
+  assert.deepEqual(row(host, owner).includes.map(item => item.id), ids.slice(1))
+  set(host, owner, true)
+  assert.equal(row(host, owner).error, undefined)
+  await host.close()
+  host = await launch()
+  assert.deepEqual(host.catalog.active, ids)
+  set(host, automation, false)
+  set(host, owner, false)
+  assert.ok(!enabled(byId(side)) && !enabled(byId(filesId)))
+  assert.deepEqual(row(host, owner).includes.map(item => item.id), [visual, side])
+  set(host, owner, true)
+  assert.ok(!row(host, automation).enabled)
+  await host.close()
+
+  const upgraded = definitions.map(entry => entry.id === side ? { ...entry, version: '2.0.0' }
+    : entry.id === visual || entry.id === browser ? { ...entry, permissions: [...entry.permissions, 'added'] } : entry)
+  for (const id of [visual, side]) {
+    const changed = definitions.map((entry, i) => entry.id === id ? upgraded[i] : entry)
+    assert.ok(!reader(changed)(byId(owner)))
+    host = await launch(changed)
+    assert.deepEqual(host.catalog.active, [])
+    assert.match(row(host, owner).error, /重新授权/)
+    await host.close()
+  }
+  host = await launch(upgraded)
+  set(host, owner, true)
+  await host.close()
+  host = await launch(upgraded)
+  assert.deepEqual(host.catalog.active, [owner, visual, side, filesId])
+  assert.match(row(host, browser).error, /重新授权/)
+  set(host, browser, true)
+  await host.close()
+  host = await launch(upgraded)
+  assert.deepEqual(host.catalog.active, ids.slice(0, -1))
+  await host.close()
+  console.log('ok 工作台合并授权、旧版升级、附属权限变化、独立停用与重启')
+}
+
 async function verifyToggles() {
   const first = await start()
   try {
@@ -102,9 +208,11 @@ async function verifyToggles() {
     set(first, 'desktop.ui-kit', true)
     assert.ok(!first.catalog.plugins.find(p => p.id === 'desktop.ui-kit').pendingRestart)
     assert.ok(!active(first, 'companion.pi'))
-    assert.ok(!active(first, 'work.workspace'))
-    set(first, 'work.workspace', true)
-    for (const id of ['work.codex', 'work.agy', 'work.notice']) set(first, id, true)
+    assert.ok(active(first, 'work.workspace') && active(first, 'work.browser.automation'))
+    for (const id of ['work.codex', 'work.agy', 'work.notice']) {
+      assert.ok(!active(first, id))
+      set(first, id, true)
+    }
     set(first, 'companion.pi', true)
   } finally { await first.close() }
 
@@ -253,6 +361,7 @@ async function verifyControl() {
 
 try {
   await verifyHost()
+  await verifyWorkGrants()
   await verifyToggles()
   await verifyReadOnly()
   await verifyRecovery()

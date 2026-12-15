@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import "WorkBrowser.h"
+#import "algorithms/WorkInspectorFrame.h"
 #import "WorkMiniPlayer.h"
 #import <QuartzCore/QuartzCore.h>
 #import "WorkHostProcess.h"
@@ -168,7 +169,7 @@ int main(int argc, const char **argv) {
         [parent loadHTMLString:@"<script>window.workBrowserChanged = state => { window.last = state }</script>" baseURL:nil];
         CHECK(waitFor(^BOOL { return !parent.loading && parent.URL != nil; }));
         __block BOOL foreground = YES;
-        WorkBrowser *browser = [[WorkBrowser alloc] initWithWebView:parent foreground:^BOOL { return foreground; }];
+        WorkBrowser *browser = [[WorkBrowser alloc] initWithWebView:parent automation:YES foreground:^BOOL { return foreground; }];
         BOOL (^send)(NSDictionary *) = ^BOOL(NSDictionary *message) {
             __block BOOL success = NO;
             [browser handle:message reply:^(id value, NSString *error) { success = !error && [value isEqual:@YES]; }];
@@ -244,11 +245,28 @@ int main(int argc, const char **argv) {
         CHECK(send(show) && siteView(parent) == first);
         [NSNotificationCenter.defaultCenter postNotificationName:ChonkyFishHostStoppedNotification object:PetHostProcess.shared];
         CHECK(!siteView(parent));
+        WorkBrowser *manualBrowser = [[WorkBrowser alloc] initWithWebView:parent automation:NO foreground:^BOOL { return YES; }];
+        __block BOOL accepted = NO;
+        [manualBrowser handle:show reply:^(id value, NSString *error) { accepted = !error && [value isEqual:@YES]; }];
+        CHECK(accepted && siteView(parent) && ![siteView(parent) valueForKey:@"pointer"]);
+        NSMutableDictionary *floatingRequest = [show mutableCopy];
+        floatingRequest[@"floating"] = @YES;
+        for (NSDictionary *command in @[floatingRequest, @{@"action":@"control", @"tab":@"one", @"owner":@"agent"}]) {
+            __block BOOL denied = NO;
+            [manualBrowser handle:command reply:^(id value, NSString *error) { denied = !!error && !value; }];
+            CHECK(denied && !manualBrowser.floatingView);
+        }
+        __block BOOL blocked = NO;
+        [manualBrowser automate:@{@"command":@{@"operation":@"status"}} reply:^(NSDictionary *result) { blocked = !!result[@"error"]; }];
+        CHECK(blocked);
+        [manualBrowser reset];
+        CHECK(!siteView(parent));
         // Real bundled workbench + native website + stdio broker + per-turn CLI.
         WKUserContentController *content = parent.configuration.userContentController;
         BrowserHandler *handler = [BrowserHandler new];
         handler.browser = browser;
-        [content addScriptMessageHandlerWithReply:handler contentWorld:WKContentWorld.pageWorld name:@"workInspector"];
+        for (NSString *name in @[@"workFiles", @"workBrowser", @"workAutomation"])
+            [content addScriptMessageHandlerWithReply:handler contentWorld:WKContentWorld.pageWorld name:name];
         NSString *bootstrap = @"window.initialWorkSelection={projectId:'p',threadId:'a'};"
             "Object.defineProperty(document,'hidden',{value:false});"
             "Object.defineProperty(window.webkit.messageHandlers,'work',{value:{postMessage:m=>{if(m.type==='snapshot')window.first=m}}})";

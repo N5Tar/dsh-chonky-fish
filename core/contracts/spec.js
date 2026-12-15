@@ -258,7 +258,8 @@ export const DESKTOP = Object.freeze({
     maxTitleChars: 48,
   }),
   plugins: Object.freeze({
-    schema: 1,
+    schema: 2,
+    legacySchema: 1,
     api: 1,
     startupTimeoutMs: 30000,
     shutdownTimeoutMs: 5000,

@@ -32,7 +32,7 @@
   // Hold this wrapper until the end. WebKit can collect an unreferenced
   // wrapper and lose the test's JS-only property during syntax highlighting.
   const handlers = window.webkit.messageHandlers
-  Object.defineProperty(handlers, 'workInspector', { value: {
+  Object.defineProperty(handlers, 'workFiles', { value: {
     async postMessage({ action, href, page }) {
       if (action === 'list') return { kind: 'directory', entries: [] }
       if (action !== 'read' || !href.startsWith(root)) throw new Error('Unexpected inspector request')

@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { DESKTOP } from '../../core/contracts/spec.js'
 import { desktopPlugins } from '../desktop/modules/index.js'
+import { activationRequirements } from '../desktop/plugin-host.js'
 import { MENUS } from '../desktop/nav.js'
 import { FULL_ACCESS_NOTICE } from '../desktop/pi-host.js'
 
@@ -15,6 +16,9 @@ const factories = {
   work: 'WORK',
   workVisual: 'WORK_VISUAL',
   workInspector: 'WORK_INSPECTOR',
+  workFiles: 'WORK_FILES',
+  workBrowser: 'WORK_BROWSER',
+  workAutomation: 'WORK_AUTOMATION',
   workNotice: 'WORK_NOTICE',
   codex: 'WORK_CODEX',
   agy: 'WORK_AGY',
@@ -37,9 +41,14 @@ export function nativePluginConfig(plugins) {
     if (!plugin) throw new Error('Missing macOS plugin factory: ' + key)
     const name = 'CHONKYFISH_PLUGIN_' + macro
     defines.push('#define ' + name + ' ' + JSON.stringify(plugin.id))
-    versions.push('@' + name + ': @[' + [key, plugin.version].map(s => '@' + JSON.stringify(s)).join(', ') + ']')
+    // A native owner cannot run if a required attached factory failed to bind.
+    const dependencies = activationRequirements(plugin, plugins).map(id => '@' + JSON.stringify(id))
+    versions.push(`@${name}: @[@"${key}", @${JSON.stringify(plugin.version)}, @[${dependencies.join(', ')}]]`)
   }
   defines.push('#define CHONKYFISH_NATIVE_FACTORIES @{' + versions.join(', ') + '}')
+  const work = plugins.filter(p => p.group === 'work' && p.native)
+  defines.push('#define CHONKYFISH_WORK_FACTORIES @[' +
+    work.map(p => '@CHONKYFISH_PLUGIN_' + factories[p.native]).join(', ') + ']')
   return defines.join('\n')
 }
 

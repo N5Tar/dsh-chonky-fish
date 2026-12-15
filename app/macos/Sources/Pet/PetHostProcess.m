@@ -31,9 +31,24 @@ static NSSet<NSString *> *ActivePlugins(NSDictionary *catalog) {
         NSString *identifier = row[@"id"];
         NSArray *binding = factories[identifier];
         if (![catalog[@"active"] containsObject:identifier]) continue;
+        if (!binding && row[@"native"]) continue;
         if (binding && (![binding[0] isEqual:row[@"native"]] || ![binding[1] isEqual:row[@"version"]])) continue;
         [active addObject:identifier];
     }
+    // The JS catalog predates native version checks. Removing one mismatched
+    // factory can also invalidate its owner and transitive dependents.
+    NSUInteger previous;
+    do {
+        previous = active.count;
+        for (NSString *identifier in active.allObjects) {
+            NSArray *binding = factories[identifier];
+            for (NSString *dependency in binding[2]) {
+                if ([active containsObject:dependency]) continue;
+                [active removeObject:identifier];
+                break;
+            }
+        }
+    } while (active.count != previous);
     return active;
 }
 

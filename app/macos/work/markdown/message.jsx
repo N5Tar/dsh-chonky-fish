@@ -28,6 +28,11 @@ function Link({ href, children, id, 'data-footnote-ref': ref, 'data-footnote-bac
   }
   const target = destination(href, cwd)
   if (!target) return <>{children}</>
+  const ports = window.webkit?.messageHandlers
+  if (!(target.path ? ports?.workFiles : ports?.workBrowser)) {
+    const plugin = target.path ? '文件树与预览' : '内嵌浏览器'
+    return <span title={`${target.path || target.href} · 「${plugin}」未启用`}>{children}</span>
+  }
   return <a href={target.href} title={target.path || target.href} data-line={target.line}
     className={target.path ? 'chat-markdown-file-link' : undefined}>{target.path && <FileIcon path={target.path} />}{children}</a>
 }
@@ -50,11 +55,11 @@ function Image({ src, alt, node }) {
   const name = alt || node.properties.dataMarkdownTitle || '图片'
   const inline = /^data:image\/(?:png|gif|webp|jpeg);base64,[a-z\d+/]+=*$/i.test(original)
   const target = inline ? null : destination(original, cwd)
-  const image = inline ? original : target?.path ? target.href.replace(/^file:/, __IMAGE_SCHEME__ + ':') : null
+  const sidebar = target?.path && window.webkit?.messageHandlers?.workFiles
+  const image = inline ? original : sidebar ? target.href.replace(/^file:/, __IMAGE_SCHEME__ + ':') : null
   if (!image || failed === image) {
     return target ? <Link href={target.href}>{name}</Link> : <span>{name}</span>
   }
-  const sidebar = target?.path && window.webkit?.messageHandlers?.workInspector
   return <>
     <button type="button" className="markdown-image" data-preview-href={sidebar ? target.href : undefined}
       aria-label={(sidebar ? '在侧栏打开' : '放大') + name} onClick={sidebar ? undefined : () => setExpanded(true)}>

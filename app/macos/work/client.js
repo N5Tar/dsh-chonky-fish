@@ -331,7 +331,10 @@ get('draft').addEventListener('keydown', event => {
 })
 get('save').addEventListener('click', () => workspace.save())
 get('send').addEventListener('click', event => followUps.submit(event.metaKey))
-window.addEventListener('pagehide', () => workspace.flush())
+window.addEventListener('pagehide', event => {
+  workspace.flush()
+  if (!event.persisted) inspector.dispose()
+})
 window.receiveWork = reply => workspace.receive(reply)
 window.flushWorkDrafts = () => workspace.flush()
 workspace.action('snapshot')

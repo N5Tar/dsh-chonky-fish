@@ -8,12 +8,65 @@
 #import <sys/stat.h>
 #import <unistd.h>
 
+// Only use existing files inside a host-validated checkout. Check both the
+// clicked path and the resolved target, including links in parent directories.
+NSURL *WorkLinkDestination(NSString *href, NSArray<NSString *> *roots, BOOL image) {
+    NSString *decoded = href.stringByRemovingPercentEncoding;
+    if (!decoded || [decoded rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+        [decoded rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) return nil;
+    NSURLComponents *url = [NSURLComponents componentsWithString:href];
+    if (url.user || url.password) return nil;
+    NSString *scheme = url.scheme.lowercaseString;
+    if (!image && ([scheme isEqual:@"https"] || [scheme isEqual:@"http"])) return url.host.length ? url.URL : nil;
+    if (![scheme isEqual:(image ? @CHONKYFISH_WORK_IMAGE_SCHEME : @"file")] || url.host.length || url.port || url.query) return nil;
+    NSString *path = url.path;
+    if (![path hasPrefix:@"/"] || path.length > CHONKYFISH_WORK_MAX_PATH ||
+        [path.pathComponents containsObject:@".."] || [path.pathComponents containsObject:@"."]) return nil;
+    for (NSString *root in roots) {
+        if (![root isKindOfClass:NSString.class] || root.length <= 1 || !root.absolutePath) continue;
+        NSString *prefix = [root stringByAppendingString:@"/"];
+        if (![path hasPrefix:prefix] && ![path isEqual:root]) continue;
+        char resolved[PATH_MAX];
+        if (!realpath(path.fileSystemRepresentation, resolved)) return nil;
+        NSString *target = @(resolved);
+        if ([target hasPrefix:prefix] || [target isEqual:root]) return [NSURL fileURLWithPath:target];
+    }
+    return nil;
+}
+
+// Never follow a replacement symlink between validation and opening the file.
+// Read a bounded regular file, with a matching extension and raster signature.
+NSData *WorkImageData(NSURL *file, NSString **mime) {
+    NSString *ext = file.pathExtension.lowercaseString;
+    if (![@[@"png", @"jpg", @"jpeg", @"gif", @"webp"] containsObject:ext]) return nil;
+    int fd = open(file.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW_ANY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) return nil;
+    struct stat info;
+    if (fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_nlink != 1 ||
+        info.st_size < 12 || info.st_size > CHONKYFISH_WORK_MAX_IMAGE_BYTES) {
+        close(fd);
+        return nil;
+    }
+    NSFileHandle *handle = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+    NSUInteger size = (NSUInteger)info.st_size;
+    NSData *data = [handle readDataUpToLength:size error:NULL];
+    [handle closeAndReturnError:NULL];
+    if (data.length != size) return nil;
+    const unsigned char *b = data.bytes;
+    if ([ext isEqual:@"png"] && !memcmp(b, "\x89PNG\r\n\x1a\n", 8)) *mime = @"image/png";
+    else if (([ext isEqual:@"jpg"] || [ext isEqual:@"jpeg"]) && !memcmp(b, "\xff\xd8\xff", 3)) *mime = @"image/jpeg";
+    else if ([ext isEqual:@"gif"] && (!memcmp(b, "GIF87a", 6) || !memcmp(b, "GIF89a", 6))) *mime = @"image/gif";
+    else if ([ext isEqual:@"webp"] && !memcmp(b, "RIFF", 4) && !memcmp(b + 8, "WEBP", 4)) *mime = @"image/webp";
+    else return nil;
+    return data;
+}
+
 static NSDictionary *Unavailable(void) {
     return @{@"error": @"无法读取文件，请检查路径和 macOS 访问权限。"};
 }
 
 // Only the trusted workbench can request explicit previews. Automatic image
-// requests still use the checkout-scoped image scheme in WorkWindow.
+// requests still use the checkout-scoped image scheme in WorkFilePanel.
 NSURL *WorkPreviewURL(NSString *href) {
     if (![href isKindOfClass:NSString.class] || ![href hasPrefix:@"file:///"]) return nil;
     NSURLComponents *url = [NSURLComponents componentsWithString:href];

@@ -101,6 +101,7 @@ const compiled = spawnSync('clang', [
     'WorkPreviewOffice.m',
     'WorkBrowser.m',
     'WorkMiniPlayer.m',
+    'WorkFilePanel.m',
     'WorkVisualStore.m',
     'PetPowerGuard.m',
     'PetHostProcess.m',

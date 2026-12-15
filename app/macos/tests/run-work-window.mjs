@@ -43,7 +43,7 @@ function compile(config) {
     ...['Cocoa', 'WebKit', 'IOKit', 'Intents', 'QuartzCore', 'CoreGraphics', 'ImageIO', 'QuickLookUI'].flatMap(name => ['-framework', name]),
     '-larchive', join(src, 'WorkPreviewOffice.m'),
     '-o', join(temp, 'work-test'), fileURLToPath(new URL('./work-window.m', import.meta.url)),
-    ...['PetPowerGuard', 'PetHostProcess', 'WorkHostProcess', 'WorkVisualStore', 'WorkBrowser', 'WorkMiniPlayer', 'WorkPreviewFiles', 'PetChatClient', 'PetOverlayLayout',
+    ...['PetPowerGuard', 'PetHostProcess', 'WorkHostProcess', 'WorkVisualStore', 'WorkBrowser', 'WorkMiniPlayer', 'WorkFilePanel', 'WorkPreviewFiles', 'PetChatClient', 'PetOverlayLayout',
       'PetQuickInputView', 'PetSpeechBubbleView'].map(name => join(src, name + '.m')),
   ], { stdio: 'inherit' })
 }
@@ -82,6 +82,17 @@ try {
     assert.equal(readFileSync(selection, 'utf8').includes('仅存本机'), false)
   } finally { db.close() }
   console.log('PASS single macOS panel with isolated companion and work pages, authorization, navigation, RPC, draft and shutdown')
+
+  await configure('work.workspace')
+  await configure('work.browser', false)
+  run('files')
+  await configure('work.files', false)
+  run('none')
+  await configure('work.browser')
+  await configure('work.browser.automation', false)
+  run('manual')
+  await configure('work.files')
+  await configure('work.browser.automation')
 
   // Only this second executable uses simulated children. No live provider executable or account is accessed.
   const fixture = fileURLToPath(new URL('./work-bridge-fixture.mjs', import.meta.url))

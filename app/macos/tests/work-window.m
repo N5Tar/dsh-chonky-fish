@@ -122,7 +122,7 @@ static BOOL imageLoads(WKWebView *web, NSURL *file) {
 
 static int checkWorkLinks(WKWebView *web, NSURL *project) {
     CHECK(CurrentWork.visuals && [script(web,@"!!window.webkit.messageHandlers.workVisual") boolValue]);
-    CHECK(CurrentWork.browser && [script(web,@"!!window.webkit.messageHandlers.workInspector") boolValue]);
+    CHECK(CurrentWork.browser && [script(web,@"['workFiles','workBrowser','workAutomation'].every(k=>!!window.webkit.messageHandlers[k])") boolValue]);
     CHECK([script(web,@"!window.webkit.messageHandlers.workLink") boolValue]);
     CHECK([script(web,@"(()=>{const a=document.createElement('a');a.href='https://example.invalid';"
         "document.getElementById('messages').append(a);const ok=!a.dispatchEvent(new MouseEvent('click',"
@@ -177,12 +177,12 @@ static int checkWorkLinks(WKWebView *web, NSURL *project) {
     [largeFile closeAndReturnError:NULL];
     CHECK([script(web,@"Object.defineProperty(document,'hidden',{value:false,configurable:true});true") boolValue]);
     [CurrentWork activateWorkLink:@{@"href":large.absoluteString,@"external":@NO,@"line":@0}];
-    CHECK(waitUntil(^BOOL { return [CurrentWork.quickLook.previewItem.previewItemURL.path isEqual:large.path]; },4));
-    CHECK(CurrentWork.quickLook.superview == web);
+    CHECK(waitUntil(^BOOL { return [CurrentWork.files.quickLook.previewItem.previewItemURL.path isEqual:large.path]; },4));
+    CHECK(CurrentWork.files.quickLook.superview == web);
     openedLink = nil;
     [CurrentWork activateWorkLink:@{@"href":@"http://127.0.0.1:1/",@"external":@NO,@"line":@0}];
     CHECK(waitUntil(^BOOL { return [script(web,@"document.querySelector('#inspector input[type=url]')?.value==='http://127.0.0.1:1/'") boolValue]; }, 4));
-    CHECK(!CurrentWork.quickLook);
+    CHECK(!CurrentWork.files.quickLook);
     CHECK([script(web,@"delete document.hidden") boolValue]);
     CHECK(!openedLink);
     CHECK([script(web,@"document.querySelector('#inspector button[aria-label=关闭侧栏]').click();document.getElementById('inspector').hidden") boolValue]);
@@ -285,7 +285,7 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK(worker.standardInput != pet.standardInput && worker.standardOutput != pet.standardOutput);
     CHECK(!worker.environment[@"COMPANION_TEST_ONLY"] && [worker.environment[@"PATH"] isEqual:@"/usr/bin:/bin"]);
     CHECK([worker.environment[@"CODEX_HOME"] isEqual:[worker.environment[@"HOME"] stringByAppendingPathComponent:@"custom-codex"]]);
-    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation"]);
     CHECK([worker.environment[@"CHONKYFISH_WORK_BROWSER"] hasSuffix:@"/" CHONKYFISH_WORK_BROWSER_TOOL]);
     CHECK([worker.environment[@"CHONKYFISH_WORK_VISUAL"] hasSuffix:@"/" CHONKYFISH_WORK_VISUAL_TOOL]);
     CHECK(!worker.environment[@"CHONKYFISH_WORK_MUTE"] && !companion.isCompanionReadOnly);
@@ -585,7 +585,7 @@ static int runBridge(BOOL muted) {
     NSTask *worker = [CurrentWork.host valueForKey:@"task"];
     CHECK([worker.environment[@"CHONKYFISH_WORK_MUTE"] boolValue] == muted);
     CHECK(!worker.environment[@"FIXTURE_MODE"] && !worker.environment[@"COMPANION_TEST_ONLY"]);
-    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.codex,work.agy,work.notice,work.visual,work.inspector"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.codex,work.agy,work.notice"]);
 
     __block NSUInteger count = 0;
     __block WorkNoticeKind received;
@@ -796,6 +796,40 @@ static int runRestore(void) {
     return 0;
 }
 
+static int runPanelPlugins(BOOL files, BOOL browser) {
+    CHECK(PetHostProcess.shared.ensureRunningPort > 0 && WorkEnabled());
+    OpenWorkWindow();
+    CHECK(waitUntil(^BOOL {return CurrentWork.web.URL && !CurrentWork.web.loading &&
+        [script(CurrentWork.web,@"!!document.querySelector('#choose:not(:disabled)')") boolValue];}, 7));
+    CHECK((CurrentWork.files != nil) == files && (CurrentWork.browser != nil) == browser);
+    CHECK(!CurrentWork.browser.automation && !CurrentWork.host.browserRequest);
+    NSTask *worker = [CurrentWork.host valueForKey:@"task"];
+    CHECK(worker.running && !worker.environment[@"CHONKYFISH_WORK_BROWSER"]);
+    CHECK([script(CurrentWork.web, @"!!window.webkit.messageHandlers.workFiles") boolValue] == files);
+    CHECK([script(CurrentWork.web, @"!!window.webkit.messageHandlers.workBrowser") boolValue] == browser);
+    CHECK([script(CurrentWork.web, @"!!window.workBrowserChanged") boolValue] == browser);
+    CHECK([script(CurrentWork.web, @"!!window.openWorkPreview") boolValue] == (files || browser));
+    CHECK([script(CurrentWork.web, @"!window.webkit.messageHandlers.workAutomation && !window.workBrowserTarget && !window.workMiniPlayerAction") boolValue]);
+    if (files) {
+        NSOperationQueue *reads = [CurrentWork.files valueForKey:@"previewReads"];
+        reads.suspended = YES;
+        __block NSUInteger replies = 0;
+        __block BOOL cancelled = NO;
+        [CurrentWork.files handle:@{@"action":@"read", @"page":@1, @"href":CurrentWork.document.absoluteString}
+            inView:CurrentWork.web below:nil foreground:YES reply:^(id value, NSString *error) {
+                replies++;
+                cancelled = !value && [error containsString:@"已断开"];
+            }];
+        CHECK(reads.operationCount == 1);
+        [CurrentWork.files reset];
+        reads.suspended = NO;
+        CHECK(waitUntil(^BOOL {return replies && !reads.operationCount;}, 2));
+        CHECK(replies == 1 && cancelled);
+    }
+    NSLog(@"PASS independent panel activation files=%d browser=%d, no automation or CLI adapter", files, browser);
+    return 0;
+}
+
 static int runChatRestore(void) {
     NSInteger port = PetHostProcess.shared.ensureRunningPort;
     CHECK(port && !WorkEnabled());
@@ -813,6 +847,9 @@ int main(int argc, const char *argv[]) {
         int result;
         if (strcmp(argv[1],"restore") == 0) result = runRestore();
         else if (strcmp(argv[1],"chat") == 0) result = runChatRestore();
+        else if (strcmp(argv[1],"files") == 0) result = runPanelPlugins(YES, NO);
+        else if (strcmp(argv[1],"manual") == 0) result = runPanelPlugins(NO, YES);
+        else if (strcmp(argv[1],"none") == 0) result = runPanelPlugins(NO, NO);
         else if (muted || strcmp(argv[1],"bridge") == 0) result = runBridge(muted);
         else result = run(strcmp(argv[1],"enabled") == 0,[NSURL fileURLWithPath:@(argv[2]) isDirectory:YES]);
         [NSUserDefaults.standardUserDefaults synchronize];

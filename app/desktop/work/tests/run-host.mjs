@@ -18,7 +18,7 @@ const privateData = join(directory, DESKTOP.files.workDirectory)
 const folder = join(home, '客户 <访谈> & 报告')
 const personal = join(data, HOME_DIR)
 const worker = fileURLToPath(new URL('../host.js', import.meta.url))
-const env = { CHONKYFISH_WORK_PLUGINS: 'work.workspace', HOME: home, TMPDIR: home, DSH_HOME: dsh, CHONKYFISH_DESKTOP_HOME: data, PATH: home }
+const env = { CHONKYFISH_WORK_PLUGINS: 'work.workspace,work.visual,work.inspector', HOME: home, TMPDIR: home, DSH_HOME: dsh, CHONKYFISH_DESKTOP_HOME: data, PATH: home }
 const draft = '仅工作窗口可见\n整理访谈提纲 🐳 <img onerror="alert(1)">'
 const snapshot = { type: 'snapshot', requestId: 'S' }
 const quiet = { warn() {}, info() {} }
@@ -72,11 +72,12 @@ try {
   writeFileSync(notes, '保留原始记录')
   const start = await first()
   try {
-    assert.equal(start.catalog.active.includes('work.workspace'), false)
-    denied()
+    assert.ok(start.catalog.active.includes('work.workspace'))
     assert.equal(existsSync(privateData), false)
+    control(start, 'work.workspace', false)
+    denied()
+    assert.ok(start.catalog.active.includes('work.workspace'))
     control(start, 'work.workspace', true)
-    assert.ok(!start.catalog.active.includes('work.workspace'))
   } finally { await start.close() }
   const companion = await first()
   const child = launch()

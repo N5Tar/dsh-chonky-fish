@@ -1,16 +1,13 @@
-import { isPluginGranted } from '../plugin-host.js'
-import { workWindow, providers, workNotice, workVisual, workInspector } from './manifest.js'
+import { providers, workNotice, workVisual, workAutomation } from './manifest.js'
 import { createInstallationMonitor, launchCli } from './cli.js'
 import { createModelCatalog } from './models.js'
 import { runTurn } from './protocol/index.js'
 import { Connection } from './protocol/rpc.js'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 
-export function workRunner(directory, plugins, muted, broker) {
-  const enabled = entry => plugins.has(entry.id) && isPluginGranted(directory, entry)
-  if (!enabled(workWindow)) throw new Error()
+export function workRunner(directory, enabled, muted, broker) {
   const monitor = createInstallationMonitor()
-  const health = name => enabled(workWindow) && Object.hasOwn(providers, name) && enabled(providers[name])
+  const health = name => Object.hasOwn(providers, name) && enabled(providers[name])
     ? monitor.inspect(name)
     : { available: false, reason: '请在插件中启用工作台和对应执行器，然后重启应用。', model: '' }
   const catalog = createModelCatalog(health, { directory })
@@ -37,7 +34,7 @@ export function workRunner(directory, plugins, muted, broker) {
       await Promise.allSettled([monitor.close(), catalog.close(), ...history.values()])
     },
     async agentThreads(options) {
-      const allowed = () => !shutdown.signal.aborted && enabled(workWindow) && enabled(providers.codex)
+      const allowed = () => !shutdown.signal.aborted && enabled(providers.codex)
       if (!allowed()) return null
       const key = options.turnId
       if (!history.has(key)) {
@@ -47,7 +44,7 @@ export function workRunner(directory, plugins, muted, broker) {
       const rows = await history.get(key)
       return allowed() ? rows : null
     },
-    notices: () => !muted && enabled(workWindow) && enabled(workNotice),
+    notices: () => !muted && enabled(workNotice),
     async branchName(options) {
       if (!health('codex').available || options.signal.aborted) return null
       const { generateBranchName } = await import('./branch-name.js')
@@ -59,11 +56,11 @@ export function workRunner(directory, plugins, muted, broker) {
       if (!info.available) return { status: 'failed', error: info.reason }
       let cli, visual, browser
       try {
-        if (plugins.has(workVisual.id)) {
+        if (enabled(workVisual)) {
           const { createVisualSession } = await import('./visuals.js')
           visual = createVisualSession(process.env.CHONKYFISH_WORK_VISUAL, options.onEvent, signal)
         }
-        if (plugins.has(workInspector.id)) {
+        if (broker && enabled(workAutomation)) {
           const { createBrowserSession } = await import('./browser.js')
           browser = await createBrowserSession(process.env.CHONKYFISH_WORK_BROWSER, broker, options)
         }

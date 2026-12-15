@@ -5,7 +5,7 @@
   const channel = new MessageChannel()
   async function wait(test, reason) {
     const until = performance.now() + 1600
-    while (!test()) {
+    while (!await test()) {
       if (performance.now() > until) throw new Error(reason + ' · ' + get('inspector').innerText.slice(0, 150))
       await new Promise(resolve => {
         channel.port1.onmessage = resolve
@@ -15,16 +15,29 @@
   }
   const calls = []
   const handlers = window.webkit.messageHandlers
+  check(!window.workBrowserTarget && !window.openWorkPreview && !window.workBrowserChanged, 'plugins started before activation')
   Object.defineProperty(document, 'hidden', {value:false})
-  Object.defineProperty(handlers, 'workInspector', { value: {
+  let rejectNext = false, redirect
+  const bridge = {
     async postMessage(m) {
       calls.push(m)
+      if (m.action === 'navigate' && redirect) {
+        window.workBrowserChanged({tab:m.tab, url:redirect, loading:false})
+        redirect = undefined
+      }
+      if (rejectNext && m.floating && m.action === 'show') {
+        rejectNext = false
+        throw new Error('mount rejected')
+      }
       if (m.action === 'list') return { kind: 'directory', entries: m.href.endsWith('/src')
         ? [{ name: 'app.js', directory: false }] : [{name: 'src', directory: true}] }
       if (m.action === 'read') return { kind:'text', text:'first\nsecond' }
       return true
     }
-  } })
+  }
+  for (const name of ['workFiles','workBrowser','workAutomation']) {
+    Object.defineProperty(handlers, name, { value: bridge, configurable: true })
+  }
   const project = { id:'p', name:'测试', path:'/project' }
   const a = { id:'a', projectId:'p', title:'主对话', worktreePath:'/tree', provider:'codex', status:'completed', draft:'未发送的内容',
     messages:[
@@ -157,7 +170,7 @@
   check(calls.at(-1).action === 'hide' && calls.at(-1).tab === tabId &&
     (await command('status')).error?.includes('not visible'), 'player leaked into a different thread')
   q('.thread[data-thread-id=a]').click()
-  check((await status()).floating && panel.hidden, 'return to running thread did not restore mini player')
+  await wait(async () => (await status()).floating && panel.hidden, 'return to running thread did not restore mini player')
   get('showFiles').click()
   await wait(() => q('.file-tree'), 'files alongside mini player')
   check((await status()).floating, 'opening the tree dismissed an unrelated preview')
@@ -170,6 +183,8 @@
   get('workSettings').showModal()
   const lastSurface = () => calls.findLast(c => c.tab === tabId && c.floating)
   await wait(() => lastSurface().action === 'hide', 'modal should hide floating website')
+  const hidden = await status()
+  check(!hidden.visible && !hidden.floating, 'CLI saw a floating tab behind a modal')
   get('workSettings').close()
   await wait(() => lastSurface().action === 'show', 'restore player after settings')
   window.workMiniPlayerAction(tabId, 'control')
@@ -182,16 +197,82 @@
   window.workMiniPlayerAction(tabId, 'dismiss')
   check(!(await status()).visible && !calls.some(c => c.tab === tabId && c.action === 'close'), 'dismiss closed the document')
   await command('open', {tabId})
-  check((await status()).floating && panel.hidden, 'explicit reopen did not restore floating tab')
+  await wait(async () => (await status()).floating && panel.hidden, 'explicit reopen did not restore floating tab')
   const next = await command('open', {url, reuseExistingTab:false})
   check(next.tabId !== tabId && !(await status()).floating, 'agent target matched by URL')
   window.workMiniPlayerAction(tabId, 'dock')
   check(panel.hidden, 'stale mini player stole focus')
   await command('close', {tabId:next.tabId})
   check(panel.hidden && calls.some(c => c.tab === next.tabId && c.action === 'close'), 'agent close reopened the panel')
+  rejectNext = true
+  const failed = await command('open', { url, reuseExistingTab:false })
+  const retry = { tabId: failed.tabId }
+  const frames = () => calls.filter(c => c.tab === failed.tabId && c.action === 'show')
+  const failure = await command('status', retry)
+  const badTab = failure.tabs.find(t => t.tabId === failed.tabId)
+  check(!badTab.visible && !badTab.floating && failure.loadError === 'mount rejected', 'failed mount reported as visible')
+  await command('open', retry)
+  check(frames().length === 2 && !(await command('status', retry)).loadError, 'explicit reopen did not retry')
+  window.workBrowserChanged({tab:retry.tabId, url, loading:false, error:'network offline'})
+  const navigations = () => calls.filter(c => c.tab === retry.tabId && c.action === 'navigate')
+  check((await command('status', {...retry, poll:true})).error === 'network offline' &&
+    !navigations().length, 'poll navigated again after a load error')
+  redirect = url + '/redirect'
+  const restoredPage = await command('open', retry)
+  check(navigations().length === 1 && navigations()[0].url === url && !restoredPage.loading &&
+    restoredPage.url === url + '/redirect' && !restoredPage.loadError, 'native completion lost on same-URL retry')
+  await command('close', retry)
+  rejectNext = true
+  const stale = await command('open', { url, reuseExistingTab:false })
+  const change = { tabId:stale.tabId, url:url + '/new' }
+  check((await command('open', change)).resumeOpen, 'new URL should remount before navigating')
+  await command('open', { ...change, poll:true })
+  check(calls.some(c => c.tab === stale.tabId && c.action === 'navigate' && c.url === change.url), 'retry lost new URL')
+  await command('close', {tabId:stale.tabId})
   await command('open', {tabId})
   turn('completed')
   check(calls.at(-1).action === 'hide' && calls.at(-1).tab === tabId && panel.hidden, 'turn leaked mini player')
+  check((await window.workBrowserTarget({threadId:'a',turnId:null,command:{operation:'open',url}})).error,
+    'empty turn ID reactivated completed automation')
+  const previous = window.workBrowserTarget
+  delete handlers.workAutomation
+  turn('running')
+  check(!window.workBrowserTarget && !window.workMiniPlayerAction && window.workBrowserChanged &&
+    calls.some(c => c.action === 'close' && c.tab === tabId), 'automation survived disposal')
+  check((await previous({ threadId:'a', turnId:'run', command:{ operation:'open', url } })).error,
+    'old controller retained access after disposal')
+  delete handlers.workFiles
+  turn('running')
+  check(get('showFiles').hidden && !get('showBrowser').hidden, 'manual toolbar')
+  window.openWorkPreview('file:///tree/src/app.js')
+  check(panel.hidden, 'disabled files opened a tab')
+  window.openWorkPreview(url)
+  await wait(() => q('.web-tools input')?.value === url && tabs().length === 1, 'first browser-only tab')
+  check(!q('.takeover'), 'manual browser has automation controls')
+  pick('close')
+  await wait(() => panel.hidden && calls.at(-1).action === 'close', 'first browser-only tab could not close')
+  delete handlers.workBrowser
+  Object.defineProperty(handlers, 'workFiles', {value:bridge, configurable:true})
+  turn('completed')
+  check(!get('showFiles').hidden && get('showBrowser').hidden && !window.workBrowserChanged, 'files toolbar')
+  window.openWorkPreview(url)
+  check(panel.hidden, 'disabled browser opened a tab')
+  get('showFiles').click()
+  await wait(() => q('.file-tree'), 'files without browser')
+  check(!q('.tab-picker option[value=new]') && !q('[data-action=new]'), 'file-only menu created browser tabs')
+  delete handlers.workFiles
+  turn('completed')
+  check(panel.hidden && get('inspectButtons').hidden && !window.openWorkPreview && !get('showFiles').onclick,
+    'inactive inspector retained handlers')
+  for (const name of ['workBrowser','workAutomation']) {
+    Object.defineProperty(handlers, name, {value:bridge, configurable:true})
+  }
+  turn('running')
+  const restored = await command('open', {url})
+  await wait(() => calls.some(c => c.tab === restored.tabId && c.action === 'show' && c.floating), 'reactivate')
+  window.receiveWork({type:'disconnected'})
+  check(!window.workBrowserChanged && !window.workBrowserTarget && !window.openWorkPreview &&
+    calls.some(c => c.tab === restored.tabId && c.action === 'close'), 'disconnect retained browser')
   check(!window.calls.length && handlers === window.webkit.messageHandlers, 'unexpected work command')
   channel.port1.close()
   channel.port2.close()

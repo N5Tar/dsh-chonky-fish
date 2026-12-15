@@ -8,6 +8,7 @@ export function element(tag, text = '', className = '') {
 }
 
 export function workFileLink(path, cwd) {
+  if (!window.webkit?.messageHandlers?.workFiles) return document.createTextNode(path)
   const target = cwd && destination(path.replaceAll('%', '%25').replaceAll('#', '%23').replaceAll('?', '%3F'), cwd)
   if (!target?.path || path === '/dev/null') return document.createTextNode(path)
   const link = element('a', path, 'step-file')

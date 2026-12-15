@@ -81,6 +81,23 @@ static NSString *ConfirmationDetails(NSDictionary *plugin, NSArray<NSDictionary 
     NSMutableString *details = [NSMutableString stringWithFormat:@"插件标识　%@\n版本　%@\n声明权限　%@",
         plugin[@"id"], plugin[@"version"] ?: @"未知", permissions.count ? [permissions componentsJoinedByString:@"、"] : @"无"];
     if ([permissions containsObject:@"full-access"]) [details appendFormat:@"\n\n%@", @CHONKYFISH_FULL_ACCESS_NOTICE];
+    NSMutableSet *granted = [NSMutableSet setWithArray:permissions];
+    BOOL files = [plugin[@"id"] isEqual:@CHONKYFISH_PLUGIN_WORK_FILES];
+    for (NSDictionary *child in plugin[@"includes"]) {
+        NSArray *grants = child[@"permissions"];
+        [details appendFormat:@"\n同时启用　%@（%@）　%@", child[@"title"], child[@"version"],
+            grants.count ? [grants componentsJoinedByString:@"、"] : @"无额外权限"];
+        [granted addObjectsFromArray:grants];
+        files |= [child[@"id"] isEqual:@CHONKYFISH_PLUGIN_WORK_FILES];
+    }
+    if ([plugin[@"group"] isEqual:@"work"] && ![granted containsObject:@"work.execute"]) {
+        if (files)
+            [details appendString:@"\n\n文件预览可读取当前用户可访问的本机文件，包括项目外的文件。"];
+        if ([granted containsObject:@"network"])
+            [details appendString:@"\n\n内嵌浏览器可联网访问网页。"];
+        if ([granted containsObject:@"work.automate"])
+            [details appendString:@"\n\n网页自动化允许执行器读取网页、执行页面脚本、截图、提交表单及上传本机文件。网页内容和截图可能发送给所选模型。可在插件页单独停用。"];
+    }
     if ([permissions containsObject:@"work.execute"]) {
         [details appendString:@"\n\n执行器沿用本机登录，默认以当前用户的全权限运行，无需逐次确认即可执行命令、读写项目外的文件、联网并向云端服务发送工作内容。请只打开可信项目。"];
     }

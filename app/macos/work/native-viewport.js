@@ -5,7 +5,7 @@ import { browserBounds } from './algorithms/inspector.js'
 const get = id => document.getElementById(id)
 export function trackViewport(area, show, hide, changed, alternatives = []) {
   const areas = [area, ...alternatives]
-  let prev = '', disposed = false
+  let prev = '', disposed = false, sequence = 0
   function place() {
     if (disposed) return
     const rect = (areas.find(node => node.clientWidth && node.clientHeight) || area).getBoundingClientRect()
@@ -15,11 +15,13 @@ export function trackViewport(area, show, hide, changed, alternatives = []) {
     const next = blocked ? 'hide' : JSON.stringify(bounds)
     if (prev === next) return
     prev = next
+    // A hidden and then restored slot may have exactly the same dimensions.
+    const request = ++sequence
     if (blocked) hide()
     else show(bounds).then(() => {
-      if (!disposed && prev === next) changed('')
+      if (!disposed && request === sequence) changed('')
     }, error => {
-      if (!disposed && prev === next) changed(error?.message || String(error))
+      if (!disposed && request === sequence) changed(error?.message || String(error))
     })
   }
   const observer = new ResizeObserver(place)

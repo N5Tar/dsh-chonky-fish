@@ -1,18 +1,25 @@
 // 陪伴进程和原生入口只读取登记，不加载执行器或工作库。
-function entry(id, title, native, permissions, requires = []) {
+function entry(id, title, native, permissions, requires = [], activation = {}) {
   return Object.freeze({
-    id, title, native, version: '1.0.0',
-    permissions: Object.freeze(permissions), requires: Object.freeze(requires),
+    id, title, native, version: '1.0.0', defaultEnabled: false,
+    permissions: Object.freeze(permissions), requires: Object.freeze(requires), ...activation,
   })
 }
 
-export const workWindow = entry('work.workspace', '工作台', 'work', ['work.projects', 'work.drafts'])
-export const workVisual = entry('work.visual', '对话可视化', 'workVisual', [], [workWindow.id])
-export const workInspector = entry('work.inspector', '文件与浏览器侧栏', 'workInspector', ['work.read', 'network'], [workWindow.id])
+export const workWindow = entry('work.workspace', '工作台', 'work', ['work.projects', 'work.drafts'], [], { defaultEnabled: true })
+const attached = { required: true, follows: workWindow.id, defaultEnabled: true }
+const initial = { defaultWith: workWindow.id, defaultEnabled: true }
+export const workVisual = entry('work.visual', '对话可视化', 'workVisual', [], [workWindow.id], attached)
+export const workInspector = entry('work.inspector', '工作台侧栏', 'workInspector', [], [workWindow.id], attached)
+export const workFiles = entry('work.files', '文件树与预览', 'workFiles', ['work.read'], [workInspector.id], initial)
+export const workBrowser = entry('work.browser', '内嵌浏览器', 'workBrowser', ['network'], [workInspector.id], initial)
+export const workAutomation = entry('work.browser.automation', '网页自动化', 'workAutomation',
+  ['work.automate', 'work.read'], [workBrowser.id], initial)
 const execution = ['work.execute', 'work.read', 'work.edit', 'network', 'process']
 export const providers = Object.freeze({
   codex: entry('work.codex', 'Codex 执行器', 'codex', execution, [workWindow.id]),
   agy: entry('work.agy', 'agy 执行器', 'agy', execution, [workWindow.id]),
 })
 export const workNotice = entry('work.notice', '鱼鱼工作提醒', 'workNotice', ['work.notify'], [workWindow.id, 'pet.avatar'])
-export const workPlugins = Object.freeze([workWindow, workVisual, workInspector, ...Object.values(providers), workNotice])
+export const workPlugins = Object.freeze([workWindow, workVisual, workInspector, workFiles, workBrowser,
+  workAutomation, ...Object.values(providers), workNotice])

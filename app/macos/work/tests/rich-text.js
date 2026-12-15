@@ -1,4 +1,8 @@
 (async () => {
+  const handlers = window.webkit.messageHandlers
+  for (const name of ['workFiles','workBrowser']) {
+    Object.defineProperty(handlers, name, { value: { postMessage() { throw new Error('unexpected panel request') } } })
+  }
   const query = selector => document.querySelector(selector)
   const check = (value, reason) => { if (!value) throw new Error(reason) }
   async function wait(predicate, reason) {
@@ -75,7 +79,8 @@
     'CJK or GFM missing')
   check(inCard('[data-markdown-math] svg') && inCard('[data-footnotes]') &&
     inCard('details[open] summary') && inCard('kbd') && inCard('em'), 'math, footnotes or HTML')
-  check(inCard('a[href="file:///tmp/project/src/app.js"]') && inCard('a[href="https://example.org/"]'), 'link destinations')
+  check(handlers === window.webkit.messageHandlers && inCard('a[href="file:///tmp/project/src/app.js"]') &&
+    inCard('a[href="https://example.org/"]'), 'link destinations')
   check(inCard('.chat-markdown-file-link [data-icon-token=javascript]') &&
     inCard('[data-language=html] [data-icon-token=html]') && inCard('[data-alert=tip] svg'), 'file, language or alert icon')
   check(inCard('[data-language="html"] code').textContent.includes('<img ') && !inCard('[data-language="html"] img'), 'active HTML fence')

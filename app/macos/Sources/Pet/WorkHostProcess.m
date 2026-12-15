@@ -109,13 +109,11 @@ static dispatch_group_t ClosingHosts(void) {
     }
     PetHostProcess *host = PetHostProcess.shared;
     NSMutableArray *plugins = [NSMutableArray array];
-    for (NSString *plugin in @[@CHONKYFISH_PLUGIN_WORK, @CHONKYFISH_PLUGIN_WORK_CODEX,
-                               @CHONKYFISH_PLUGIN_WORK_AGY, @CHONKYFISH_PLUGIN_WORK_NOTICE, @CHONKYFISH_PLUGIN_WORK_VISUAL,
-                               @CHONKYFISH_PLUGIN_WORK_INSPECTOR]) {
+    for (NSString *plugin in CHONKYFISH_WORK_FACTORIES) {
         if ([host isPluginActive:plugin]) [plugins addObject:plugin];
     }
     environment[@"CHONKYFISH_WORK_PLUGINS"] = [plugins componentsJoinedByString:@","];
-    if ([plugins containsObject:@CHONKYFISH_PLUGIN_WORK_INSPECTOR]) {
+    if ([plugins containsObject:@CHONKYFISH_PLUGIN_WORK_AUTOMATION]) {
         NSURL *tool = [NSBundle.mainBundle URLForAuxiliaryExecutable:@CHONKYFISH_WORK_BROWSER_TOOL];
         if (tool) environment[@"CHONKYFISH_WORK_BROWSER"] = tool.path;
     }

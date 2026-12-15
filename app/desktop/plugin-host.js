@@ -1,6 +1,6 @@
 /** Host-only control plane. There is deliberately no HTTP mutation endpoint. */
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { DESKTOP } from '../../core/contracts/spec.js'
@@ -31,6 +31,12 @@ export function planPlugins(definitions) {
     if (entry.api !== policy.api || !/^\d+\.\d+\.\d+$/.test(entry.version) || !entry.id || byId.has(entry.id)
         || typeof entry.start !== 'function' || ![entry.permissions, entry.views, entry.requires].every(Array.isArray)) {
       throw new Error(`插件清单无效或重复：${entry.id}`)
+    }
+    if (entry.follows && (!entry.required || !entry.requires.includes(entry.follows))) {
+      throw new Error('附属插件必须依赖其授权所有者 ' + entry.id)
+    }
+    if (entry.required && !entry.recovery && !entry.follows) {
+      throw new Error('必需插件缺少授权所有者 ' + entry.id)
     }
     byId.set(entry.id, entry)
     for (const route of entry.paths || []) {
@@ -64,17 +70,51 @@ export function planPlugins(definitions) {
     seen.add(id)
   }
   for (const id of byId.keys()) visit(id)
+  function dependsOn(entry, owner) {
+    return entry?.requires.some(id => id === owner || dependsOn(byId.get(id), owner))
+  }
+  for (const entry of sorted) {
+    if (entry.defaultWith && (!entry.defaultEnabled || entry.required ||
+        !byId.has(entry.defaultWith) || !dependsOn(entry, entry.defaultWith))) {
+      throw new Error('默认启用组必须属于插件依赖 ' + entry.id)
+    }
+  }
   return sorted
 }
 
+// The original host never stored grants for mandatory children of the workbench.
+// Only migrate an intact, enabled parent. A saved optional false is an opt-out.
+function upgradeLegacySelection(selection, entries) {
+  const owners = new Set(entries.map(entry => entry.defaultWith).filter(Boolean))
+  for (const owner of entries) {
+    if (!owners.has(owner.id) || !owner.defaultEnabled || selection[owner.id] !== grant(owner)) continue
+    const children = entries.filter(child => child.follows === owner.id || child.defaultWith === owner.id)
+    if (children.some(child => child.follows && selection[child.id])) continue
+    for (const child of children) {
+      if (child.defaultEnabled && (child.follows || !Object.hasOwn(selection, child.id))) {
+        selection[child.id] = grant(child)
+      }
+    }
+  }
+}
+
 function readSelection(file, entries) {
-  const defaults = Object.fromEntries(entries.map(entry => [entry.id, entry.defaultEnabled ? grant(entry) : false]))
-  if (!existsSync(file)) return { selection: defaults, revision: randomUUID(), fresh: true }
+  if (!existsSync(file)) {
+    const selection = Object.fromEntries(entries.map(entry => [entry.id, entry.defaultEnabled ? grant(entry) : false]))
+    return { selection, revision: randomUUID(), save: true }
+  }
   try {
     const { schema, revision, selection } = JSON.parse(readFileSync(file, 'utf8'))
-    if (schema !== policy.schema || typeof revision !== 'string' || !revision ||
+    if (typeof revision !== 'string' || !revision ||
         !selection || typeof selection !== 'object' || Array.isArray(selection) ||
-        Object.values(selection).some(value => value !== false && !/^[a-f0-9]{64}$/.test(value))) throw new Error()
+        Object.values(selection).some(value => value !== false &&
+          (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)))) throw new Error()
+    // Only the desktop host under its exclusive lock may upgrade the file.
+    if (schema === policy.legacySchema && entries.length) {
+      upgradeLegacySelection(selection, entries)
+      return { selection, revision: randomUUID(), save: true }
+    }
+    if (schema !== policy.schema) throw new Error()
     return { selection, revision }
   } catch {
     // Fail closed. Never reconstruct sensitive grants from defaults after corruption.
@@ -82,10 +122,49 @@ function readSelection(file, entries) {
   }
 }
 
-// 独立窗口进程只核对自身授权，不加载桌面业务或初始化默认授权。
-export function isPluginGranted(directory, entry) {
-  const state = readSelection(join(directory, DESKTOP.files.pluginState), [])
-  return !state.recovery && state.selection[entry.id] === grant(entry)
+// Both sides of a mandatory attachment must bind, regardless of launch order.
+export function activationRequirements(entry, definitions) {
+  return [...entry.requires, ...definitions.filter(child => child.follows === entry.id).map(child => child.id)]
+}
+
+// The child only receives factories bound at launch. External dependencies
+// (e.g. the avatar) are resolved by the desktop host before this handoff.
+export function createPluginGrantReader(directory, definitions, activated) {
+  const file = join(directory, DESKTOP.files.pluginState)
+  const local = new Set(definitions.map(entry => entry.id))
+  const bindings = definitions.filter(entry => activated.has(entry.id)).map(entry => ({
+    id: entry.id, fingerprint: grant(entry),
+    requires: activationRequirements(entry, definitions).filter(id => local.has(id)),
+  }))
+  let last, allowed
+  return entry => {
+    if (!activated.has(entry.id)) return false
+    // The host replaces this file atomically. Avoid parsing it and hashing
+    // every manifest for each provider on each streamed work snapshot.
+    let info
+    try { info = statSync(file, { bigint: true }) } catch { return false }
+    const key = [info.dev, info.ino, info.ctimeNs, info.size].join(':')
+    if (last !== key) {
+      const { selection } = readSelection(file, [])
+      allowed = new Set(bindings.filter(b => selection[b.id] === b.fingerprint).map(b => b.id))
+      let previous
+      do {
+        previous = allowed.size
+        for (const binding of bindings) {
+          if (binding.requires.some(id => !allowed.has(id))) allowed.delete(binding.id)
+        }
+      } while (previous !== allowed.size)
+      last = key
+    }
+    return allowed.has(entry.id)
+  }
+}
+
+// The parent's approval is a set of versioned permission fingerprints. Store
+// them atomically. A changed mandatory contribution invalidates the whole set.
+function granted(selection, entry, definitions) {
+  return selection[entry.id] === grant(entry) && definitions.every(child =>
+    child.follows !== entry.id || granted(selection, child, definitions))
 }
 
 export function createPluginHost({ definitions, directory, readOnly, logger, recoveryReason }) {
@@ -100,20 +179,40 @@ export function createPluginHost({ definitions, directory, readOnly, logger, rec
       renameSync(tmp, file)
     } finally { rmSync(tmp, { force: true }) }
   }
-  if (state.fresh) persist(state.selection, state.revision)
+  if (state.save) persist(state.selection, state.revision)
   const active = new Map(), disposers = new Map(), lifetimes = new Set()
   const catalog = { active: [], revision: state.revision, plugins: [] }
-  const selected = entry => entry.required || state.selection[entry.id] === grant(entry)
   const rows = new Map()
+  const selected = entry => (entry.required && entry.recovery) ||
+    ((!entry.follows || rows.get(entry.follows)?.enabled) && granted(state.selection, entry, entries))
+  function contributions(id) {
+    const included = new Set([id])
+    const result = []
+    for (const entry of entries) {
+      if (included.has(entry.follows) || (entry.defaultWith === id && !Object.hasOwn(state.selection, entry.id) &&
+          entry.requires.every(key => included.has(key) || rows.get(key)?.enabled))) {
+        included.add(entry.id)
+        result.push(entry)
+      }
+    }
+    return result
+  }
+  function updateOffers() {
+    for (const row of rows.values()) {
+      row.includes = row.enabled || row.required ? [] : contributions(row.id)
+        .map(({ id, title, version, permissions }) => ({ id, title, version, permissions }))
+    }
+  }
   for (const entry of entries) {
     const { id, title, group, permissions, version, requires, views, required } = entry
     const enabled = selected(entry)
     const row = { id, title, group, native: entry.native, follows: entry.follows, permissions, version, requires, views, required, enabled, status: 'disabled' }
     if (!enabled && state.recovery) row.error = '启用记录损坏，需重新授权'
-    else if (!enabled && state.selection[id]) row.error = '插件版本或权限变化，需重新授权'
+    else if (!enabled && !entry.follows && state.selection[id]) row.error = '插件版本或权限变化，需重新授权'
     rows.set(id, row)
     catalog.plugins.push(row)
   }
+  updateOffers()
   const planned = new Set()
   for (const entry of entries) {
     if ((!state.recovery || entry.recovery) && selected(entry) && !(readOnly && entry.writeOnly)
@@ -128,12 +227,18 @@ export function createPluginHost({ definitions, directory, readOnly, logger, rec
     if (enabled && !row.requires.every(key => rows.get(key)?.enabled)) throw new Error('请先启用所需插件')
     if (enabled === row.enabled) return catalog.revision
     const next = { ...state.selection, [id]: enabled ? grant(row) : false }
+    if (enabled) for (const child of contributions(id)) next[child.id] = grant(child)
     const nextRevision = randomUUID()
     persist(next, nextRevision)
     state.selection = next
     catalog.revision = nextRevision
-    row.enabled = enabled
-    row.pendingRestart = enabled !== original.get(id)
+    for (const entry of entries) {
+      const item = rows.get(entry.id)
+      item.enabled = selected(entry)
+      if (item.enabled && item.status === 'disabled') delete item.error
+      item.pendingRestart = item.enabled !== original.get(entry.id)
+    }
+    updateOffers()
     return nextRevision
   }
 

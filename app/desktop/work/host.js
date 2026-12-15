@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { DESKTOP, HOME_DIR } from '../../../core/contracts/spec.js'
 import { desktopDataDirectory, detectSharedHostMode, resolveDefaultDshHome } from '../host-lock.js'
 import { workRunner } from './runner.js'
-import { browserBroker } from './browser.js'
+import { createPluginGrantReader } from '../plugin-host.js'
+import { workAutomation, workPlugins, workWindow } from './manifest.js'
 import { openWorkspace } from './store.js'
 
 const invalid = { requestId: '', ok: false, error: '工作请求格式无效或过长。' }
@@ -72,8 +73,12 @@ async function main() {
   const mode = detectSharedHostMode({ dshRunning: false })
   const directory = desktopDataDirectory(mode)
   const activated = new Set((process.env.CHONKYFISH_WORK_PLUGINS || '').split(','))
-  const browser = browserBroker(request => process.stdout.write(JSON.stringify(request) + '\n'))
-  const runner = workRunner(directory, activated, process.env.CHONKYFISH_WORK_MUTE === '1', browser)
+  const enabled = createPluginGrantReader(directory, workPlugins, activated)
+  if (!enabled(workWindow)) throw new Error()
+  const browser = enabled(workAutomation)
+    ? (await import('./browser.js')).browserBroker(request => process.stdout.write(JSON.stringify(request) + '\n'))
+    : null
+  const runner = workRunner(directory, enabled, process.env.CHONKYFISH_WORK_MUTE === '1', browser)
   const workspace = openWorkspace({
     directory, runner,
     protectedRoots: [

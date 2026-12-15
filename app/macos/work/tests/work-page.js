@@ -122,7 +122,7 @@
   state.followUpMode = 'steer'
   push({ draft: '' })
   check(!query('#messages img, #messages button, #messages [onerror]') &&
-    query('#messages .chat-markdown a')?.href === 'https://example.invalid/' &&
+    !query('#messages .chat-markdown a') && query('#messages .chat-markdown span[title^="https://example.invalid/"]') &&
     get('messages').textContent.includes('允许') && !get('messages').textContent.includes('onerror'), 'message injection')
   const checkMessageEdges = layout => {
     const card = query('#composer .cf-card').getBoundingClientRect()
