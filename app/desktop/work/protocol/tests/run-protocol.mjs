@@ -39,11 +39,11 @@ function fixture(t, provider, options = {}) {
     const next = await Promise.race([outgoing.next(), done.then(result => ({ result }))])
     assert(!next.result, 'Expected ' + method + ', found ' + JSON.stringify(next.result))
     const msg = JSON.parse(next.value[0].toString())
-    if (provider === 'agy') assert.equal(msg.jsonrpc, '2.0')
+    if (provider !== 'codex') assert.equal(msg.jsonrpc, '2.0')
     if (method) assert.equal(msg.method, method)
     return msg
   }
-  const encode = msg => JSON.stringify(provider === 'agy' ? { jsonrpc: '2.0', ...msg } : msg) + '\n'
+  const encode = msg => JSON.stringify(provider !== 'codex' ? { jsonrpc: '2.0', ...msg } : msg) + '\n'
   const send = (...msgs) => child.stdout.write(msgs.map(encode).join(''))
   const reply = (req, result) => send({ id: req.id, result })
   return { child, events, sent, done, take, send, reply, controller, encode }
@@ -586,6 +586,22 @@ async function modelFixture(t, model, resume = false, legacy = false) {
   return f
 }
 
+test('agy sends the saved ID directly even when the resume catalog is empty or stale', async t => {
+  for (const empty of [true, false]) {
+    const model = carbon + '-medium'
+    const f = fixture(t, 'agy', { model, sessionId })
+    f.reply(await f.take('initialize'), { ...acpHello, agentCapabilities: { sessionCapabilities: { resume: {} } } })
+    const resume = await f.take('session/resume')
+    f.reply(resume, empty ? {} : { configOptions: agyConfig(neon,'high'), models: { availableModels: [{modelId:neon}] } })
+    const change = await f.take(empty ? 'session/set_model' : 'session/set_config_option')
+    assert.equal(change.params.value ?? change.params.modelId, model)
+    f.reply(change, {})
+    f.reply(await f.take('session/prompt'), { stopReason:'end_turn' })
+    assert.equal((await f.done).status, 'completed')
+    assert.equal(f.sent.length, 4)
+  }
+})
+
 test('agy preserves the complete default or resumed model ID including thought level without unnecessary changes', async t => {
   for (const [model, resume] of [['', false], [neon + '-high', false], [neon + '-high', true]]) {
     const f = await modelFixture(t, model, resume)
@@ -637,21 +653,19 @@ test('agy leaves native permission modes intact before and after a model selecti
   }
 })
 
-test('agy rejects unlisted models and missing or mismatched levels before submitting input', async t => {
-  for (const problem of ['unavailable', 'wrong', 'missing', 'conflict']) {
-    const f = await modelFixture(t, problem === 'unavailable' ? carbon + '-medium' : carbon + '-high')
-    if (problem !== 'unavailable') {
-      const change = await f.take('session/set_config_option')
-      const configOptions = agyConfig(carbon, problem === 'missing' ? '' : problem === 'wrong' ? 'medium' : 'high')
-      f.reply(change, { configOptions, ...(problem === 'conflict' && { models: { currentModelId: neon + '-high' } }) })
-    }
+test('agy rejects contradictory model or effort confirmations before submitting input', async t => {
+  for (const problem of ['wrong', 'missing', 'conflict']) {
+    const f = await modelFixture(t, carbon + '-high')
+    const change = await f.take('session/set_config_option')
+    const configOptions = agyConfig(carbon, problem === 'missing' ? '' : problem === 'wrong' ? 'medium' : 'high')
+    f.reply(change, { configOptions, ...(problem === 'conflict' && { models: { currentModelId: neon + '-high' } }) })
     assert.equal((await f.done).status, 'failed')
     assert.equal(f.events.length, 0)
     assert(!f.sent.some(line => JSON.parse(line).method === 'session/prompt'))
   }
 })
 
-test('legacy agy selects only advertised IDs and rejects contradictory confirmations', async t => {
+test('legacy agy selects a model and rejects contradictory confirmations', async t => {
   const model = carbon + '-high'
   for (const mismatch of [true, false]) {
     const f = await modelFixture(t, model, false, true)
@@ -831,15 +845,15 @@ test('Abort before a prompt produces no session and a disconnect invalidates the
   assert(!f.sent.some(line => JSON.parse(line).id === 42))
 })
 
-test('ACP validates working directory, model, protocol and session before prompting', async t => {
-  for (const problem of ['cwd', 'model', 'protocol', 'session']) {
+test('ACP validates working directory, protocol and session before prompting', async t => {
+  for (const problem of ['cwd', 'protocol', 'session']) {
     const f = fixture(t, 'agy', { model: 'required' })
     f.reply(await f.take('initialize'), { ...acpHello, protocolVersion: problem === 'protocol' ? 2 : 1 })
     if (problem !== 'protocol') {
       f.reply(await f.take('session/new'), {
         sessionId: problem === 'session' ? '../../unsafe' : sessionId,
         cwd: problem === 'cwd' ? '/another/project' : cwd,
-        models: { currentModelId: problem === 'model' ? 'other' : 'required', availableModels: [] },
+        models: { currentModelId: 'required', availableModels: [] },
       })
     }
     assert.equal((await f.done).status, 'failed')
@@ -1057,3 +1071,35 @@ for (const supported of [false,true]) test('agy manual compaction checks command
     assert.ok(!f.sent.some(line=>JSON.parse(line).method==='session/prompt'))
   }
 })
+
+for (const driver of ['dsh','grok','cursor']) {
+  test(driver + ' ACP uses the selected workspace, native authentication, an explicit model and resume', async t => {
+    const model = driver === 'dsh' ? 'deepseek-v4-flash' : driver === 'cursor' ? 'composer-2' : 'grok-4.6'
+    const value = driver === 'dsh' ? JSON.stringify(['deepseek-official',model]) : model
+    const menu = currentValue => [{ id:'model', category:'model', currentValue, options:[{ group:'official', options:[{ value,name:model }] }] }]
+    for (const resume of [false,true]) {
+      const f = fixture(t,driver,{model,runtime:{env:{XAI_API_KEY:''}},...(resume && {sessionId})})
+      f.reply(await f.take('initialize'), {protocolVersion:1,agentInfo:{name:driver==='dsh'?'deepseek-harness-acp':driver},
+        agentCapabilities:driver === 'cursor' ? {loadSession:true} : {sessionCapabilities:{resume:{}}}})
+      if (driver !== 'dsh' && !resume) {
+        const first = await f.take('session/new')
+        f.send({id:first.id,error:{code:-32000,message:'auth required'}})
+        const auth = await f.take('authenticate')
+        assert.equal(auth.params.methodId,driver === 'cursor' ? 'cursor_login' : 'cached_token')
+        f.reply(auth,{})
+      }
+      const open = await f.take(resume ? (driver === 'cursor' ? 'session/load' : 'session/resume') : 'session/new')
+      assert.deepEqual(open.params,{cwd,mcpServers:[],...(resume && {sessionId})})
+      f.reply(open,{sessionId,configOptions:menu('another')})
+      const change = await f.take('session/set_config_option')
+      assert.equal(change.params.value,value)
+      f.reply(change,{configOptions:menu(value)})
+      const prompt = await f.take('session/prompt')
+      assert.equal(prompt.params.sessionId,sessionId)
+      f.send(textChunk('测试完成'))
+      f.reply(prompt,{stopReason:'end_turn'})
+      assert.equal((await f.done).status,'completed')
+      assert.ok(f.events.some(e=>e.type==='session' && e.model===model && e.sessionId===sessionId))
+    }
+  })
+}

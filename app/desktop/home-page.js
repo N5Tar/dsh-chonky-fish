@@ -30,7 +30,7 @@ function pageChoices(menus, petSrc) {
     <button type="button" class="door cf-card is-interactive" id="open-work" disabled>
       <span class="art work">${bubbles}${art}</span>
       <span class="door-copy"><strong>工作台</strong>
-        <small>按项目整理对话，交给 Codex 或 agy 处理，逐项审阅改动。</small>
+        <small>按项目整理对话，交给已启用的智能体处理，逐项审阅改动。</small>
         <span class="cf-btn is-primary" id="open-work-label">请从 macOS 应用打开</span></span>
     </button>
   </section>`

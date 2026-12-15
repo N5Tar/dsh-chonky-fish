@@ -4,7 +4,7 @@
 .thread-tools, .thread-footer { flex: none; display: flex; align-items: center; padding-inline: 2px; gap: 3px; }
 .thread-tools { padding-block: 4px 5px; }
 .thread-footer { padding-top: 2px; gap: 6px; }
-#showHealth { margin-right: auto; }
+#showUsage, #showHealth:has(+ #showUsage[hidden]) { margin-right: auto; }
 #reminder { position: relative; }
 #reminder:not(.muted) .muted-bell { display: none; }
 #reminder:hover { color: var(--cf-accent); background: var(--cf-accent-soft); }

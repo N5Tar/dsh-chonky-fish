@@ -48,8 +48,8 @@ export class SessionTransport {
   #idleRead
 
   constructor(child, provider) {
-    this.input = frames(child.stdout, provider === 'agy')
-    if (provider === 'agy') this.compactCommands = new Map()
+    this.input = frames(child.stdout, provider !== 'codex')
+    if (provider !== 'codex') this.compactCommands = new Map()
   }
 
   // ACP can advertise slash commands during session/load or between turns.
@@ -106,7 +106,7 @@ export class Connection {
   constructor(options) {
     this.options = options
     this.signal = this.#abort.signal
-    this.acp = options.provider === 'agy'
+    this.acp = options.provider !== 'codex'
     this.transport = options.transport ?? new SessionTransport(options.child, options.provider)
   }
 

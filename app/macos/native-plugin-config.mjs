@@ -26,7 +26,7 @@ const factories = {
   workAutomation: 'WORK_AUTOMATION',
   workNotice: 'WORK_NOTICE',
   codex: 'WORK_CODEX',
-  agy: 'WORK_AGY',
+  agy: 'WORK_AGY', dsh: 'WORK_DSH', grok: 'WORK_GROK', cursor: 'WORK_CURSOR', workUsage: 'WORK_USAGE',
 }
 
 export function nativePluginConfig(plugins) {

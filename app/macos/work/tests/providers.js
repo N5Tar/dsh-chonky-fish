@@ -5,7 +5,7 @@
     for (let i = 0; i < 12; i++) await new Promise(r => { channel.port1.onmessage = r; channel.port2.postMessage(null) })
   }
   const find = selector => document.querySelector(selector)
-  const rows = ['codex','agy'].map(driver => ({
+  const rows = ['codex','agy','dsh','grok','cursor'].map(driver => ({
     driver, id: driver, enabled: true, available: true, authenticated: true, email: 'test@example.org', plan: '账号',
     name: '', color: '', version: '1.2.3', plugin: true, checkedAt: Date.now(), overrides: {},
     environment: [], hidden: [], modelOrder: [], favorites: [], customModels: [], binaryPath: '', homePath: '', launchArgs: '', authMethod: 'oauth-personal',
@@ -104,7 +104,7 @@
   find('.tg [role=switch]').click()
   await generators('cleanup',input=>{data.cleanup=input.enabled})
   check(data.cleanup,'dictation not enabled')
-  check(document.querySelectorAll('.pr-item').length === 2 && find('.pr-grid').clientHeight > 140, 'provider grid missing')
+  check(document.querySelectorAll('.pr-item').length === rows.length && find('.pr-grid').clientHeight > 140, 'provider grid missing')
   for (const selector of ['.pr-wrap','.pr-grid','.pr-detail','.pr-grid aside']) {
     const el = find(selector)
     check(el.scrollWidth <= el.clientWidth + 1, selector + ' clipped ' + el.scrollWidth + '/' + el.clientWidth)
@@ -183,6 +183,13 @@
   await flush()
   find('#modelPicker').click()
   check(find('#modelGroups [data-cli="codex.lab"]')?.title === '实验室', 'model group missing')
+  const cursor = find('#modelGroups [data-cli="cursor"]')
+  check(cursor.querySelector('img')?.src.startsWith('data:image/svg+xml;base64,'), 'missing bundled Cursor logo')
+  cursor.click()
+  find('#modelList [data-provider="cursor"][data-model="basic"]').click()
+  await flush()
+  check(find('#modelPicker').dataset.provider === 'cursor' && find('#modelIcon img')?.alt === 'Cursor', 'cannot select Cursor')
+  check(!find('#modelMenu').hidden, 'provider switch closed the model picker')
   find('#modelGroups [data-cli="codex.lab"]').click()
   find('#modelList [data-provider="codex.lab"][data-model="basic"]').click()
   await flush()

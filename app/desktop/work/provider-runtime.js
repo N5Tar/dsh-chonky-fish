@@ -2,7 +2,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { createInstallationMonitor, launchCli, providerCommand } from './cli.js'
-import { createModelCatalog, listModels, readCodexModels } from './models.js'
+import { createModelCatalog, grokModels, listModels, readCodexModels } from './models.js'
 import { Connection } from './protocol/rpc.js'
 import { initializeCodex } from './protocol/codex.js'
 import { authIssue, authMethods, defaults, driverOf, providerModels } from './algorithms/provider-settings.js'
@@ -12,6 +12,19 @@ import { reject } from './database.js'
 const work = DESKTOP.work
 const email = text => text?.match?.(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i)?.[0]
 async function account(driver, runtime, config, signal) {
+  if (driver === 'cursor') {
+    const status = JSON.parse(await providerCommand(driver, runtime, 'status', signal))
+    return { authenticated: status.isAuthenticated === true, email: email(status.email), plan: 'Cursor CLI' }
+  }
+  if (driver === 'grok') {
+    const output = await providerCommand(driver, runtime, 'models', signal)
+    return { authenticated: !/not authenticated|not logged in/i.test(output) && !!grokModels(output).length,
+      models: grokModels(output), plan: 'Grok CLI' }
+  }
+  if (driver === 'dsh') {
+    const { hasDeepseekKey } = await import('./usage/limits.js')
+    return { authenticated: hasDeepseekKey(runtime), plan: 'DeepSeek 预充值' }
+  }
   if (driver === 'agy') {
     if (['gemini-api-key','agent-platform'].includes(config.authMethod)) {
       const models = await listModels(driver, signal, runtime)
@@ -158,6 +171,11 @@ export function providerRuntime(directory, enabled) {
   }
   return {
     runtime, inspect, refreshModels, status, checkProviders, manageProvider,
+    async readyForUsage(id) {
+      if (!permitted(id)) return false
+      const driver = driverOf(id)
+      return driver === 'dsh' || driver === 'cursor' || monitor.ready(driver, runtime(id).binaryPath)
+    },
     scheduleChecks,
     configure(value) { registry = value; scheduleChecks(value.refreshSeconds) },
     recordUsage(id, data) {

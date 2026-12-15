@@ -126,6 +126,7 @@ h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; font-weight: 670; }
   background: transparent; color: var(--cf-ink-secondary);
 }
 #modelPicker:hover:enabled, #modelPicker[aria-expanded="true"] { background: var(--cf-accent-soft); color: var(--cf-accent); }
+html[data-fish=dark] img:is([alt="Cursor"],[alt="Grok"],[alt="Codex"]) { filter: invert(1); }
 #modelIcon { display: inline-flex; color: var(--cf-pond); }
 #effortGlyph { flex: none; display: inline-flex; align-items: end; gap: 2px; color: var(--cf-ink-secondary); font-weight: 480; }
 #effortGlyph:empty { display: none; }

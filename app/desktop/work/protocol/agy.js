@@ -32,7 +32,7 @@ function option(config, category) {
 // agy models and ACP models use full invocation IDs. The config picker splits
 // some of them across model and thought_level, including after a change.
 function confirmedModel(result, sessionId) {
-  if (result.sessionId != null && result.sessionId !== sessionId) throw new ProtocolError('agy 会话不匹配。')
+  if (result.sessionId != null && result.sessionId !== sessionId) throw new ProtocolError('ACP 会话不匹配。')
   const full = result.models?.currentModelId
   const family = option(result.configOptions, 'model')?.currentValue
   const level = option(result.configOptions, 'thought_level')?.currentValue
@@ -42,59 +42,98 @@ function confirmedModel(result, sessionId) {
   return selected
 }
 
-async function selectModel(rpc, result, id, model) {
-  const current = confirmedModel(result, id)
+// Selection is a command, not discovery. ACP may return a partial or empty
+// menu during startup. Let the CLI accept or reject the saved invocation ID.
+async function selectModel(rpc, result, sessionId, model) {
+  const current = confirmedModel(result, sessionId)
   if (!model || model === current) return current
   const picker = option(result.configOptions, 'model')
-  const listed = result.models?.availableModels?.some(item => item.modelId === model)
+  const changed = picker
+    ? await rpc.setup('session/set_config_option', { sessionId, configId: picker.id, value: model })
+    : await rpc.setup('session/set_model', { sessionId, modelId: model })
+  const actual = confirmedModel(changed, sessionId)
+  if (actual && actual !== model) throw new ProtocolError('agy 返回的模型与所选模型不一致。')
+  return model
+}
+
+// DSH's ACP option values are JSON-encoded [backend, model] pairs.
+// Keep the opaque value inside the adapter, never use a user-supplied pair.
+function acpModels(result, driver) {
+  const picker = option(result.configOptions, 'model')
+  const rows = picker?.options?.flatMap(item => item.options ?? [item]) ??
+    result.models?.availableModels?.map(m => ({ value: m.modelId, name: m.name })) ?? []
+  const current = picker?.currentValue ?? result.models?.currentModelId
+  return rows.flatMap(({ value, name }) => {
+    if (typeof value !== 'string') return []
+    let id = value
+    if (driver === 'dsh' && value.startsWith('[')) {
+      const [backend, key] = JSON.parse(value)
+      if (backend !== 'deepseek-official') return []
+      id = key
+    }
+    return [{ id, name, value, isDefault: value === current }]
+  })
+}
+export function dshModels(result) { return acpModels(result, 'dsh') }
+
+async function selectAcpModel(rpc, result, sessionId, model) {
+  const driver = rpc.options.provider
+  const rows = acpModels(result, driver)
+  const desired = model ? rows.find(m => m.id === model) : rows.find(m => m.isDefault)
+  if (!desired && driver === 'dsh') throw new ProtocolError('未找到已配置的 DeepSeek 官方模型。')
+  if (!model || desired?.isDefault) return desired?.id
+  const value = desired?.value ?? model
+  const picker = option(result.configOptions, 'model')
   if (picker) {
-    const names = (picker.options ?? []).flatMap(item => item.options ?? [item]).map(item => item.value)
-    // The current family's thought_level options say nothing about another
-    // family. Config-only resume can still request a full ID and verify it.
-    const available = names.includes(model) || (listed ?? names.some(name => model.startsWith(name + '-')))
-    // An explicit custom ID may be absent from discovery. Still require ACP
-    // to acknowledge the exact selection before submitting any prompt.
-    if (!available && !rpc.options.customModel) throw new ProtocolError('指定的 agy 模型不可用。')
-    const changed = await rpc.setup('session/set_config_option', { sessionId: id, configId: picker.id, value: model })
-    if (confirmedModel(changed, id) !== model) throw new ProtocolError('agy 未确认指定模型。')
-  } else if (listed || rpc.options.customModel) {
-    // Legacy ACP acknowledges set_model with an empty result.
-    const changed = await rpc.setup('session/set_model', { sessionId: id, modelId: model })
-    const actual = confirmedModel(changed, id)
-    if ((actual || !listed) && actual !== model) throw new ProtocolError('agy 未确认指定模型。')
-  } else throw new ProtocolError('指定的 agy 模型不可用。')
+    const changed = await rpc.setup('session/set_config_option', { sessionId, configId: picker.id, value })
+    if (option(changed.configOptions, 'model')?.currentValue !== value) throw new ProtocolError('ACP 未确认指定模型。')
+  } else {
+    const changed = await rpc.setup('session/set_model', { sessionId, modelId: value })
+    if (changed.models && changed.models.currentModelId !== value) throw new ProtocolError('ACP 模型不匹配。')
+  }
   return model
 }
 
 export async function openSession(rpc) {
-  const { sessionId, model, cwd } = rpc.options
+  const { sessionId, model, cwd, provider = 'agy' } = rpc.options
   if (rpc.options.transport?.session) {
     const previous = rpc.options.transport.session
-    rpc.session(previous.sessionId, previous.model, 'agy')
+    rpc.session(previous.sessionId, previous.model, provider)
     return previous
   }
   const hello = await rpc.setup('initialize', {
     protocolVersion: 1,
+    ...(provider === 'grok' && { _meta: { clientType: 'extension' } }),
     clientInfo: { name: 'chonkyfish_work', title: '大肥鱼工作台', version: '1.0.0' },
     // agy owns files, commands and permissions. No editor-side replacements.
     clientCapabilities: { session: { notices: {}, compaction: {} } },
   })
   const caps = hello.agentCapabilities
   if (hello.protocolVersion !== 1 || !isRecord(caps) ||
-      (hello.agentInfo?.name && !/antigravity|^agy$/i.test(hello.agentInfo.name))) {
-    throw new ProtocolError('agy 未通过 ACP v1 握手。')
+      (hello.agentInfo?.name && !({ agy: /antigravity|^agy$/i, dsh: /^deepseek-harness-acp$/, grok: /grok|xai/i, cursor: /cursor/i })[provider].test(hello.agentInfo.name))) {
+    throw new ProtocolError(provider + ' 未通过 ACP v1 握手。')
   }
   let method = 'session/new'
   if (sessionId) {
     if (isRecord(caps.sessionCapabilities?.resume)) method = 'session/resume'
     else if (caps.loadSession === true) method = 'session/load'
-    else throw new ProtocolError('当前 agy 版本不支持继续原会话。')
+    else throw new ProtocolError('当前执行器版本不支持继续原会话。')
   }
   // ACP requires a list of client-supplied servers. agy loads its own configuration.
-  const result = await rpc.setup(method, { cwd, mcpServers: [], ...(sessionId && { sessionId }) })
-  if (result.cwd != null && result.cwd !== cwd) throw new ProtocolError('agy 返回的工作目录与所选项目不一致。')
+  const params = { cwd, mcpServers: [], ...(sessionId && { sessionId }) }
+  let result
+  try { result = await rpc.setup(method, params) }
+  catch (error) {
+    if (error.message !== authError || !['grok', 'cursor'].includes(provider)) throw error
+    const hasKey = rpc.options.runtime?.env?.XAI_API_KEY ?? process.env.XAI_API_KEY
+    const methodId = provider === 'cursor' ? 'cursor_login' : hasKey ? 'xai.api_key' : 'cached_token'
+    if (hello.authMethods && !hello.authMethods.some(m => m.id === methodId && (!m.type || m.type === 'agent'))) throw error
+    await rpc.setup('authenticate', { methodId })
+    result = await rpc.setup(method, params)
+  }
+  if (result.cwd != null && result.cwd !== cwd) throw new ProtocolError('执行器返回的工作目录与所选项目不一致。')
   const id = result.sessionId ?? sessionId
-  if (!isReference(id) || (sessionId && id !== sessionId)) throw new ProtocolError('agy 会话不匹配。')
+  if (!isReference(id) || (sessionId && id !== sessionId)) throw new ProtocolError('ACP 会话不匹配。')
   if (rpc.options.textOnly) {
     const mode = option(result.configOptions, 'mode')
     if ((mode?.currentValue ?? result.modes?.currentModeId) !== 'default') {
@@ -106,10 +145,11 @@ export async function openSession(rpc) {
       }
     }
   }
-  const current = await selectModel(rpc, result, id, model)
-  rpc.session(id, current, 'agy')
+  const current = provider === 'agy' ? await selectModel(rpc, result, id, model)
+    : await selectAcpModel(rpc, result, id, model)
+  rpc.session(id, current, provider)
   const version = /^v?(\d+)\.(\d+)\./.exec(hello.agentInfo?.version)
-  const supportsSteer = !!version && (+version[1] > 1 || (+version[1] === 1 && +version[2] >= 5))
+  const supportsSteer = provider === 'agy' && !!version && (+version[1] > 1 || (+version[1] === 1 && +version[2] >= 5))
   const capabilities = { supportsSteer, images: caps.promptCapabilities?.image === true }
   if (rpc.options.transport) rpc.options.transport.session = { ...rpc.identity, ...capabilities }
   return capabilities
@@ -124,7 +164,7 @@ function preview(rpc, part) {
   const oldText = part.oldText ?? ''
   if (oldText === part.newText) return
   if (Buffer.byteLength(oldText) > DESKTOP.work.maxFileBytes || Buffer.byteLength(part.newText) > DESKTOP.work.maxFileBytes) {
-    throw new ProtocolError('agy 返回的文件差异过大。')
+    throw new ProtocolError('执行器返回的文件差异过大。')
   }
   return changePreview(path, oldText, part.newText, part.oldText == null)
 }
@@ -170,7 +210,7 @@ async function permission(rpc, msg, tools) {
       buttons.some(o => o.label.length > DESKTOP.work.maxApprovalChars || unsafeDisplay.test(o.label)) ||
       new Set(buttons.map(o => o.label)).size !== buttons.length) return cancelled
   const choice = await rpc.options.approve({
-    id: String(msg.id), title: Object.hasOwn(operations, kind) ? 'agy 请求' + operations[kind] : 'agy 请求授权',
+    id: String(msg.id), title: rpc.options.provider + ' 请求' + (Object.hasOwn(operations, kind) ? operations[kind] : '授权'),
     detail, options: buttons,
   })
   return options.some(o => o.optionId === choice) ? selected(choice) : cancelled
@@ -185,12 +225,12 @@ function updateTool(rpc, event, tools, agents) {
     if (event[key] != null) tool[key] = event[key]
   }
   if (Array.isArray(event.locations)) {
-    if (event.locations.length > DESKTOP.work.maxEntries) throw new ProtocolError('agy 返回的文件位置过多。')
+    if (event.locations.length > DESKTOP.work.maxEntries) throw new ProtocolError('执行器返回的文件位置过多。')
     tool.locations = event.locations.map(({ path, line }) => ({ path, line }))
   }
   const title = tool.title || tool.name || '执行步骤'
   if (typeof title !== 'string' || title.length > DESKTOP.work.maxMessageChars) {
-    throw new ProtocolError('agy 步骤无效。')
+    throw new ProtocolError('ACP 步骤无效。')
   }
   if (event.rawInput != null) tool.raw = JSON.stringify(event.rawInput, null, 2)
   const reports = []
@@ -218,13 +258,13 @@ function updateTool(rpc, event, tools, agents) {
 
 function terminal(response, tools) {
   const reason = response.result?.stopReason
-  if (response.error) return { status: 'failed', error: response.error.code === -32000 ? authError : 'agy 执行失败。' }
+  if (response.error) return { status: 'failed', error: response.error.code === -32000 ? authError : 'ACP 执行失败。' }
   if (reason === 'cancelled') return { status: 'cancelled' }
   if (Object.hasOwn(stopErrors, reason)) return { status: 'failed', error: stopErrors[reason] }
-  if (reason !== 'end_turn') throw new ProtocolError('agy 未返回可确认的结束原因。')
+  if (reason !== 'end_turn') throw new ProtocolError('ACP 未返回可确认的结束原因。')
   // A failed tool is a finished step. Only the prompt determines the turn outcome.
   if (tools.some(tool => !['completed', 'failed'].includes(tool.status))) {
-    throw new ProtocolError('agy 仍有未结束的工具调用。')
+    throw new ProtocolError('仍有未结束的工具调用。')
   }
   return { status: 'completed' }
 }
@@ -235,13 +275,13 @@ export async function agy(rpc) {
     throw new ProtocolError('请使用 agy 模型对应的思考强度。')
   }
   const { supportsSteer, images } = await openSession(rpc)
-  const input = text => promptBlocks(text, 'agy', { attachments: rpc.options.attachments, images })
+  const input = text => promptBlocks(text, rpc.options.provider, { attachments: rpc.options.attachments, images })
   const compactions = new Map()
   const { sessionId } = rpc.identity
   const compact = rpc.options.text.trim() === '/compact'
   if (compact) {
     const commands = rpc.transport.compactCommands
-    const unavailable = '当前 agy 会话未提供 /compact 命令，未发送消息。'
+    const unavailable = '当前 ACP 会话未提供 /compact 命令，未发送消息。'
     rpc.deadline(DESKTOP.work.acpCommandsTimeoutMs, unavailable)
     while (!commands.has(sessionId)) {
       const message = await rpc.next()
@@ -264,7 +304,7 @@ export async function agy(rpc) {
   const stream = agyText(rpc)
   let plan
   const id = rpc.start('session/prompt', { sessionId, prompt })
-  rpc.interrupt = () => rpc.notify('session/cancel', { sessionId })
+  rpc.interrupt = () => rpc.notify('session/cancel', { sessionId, ...(rpc.options.provider === 'grok' && { _meta:{cancelTrigger:'ctrl_c'} }) })
   // agy >= 1.5 reads another prompt on the same ACP session as a steer.
   // Both prompts get responses, in either order. Never cancel to steer.
   const prompts = new Map([[id, null]])

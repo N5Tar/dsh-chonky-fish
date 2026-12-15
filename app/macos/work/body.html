@@ -1,5 +1,8 @@
 <template id="folder-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></template>
 <template id="sidebar-codex"><img width="14" height="14" alt="Codex" src="data:image/svg+xml;base64,{{CODEX}}"></template>
+<template id="sidebar-dsh"><img width="14" height="14" alt="DSH" src="data:image/svg+xml;base64,{{DSH}}"></template>
+<template id="sidebar-grok"><img width="14" height="14" alt="Grok" src="data:image/svg+xml;base64,{{GROK}}"></template>
+<template id="sidebar-cursor"><img width="14" height="14" alt="Cursor" src="data:image/svg+xml;base64,{{CURSOR}}"></template>
 <template id="sidebar-agy"><img width="14" height="14" alt="agy" src="data:image/png;base64,{{AGY}}"></template>
 <template id="sidebar-laptop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10M4 16h16l2 3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z"/></svg></template>
 <template id="sidebar-chevron"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></template>
@@ -37,7 +40,7 @@
     <section id="health" class="sidebar-popup" aria-label="执行器状态" hidden>
       <div class="cf-sidebar-label">执行器</div>
       <div id="codexHealth"></div>
-      <div id="agyHealth"></div>
+      <div id="agyHealth"></div><div id="dshHealth"></div><div id="grokHealth"></div><div id="cursorHealth"></div>
     </section>
     <footer class="thread-footer">
       <button id="settings" class="tool-icon" aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="workSettings" hidden>
@@ -47,7 +50,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="M6 8v13M18 16v-2a5 5 0 0 0-5-5 5 5 0 0 1-5-5M15 5l3-3 3 3M18 2v8"/></svg>
       </button>
       <button id="showHealth" class="tool-icon" title="执行器状态" aria-label="执行器状态" aria-expanded="false" aria-controls="health">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-4M10 20V8M16 20V4M22 20V12"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1"/></svg>
+      </button>
+      <button id="showUsage" class="tool-icon" title="用量" aria-label="用量" aria-haspopup="dialog" aria-controls="workUsage" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21v-7M12 21V3M19 21V9"/></svg>
       </button>
       <div id="reminder" class="tool-icon" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 5-2 5-2 8h16c0-3-2-3-2-8M10 20a2.5 2.5 0 0 0 4 0"/><path class="muted-bell" d="M3 3l18 18"/></svg>
@@ -298,16 +304,7 @@
   </label>
 </section>
 <section id="modelMenu" class="cf-dropdown-menu is-open is-flipped" role="dialog" aria-label="选择模型和思考强度" hidden>
-  <div id="modelGroups" role="group" aria-label="按执行器分组">
-    <button type="button" data-cli="codex" aria-pressed="false">
-      <svg class="cli-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="6"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
-      Codex
-    </button>
-    <button type="button" data-cli="agy" aria-pressed="false">
-      <svg class="cli-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 19c5-1 5-14 10-14s5 13 10 14" stroke-width="3"/><path d="M8 17q4-4 8 0"/></svg>
-      agy
-    </button>
-  </div>
+  <div id="modelGroups" role="group" aria-label="按执行器分组"></div>
   <div class="model-options">
     <div class="model-search">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
@@ -328,3 +325,4 @@
     <span>鱼鱼只接收你允许的状态提醒</span>
   </footer>
 </section>
+<dialog id="workUsage" aria-label="用量"></dialog>

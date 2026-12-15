@@ -66,9 +66,6 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
     const instanceId = thread.instanceId || provider
     const info = inspect(instanceId, thread.projectId)
     if (!info.available) reject(info.reason)
-    // Stored sessions can resume before discovery. Once an authoritative list
-    // excludes their model, never silently substitute the provider's default.
-    if (model && (info.modelsStatus === 'ready' || info.models?.length)) assertModel(info, model, effort)
     const plan = workspaces.plan(thread, expectedWorkspaceId)
     if (live.size >= limits.maxActive) reject('工作台已达并行上限，请等其他线程结束。')
     const { sessionId: storedId, accountKey = null, seenSeq = 0 } = db.prepare(

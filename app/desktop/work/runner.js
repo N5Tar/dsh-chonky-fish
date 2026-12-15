@@ -1,4 +1,5 @@
-import { providers, workNotice } from './manifest.js'
+import { usageService } from './usage/service.js'
+import { providers, workNotice, workUsage } from './manifest.js'
 import { branchModel } from './algorithms/branch-name.js'
 import { launchCli } from './cli.js'
 import { providerRuntime } from './provider-runtime.js'
@@ -7,10 +8,23 @@ import { Connection } from './protocol/rpc.js'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 
 export function workRunner(directory, enabled, muted, broker) {
+  const usage = enabled(workUsage) ? usageService(directory) : null
   const catalog = providerRuntime(directory, enabled)
   const turns = createTurnExecutor(enabled, broker)
   const history = new Map()
   const shutdown = new AbortController()
+  let registry
+  // Like T3's provider snapshots, prepare opted-in limits as soon as the
+  // work host is available. This never requests models or starts a turn.
+  async function prime(config) {
+    if (!usage || !enabled(workUsage) || !config.usageAccess || !config.enabled) return
+    const { id } = config
+    if (!await catalog.readyForUsage(id) || shutdown.signal.aborted ||
+        registry.entries.get(id) !== config || !enabled(workUsage) || !enabled(providers[config.driver])) return
+    await usage.query({ mode:'limits', days:DESKTOP.work.usage.periods[0] },
+      [{ ...config, available:true, plugin:true }], catalog.runtime)
+  }
+
   async function recover(options) {
     const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(DESKTOP.work.agentHistoryTimeoutMs)])
     let cli
@@ -25,9 +39,39 @@ export function workRunner(directory, enabled, muted, broker) {
 
   return {
     ...catalog,
+    usage: usage && (async (input, configs) => {
+      if (!enabled(workUsage)) throw new Error()
+      if (input.mode === 'limits') {
+        // A panel opened during startup joins verification and the in-flight
+        // quota read. Never leave a transient "checking" message as a result.
+        for (const c of configs) {
+          if (!c.plugin || !c.usageAccess || !c.checking || (input.instance && input.instance !== c.id)) continue
+          c.available = await catalog.readyForUsage(c.id)
+          if (!enabled(workUsage) || !registry.entries.get(c.id)?.usageAccess || !enabled(providers[c.driver])) throw new Error()
+          if (!c.available) c.reason = '未找到可用的本机 CLI。'
+        }
+      }
+      return usage.query(input, configs, catalog.runtime)
+    }),
+    configure(value) {
+      registry = value
+      catalog.configure(value)
+      for (const config of value.entries.values()) prime(config).catch(() => {})
+    },
+    reconfigure(id, restart, probe) {
+      const config = registry.entries.get(id)
+      if (restart || probe || !config?.usageAccess || !config.enabled) usage?.invalidate(id)
+      catalog.reconfigure(id, restart, probe)
+    },
+    manageProvider(id, action) {
+      catalog.manageProvider(id, action)
+      if (!['cancel','check'].includes(action)) {
+        for (const cfg of registry.entries.values()) if (cfg.driver === registry.entries.get(id)?.driver) usage?.invalidate(cfg.id)
+      }
+    },
     async close() {
       shutdown.abort()
-      await Promise.allSettled([turns.close(), catalog.close(), ...history.values()])
+      await Promise.allSettled([usage?.close(), turns.close(), catalog.close(), ...history.values()])
     },
     async agentThreads(options) {
       const allowed = () => !shutdown.signal.aborted && enabled(providers.codex)
@@ -49,6 +93,7 @@ export function workRunner(directory, enabled, muted, broker) {
         const { generateAgyText } = await import('./agy-text-generation.js')
         return generateAgyText({ runtime, model, prompt, signal })
       }
+      if (provider.split('.')[0] !== 'codex') return
       const { generateCodexText } = await import('./branch-name.js')
       return generateCodexText({ runtime, model: model || branchModel(info.models), prompt, signal })
     },
@@ -64,7 +109,6 @@ export function workRunner(directory, enabled, muted, broker) {
       const info = catalog.inspect(id)
       if (!info.available) return { status: 'failed', error: info.reason }
       return turns.run({ ...options, runtime: catalog.runtime(id),
-        customModel: info.models.some(m => m.id === options.model && m.custom),
         onUsage(data) {
           catalog.recordUsage(id, data)
           options.onUsage?.(data)

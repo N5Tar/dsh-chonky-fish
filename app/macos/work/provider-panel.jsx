@@ -13,11 +13,12 @@ function status(c) {
   if (!c.plugin) return '执行器插件未启用'
   if (c.operation) return operationLabels[c.operation]
   if (c.error || c.reason) return c.error || c.reason
+  if (c.driver === 'dsh' && c.authenticated) return '已配置凭证 · DeepSeek 预充值'
   if (c.authenticated) return '已认证' + (c.plan ? ' · ' + c.plan : '')
   return c.authenticated === false ? '未登录' : '尚未检查'
 }
 function Logo({ driver }) {
-  return <img alt="" src={document.getElementById('sidebar-' + driver).content.firstElementChild.src} />
+  return <img alt={providerNames[driver]} aria-hidden="true" src={document.getElementById('sidebar-' + driver).content.firstElementChild.src} />
 }
 function Row({ title, hint, children }) {
   return <div className="pr-line pr-field">
@@ -126,7 +127,7 @@ function Usage({ entry, patch }) {
     usage?.size && '上下文 ' + usage.used + ' / ' + usage.size,
     usage?.total && usage.total.toLocaleString() + ' tokens',
   ].filter(Boolean)
-  const hint = driver === 'codex' ? '向本机 Codex 查询配额，并显示最近一次对话的用量。' : '显示本机 agy 最近一次对话报告的上下文用量。'
+  const hint = driver === 'cursor' ? '通过提供方环境变量 CURSOR_API_KEY 查询 Cursor 账号历史与本期额度。' : '在用量面板统计此 CLI 的本机历史，并查询' + (driver === 'dsh' ? ' DeepSeek 官方预充值余额。' : '当前账号额度。')
   return <Row title="用量访问" hint={usageAccess && values.length ? values.join(' · ') : hint}>
     <Switch label="用量访问" checked={!!usageAccess} onChange={usageAccess => patch({ usageAccess })} />
   </Row>
@@ -167,7 +168,7 @@ function Editor({ entry: c, health, send, scoped }) {
           {reveal ? c.email : '••••••••••••••'}{reveal ? <EyeOff /> : <Eye />}</button> · {c.plan}
       </> : status(c)}</div>
       {!c.plugin && <small>{c.reason}</small>}
-      {c.plugin && c.available && <div className="pr-actions">
+      {c.driver !== 'dsh' && c.plugin && c.available && <div className="pr-actions">
         {c.operation && c.operation !== 'check' ? <button onClick={() => action('cancel')}>取消操作</button> : <>
           {!keyAuth && <button disabled={!!c.operation} onClick={() => c.authenticated ? ask('login') : action('login')}>{c.authenticated ? '切换账号' : '登录'}</button>}
           {!keyAuth && c.authenticated && <button disabled={!!c.operation} onClick={() => ask('logout')}>退出登录</button>}
@@ -187,7 +188,7 @@ function Editor({ entry: c, health, send, scoped }) {
     <Usage entry={c} patch={patch} />
     <section>
       <h3>运行环境</h3>
-      {!codex && <Row title="登录方式" hint="使用 API 密钥或 Vertex AI 可能产生按量费用。">
+      {c.driver === 'agy' && <Row title="登录方式" hint="使用 API 密钥或 Vertex AI 可能产生按量费用。">
         <Dropdown aria-label="登录方式" value={c.authMethod} onChange={e => patch({ authMethod: e.target.value })}>
           {Object.entries(authMethods).map(([id,name]) => <option key={id} value={id}>{name}</option>)}
         </Dropdown>
@@ -198,11 +199,11 @@ function Editor({ entry: c, health, send, scoped }) {
         <Field title="GCP 区域" placeholder="us-central1" value={c.gcpLocation} commit={gcpLocation => patch({ gcpLocation })} />
       </>}
       <Field title="可执行文件路径" hint={'此实例使用的 ' + providerNames[c.driver] + ' 可执行文件路径。'}
-        value={c.binaryPath} placeholder={c.driver} commit={binaryPath => patch({ binaryPath })} />
+        value={c.binaryPath} placeholder={c.driver === 'cursor' ? 'cursor-agent' : c.driver} commit={binaryPath => patch({ binaryPath })} />
       {codex && <Field title="CODEX_HOME 路径" hint="留空沿用本机 Codex 的主目录、配置与登录。"
         value={c.homePath} placeholder="~/.codex" commit={homePath => patch({ homePath })} />}
-      <Field title="启动参数" hint={'传给 ' + (codex ? 'codex app-server' : 'agy acp') + ' 的额外参数。密钥请用下方的敏感变量保存。'}
-        value={c.launchArgs} commit={launchArgs => patch({ launchArgs })} />
+      {c.driver !== 'dsh' && <Field title="启动参数" hint={'传给 ' + (codex ? 'codex app-server' : c.driver === 'agy' ? 'agy acp' : c.driver === 'cursor' ? 'cursor-agent acp' : 'grok agent stdio') + ' 的额外参数。密钥请用下方的敏感变量保存。'}
+        value={c.launchArgs} commit={launchArgs => patch({ launchArgs })} />}
     </section>
     <Variables entries={c.environment} patch={patch} />
     <ProviderModels entry={c} patch={patch} health={health} />

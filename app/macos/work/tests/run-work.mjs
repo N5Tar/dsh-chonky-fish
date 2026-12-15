@@ -444,14 +444,12 @@ test('快速调整强度时保留最新选择，旧回执不能覆盖或提前�
   assert.equal(model.view().thread.model, 'other')
 })
 
-test('刷新发现档位下线时保留原文和强度，重选支持的强度后才可发送', () => {
+test('缓存里缺少所选档位时依然可发送，手动切换才改变强度', () => {
   const row = { ...thread('a'), status: 'completed', model: 'pro', effort: 'high', draft: '继续' }
   const { model, sent, state, reply } = fixture({ projects: [project], threads: [row], providers: {
     codex: { available: true, modelsStatus: 'ready', models: [{ id: 'pro', efforts: ['medium'] }] },
   } })
-  assert.equal(model.view().canSend, false)
-  model.action('startTurn')
-  assert.equal(sent.length, 0)
+  assert.equal(model.view().canSend, true)
   assert.equal(model.view().thread.effort, 'high')
   model.action('setModel', { provider: 'codex', model: 'pro', effort: 'medium' })
   model.action('startTurn')
@@ -476,11 +474,10 @@ test('可重选现有会话的模型，刷新发现模型下线时保留文字�
   assert.equal(model.view().busy, false)
   state.providers.codex = { available: true, modelsStatus: 'ready', models: [{ id: 'new' }] }
   reply(sent.shift())
-  assert.equal(model.view().modelUnavailable, true)
-  model.action('startTurn')
+  assert.equal(model.view().canSend, true)
+  assert.equal(model.view().thread.model, 'old')
   model.action('setModel', { provider: 'agy', model: 'fast' })
   assert.equal(model.view().thread.provider, 'agy')
-  assert.equal(model.view().modelUnavailable, false)
   assert.equal(sent.length, 0)
   model.action('setModel', { provider: 'codex', model: 'new' })
   assert.equal(model.view().draft, '继续写')

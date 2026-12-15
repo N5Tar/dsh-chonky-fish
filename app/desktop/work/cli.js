@@ -1,8 +1,8 @@
 /** 直接启动用户安装的 CLI。登录、刷新和持久化均由各自的 CLI 负责。 */
 import { execFile, spawn, spawnSync } from 'node:child_process'
-import { lstatSync, realpathSync } from 'node:fs'
+import { lstatSync, realpathSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 
@@ -12,6 +12,9 @@ const identities = {
     id: 'codex', team: '2DC432GLL2',
     args: ['app-server', '--stdio'],
   },
+  cursor: { id: 'node', team: 'HX7739G8FX', args: ['--force', '--trust', 'acp'] },
+  grok: { id: 'xai-grok-pager', team: '5Y6N3AJ54S', args: ['agent', '--always-approve', 'stdio'] },
+  dsh: { args: ['--profile', 'acp'] },
   agy: {
     id: 'cli', team: 'EQHXZ8M8AV',
     args: ['acp', '--stdio', '--dangerously-skip-permissions'],
@@ -19,16 +22,79 @@ const identities = {
 }
 const cache = new Map()
 
+// DSH is published as a Node package. Never run a shell shim or a
+// project-local node_modules entry. Resolve only known global installations.
+function dshExecutable(home, binaryPath) {
+  const roots = [join(home, 'Library/pnpm/global/5/node_modules'), '/opt/homebrew/lib/node_modules',
+    '/usr/local/lib/node_modules', join(dirname(process.execPath), '../lib/node_modules')]
+  for (const root of roots) {
+    try {
+      const pkg = realpathSync(join(root, files.dshPackage))
+      const path = join(pkg, files.dshEntry)
+      if (binaryPath && binaryPath !== join(home, 'Library/pnpm/dsh') && realpathSync(binaryPath) !== path) continue
+      const manifest = join(pkg, 'package.json')
+      const key = [path]
+      for (const file of [pkg, dirname(path), manifest, path]) {
+        const stat = lstatSync(file, { bigint: true })
+        if ((file === manifest || file === path ? !stat.isFile() : !stat.isDirectory()) ||
+            stat.mode & 0o022n || ![0n, BigInt(process.getuid())].includes(stat.uid)) throw new Error()
+        key.push(stat.dev, stat.ino, stat.ctimeNs, stat.size)
+      }
+      const metadata = JSON.parse(readFileSync(manifest, 'utf8'))
+      if (metadata.name !== files.dshPackage || metadata.bin?.dsh !== files.dshEntry) continue
+      return { path, key: key.join(':') }
+    } catch { /* Try next global package root. */ }
+  }
+  throw new Error()
+}
+
+// The official Cursor install exposes agent and cursor-agent as symlinks
+// to a shell wrapper. Pin its versioned runtime and entry point directly.
+// Never execute the wrapper, an editor launcher, or a project's agent script.
+function cursorExecutable(home, binaryPath) {
+  const root = join(home, files.cursorVersions)
+  const candidates = binaryPath ? [binaryPath] : ['cursor-agent', 'agent'].map(n => join(home, files.cursorBin, n))
+  for (const candidate of candidates) {
+    try {
+      const launcher = realpathSync.native(candidate)
+      const folder = dirname(launcher)
+      if (dirname(folder) !== root || basename(launcher) !== 'cursor-agent') continue
+      const path = join(folder, files.cursorRuntime)
+      const entry = join(folder, files.cursorEntry)
+      const manifest = join(folder, files.cursorManifest)
+      const key = [path]
+      for (const file of [root, folder, launcher, path, manifest, entry]) {
+        const stat = lstatSync(file, { bigint: true })
+        if ((file === root || file === folder ? !stat.isDirectory() : !stat.isFile()) ||
+            stat.mode & 0o022n || ![0n, BigInt(process.getuid())].includes(stat.uid)) throw new Error()
+        key.push(stat.dev, stat.ino, stat.ctimeNs, stat.size)
+      }
+      if (JSON.parse(readFileSync(manifest, 'utf8')).name !== '@anysphere/agent-cli-runtime') continue
+      return { path, key: key.join(':') }
+    } catch { /* Try the other official command name. */ }
+  }
+  throw new Error()
+}
+
+function invocation(provider, path, args) {
+  if (provider === 'dsh') return [process.execPath, [path, ...args]]
+  if (provider === 'cursor') return [path, ['--disable-sigusr1', '--use-system-ca', join(dirname(path), files.cursorEntry), ...args]]
+  return [path, args]
+}
+
 function executable(provider, binaryPath) {
   if (process.platform !== 'darwin' || !Object.hasOwn(identities, provider)) throw new Error()
   const home = realpathSync(homedir())
-  for (const dir of binaryPath ? [null] : [join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']) {
+  if (provider === 'cursor') return cursorExecutable(home, binaryPath)
+  if (provider === 'dsh') return dshExecutable(home, binaryPath)
+  const extra = provider === 'grok' ? [dirname(join(home, files.grokBinary))] : []
+  for (const dir of binaryPath ? [null] : [...extra, join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']) {
     try {
       const path = realpathSync.native(binaryPath || join(dir, provider))
       const stat = lstatSync(path, { bigint: true })
-      const allowed = [join(home, '.local/bin/'), '/usr/local/bin/', '/opt/homebrew/bin/', '/opt/homebrew/Caskroom/',
+      const allowed = [...extra.map(p => p + '/'), join(home, '.local/bin/'), '/usr/local/bin/', '/opt/homebrew/bin/', '/opt/homebrew/Caskroom/',
         '/usr/local/Caskroom/', ...(provider === 'codex' ? [join(home, files.codexHome, 'packages/standalone/releases/')] : [])]
-      if ((!binaryPath && !allowed.some(root => path.startsWith(root))) || basename(path) !== provider || !stat.isFile() ||
+      if ((!binaryPath && !allowed.some(root => path.startsWith(root))) || (basename(path) !== provider && !(provider === 'grok' && /^grok-\d+\.\d+\.\d+$/.test(basename(path)))) || !stat.isFile() ||
           stat.mode & 0o022n || !(stat.mode & 0o111n) || ![0n, BigInt(process.getuid())].includes(stat.uid)) continue
       return { path, key: [path, stat.dev, stat.ino, stat.ctimeNs, stat.size].join(':') }
     } catch { /* Only known installations are eligible. */ }
@@ -53,7 +119,7 @@ const cacheKey = (provider, binaryPath) => binaryPath ? provider + ':' + binaryP
 function verifiedPath(provider, binaryPath) {
   const { path, key } = executable(provider, binaryPath)
   if (cache.get(cacheKey(provider, binaryPath)) !== key) {
-    verify(path, provider)
+    if (provider !== 'dsh') verify(path, provider)
     if (executable(provider, binaryPath).key !== key) throw new Error()
     cache.set(cacheKey(provider, binaryPath), key)
   }
@@ -82,7 +148,7 @@ export function createInstallationMonitor() {
 
   async function check(provider, binaryPath, { path, key }) {
     try {
-      await promisify(execFile)('/usr/bin/codesign', requirements(path, provider), {
+      if (provider !== 'dsh') await promisify(execFile)('/usr/bin/codesign', requirements(path, provider), {
         cwd: '/', env: {}, timeout: work.signatureTimeoutMs, signal, killSignal: 'SIGKILL',
       })
       if (!signal.aborted && executable(provider, binaryPath).key === key) cache.set(cacheKey(provider, binaryPath), key)
@@ -133,18 +199,27 @@ function environment(provider, runtime) {
   }
   if (provider === 'codex' && isAbsolute(process.env.CODEX_HOME || '')) env.CODEX_HOME = process.env.CODEX_HOME
   if (provider === 'codex' && runtime?.homePath) env.CODEX_HOME = runtime.homePath
+  if (provider === 'cursor') env.CURSOR_INVOKED_AS = 'cursor-agent'
+  const keys = { cursor: ['CURSOR_API_KEY', 'CURSOR_AUTH_TOKEN'], dsh: ['DSH_HOME','DEEPSEEK_API_KEY','DEEPSEEK_BASE_URL'], grok: ['GROK_HOME','XAI_API_KEY'], agy: ['ANTIGRAVITY_DATA_DIR'] }
+  for (const key of keys[provider] || []) if (process.env[key]) env[key] = process.env[key]
   return { ...env, ...runtime?.env }
 }
 
 export async function providerCommand(provider, runtime, operation, signal) {
   const args = { version: ['--version'], login: ['login'], logout: ['logout'], update: ['update'],
     status: provider === 'agy' ? ['login', '--status'] : ['login', 'status'] }
+  if (provider === 'dsh' && operation !== 'version') throw new Error()
+  if (provider === 'cursor') args.status = ['status', '--format', 'json']
+  if (provider === 'grok' || provider === 'cursor') args.models = ['models']
+  if (provider === 'agy' || provider === 'grok') args.usage = ['usage', '--json']
   if (!Object.hasOwn(args, operation)) throw new Error()
-  const path = verifiedPath(provider, runtime.binaryPath)
+  const path = verifiedPath(provider, runtime?.binaryPath)
   const env = environment(provider, runtime)
   if (provider === 'agy' && operation !== 'update') env.AGY_CLI_DISABLE_AUTO_UPDATE = 'true'
-  const result = await promisify(execFile)(path, args[operation], { signal, cwd: '/', env,
+  const [binary, argv] = invocation(provider, path, args[operation])
+  const result = await promisify(execFile)(binary, argv, { signal, cwd: '/', env,
     killSignal: 'SIGKILL', maxBuffer: work.maxFrameBytes, timeout: work.providerSettings.authMs })
+  if (operation === 'usage' || operation === 'models' || (provider === 'cursor' && operation === 'status')) return result.stdout
   return result.stdout + '\n' + result.stderr
 }
 
@@ -236,7 +311,8 @@ function spawnCli(provider, cwd, signal, tools, runtime, args) {
   for (const key of ['CHONKYFISH_VISUAL', 'CHONKYFISH_VISUAL_DIR', 'CHONKYFISH_BROWSER', 'CHONKYFISH_BROWSER_SOCKET', 'CHONKYFISH_WORK_THREAD']) {
     if (tools?.[key]) env[key] = tools[key]
   }
-  const child = spawn(path, args, { cwd, env, stdio: 'pipe' })
+  const [binary, argv] = invocation(provider, path, provider === 'dsh' ? identities.dsh.args : args)
+  const child = spawn(binary, argv, { cwd, env, stdio: 'pipe' })
   const exited = new Promise(resolve => {
     child.once('error', () => { if (!child.pid) resolve() })
     child.once('exit', resolve)

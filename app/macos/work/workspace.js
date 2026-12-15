@@ -19,8 +19,6 @@ const newTree = item => item?.envMode === 'worktree' && !item.worktreePath
 
 const blocking = task => task && !savingDraft(task) && !['loadModels', 'refreshModels'].includes(task.type)
 const hasModel = (info, id, effort) => info?.models?.some(item => item.id === id && (!effort || item.efforts?.includes(effort)))
-const missingModel = (info, item) => !!item?.model && (info?.modelsStatus === 'ready' || !!info?.models?.length) &&
-  !hasModel(info, item.model, item.effort)
 
 export function createWorkspace({ post, changed, prefix, maxDraftChars, initialSelection }) {
   let state = { projects: [], threads: [] }
@@ -55,7 +53,6 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
 
   function available(item) {
     return item && !item.worktreeUnavailable && providerId(item.provider) && effective(state.providers?.[item.provider], item.projectId) && state.providers?.[item.provider]?.available === true &&
-      !missingModel(state.providers[item.provider], item) &&
       state.projects.some(p => p.id === item.projectId && !p.unavailable) &&
       ['idle', 'completed', 'failed', 'cancelled'].includes(item.status) && !conflict(item)
   }
@@ -650,7 +647,6 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
         git: { ...repositories.get(projectId), busy: changingCheckout(pending) || queue.some(changingCheckout) },
         localDrafts: [...local.values()], drafts: listedDrafts(), persisted: !!stored(threadId),
         error: error || errors.get(threadId) || '', draft, dirty: Boolean(edit), saving, sending: Boolean(sending),
-        modelUnavailable: missingModel(state.providers?.[current?.provider], current),
         canChooseModel: ready && !busy() && !!current && !locked(current) && !project()?.unavailable,
         running: running(current), conflict: current && conflict(current),
         editing,

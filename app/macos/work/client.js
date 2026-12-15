@@ -4,6 +4,7 @@ import { createComposer } from './composer.js'
 import { createSidebar } from './sidebar.js'
 import { createModelPicker } from './model-picker.js'
 import { createBranchToolbar } from './branch-toolbar.js'
+import { createUsage } from './usage.jsx'
 import { createWorkSettings } from './settings.js'
 import { createFollowUpControls } from './follow-ups.js'
 import { createWorkspace } from './workspace.js'
@@ -34,12 +35,14 @@ const modelPicker = createModelPicker(workspace)
 const branchToolbar = createBranchToolbar(workspace, modelPicker)
 const details = createThreadDetails(workspace, branchToolbar, timeline)
 const sidebar = createSidebar(workspace, { select, newSession, drawer })
-const settings = createWorkSettings(workspace, () => {
+const beforePanel = () => {
   sidebar.close()
   modelPicker.close()
   branchToolbar.close()
   if (document.body.classList.contains('show-nav')) drawer(false)
-})
+}
+const settings = createWorkSettings(workspace, beforePanel)
+const usage = createUsage(workspace, beforePanel)
 
 window.ChonkyFishUI.enhanceAllSelects(document)
 // Keep the bell and project heading as the visible, focusable menu buttons.
@@ -111,7 +114,7 @@ function renderDraft(view) {
   select.value = project.id
 }
 
-function renderHealth({ state, ready, busy, thread, project, conflict, modelUnavailable, running }) {
+function renderHealth({ state, ready, busy, thread, project, conflict, running }) {
   const provider = thread?.provider || 'codex'
   const health = state.providers?.[provider]
   const displayName = health?.name || providerLabel[provider] || provider
@@ -135,19 +138,23 @@ function renderHealth({ state, ready, busy, thread, project, conflict, modelUnav
   if (handoff) hints.push('切换到 ' + displayName + ' 后，下次发送将附上它未收到的近期对话。')
   get('handoff').hidden = !hints.length
   get('handoff').textContent = hints.join(' ')
-  get('permission').textContent = (available || health?.checking) && ready ? '本机 CLI · 默认全权限' : '仅保存本机草稿'
+  const ownPermissions = provider.split('.')[0] === 'dsh'
+  get('permission').textContent = (available || health?.checking) && ready
+    ? ownPermissions ? '本机 CLI · DSH 授权设置' : '本机 CLI · 默认全权限'
+    : '仅保存本机草稿'
+  get('permission').title = ownPermissions ? '使用本机 DeepSeek Harness 的 ACP 配置和工具授权。'
+    : '使用本机 CLI 登录状态。默认可执行命令、联网和读写项目外的文件，无需逐次确认。'
   let reason = ''
   if (project?.unavailable) reason = '项目文件夹不可用。重新连接文件夹后才能继续执行。'
   else if (thread?.worktreeUnavailable) reason = '工作树不可用。请恢复原工作树，或选择其他已检出的分支。'
   else if (conflict) reason = '工作目录正由「' + conflict.title + '」占用，请先结束或核实该轮工作。'
-  else if (modelUnavailable) reason = '所选模型或思考强度已不可用，请重新选择。'
   else if (health?.checking) reason = '正在验证本机 ' + displayName + '，可以先写草稿。'
   else if (!available) reason = health?.reason || '请在「插件」中启用 ' + displayName + ' 执行器。'
   get('readiness').hidden = !reason || !ready
   get('reason').textContent = reason
-  get('retry').textContent = conflict ? '查看会话' : modelUnavailable ? '选择模型' : '重新检查'
+  get('retry').textContent = conflict ? '查看会话' : '重新检查'
   get('retry').disabled = busy
-  get('retry').hidden = !!health?.checking && !conflict && !modelUnavailable && !project?.unavailable
+  get('retry').hidden = !!health?.checking && !conflict && !project?.unavailable
   get('refresh').disabled = busy || !bridge
   get('reminder').hidden = !state.noticeEnabled
   get('notice').disabled = !ready || busy
@@ -221,6 +228,7 @@ function render(reason) {
   branchToolbar.sync(view)
   sidebar.sync(view)
   settings.sync(view)
+  usage.sync(view)
   get('feedback').hidden = !view.error && !disconnected
   get('error').textContent = view.error || (disconnected ? '正在重新连接…' : '')
   get('reconnect').hidden = !disconnected || !bridge
@@ -304,7 +312,6 @@ for (const id of ['refresh', 'reconnect']) get(id).addEventListener('click', () 
 get('retry').addEventListener('click', () => {
   const { conflict } = workspace.view()
   if (conflict) select(conflict.projectId, conflict.id)
-  else if (workspace.view().modelUnavailable) get('modelPicker').click()
   else workspace.action('snapshot')
 })
 function fitDraft() {

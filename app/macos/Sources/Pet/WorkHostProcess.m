@@ -101,7 +101,7 @@ static dispatch_group_t ClosingHosts(void) {
     NSDictionary *parent = NSProcessInfo.processInfo.environment;
     // Leave login and configuration discovery to the user's installed CLI.
     for (NSString *key in @[@"HOME", @"USER", @"LOGNAME", @"PATH", @"TMPDIR", @"LANG", @"LC_ALL", @"LC_CTYPE",
-                            @"CODEX_HOME", @"XDG_CONFIG_HOME", @"XDG_DATA_HOME", @"XDG_CACHE_HOME", @"XDG_STATE_HOME",
+                            @"CODEX_HOME", @"GROK_HOME", @"ANTIGRAVITY_DATA_DIR", @"DEEPSEEK_BASE_URL", @"DEEPSEEK_API_KEY", @"XAI_API_KEY", @"CURSOR_API_KEY", @"CURSOR_AUTH_TOKEN", @"XDG_CONFIG_HOME", @"XDG_DATA_HOME", @"XDG_CACHE_HOME", @"XDG_STATE_HOME",
                             @"SSH_AUTH_SOCK", @"HTTPS_PROXY", @"HTTP_PROXY", @"NO_PROXY", @"ALL_PROXY",
                             @"https_proxy", @"http_proxy", @"no_proxy", @"all_proxy",
                             @"CHONKYFISH_DESKTOP_HOME", @"DSH_HOME"]) {

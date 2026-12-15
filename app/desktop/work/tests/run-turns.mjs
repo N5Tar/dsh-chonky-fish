@@ -433,11 +433,9 @@ test('受理时核对思考强度，运行中锁定选择，同一会话可调�
   const first = { threadId, draft: '分析', inputId: randomUUID(), expectedModel: 'pro', expectedEffort: 'xhigh' }
   request('saveDraft', { threadId, draft: first.draft, model: 'pro', effort: 'xhigh' })
   for (const expectedEffort of ['medium', '', false, 'xhigh\0']) request('startTurn', { ...first, expectedEffort }, false)
-  entry.efforts.pop()
-  request('startTurn', first, false)
   assert.equal(calls.length, 0)
   assert.equal(thread(threadId).draft, first.draft)
-  entry.efforts.push('xhigh')
+  entry.efforts.pop() // Cached choices cannot veto an already saved effort.
   request('startTurn', first)
   const next = { threadId, draft: '继续' }
   request('saveDraft', { ...next, effort: 'medium' }, false)
@@ -484,15 +482,8 @@ test('受理时核对模型，运行中允许写后续草稿，空闲后同一 C
   open()
   assert.equal(thread(threadId).model, 'pro')
   const input = { ...next, inputId: randomUUID(), expectedModel: 'pro' }
+  // A stale list must not block a saved selection or switch to the default.
   info.models.pop()
-  for (const status of ['ready', 'loading', 'error']) {
-    info.modelsStatus = status
-    request('startTurn', input, false)
-  }
-  assert.equal(thread(threadId).draft, next.draft)
-  assert.equal(calls.length, 1)
-  info.modelsStatus = 'ready'
-  info.models.push({ id: 'pro' })
   request('startTurn', input)
   await setImmediate()
   assert.equal(calls[1].model, 'pro')

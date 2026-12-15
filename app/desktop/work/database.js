@@ -39,7 +39,7 @@ export function openDatabase(directory) {
   }
   try {
     db = new DatabaseSync(join(data, DESKTOP.files.workStore))
-    db.exec('PRAGMA trusted_schema = OFF; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON; BEGIN IMMEDIATE')
+    db.exec('PRAGMA trusted_schema = OFF; PRAGMA foreign_keys = OFF; PRAGMA secure_delete = ON; BEGIN IMMEDIATE')
     const version = db.prepare('PRAGMA user_version').get().user_version
     if (version > DESKTOP.work.schema || version < 0) reject('工作库版本不兼容。')
     if (version === 0) db.exec(`
@@ -229,6 +229,23 @@ export function openDatabase(directory) {
       ) STRICT;
       CREATE TABLE IF NOT EXISTS textTask(task TEXT PRIMARY KEY, provider TEXT NOT NULL, model TEXT NOT NULL) STRICT;
     `)
+    // SQLite cannot alter a CHECK in place. Preserve rowids (timeline order),
+    // child references and secondary indexes throughout the single transaction.
+    if (version < 19) {
+      db.exec('CREATE TABLE IF NOT EXISTS usagePreferences(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL) STRICT')
+      for (const table of ['thread', 'turn']) {
+        const { sql } = db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(table)
+        const indices = db.prepare("SELECT sql FROM sqlite_schema WHERE type='index' AND tbl_name=? AND sql IS NOT NULL").all(table)
+        const expanded = sql.replace(/'codex',\s*'agy'(?:,\s*'dsh',\s*'grok')?\)/g, "'codex','agy','dsh','grok','cursor')")
+        if (expanded === sql) continue
+        db.exec(expanded.replace(/^CREATE TABLE [^(]+/, 'CREATE TABLE expanded'))
+        const columns = db.prepare('PRAGMA table_info(' + table + ')').all().map(c => c.name).join(',')
+        db.exec('INSERT INTO expanded(rowid,' + columns + ') SELECT rowid,* FROM ' + table)
+        db.exec('DROP TABLE ' + table + '; ALTER TABLE expanded RENAME TO ' + table)
+        for (const index of indices) db.exec(index.sql)
+      }
+      if (db.prepare('PRAGMA foreign_key_check').get()) reject('工作库迁移后引用异常。')
+    }
     if (version < DESKTOP.work.schema) db.exec(`PRAGMA user_version = ${DESKTOP.work.schema}`)
     // Crash recovery is a view-only transition. Replaying a prompt or old approval is unsafe.
     db.exec(`
@@ -241,6 +258,7 @@ export function openDatabase(directory) {
       UPDATE followUp SET state='held' WHERE state='queued';
       UPDATE settings SET revision = revision + 1;
       COMMIT;
+      PRAGMA foreign_keys = ON;
     `)
     return { db, close, transaction }
   } catch (error) { close(); throw error }

@@ -148,7 +148,7 @@ async function pipeline(t, run = drive) {
     directory, protectedRoots: [],
     runner: {
       inspect: name => ({ available: true, modelsStatus: 'ready', models: [
-        { id: name + '-default', name: '默认模型', isDefault: true }, ...catalogs[name],
+        { id: name + '-default', name: '默认模型', isDefault: true }, ...(catalogs[name] || []),
       ] }),
       notices: () => true,
       run: options => { invoked.push([options.provider, options.model, options.project.path]); return run(options) },

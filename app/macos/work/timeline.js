@@ -10,7 +10,7 @@ export { element, patch } from './elements.js'
 
 // 审批、工具和差异保持独立的原生数据通道，Markdown 仅用于对话正文。
 export const get = id => document.getElementById(id)
-export const providerLabel = { codex: 'Codex', agy: 'agy' }
+export const providerLabel = { codex: 'Codex', agy: 'agy', dsh: 'DSH', grok: 'Grok', cursor: 'Cursor' }
 export const statusLabel = {
   idle: '草稿', starting: '正在启动', running: '执行中', waiting: '待确认', cancelling: '停止中',
   completed: '已完成', failed: '未完成', cancelled: '已停止', unknown: '结果待核实',

@@ -25,6 +25,7 @@ try {
   for (const mode of ['WhenScrolling', 'Always']) {
     execFileSync(binary, [page, local('work-page.js'), '-AppleShowScrollBars', mode], { timeout: 25000, stdio: 'inherit' })
   }
+  execFileSync(binary, [page, local('usage.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('minimap.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('timeline-scroll.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('details.js')], { timeout: 25000, stdio: 'inherit' })

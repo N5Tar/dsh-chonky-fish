@@ -5,7 +5,7 @@ import { Connection, isReference, isToken } from './rpc.js'
 /** Drive one verified CLI child. No launching, provider discovery or retries. */
 export async function runTurn(options) {
   const { provider, sessionId, model, child, text, cwd } = options
-  if ((provider !== 'codex' && provider !== 'agy') ||
+  if ((provider !== 'codex' && !['agy','dsh','grok','cursor'].includes(provider)) ||
       !child?.stdin || !child.stdout || typeof cwd !== 'string' || !isAbsolute(cwd) ||
       typeof text !== 'string' || !text.trim() || text.length > DESKTOP.work.maxDraftChars ||
       (sessionId != null && sessionId !== '' && !isReference(sessionId)) ||

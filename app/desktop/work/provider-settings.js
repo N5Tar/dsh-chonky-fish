@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { argumentsOf, authMethods, defaults, driverOf, providerId, runtimeEnvironment } from './algorithms/provider-settings.js'
 import { isModelId, isEffort } from './models.js'
+import { providers } from './manifest.js'
 import { reject } from './database.js'
 
 const { work, files } = DESKTOP
@@ -55,12 +56,14 @@ function normalize(id, input, previous, stored) {
   config.enabled = input.enabled
   config.usageAccess = input.usageAccess === true
   config.color = input.color || ''
-  if (config.binaryPath === config.driver) config.binaryPath = ''
+  const executableNames = config.driver === 'cursor' ? ['cursor-agent', 'agent'] : [config.driver]
+  if (executableNames.includes(config.binaryPath)) config.binaryPath = ''
   if ([config.binaryPath, config.homePath].some(p => p && !expand(p).startsWith('/'))) reject('请输入绝对路径或以 ~/ 开头的路径。')
-  if (config.binaryPath && !config.binaryPath.endsWith('/' + config.driver)) reject('请选择对应官方 CLI 的可执行文件。')
+  if (config.driver === 'dsh' && config.launchArgs) reject('DSH 使用固定的 ACP 启动参数。')
+  if (config.binaryPath && !executableNames.some(name => config.binaryPath.endsWith('/' + name))) reject('请选择对应官方 CLI 的可执行文件。')
   if (!codex && config.homePath) reject('此提供方不支持 CODEX_HOME。')
   try { argumentsOf(config.launchArgs) } catch (error) { reject(error.message) }
-  if (!codex) {
+  if (config.driver === 'agy') {
     if (typeof input.authMethod !== 'string' || !Object.hasOwn(authMethods, input.authMethod)) reject('请选择登录方式。')
     config.authMethod = input.authMethod
     if (['gemini-api-key','agent-platform'].includes(config.authMethod)) {
@@ -113,7 +116,7 @@ function normalize(id, input, previous, stored) {
 }
 
 export function providerSettings({ db, transaction, directory }, runner) {
-  const entries = new Map(['codex','agy'].map(id => [id, defaults(id)]))
+  const entries = new Map(Object.keys(providers).map(id => [id, defaults(id)]))
   for (const row of db.prepare('SELECT id,config FROM workProvider ORDER BY rowid').all()) {
     if (!providerId(row.id)) reject('提供方记录无效。')
     entries.set(row.id, { ...defaults(row.id), ...JSON.parse(row.config) })

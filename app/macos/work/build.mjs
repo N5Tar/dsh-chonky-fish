@@ -33,7 +33,7 @@ function workNotices(inputs) {
 export function buildWorkPage(outputFile) {
   const css = [read('../../desktop/ui/tokens.css'), read('../../desktop/ui/components.css'),
     read('work.css').replace('{{TOOLBAR_HEIGHT}}', String(DESKTOP.work.inspectorToolbarHeight)),
-    read('details/details.css'), read('composer.css'), read('activity.css'), read('timeline-minimap.css'), read('branch-toolbar.css'), read('../settings/shell.css'), read('settings.css'), read('provider-panel.css'), read('sidebar.css'),
+    read('details/details.css'), read('composer.css'), read('activity.css'), read('timeline-minimap.css'), read('branch-toolbar.css'), read('../settings/shell.css'), read('settings.css'), read('provider-panel.css'), read('usage.css'), read('sidebar.css'),
     read('inspector.css'), read('preview-content.css'),
     ...['message', 'code-block', 'table', 'diagram', 'visual-frame'].map(name => read('markdown/' + name + '.css'))].join('\n')
   const bundle = buildSync({
@@ -53,6 +53,7 @@ export function buildWorkPage(outputFile) {
       __TABLE_IMAGE_LIMIT__: String(DESKTOP.work.tableImageLimit),
       __IMAGE_SCHEME__: JSON.stringify(DESKTOP.work.imageScheme),
       __DETAILS__: JSON.stringify(DESKTOP.work.details),
+      __USAGE_PERIODS__: JSON.stringify(DESKTOP.work.usage.periods),
       __WORK_COMPOSER__: JSON.stringify(DESKTOP.work.composer),
       __PROVIDER_ID_LENGTH__: String(DESKTOP.work.providerSettings.name),
       __PROVIDER_COLOR__: JSON.stringify(DESKTOP.work.providerSettings.accent),
@@ -79,7 +80,7 @@ export function buildWorkPage(outputFile) {
   const icons = getBuiltInSpriteSheet('complete') + read('markdown/file-icons.svg')
   const body = read('body.html').replace('{{AVATAR}}', avatar)
     .replace('{{PAGE}}', String(DESKTOP.work.settledInitialCount)).replace('{{MORE}}', String(DESKTOP.work.settledPageCount))
-    .replace('{{CODEX}}', Buffer.from(read('codex.svg')).toString('base64'))
+    .replace(/{{(CODEX|GROK|DSH|CURSOR)}}/g, (_, id) => Buffer.from(read(id.toLowerCase() + '.svg')).toString('base64'))
     .replace('{{AGY}}', readFileSync(new URL('agy.png', import.meta.url)).toString('base64'))
     .replace('{{MAX}}', String(DESKTOP.work.maxDraftChars)).replace('{{FOLDER}}', read('folder.svg'))
   writeFileSync(outputFile, `<!doctype html>

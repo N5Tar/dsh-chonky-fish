@@ -1,7 +1,12 @@
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { providers } from './manifest.js'
 import { readModelCache, writeModelCache } from './model-cache.js'
-import { agyModelOutput, launchCli } from './cli.js'
+import { stripVTControlCharacters } from 'node:util'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { dshModels } from './protocol/agy.js'
+import { agyModelOutput, launchCli, providerCommand } from './cli.js'
 import { initializeCodex, isEffort } from './protocol/codex.js'
 import { Connection, isToken } from './protocol/rpc.js'
 
@@ -87,10 +92,57 @@ function agyFamilies(models) {
 }
 
 // A listing has no project, thread, prompt or account-login operation.
+export function cursorModels(output) {
+  const models = new Map()
+  for (const line of stripVTControlCharacters(output).split(/\r?\n/)) {
+    const raw = line.trim()
+    const row = raw.replace(/ \((?:current(?:, default)?|default)\)$/, '')
+    const match = /^([\w./:-]+)(?: - (.+))?$/.exec(row)
+    if (match && (match[2] || raw !== row || match[1] === 'auto' || match[1].includes('-'))) {
+      add(models, match[1], match[2], raw.endsWith('default)'))
+    }
+  }
+  return [...models.values()]
+}
+
+export function grokModels(output) {
+  const models = new Map()
+  for (const match of output.matchAll(/^\s*([*-])\s+([\w./:-]+)(?:\s+\(default\))?\s*$/gm)) {
+    add(models, match[2], match[2], match[1] === '*')
+  }
+  return [...models.values()]
+}
+
+// ACP exposes the DSH menu on session/new. Discovery must not create
+// stray sessions in the user's harness or invoke project configuration.
+async function discoverDsh(signal, runtime) {
+  const cwd = await mkdtemp(join(tmpdir(), 'fish-dsh-'))
+  let cli
+  try {
+    cli = launchCli('dsh', cwd, signal, undefined, { binaryPath: runtime?.binaryPath, env: { DSH_HOME: cwd } })
+    const result = await new Connection({ provider: 'dsh', cwd, child: cli.child, signal }).run(async rpc => {
+      const hello = await rpc.setup('initialize', { protocolVersion: 1, clientCapabilities: {} })
+      if (hello.agentInfo?.name !== 'deepseek-harness-acp') throw new Error()
+      const session = await rpc.setup('session/new', { cwd, mcpServers: [] })
+      const models = new Map()
+      for (const row of dshModels(session)) add(models, row.id, row.name, row.isDefault)
+      return { models: [...models.values()] }
+    })
+    if (!result.models?.length) throw new Error()
+    return result.models
+  } finally {
+    await cli?.close()
+    await rm(cwd, { recursive: true, force: true })
+  }
+}
+
 export async function listModels(provider, parentSignal, runtime) {
   const timeout = AbortSignal.timeout(limits.modelListTimeoutMs)
   const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout
   if (provider === 'agy') return agyModels(await agyModelOutput(signal, runtime))
+  if (provider === 'dsh') return discoverDsh(signal, runtime)
+  if (provider === 'cursor') return cursorModels(await providerCommand(provider, runtime, 'models', signal))
+  if (provider === 'grok') return grokModels(await providerCommand(provider, runtime, 'models', signal))
   if (provider !== 'codex') throw new Error()
   const cli = launchCli(provider, '/', signal, undefined, runtime)
   try {

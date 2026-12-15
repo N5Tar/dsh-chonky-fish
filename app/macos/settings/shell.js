@@ -14,7 +14,7 @@ const sections = [
   ['general', '通用', '鱼鱼提醒 工作通知 待我处理 结束'],
   ['appearance', '外观', '主题 皮肤 背景 壁纸 图片 深色 浅色 系统 配色 透明度 玻璃 模糊 遮罩 材质 导入 导出'],
   ['chat', '聊天', '插话 运行中 按键 Enter 发送 排队 下一轮'],
-  ['providers', '智能体提供方', '智能体 Codex Antigravity agy CLI 登录 认证 账号 模型 环境变量 启动参数 运行环境 用量 配额 后台检查 CODEX_HOME API 密钥'],
+  ['providers', '智能体提供方', '智能体 Codex Antigravity agy Cursor Grok DSH DeepSeek CLI 登录 认证 账号 模型 环境变量 启动参数 运行环境 用量 配额 后台检查 CODEX_HOME API 密钥'],
   ['worktrees', '工作树', 'Git Worktree 清理 分支 项目 目录'],
 ]
 

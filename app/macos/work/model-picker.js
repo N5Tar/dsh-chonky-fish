@@ -42,9 +42,8 @@ export function createModelPicker(workspace) {
   const search = get('modelSearch'), refresh = get('refreshModels'), groups = get('modelGroups')
   const efforts = get('effortList')
   let providers = Object.keys(providerLabel), groupKey
-  const templates = new Map(providers.map(id => [id, providerButton(id)]))
   function syncGroups(state) {
-    const ids = [...new Set([...templates.keys(), ...Object.keys(state.providers || {}).filter(providerId)])]
+    const ids = [...new Set([...Object.keys(providerLabel), ...Object.keys(state.providers || {}).filter(providerId)])]
       .filter(id => !state.providers?.[id]?.disabled)
     const next = JSON.stringify(ids.map(id => [id, labelOf(state,id), state.providers?.[id]?.color]))
     if (next === groupKey) return
@@ -52,10 +51,15 @@ export function createModelPicker(workspace) {
     providers = ids
     if (!ids.includes(group)) group = ids[0]
     groups.replaceChildren(...ids.map(id => {
-      const tab = templates.get(driverOf(id)).cloneNode(true)
+      const tab = element('button')
+      tab.type = 'button'
+      tab.setAttribute('aria-pressed', 'false')
+      const icon = get('sidebar-' + driverOf(id)).content.firstElementChild.cloneNode(true)
+      icon.classList.add('cli-icon')
+      icon.setAttribute('aria-hidden', 'true')
       tab.dataset.cli = id
       const label = element('span', labelOf(state, id), 'truncate')
-      tab.replaceChildren(tab.firstElementChild, label)
+      tab.append(icon, label)
       tab.style.color = state.providers?.[id]?.color || ''
       tab.onclick = () => showGroup(id)
       return tab

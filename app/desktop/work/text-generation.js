@@ -30,6 +30,7 @@ export function textGeneration({ db, directory, transaction, runner, inspect, pu
   function validate({ provider, model }) {
     if (!valid(provider, work.providerSettings.name) || !valid(model, limits.modelChars)) reject('请选择模型。')
     if (providerId(provider)) {
+      if (!['codex','agy'].includes(provider.split('.')[0])) reject('该 CLI 不支持独立文本生成。')
       const info = inspect(provider)
       if (!info.enabled || !info.models?.some(m => m.id === model)) reject('请先启用提供方并刷新模型。')
     } else {

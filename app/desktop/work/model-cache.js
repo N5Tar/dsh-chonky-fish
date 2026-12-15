@@ -12,7 +12,7 @@ function cachePath(directory, provider) {
   const stat = lstatSync(parent)
   if (!stat.isDirectory() || stat.uid !== process.getuid() || stat.mode & 0o077) throw new Error()
   const [driver, instance] = provider.split('.')
-  if (!/^(codex|agy)(?:\.[a-zA-Z0-9_-]+)?$/.test(provider)) throw new Error()
+  if (!/^(codex|agy|dsh|grok|cursor)(?:\.[a-zA-Z0-9_-]+)?$/.test(provider)) throw new Error()
   return join(parent, files.workModelCaches[driver] + (instance ? '.' + Buffer.from(instance).toString('hex') : ''))
 }
 

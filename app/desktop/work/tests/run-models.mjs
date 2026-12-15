@@ -169,7 +169,7 @@ test('reopening reuses cached effort choices, fills only missing groups and resp
   const calls = []
   const codex = { ...one, isDefault: true, efforts: ['low', 'high'], defaultEffort: 'low' }
   const agy = agyModels('neon-high\tNeon (High)\nneon-low\tNeon (Low)')
-  const status = { codex: { available: true }, agy: { available: false } }
+  const status = { codex: { available: true }, agy: { available: false }, grok: { available: false }, cursor: { available: false }, dsh: { available: false } }
   const open = () => createModelCatalog(id => status[id], { directory, load: async id => {
     calls.push(id)
     return id === 'codex' ? [{ ...codex, account: 'private', diagnostics: 'private' }] : agy

@@ -286,7 +286,7 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
         sessions.set(id, entry)
       }
       entry.terminalCwd = unavailable ? p?.path : path
-      entry.provider = t?.provider === 'agy' ? 'agy' : 'Codex'
+      entry.provider = t?.provider && t.provider !== 'codex' ? t.provider : 'Codex'
       const turn = liveTurn(t)
       if (entry.turn === turn) continue
       entry.turn = turn

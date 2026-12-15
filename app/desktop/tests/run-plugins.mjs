@@ -125,6 +125,22 @@ async function verifyWorkGrants() {
     assert.equal(active(host, panel.id), active(host, owner) && patch[panel.id] !== false)
     await host.close()
   }
+  const providers = ['work.dsh','work.grok','work.cursor'].map(id => ({ ...byId(id), start() {} }))
+  for (const patch of [{}, { 'work.grok':false }, { [owner]:false }]) {
+    writeFileSync(file, JSON.stringify({ schema:DESKTOP.plugins.preProvidersSchema, revision:'previous',
+      selection:{ ...original.selection, ...patch } }))
+    host = await launch([...definitions,...providers])
+    for (const provider of providers) assert.equal(active(host, provider.id), active(host, owner) && patch[provider.id] !== false)
+    await host.close()
+  }
+  const usage = { ...byId('work.usage'), start() {} }
+  for (const patch of [{}, { [usage.id]: false }, { [owner]: false }]) {
+    writeFileSync(file, JSON.stringify({ schema: DESKTOP.plugins.preUsageSchema, revision: 'previous',
+      selection: { ...original.selection, ...patch } }))
+    host = await launch([...definitions, usage])
+    assert.equal(active(host, usage.id), active(host, owner) && patch[usage.id] !== false)
+    await host.close()
+  }
   const terminal = { ...byId('work.terminal'), start() {} }
   for (const patch of [{}, { [terminal.id]: false }, { [owner]: false }]) {
     writeFileSync(file, JSON.stringify({ schema: DESKTOP.plugins.preTerminalSchema, revision: 'previous',
@@ -263,10 +279,9 @@ async function verifyToggles() {
     assert.ok(!first.catalog.plugins.find(p => p.id === 'desktop.ui-kit').pendingRestart)
     assert.ok(!active(first, 'companion.pi'))
     assert.ok(active(first, 'work.workspace') && active(first, 'work.browser.automation'))
-    for (const id of ['work.codex', 'work.agy', 'work.notice']) {
-      assert.ok(!active(first, id))
-      set(first, id, true)
-    }
+    for (const id of ['work.codex', 'work.agy', 'work.dsh', 'work.grok', 'work.cursor']) assert.ok(active(first, id))
+    assert.ok(!active(first, 'work.notice'))
+    set(first, 'work.notice', true)
     set(first, 'companion.pi', true)
   } finally { await first.close() }
 

@@ -67,9 +67,9 @@ static BOOL ValidBranch(id value) {
         [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location == NSNotFound;
 }
 
-// Only the two installed drivers may own named provider instances.
+// Only registered drivers may own named provider instances.
 static BOOL ValidProviderID(id value) {
-    return ValidIdentifier(value) && [value rangeOfString:@"\\A(codex|agy)(?:\\.[a-zA-Z0-9_-]+)?\\z"
+    return ValidIdentifier(value) && [value rangeOfString:@"\\A(codex|agy|dsh|grok|cursor)(?:\\.[a-zA-Z0-9_-]+)?\\z"
         options:NSRegularExpressionSearch].location == 0;
 }
 
@@ -86,7 +86,7 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
         return [NSSet setWithArray:ids].count == ids.count;
     }
     if ([type isEqual:@"providerSettings"]) return body.count == 3 && [body[@"input"] isKindOfClass:NSDictionary.class] &&
-        [@[@"read", @"textGenerators", @"refresh", @"interval", @"save", @"add", @"scope", @"reset", @"delete", @"login", @"logout", @"update", @"cancel"]
+        [@[@"read", @"usage", @"textGenerators", @"refresh", @"interval", @"save", @"add", @"scope", @"reset", @"delete", @"login", @"logout", @"update", @"cancel"]
             containsObject:body[@"input"][@"action"]];
     if ([type isEqual:@"threadDetails"]) return body.count == 6 && ValidWorkUUID(body[@"threadId"]) &&
         ValidWorkUUID(body[@"projectId"]) && ([body[@"workspaceId"] isEqual:@""] || ValidWorkUUID(body[@"workspaceId"])) &&
@@ -670,7 +670,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
         }
         readDetails = [@[@"info", @"patch", @"runtime", @"shortcuts"] containsObject:body[@"input"][@"action"]];
     }
-    BOOL readProviders = [type isEqual:@"providerSettings"] && [body[@"input"][@"action"] isEqual:@"read"];
+    BOOL readProviders = [type isEqual:@"providerSettings"] && [@[@"read", @"usage"] containsObject:body[@"input"][@"action"]];
     BOOL passive = readProviders || readDetails || scan || [type isEqual:@"snapshot"] || [type isEqual:@"loadRefs"] || [type isEqual:@"loadModels"] || [type isEqual:@"refreshModels"] || [type isEqual:@"saveSessionDraft"] ||
         [type isEqual:@"saveDraft"] || [type isEqual:@"history"] || [type isEqual:@"stepOutput"] || [type isEqual:@"agentThread"];
     if ((_disconnected && ![type isEqual:@"snapshot"]) || (!passive && (_quitting || !self.isForeground))) {
@@ -741,6 +741,9 @@ static void (^NoticeHandler)(WorkNoticeKind);
         }
         NSString *driver = [provider componentsSeparatedByString:@"."].firstObject;
         if (!(([driver isEqual:@"codex"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_CODEX]) ||
+              ([driver isEqual:@"dsh"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_DSH]) ||
+              ([driver isEqual:@"cursor"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_CURSOR]) ||
+              ([driver isEqual:@"grok"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_GROK]) ||
               ([driver isEqual:@"agy"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_AGY]))) {
             [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"该执行器未启用，请在插件管理中检查。"}];
             return;

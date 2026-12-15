@@ -52,7 +52,7 @@ test('实例存储、工作区覆盖、密钥保护与同一 CLI 不同实例的
     return result
   }
   const settings = (action, args = {}, ok = true) => request('providerSettings', { input: { action, id, ...args } }, ok)
-  assert.deepEqual(settings('read').data.map(r => r.id), ['codex','agy'])
+  assert.deepEqual(settings('read').data.map(r => r.id), ['codex','agy','dsh','grok','cursor'])
   settings('interval', { seconds: -1 }, false)
   assert.equal(settings('interval', { seconds: 300 }).state.providerRefreshSeconds, 300)
   const config = { ...defaults(id), name: '实验', color: '#006633', homePath: '~/codex-lab',

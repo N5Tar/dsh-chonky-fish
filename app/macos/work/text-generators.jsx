@@ -92,7 +92,7 @@ export function TextGenerators({ workspace, providers }) {
   useEffect(()=>{ run({ op:'read' }) }, [])
   const choices = [
     ...(data?.generators || []),
-    ...Object.entries(providers || {}).filter(([,p])=>p.enabled && p.models?.length).map(([id,p])=>({
+    ...Object.entries(providers || {}).filter(([,p])=>['codex','agy'].includes(p.driver) && p.enabled && p.models?.length).map(([id,p])=>({
       id, name:p.name || providerNames[p.driver] || id, models:p.models.filter(m=>!m.hidden).map(m=>m.id),
     })),
   ]

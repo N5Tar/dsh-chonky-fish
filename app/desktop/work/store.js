@@ -10,6 +10,7 @@ import { now, openDatabase, reject, WorkError } from './database.js'
 import { assertModel, timeline, titleOf } from './timeline.js'
 import { agentReader, legacyAgent } from './agent-threads.js'
 import { textGeneration } from './text-generation.js'
+import { validPrices } from './usage/service.js'
 import { providerSettings } from './provider-settings.js'
 import { driverOf, providerId } from './algorithms/provider-settings.js'
 import { providers } from './manifest.js'
@@ -94,7 +95,7 @@ function validate(request) {
   }
   if (!keys || Object.keys(request).length !== keys.length + 2 ||
       !keys.every(key => Object.hasOwn(request, key) && validField(key, request[key]))) reject('工作请求格式不正确。')
-  if ('provider' in request && !providerId(request.provider)) reject('只能选择 Codex 或 agy。')
+  if ('provider' in request && !providerId(request.provider)) reject('请选择已登记的智能体提供方。')
   if (['saveSessionDraft', 'moveSessionDraft'].includes(request.type) &&
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(request.threadId)) {
     reject('草稿标识无效。')
@@ -240,6 +241,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     if (panel) state.details = true
     if (settings) {
       state.providerSettings = true
+      if (runner.usage) state.usage = true
       state.textGeneration = { cleanup: generators.voice() }
     }
     // Page older rows instead of truncating diffs, losing a draft or overflowing the pipe.
@@ -394,6 +396,26 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       if (request.provider && !(settings?.has(request.provider) ?? Object.hasOwn(providers, request.provider))) reject('提供方不存在。')
       if (request.type === 'providerSettings') {
         if (!settings) reject('提供方设置不可用。')
+        if (request.input.action === 'usage' && runner.usage) {
+          if (request.input.mode === 'preferences') {
+            const { value } = request.input
+            if (value != null) {
+              const { metric, days, hidden, prices } = value
+              if (!['cost','tokens','limits'].includes(metric) || !limits.usage.periods.includes(days) ||
+                  !Array.isArray(hidden) || !hidden.every(providerId) || !validPrices(prices)) reject('用量设置无效。')
+              db.prepare('INSERT OR REPLACE INTO usagePreferences VALUES(1,?)').run(JSON.stringify({ metric, days, hidden, prices }))
+            }
+            return { requestId, ok: true, data: JSON.parse(db.prepare('SELECT value FROM usagePreferences WHERE id=1').get()?.value || 'null') }
+          }
+          const enabled = () => settings.handle({ action: 'read' }).filter(c => c.enabled || Object.values(c.overrides).includes(true))
+          const rows = enabled()
+          return runner.usage(request.input, rows).then(data => {
+            const active = enabled()
+            if (rows.some(c => c.plugin && c.usageAccess && !active.some(v => v.id === c.id && v.plugin && v.usageAccess && v.generation === c.generation))) reject('提供方设置已变更，请刷新。')
+            if (size(data) > limits.maxResponseBytes - limits.maxRequestBytes) reject('用量明细过多，请选择较短的时间范围。')
+            return { requestId, ok: true, data }
+          }).catch(error => ({ requestId, ok: false, error: error instanceof WorkError ? error.message : '读取用量失败，请刷新后重试。' }))
+        }
         if (request.input.action === 'textGenerators') {
           return generators.handle(request.input).then(data => ({ requestId, ok: true, data }))
             .catch(error => ({ requestId, ok: false, error: error instanceof WorkError ? error.message : '生成器连接失败，请检查网络和配置。' }))

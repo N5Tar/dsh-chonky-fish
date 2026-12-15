@@ -20,9 +20,15 @@ export const workAutomation = entry('work.browser.automation', '网页自动化'
 const execution = ['work.execute', 'work.read', 'work.edit', 'network', 'process']
 export const workTerminal = entry('work.terminal', '内嵌终端', 'workTerminal', execution,
   [workInspector.id], { ...initial, introducedAfter: DESKTOP.plugins.preTerminalSchema })
+export const workUsage = entry('work.usage', '智能体用量', 'workUsage', ['work.read', 'network'], [workWindow.id],
+  { ...initial, introducedAfter: DESKTOP.plugins.preUsageSchema })
+const newProvider = { ...initial, introducedAfter: DESKTOP.plugins.preProvidersSchema }
 export const providers = Object.freeze({
-  codex: entry('work.codex', 'Codex 执行器', 'codex', execution, [workWindow.id]),
-  agy: entry('work.agy', 'agy 执行器', 'agy', execution, [workWindow.id]),
+  codex: entry('work.codex', 'Codex 执行器', 'codex', execution, [workWindow.id], initial),
+  agy: entry('work.agy', 'agy 执行器', 'agy', execution, [workWindow.id], initial),
+  dsh: entry('work.dsh', 'DeepSeek Harness 执行器', 'dsh', execution, [workWindow.id], newProvider),
+  grok: entry('work.grok', 'Grok 执行器', 'grok', execution, [workWindow.id], newProvider),
+  cursor: entry('work.cursor', 'Cursor 执行器', 'cursor', execution, [workWindow.id], newProvider),
 })
 const composer = { ...initial, introducedAfter: DESKTOP.plugins.preComposerSchema }
 export const workAttachments = entry('work.attachments', '附件与文件引用', 'workAttachments',
@@ -34,4 +40,4 @@ export const workDetails = entry('work.details', '会话详情与项目操作', 
   { ...initial, introducedAfter: DESKTOP.plugins.preDetailsSchema })
 export const workNotice = entry('work.notice', '鱼鱼工作提醒', 'workNotice', ['work.notify'], [workWindow.id, 'pet.avatar'])
 export const workPlugins = Object.freeze([workWindow, workVisual, workInspector, workFiles, workBrowser,
-  workAutomation, ...Object.values(providers), workNotice, workAttachments, workDictation, workDetails, workTerminal])
+  workAutomation, workUsage, ...Object.values(providers), workNotice, workAttachments, workDictation, workDetails, workTerminal])
