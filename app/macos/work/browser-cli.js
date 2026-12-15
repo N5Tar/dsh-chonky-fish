@@ -18,7 +18,7 @@ function main() {
     'resize   {"mode":"preset","preset":"iphone-12-pro","orientation":"landscape"} | {"mode":"freeform","width":1280,"height":800} | {"mode":"fill"}',
     'set_appearance {"colorScheme":"dark"} | light | system',
     'snapshot {"includeImage":true} returns text, accessibilityTree refs and a temporary screenshotPath. To keep a PNG use {"save":true,"path":"page.png"}.',
-    'Use act for interactions. The sidebar shows an automatic pointer outside the page and its screenshots.',
+    'Use act for interactions. The floating preview or sidebar shows an automatic pointer outside the page and its screenshots.',
     'act      {"action":"click","locator":"aria-ref=REF"} or {"action":"click","x":40,"y":80}',
     'act      {"action":"type","selector":"#query","text":"hello","clear":true} | {"action":"press","key":"Enter"}',
     'act      {"action":"select","locator":"aria-ref=REF","values":["red"]} | {"action":"scroll","deltaY":500}',
@@ -27,7 +27,7 @@ function main() {
     'act      {"action":"back"} | {"action":"forward"} | {"action":"reload"}',
     'wait_for {"text":"Ready","urlIncludes":"/results","selector":"main"} matches all given conditions.',
     'evaluate {"expression":"document.title"} returns a JSON value from the website.',
-    'handoff  Give control to the person in this tab. They can return it in the toolbar.',
+    'handoff  Give control to the person in this tab. They can return it in the mini player or sidebar.',
     'close    Close the targeted browser tab.',
   ].join('\n'))
   const path = process.env.CHONKYFISH_BROWSER_SOCKET

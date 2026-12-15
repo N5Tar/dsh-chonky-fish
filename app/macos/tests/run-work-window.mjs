@@ -43,7 +43,7 @@ function compile(config) {
     ...['Cocoa', 'WebKit', 'IOKit', 'Intents', 'QuartzCore', 'CoreGraphics', 'ImageIO', 'QuickLookUI'].flatMap(name => ['-framework', name]),
     '-larchive', join(src, 'WorkPreviewOffice.m'),
     '-o', join(temp, 'work-test'), fileURLToPath(new URL('./work-window.m', import.meta.url)),
-    ...['PetPowerGuard', 'PetHostProcess', 'WorkHostProcess', 'WorkVisualStore', 'WorkBrowser', 'WorkPreviewFiles', 'PetChatClient', 'PetOverlayLayout',
+    ...['PetPowerGuard', 'PetHostProcess', 'WorkHostProcess', 'WorkVisualStore', 'WorkBrowser', 'WorkMiniPlayer', 'WorkPreviewFiles', 'PetChatClient', 'PetOverlayLayout',
       'PetQuickInputView', 'PetSpeechBubbleView'].map(name => join(src, name + '.m')),
   ], { stdio: 'inherit' })
 }

@@ -1,6 +1,6 @@
 // The right panel belongs to the work window, never to the companion or to a CLI prompt.
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { ArrowRight, ChevronLeft, ChevronRight, Copy, ExternalLink, Folder, FolderOpen, Globe, Maximize2,
   Minimize2, PanelRightClose, Plus, RotateCcw, RotateCw, Search, X } from 'lucide-react'
@@ -8,7 +8,7 @@ import { FileIcon } from './markdown/file-icon.jsx'
 import { destination } from './markdown/algorithms/destination.js'
 import { mountPreviewContent } from './preview-content.jsx'
 import { trackViewport } from './native-viewport.js'
-import { browserAddress, fitBrowser, inspectorWidth } from './algorithms/inspector.js'
+import { browserAddress, inspectorWidth } from './algorithms/inspector.js'
 import { childHref } from './algorithms/preview-content.js'
 
 const get = id => document.getElementById(id)
@@ -87,9 +87,37 @@ function FileExplorer({ state, open }) {
   </>
 }
 
-// Only this rectangle is occupied by a separate native WKWebView. Menus,
-// modal dialogs and other tabs always take precedence over the native layer.
 const browserOwner = tab => tab?.human ? 'human' : tab?.agent ? 'agent' : 'unclaimed'
+
+// Both presentations own the same native document. Scope cleanup to the
+// originating slot so a late React unmount cannot hide the other surface.
+function trackBrowser(tab, area, changed, floating = false) {
+  const slot = Symbol()
+  tab.slot = slot
+  tab.mounted = false
+  tab.mountError = ''
+  return trackViewport(area, bounds => {
+    // A fill-mode panel describes the slot, not the desktop page the agent
+    // previews. Only an explicit viewport follows the tab across surfaces.
+    const source = tab.viewport?.width ? tab.viewport : null
+    return post({ action: 'show', tab: tab.key, url: tab.url, owner: browserOwner(tab),
+      floating, colorScheme: tab.colorScheme || 'system', ...bounds, source })
+  }, () => {
+    if (tab.slot === slot) tab.mounted = false
+    post({ action: 'hide', tab: tab.key, floating }).catch(() => {})
+  }, error => {
+    if (tab.slot !== slot) return
+    tab.mounted = !error
+    tab.mountError = error
+    changed?.(error)
+  }, floating ? [get('changes'), get('inspectorBody')] : [])
+}
+
+function toggleControl(tab, update) {
+  tab.human = !tab.human
+  tab.generation = (tab.generation || 0) + 1
+  update()
+}
 
 function Browser({ tab, update }) {
   const area = useRef(null), field = useRef(null)
@@ -104,11 +132,7 @@ function Browser({ tab, update }) {
   }
   useLayoutEffect(() => {
     if (!loaded) { field.current.focus(); return }
-    return trackViewport(area.current,
-      bounds => post({ action: 'show', tab: tab.key, url: tab.url, owner: browserOwner(tab), colorScheme: tab.colorScheme || 'system',
-        ...fitBrowser(bounds, tab.viewport) }),
-      () => { tab.mounted = false; post({ action: 'hide' }).catch(() => {}) },
-      error => { tab.mounted = !error; tab.mountError = error; setMountError(error) })
+    return trackBrowser(tab, area.current, setMountError)
   }, [tab.key, loaded, retry, tab.viewport, tab.colorScheme])
   // A takeover or a turn ending must also update a stationary pointer.
   // Keep the actual web view mounted so focus and playback survive.
@@ -158,11 +182,8 @@ function Browser({ tab, update }) {
         }} />}
         {tab.agent && !tab.human && <span className="operator">{tab.agent}</span>}
         {owner && <button type="button" className="takeover" title={owner}
-          aria-label={owner + (tab.human ? '，交还控制' : '，接管')} onClick={() => {
-          tab.human = !tab.human
-          tab.generation = (tab.generation || 0) + 1
-          update()
-        }}>{tab.human ? '交还控制' : '接管'}</button>}
+          aria-label={owner + (tab.human ? '，交还控制' : '，接管')}
+          onClick={() => toggleControl(tab, update)}>{tab.human ? '交还控制' : '接管'}</button>}
       </div>}
       <Tool label="在默认浏览器中打开" disabled={!loaded} icon={ExternalLink} data-external-href={tab.url} />
     </InspectorTools>
@@ -214,7 +235,33 @@ export function createInspector() {
   const toggle = get('toggleInspector'), files = get('showFiles'), web = get('showBrowser')
   const tabs = createRoot(get('inspectorTabs'))
   const sessions = new Map()
-  let state, current, root, viewer
+  let state, current, root, viewer, player
+  // The thread's automation target is independent of the user's selected
+  // panel tab. Dock only on identity, never on URL, title or panel visibility.
+  function syncPlayer(active) {
+    const target = state?.target
+    const tab = target?.url && target !== active && !target.dismissed ? target : null
+    if (player && (player.tab !== tab || player.viewport !== tab.viewport || player.scheme !== tab.colorScheme)) {
+      player.stop()
+      player = null
+    }
+    if (!tab) return
+    const owner = browserOwner(tab)
+    if (!player) {
+      player = { tab, owner, viewport: tab.viewport, scheme: tab.colorScheme,
+        stop: trackBrowser(tab, get('feed'), null, true) }
+    } else if (player.owner !== owner) {
+      player.owner = owner
+      post({ action: 'control', tab: tab.key, owner }).catch(() => {})
+    }
+  }
+  window.workMiniPlayerAction = (key, action) => {
+    const tab = player?.tab
+    if (!tab || tab.key !== key || state?.target !== tab) return
+    if (action === 'dock') select(tab)
+    if (action === 'control') toggleControl(tab, show)
+    if (action === 'dismiss') { tab.dismissed = true; show() }
+  }
   function clear() {
     viewer?.dispose()
     root?.unmount()
@@ -229,6 +276,8 @@ export function createInspector() {
     toggle.setAttribute('aria-expanded', String(!!active))
     files.setAttribute('aria-pressed', String(!!active?.tree))
     web.setAttribute('aria-pressed', String(!!active && !active.path && !active.tree))
+    const docking = active && player?.tab === active
+    if (!docking) syncPlayer(active)
     if (!active) { clear(); tabs.render(null); return }
     tabs.render(<Tabs state={state} select={select} remove={remove} close={close}
       add={() => openBrowser('')} toggle={() => { state.full = !state.full; show() }} />)
@@ -254,7 +303,15 @@ export function createInspector() {
         <Tool label="刷新文件" icon={RotateCw} onClick={() => viewer?.refresh()} />
         <Tool label="在访达中显示" icon={ExternalLink} data-external-href={active.href} />
       </div>)
-    } else root.render(<Browser tab={active} update={show} />)
+    } else {
+      const browser = <Browser tab={active} update={show} />
+      if (docking) {
+        // Move the native view before retiring its old tracker. Detaching
+        // first would pause playback and cancel any pointer movement.
+        flushSync(() => root.render(browser))
+        syncPlayer(active)
+      } else root.render(browser)
+    }
   }
   function close() {
     if (state?.visible) { state.visible = false; show() }
@@ -264,7 +321,10 @@ export function createInspector() {
     if (!get('review').hidden && get('conversation').hidden) get('return').click()
     state.active = tab
     state.visible = true
-    if (!tab.path && !tab.tree) state.lastWeb = tab
+    if (!tab.path && !tab.tree) {
+      state.lastWeb = tab
+      tab.dismissed = false
+    }
     show()
   }
   function release(tab) {
@@ -274,15 +334,19 @@ export function createInspector() {
     const i = state.tabs.indexOf(tab)
     if (i < 1) return
     state.tabs.splice(i, 1)
+    if (state.target === tab) state.target = null
     if (state.lastWeb === tab) state.lastWeb = state.tabs.findLast(t => !t.path && !t.tree)
-    if (state.active === tab) select(state.tabs[i] || state.tabs[i - 1])
-    else show()
+    if (state.active === tab) {
+      state.active = state.tabs[i] || state.tabs[i - 1]
+      if (state.visible) select(state.active)
+      else show()
+    } else show()
     release(tab)
   }
-  function add(values) {
+  function add(values, reveal = true) {
     const tab = { key: crypto.randomUUID(), ...values }
     state.tabs.push(tab)
-    select(tab)
+    if (reveal) select(tab)
     return tab
   }
   function openBrowser(url) {
@@ -316,7 +380,7 @@ export function createInspector() {
     if (!owner || owner.key !== threadId || owner.turn !== turnId) return { error: 'This work turn is not visible or has ended.' }
     const tabs = owner.tabs.filter(t => !t.tree && !t.path)
     const op = c.operation
-    let tab = c.tabId ? tabs.find(t => t.key === c.tabId) : owner.lastWeb
+    let tab = c.tabId ? tabs.find(t => t.key === c.tabId) : owner.target || owner.lastWeb
     if (c.tabId && !tab) return { error: 'Browser tab closed. Check status.' }
     function status() {
       return { available: true, tabId: tab?.key || null, title: tab?.title || '', url: tab?.url || '',
@@ -324,7 +388,8 @@ export function createInspector() {
         loading: !!tab?.loading, loadError: tab?.error || tab?.mountError || null,
         control: { owner: browserOwner(tab), generation: tab?.generation || 0 },
         tabs: owner.tabs.filter(t => !t.tree && !t.path).map(t => ({
-          tabId: t.key, url: t.url, title: t.title || '', visible: owner.visible && t === owner.active,
+          tabId: t.key, url: t.url, title: t.title || '', visible: (owner.visible && t === owner.active) || player?.tab === t,
+          floating: player?.tab === t,
         })) }
     }
     if (op === 'status' && !c.poll) return status()
@@ -332,12 +397,20 @@ export function createInspector() {
     if (tab?.human && !['snapshot','status','wait_for'].includes(op)) return { error: 'User has control. Wait until they return it.' }
     if (op === 'open' && !tab) {
       if (tabs.length >= __WORK_BROWSER_TABS__) return { error: 'Close a browser tab first.' }
-      tab = add({ url: '' })
+      tab = add({ url: '' }, false)
     }
     if (!tab) return { error: 'Open a browser tab first.' }
     if (op === 'close') { remove(tab); return { closed: true, tabId: tab.key } }
-    if (op === 'open' && !c.poll) select(tab)
-    else if (!owner.visible || owner.active !== tab) return { error: 'Selected tab changed. Check status or reopen the tab.' }
+    if (op === 'open' && !c.poll) tab.dismissed = false
+    else if ((owner.target !== tab && (!owner.visible || owner.active !== tab)) || tab.dismissed) {
+      return { error: 'Selected tab changed. Check status or reopen the tab.' }
+    }
+    if (owner.target !== tab) {
+      if (owner.target) owner.target.agent = null
+      owner.target = tab
+      owner.lastWeb = tab
+      if (!owner.visible) owner.active = tab
+    }
     if (op === 'handoff') { tab.human = true; tab.generation = (tab.generation || 0) + 1 }
     if (!tab.agent) tab.agent = owner.provider
     if (op === 'resize' || op === 'set_appearance') {
@@ -347,14 +420,17 @@ export function createInspector() {
       return { pending: true, tabId: tab.key }
     }
     if (['open','navigate'].includes(op) && c.url && c.url !== tab.url) {
-      if (tab.url && !tab.mounted && !tab.mountError) return { tabId: tab.key, pending: true, resumeOpen: true }
+      if (tab.url && !tab.mounted && !tab.mountError) {
+        show()
+        return { tabId: tab.key, pending: true, resumeOpen: true }
+      }
       if (tab.url && tab.mounted) {
         try { await post({ action: 'navigate', tab: tab.key, url: c.url }) }
         catch (e) { return { error: message(e) } }
       }
       Object.assign(tab, { url: c.url, loading: true, error: '', mountError: '' })
     }
-    if (state !== owner || owner.turn !== turnId || owner.active !== tab) return { error: 'Work tab changed.' }
+    if (state !== owner || owner.turn !== turnId || owner.target !== tab) return { error: 'Work tab changed.' }
     show()
     if (tab.mountError || tab.error) return { error: tab.mountError || tab.error }
     if (op === 'handoff' || !tab.url && op === 'open') return status()
@@ -367,15 +443,16 @@ export function createInspector() {
       const tab = saved.tabs.find(t => t.key === details.tab && !t.path && !t.tree)
       if (!tab) continue
       Object.assign(tab, { error: '', ...details })
-      if (saved === state && state.visible) show()
+      if (saved === state && (state.visible || state.target === tab)) show()
       break
     }
   }
   files.onclick = () => state && state.visible && state.active.tree ? close() : select(state?.tabs[0])
   web.onclick = () => {
     if (!state) return
-    if (state.visible && state.active === state.lastWeb) close()
-    else if (state.lastWeb) select(state.lastWeb)
+    const preferred = state.target || state.lastWeb
+    if (state.visible && state.active === preferred) close()
+    else if (preferred) select(preferred)
     else openBrowser('')
   }
   toggle.onclick = () => state?.visible ? close() : select(state?.active || state?.tabs[0])
@@ -427,6 +504,7 @@ export function createInspector() {
     if (state !== next || (next && next.turn !== turn)) {
       if (next && next.turn !== turn) {
         next.turn = turn
+        next.target = null
         for (const tab of next.tabs) {
           tab.agent = null
           tab.generation = (tab.generation || 0) + 1

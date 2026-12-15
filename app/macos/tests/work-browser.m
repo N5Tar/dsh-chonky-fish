@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import "WorkBrowser.h"
+#import "WorkMiniPlayer.h"
 #import <QuartzCore/QuartzCore.h>
 #import "WorkHostProcess.h"
 #import "PetBuildConfig.h"
@@ -48,24 +49,95 @@ static id evaluate(WKWebView *web, NSString *source) {
 }
 
 static WKWebView *siteView(WKWebView *parent) {
-    for (NSView *view in parent.subviews) if ([view isKindOfClass:WKWebView.class]) return (WKWebView *)view;
+    for (NSView *surface in parent.subviews) {
+        NSView *view = surface.subviews.firstObject;
+        if ([view isKindOfClass:WKWebView.class]) return (WKWebView *)view;
+    }
     return nil;
 }
 
-// Capture only this fixture's own window. A WebKit snapshot deliberately
-// excludes the overlay, and a layer's opacity cannot prove it is on top.
-static BOOL visiblePointer(NSView *pointer, CGPoint tip) {
-    NSWindow *window = pointer.window;
-    if (!window || pointer.hidden) return NO;
+static NSEvent *mouse(NSWindow *window, NSEventType type, NSPoint point) {
+    return [NSEvent mouseEventWithType:type location:point modifierFlags:0 timestamp:0
+        windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+}
+
+static void drag(WorkMiniPlayer *player, NSPoint local, CGFloat dx, CGFloat dy) {
+    NSPoint start = [player convertPoint:local toView:nil], end = NSMakePoint(start.x + dx, start.y - dy);
+    [player mouseDown:mouse(player.window, NSEventTypeLeftMouseDown, start)];
+    [player mouseDragged:mouse(player.window, NSEventTypeLeftMouseDragged, end)];
+    [player mouseUp:mouse(player.window, NSEventTypeLeftMouseUp, end)];
+}
+
+// WindowServer redacts window images when the login session is locked.
+// In that case check the WebKit and cursor pixels separately.
+static BOOL locked;
+static NSBitmapImageRep *windowPixels(NSWindow *window) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     CGImageRef image = CGWindowListCreateImage(CGRectNull, kCGWindowListOptionIncludingWindow,
         (CGWindowID)window.windowNumber, kCGWindowImageBoundsIgnoreFraming | kCGWindowImageNominalResolution);
 #pragma clang diagnostic pop
-    if (!image) return NO;
+    if (!image) return nil;
     NSBitmapImageRep *pixels = [[NSBitmapImageRep alloc] initWithCGImage:image];
     CGImageRelease(image);
-    NSPoint p = [pointer convertPoint:tip toView:nil];
+    return pixels;
+}
+
+static BOOL sameFrame(NSRect a, NSRect b) {
+    return fabs(NSMinX(a) - NSMinX(b)) < .01 && fabs(NSMinY(a) - NSMinY(b)) < .01 &&
+        fabs(NSWidth(a) - NSWidth(b)) < .01 && fabs(NSHeight(a) - NSHeight(b)) < .01;
+}
+
+static BOOL fullDesktop(WKWebView *web) {
+    NSView *surface = web.superview;
+    if (web.pageZoom != 1 || !NSEqualSizes(web.bounds.size, NSMakeSize(1280, 800)) ||
+        !sameFrame(web.visibleRect, web.bounds) ||
+        !sameFrame([web convertRect:web.bounds toView:surface.superview], surface.frame) ||
+        !sameFrame([web.layer convertRect:web.layer.bounds toLayer:surface.superview.layer], surface.frame)) return NO;
+    __block NSBitmapImageRep *pixels;
+    NSRect rect;
+    if (locked) {
+        WKSnapshotConfiguration *config = [WKSnapshotConfiguration new];
+        config.snapshotWidth = @(NSWidth(surface.frame));
+        [web takeSnapshotWithConfiguration:config completionHandler:^(NSImage *image, NSError *error) {
+            if (image) pixels = [NSBitmapImageRep imageRepWithData:image.TIFFRepresentation];
+        }];
+        if (!waitFor(^BOOL { return pixels != nil; })) return NO;
+        rect = NSMakeRect(0, 0, pixels.pixelsWide, pixels.pixelsHigh);
+    } else {
+        pixels = windowPixels(web.window);
+        if (!pixels) return NO;
+        rect = [web convertRect:web.bounds toView:nil];
+        rect.origin.y = pixels.pixelsHigh - NSMaxY(rect);
+    }
+    // /next paints these four edges only at the desktop CSS viewport.
+    int (^rgb)(CGFloat, CGFloat) = ^int(CGFloat x, CGFloat y) {
+        NSColor *c = [[pixels colorAtX:NSMinX(rect) + x * NSWidth(rect) y:NSMinY(rect) + y * NSHeight(rect)]
+            colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        return (c.redComponent > .7 ? 4 : 0) | (c.greenComponent > .7 ? 2 : 0) | (c.blueComponent > .7 ? 1 : 0);
+    };
+    return rgb(.5, .02) == 4 && rgb(.9875, .5) == 2 && rgb(.5, .98) == 1 && rgb(.0125, .5) == 5;
+}
+
+static BOOL visiblePointer(NSView *pointer, CGPoint tip) {
+    if (!pointer.window || pointer.hidden) return NO;
+    NSBitmapImageRep *pixels;
+    NSPoint p;
+    if (locked) {
+        pixels = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:ceil(NSWidth(pointer.bounds))
+            pixelsHigh:ceil(NSHeight(pointer.bounds)) bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+            isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        NSGraphicsContext *bitmap = [NSGraphicsContext graphicsContextWithBitmapImageRep:pixels];
+        CGContextRef context = bitmap.CGContext;
+        CGContextTranslateCTM(context, 0, pixels.pixelsHigh);
+        CGContextScaleCTM(context, 1, -1);
+        [pointer.layer renderInContext:context];
+        p = NSMakePoint(tip.x, pixels.pixelsHigh - tip.y);
+    } else {
+        pixels = windowPixels(pointer.window);
+        p = [pointer convertPoint:tip toView:nil];
+    }
+    if (!pixels) return NO;
     // The arrow body starts just inside the tip and turns inward near edges.
     NSInteger dx = tip.x > NSWidth(pointer.bounds) - 24 ? -1 : 1;
     NSInteger dy = tip.y > NSHeight(pointer.bounds) - 24 ? -1 : 1;
@@ -83,6 +155,9 @@ int main(int argc, const char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
+        locked = [session[@"CGSSessionScreenIsLocked"] boolValue];
+        if (locked) puts("Locked session: verifying WebKit and pointer layers separately, no composite window capture.");
         hostPort = atoi(argv[2]);
         NSString *site = [@"http://127.0.0.1:" stringByAppendingString:@(argv[1])];
         NSString *private = [@"http://127.0.0.1:" stringByAppendingString:@(argv[2])];
@@ -120,16 +195,16 @@ int main(int argc, const char **argv) {
         CHECK([[first valueForKey:@"pointer"] isHidden]);
         CHECK(first && first.configuration.userContentController != parent.configuration.userContentController);
         CHECK(!first.configuration.websiteDataStore.isPersistent);
-        CHECK(NSEqualRects(first.frame, NSMakeRect(650, parent.flipped ? 188 : 0, 470, 532)));
+        CHECK(NSEqualRects(first.superview.frame, NSMakeRect(650, parent.flipped ? 188 : 0, 470, 532)));
         CHECK(waitFor(^BOOL { return !first.loading && [first.title isEqual:@"/a ready"]; }));
-        NSPoint inside = NSMakePoint(NSMidX(first.frame), NSMidY(first.frame));
+        NSPoint inside = NSMakePoint(NSMidX(first.superview.frame), NSMidY(first.superview.frame));
         CHECK([[parent hitTest:[parent convertPoint:inside toView:parent.superview]] isDescendantOf:first]);
         CHECK(![[parent hitTest:NSMakePoint(85, 200)] isDescendantOf:first]);
         CHECK([evaluate(first, @"typeof window.webkit?.messageHandlers") isEqual:@"undefined"]);
         CHECK(waitFor(^BOOL { return [evaluate(parent, @"window.last?.title") isEqual:@"/a ready"]; }));
         CHECK([evaluate(first, @"document.getElementById('field').value = 'kept'") isEqual:@"kept"]);
         show[@"x"] = @700; show[@"width"] = @420;
-        CHECK(send(show) && siteView(parent) == first && NSWidth(first.frame) == 420);
+        CHECK(send(show) && siteView(parent) == first && NSWidth(first.superview.frame) == 420);
         show[@"tab"] = @"two";
         show[@"url"] = [site stringByAppendingString:@"/b"];
         CHECK(send(show));
@@ -198,15 +273,19 @@ int main(int argc, const char **argv) {
                 NSView *pointer = [web valueForKey:@"pointer"];
                 CALayer *arrow = pointer.layer.sublayers.lastObject;
                 NSString *action = request[@"command"][@"action"];
-                if (pointer.superview && !pointer.hidden && NSEqualRects(pointer.frame, web.frame) &&
+                CGFloat scale = NSWidth(pointer.bounds) / NSWidth(web.bounds);
+                if (pointer.superview && !pointer.hidden && NSEqualRects(pointer.frame, web.superview.frame) &&
                     ![pointer hitTest:NSZeroPoint] && arrow.opacity == 1) {
                     if (!typed && [request[@"command"][@"operation"] isEqual:@"snapshot"]) {
                         parked = visiblePointer(pointer, arrow.position);
                     }
                     if ([action isEqual:@"type"]) typed = arrow.position.x < 150 && arrow.position.y < 50;
-                    if ([action isEqual:@"select"]) selected = arrow.position.x > 200 && arrow.position.y < 50;
-                    if ([action isEqual:@"scroll"]) scrolled = fabs(arrow.position.x - NSMidX(web.bounds)) <= 1 &&
-                        fabs(arrow.position.y - NSMidY(web.bounds)) <= 1;
+                    if ([action isEqual:@"select"]) {
+                        NSNumber *center = evaluate(web, @"(() => {const r=document.querySelector('select').getBoundingClientRect(); return r.x + r.width / 2})()");
+                        selected = center && fabs(arrow.position.x - center.doubleValue * scale) < 1 && arrow.position.y < 50;
+                    }
+                    if ([action isEqual:@"scroll"]) scrolled = fabs(arrow.position.x - NSMidX(pointer.bounds)) <= 1 &&
+                        fabs(arrow.position.y - NSMidY(pointer.bounds)) <= 1;
                     if ([action isEqual:@"click"] && [pointer.layer.sublayers.firstObject animationForKey:@"click"]) {
                         clicked = YES;
                         CGPoint tip = arrow.position;
@@ -216,10 +295,10 @@ int main(int argc, const char **argv) {
                         });
                         return;
                     }
-                    if (web.pageZoom < 1 && fabs(arrow.position.x - 30 * web.pageZoom) < .01 &&
-                        fabs(arrow.position.y - 18 * web.pageZoom) < .01) hovered = YES;
-                    if (web.pageZoom < 1 && fabs(arrow.position.x - 388 * web.pageZoom) < .01 &&
-                        fabs(arrow.position.y - 842 * web.pageZoom) < .01) corner = visiblePointer(pointer, arrow.position);
+                    if (scale < 1 && fabs(arrow.position.x - 30 * scale) < .01 &&
+                        fabs(arrow.position.y - 18 * scale) < .01) hovered = YES;
+                    if (scale < 1 && fabs(arrow.position.x - 388 * scale) < .01 &&
+                        fabs(arrow.position.y - 842 * scale) < .01) corner = visiblePointer(pointer, arrow.position);
                 }
                 finish(result);
             }];
@@ -240,9 +319,70 @@ int main(int argc, const char **argv) {
             NSView *pointer = [siteView(parent) valueForKey:@"pointer"];
             return fabs(pointer.layer.sublayers.lastObject.opacity - .18) < .01;
         }));
-        CHECK([evaluate(parent, @"document.querySelector('.browser-control button:last-of-type').textContent") isEqual:@"交还控制"]);
+        CHECK([evaluate(parent, @"document.getElementById('inspector').hidden") boolValue]);
+        WKWebView *floating = siteView(parent);
+        CHECK(floating.superview == browser.floatingView && NSEqualSizes(floating.superview.frame.size, NSMakeSize(320, 200)));
+        CHECK(waitFor(^BOOL { return fullDesktop(floating); }));
+        WorkMiniPlayer *player = [floating valueForKey:@"player"];
+        NSView *pill = [player valueForKey:@"pill"];
+        CHECK(player.superview == parent && !pill.hidden);
+        CHECK(fabs(NSMaxX(floating.superview.frame) - (NSWidth(parent.bounds) - 12)) < 1);
+        CGFloat feedBottom = [evaluate(parent, @"document.getElementById('feed').getBoundingClientRect().bottom") doubleValue];
+        CHECK(fabs((parent.flipped ? NSMaxY(floating.superview.frame) : NSHeight(parent.bounds) - NSMinY(floating.superview.frame)) - feedBottom + 12) <= 1);
+        CHECK([evaluate(floating, @"document.getElementById('field').value='kept across docking'") isEqual:@"kept across docking"]);
+        NSPoint grip = NSMakePoint(NSMinX(pill.frame) + 8, NSMidY(pill.frame));
+        CHECK([player hitTest:[player convertPoint:grip toView:parent]] == player);
+        NSRect original = floating.superview.frame;
+        drag(player, grip, -75, -35);
+        CHECK(fabs(NSMinX(floating.superview.frame) - NSMinX(original) + 75) < 1);
+        drag(player, NSMakePoint(NSWidth(player.bounds) - 2, NSMidY(player.bounds)), 32, 0);
+        CHECK(NSWidth(floating.superview.frame) == 352 && fabs(NSHeight(floating.superview.frame) - 220) < 1);
+        CHECK(waitFor(^BOOL { return fullDesktop(floating); }));
+        // A real AppKit click 3/4 across and down should reach the same CSS
+        // position after moving and resizing the player.
+        CHECK([evaluate(floating, @"addEventListener('click', e => window.hit = [e.clientX, e.clientY], {once:true}); true") boolValue]);
+        NSRect display = [floating.superview convertRect:floating.superview.bounds toView:nil];
+        NSPoint point = NSMakePoint(NSMinX(display) + NSWidth(display) * .75, NSMinY(display) + NSHeight(display) * .25);
+        NSView *hit = [parent hitTest:[parent.superview convertPoint:point fromView:nil]];
+        CHECK([hit isDescendantOf:floating]);
+        [hit mouseDown:mouse(window, NSEventTypeLeftMouseDown, point)];
+        [hit mouseUp:mouse(window, NSEventTypeLeftMouseUp, point)];
+        CHECK(waitFor(^BOOL { return [evaluate(floating, @"window.hit && Math.abs(hit[0]-960)<2 && Math.abs(hit[1]-600)<2") boolValue]; }));
+        for (NSButton *button in pill.subviews) if ([button.identifier isEqual:@"dock"]) {
+            NSPoint center = [button convertPoint:NSMakePoint(NSMidX(button.bounds), NSMidY(button.bounds)) toView:parent];
+            CHECK([player hitTest:center] == button);
+            [button performClick:nil];
+        }
+        CHECK(waitFor(^BOOL { return !browser.floatingView && siteView(parent) == floating &&
+            [evaluate(parent, @"document.querySelector('.browser-control button:last-of-type')?.textContent") isEqual:@"交还控制"]; }));
+        CHECK(!player.superview && [evaluate(floating, @"document.getElementById('field').value") isEqual:@"kept across docking"]);
         CHECK([evaluate(parent, @"document.querySelector('.browser-control button:last-of-type').click(); true") boolValue]);
         CHECK(waitFor(^BOOL { return [evaluate(parent, @"document.querySelector('.browser-control button:last-of-type').textContent") isEqual:@"接管"]; }));
+        // A second, manually opened page must never become the CLI's implicit
+        // target. Both live views should coexist without a second navigation.
+        CHECK([evaluate(parent, [NSString stringWithFormat:@"window.openWorkPreview('%@/manual'); true", site]) boolValue]);
+        CHECK(waitFor(^BOOL {
+            WKWebView *manual = siteView(parent);
+            return browser.floatingView && browser.floatingView == floating.superview && manual != floating && [manual.URL.path isEqual:@"/manual"] && !manual.loading;
+        }));
+        WKWebView *manual = siteView(parent);
+        CHECK(NSWidth(floating.superview.frame) > NSHeight(floating.superview.frame));
+        CHECK(waitFor(^BOOL { return fullDesktop(floating); }));
+        CHECK([evaluate(floating, @"innerWidth === 1280 && innerHeight === 800") boolValue]);
+        CHECK(![[manual valueForKey:@"pointer"] superview] || [[manual valueForKey:@"pointer"] isHidden]);
+        __block NSDictionary *target;
+        [browser automate:@{@"threadId":@"a", @"turnId":@"t", @"command":@{@"operation":@"evaluate",
+            @"expression":@"document.getElementById('field').value"}} reply:^(NSDictionary *value) { target = value; }];
+        CHECK(waitFor(^BOOL { return target != nil; }) && [target[@"value"] isEqual:@"kept across docking"]);
+        CHECK([evaluate(manual, @"document.getElementById('field').value") isEqual:@""]);
+        CHECK([evaluate(parent, @"document.getElementById('showFiles').click();true") boolValue]);
+        CHECK(waitFor(^BOOL { return browser.floatingView && browser.floatingView == floating.superview && !manual.superview; }));
+        CHECK([evaluate(parent, @"document.getElementById('showBrowser').click();true") boolValue]);
+        CHECK(waitFor(^BOOL { return !browser.floatingView && siteView(parent) == floating; }));
+        CHECK([evaluate(parent, @"document.querySelector('[aria-label=关闭侧栏]').click();true") boolValue]);
+        CHECK(waitFor(^BOOL { return browser.floatingView && browser.floatingView == floating.superview; }));
+        CHECK([evaluate(parent, @"document.getElementById('toggleInspector').click();true") boolValue]);
+        CHECK(waitFor(^BOOL { return !browser.floatingView && siteView(parent) == floating; }));
         NSView *pointer = [siteView(parent) valueForKey:@"pointer"];
         CHECK(waitFor(^BOOL { return !pointer.hidden && pointer.layer.sublayers.lastObject.opacity == 1; }));
         if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {

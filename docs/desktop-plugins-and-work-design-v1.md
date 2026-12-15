@@ -228,7 +228,11 @@ sequenceDiagram
 
 工作宿主按轮次为 Codex、agy 提供 [FishBrowser](../app/macos/work/browser-cli.js) 的命令路径和临时 Unix 域套接字。Codex 通过应用上下文、agy 通过 ACP 消息获取操作说明。[请求转发](../app/desktop/work/browser.js)复用原生宿主的标准输入输出，无需 MCP、TCP 服务或全局技能。浏览器指令以工作线程、当前轮次和标签 ID 定位。页面快照生成元素引用，换页、再次快照或接管后应重新定位。浏览器操作没有逐步确认，接管时保留状态查询、快照和等待，暂停写操作及脚本执行。临时截图和控制套接字在本轮结束或取消时清理，显式保存的截图保留。
 
-虚拟鼠标参照 [T3 Code 的 AgentBrowserCursor](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/preview/AgentBrowserCursor.tsx)。智能体接手标签时显示实心蓝色指针，两次操作之间保持可见，手动接管时淡化。WebKit 独立脚本环境将操作目标的 CSS 坐标交给标签的原生覆盖层。普通点击等指针到达后再派发，移动期间若用户接管或切走标签则取消点击。文件选择保留 WebKit 要求的同步触发。覆盖层跟随网页缩放和标签切换，忽略鼠标命中测试，不进入网页截图。
+浏览器小窗参照 T3 Code 的 [agentOpenedPreviews](https://github.com/pingdotgg/t3code/blob/cbbafdc59cb278ec7524739c5f649c1ef6f4c0f8/apps/web/src/components/preview/agentOpenedPreviews.ts)、[ThreadPreviewMiniPlayer](https://github.com/pingdotgg/t3code/blob/cbbafdc59cb278ec7524739c5f649c1ef6f4c0f8/apps/web/src/components/preview/ThreadPreviewMiniPlayer.tsx) 和 [previewMiniPlayerLayout](https://github.com/pingdotgg/t3code/blob/cbbafdc59cb278ec7524739c5f649c1ef6f4c0f8/apps/web/src/components/preview/previewMiniPlayerLayout.ts)。工作台按会话分别记录当前轮次的目标标签和用户选中的侧栏标签。两者 ID 一致且侧栏可见时，目标网页只在侧栏出现。其余情况下，[原生小窗](../app/macos/Sources/Pet/WorkMiniPlayer.m)复用同一个 WKWebView，默认锚定消息区右下角，避开输入框。切换侧栏、缩放和拖动均不重新加载网页。手动收起小窗后保留标签，重新打开该页可恢复预览。本轮结束时清除跟随目标。
+
+小窗按 [browserViewportLayout](https://github.com/pingdotgg/t3code/blob/cbbafdc59cb278ec7524739c5f649c1ef6f4c0f8/apps/web/src/browser/browserViewportLayout.ts#L47-L72) 和 [HostedBrowserWebview](https://github.com/pingdotgg/t3code/blob/cbbafdc59cb278ec7524739c5f649c1ef6f4c0f8/apps/web/src/browser/HostedBrowserWebview.tsx#L461-L471) 分开处理网页布局和显示缩放。T3 Code 桌面版通过 Electron 渲染 Chromium 页面。大肥鱼保留 macOS 的 WebKit，用原生容器的 `bounds` 和 `frame` 等比映射完整视口，网页本身保持 100% 缩放。默认小窗采用 1280 × 800 的桌面视口，通常显示为 320 × 200。侧栏随可用空间布局，其宽高不覆盖小窗的桌面视口。显式指定的设备或自定义视口在两处都保留。
+
+虚拟鼠标参照 [T3 Code 的 AgentBrowserCursor](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/preview/AgentBrowserCursor.tsx)。智能体接手标签时显示实心蓝色指针，两次操作之间保持可见，手动接管时淡化。WebKit 独立脚本环境将操作目标的 CSS 坐标交给标签的原生覆盖层。普通点击等指针到达后再派发，移动期间若用户接管或目标离开工作台则取消点击。文件选择保留 WebKit 要求的同步触发。覆盖层跟随网页缩放和标签切换，忽略鼠标命中测试，不进入网页截图。
 
 网页操作基于 WebKit DOM 事件，同源框架及开放的 Shadow DOM 可使用元素引用。跨域子框架、要求真实硬件输入的网站和浏览器原生弹窗可能需要人工处理。
 

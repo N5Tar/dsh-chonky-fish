@@ -19,10 +19,3 @@ export function browserBounds(rect, viewportWidth, viewportHeight) {
   const x = Math.ceil(rect.left), y = Math.ceil(rect.top)
   return { x, y, width: Math.floor(rect.right) - x, height: Math.floor(rect.bottom) - y, viewportWidth, viewportHeight }
 }
-
-export function fitBrowser(frame, viewport) {
-  if (!viewport?.width) return { ...frame, zoom: 1 }
-  const zoom = Math.min(1, frame.width / viewport.width, frame.height / viewport.height)
-  const width = viewport.width * zoom, height = viewport.height * zoom
-  return { ...frame, x: frame.x + (frame.width - width) / 2, y: frame.y + (frame.height - height) / 2, width, height, zoom }
-}

@@ -3,11 +3,12 @@ import { browserBounds } from './algorithms/inspector.js'
 // WebKit and Quick Look occupy a native rectangle above the page. Keep the
 // toolbar and modal dialogs usable even when the panel is being dragged.
 const get = id => document.getElementById(id)
-export function trackViewport(area, show, hide, changed) {
+export function trackViewport(area, show, hide, changed, alternatives = []) {
+  const areas = [area, ...alternatives]
   let prev = '', disposed = false
   function place() {
     if (disposed) return
-    const rect = area.getBoundingClientRect()
+    const rect = (areas.find(node => node.clientWidth && node.clientHeight) || area).getBoundingClientRect()
     const blocked = !rect.width || !rect.height || document.hidden ||
       document.querySelector('dialog:modal,body.show-nav,#modelMenu:not([hidden]),#branchMenu:not([hidden]),#workspaceMenu:not([hidden]),.table-copy-menu')
     const bounds = browserBounds(rect, innerWidth, innerHeight)
@@ -22,7 +23,7 @@ export function trackViewport(area, show, hide, changed) {
     })
   }
   const observer = new ResizeObserver(place)
-  observer.observe(area)
+  for (const node of areas) observer.observe(node)
   const menus = new MutationObserver(place)
   for (const node of [document.body, get('modelMenu'), get('branchMenu'), get('workspaceMenu'), get('feedback')]) {
     menus.observe(node, { attributes: true, attributeFilter: ['class','hidden'], childList: true })

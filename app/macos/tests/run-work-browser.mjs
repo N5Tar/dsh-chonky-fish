@@ -33,7 +33,12 @@ const site = createServer((request, response) => {
     return response.end()
   }
   response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
-  response.end(`<title>${request.url}</title><input id="field" aria-label="名字">
+  const edges = request.url === '/next' ? `<style>
+    @media (width: 1280px) and (height: 800px) {
+      body::after { content: ""; position: fixed; inset: 0; border: 32px solid;
+        border-color: red lime blue magenta; z-index: 2; pointer-events: none }
+    }</style>` : ''
+  response.end(`<title>${request.url}</title>${edges}<input id="field" aria-label="名字">
     <button onclick="document.querySelector('output').innerText = document.getElementById('field').value">提交</button>
     <select><option>one</option><option>two</option></select><output></output>
     <input type="password" value="password-marker"><input type="file" id="upload"><script>
@@ -56,21 +61,22 @@ try {
   writeFileSync(join(dir, 'attachment-test.txt'), 'fixture')
   execFileSync('clang', [
     '-fobjc-arc', '-Wall', '-Werror', '-mmacosx-version-min=14.0', '-I', src, '-I', dir,
-    '-framework', 'Cocoa', '-framework', 'WebKit', '-framework', 'QuartzCore', join(src, 'WorkBrowser.m'), join(src, 'WorkHostProcess.m'),
+    '-framework', 'Cocoa', '-framework', 'WebKit', '-framework', 'QuartzCore', join(src, 'WorkBrowser.m'), join(src, 'WorkMiniPlayer.m'), join(src, 'WorkHostProcess.m'),
     fileURLToPath(new URL('./work-browser.m', import.meta.url)), '-o', binary,
   ], { stdio: 'inherit' })
   for (const fixture of [site, companion]) {
     fixture.listen(0, '127.0.0.1')
     await once(fixture, 'listening')
   }
-  await promisify(execFile)(binary, [String(site.address().port), String(companion.address().port)], {
+  const { stdout } = await promisify(execFile)(binary, [String(site.address().port), String(companion.address().port)], {
     cwd: dir, timeout: 45000, env: { HOME: dir, CFFIXED_USER_HOME: dir, TMPDIR: tmpdir(), PATH: '/usr/bin:/bin' },
   })
+  if (stdout) console.log(stdout.trim())
   assert.deepEqual(leaked, [])
   assert(!requests.includes('/popup'))
   assert(requests.includes('/a') && requests.includes('/b') && requests.includes('/redirect'))
   assert(requests.includes('/form') && requests.includes('/other'))
-  console.log('PASS FishBrowser pipe and socket, real sidebar, pointer pixels, refs, form input, file selection, screenshots, viewport, appearance, takeover, cleanup and private host isolation')
+  console.log('PASS FishBrowser pipe and socket, real sidebar, fitted desktop edges, pointer pixels, refs, form input, file selection, screenshots, viewport, appearance, takeover, cleanup and private host isolation')
 } finally {
   for (const fixture of [site, companion]) { fixture.close(); fixture.closeAllConnections() }
   rmSync(dir, { recursive: true, force: true })

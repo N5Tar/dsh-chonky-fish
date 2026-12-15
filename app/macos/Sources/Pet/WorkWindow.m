@@ -640,7 +640,8 @@ static void (^NoticeHandler)(WorkNoticeKind);
             _quickLook = [[QLPreviewView alloc] initWithFrame:frame style:QLPreviewViewStyleCompact];
             _quickLook.autostarts = NO;
             _quickLook.shouldCloseWithWindow = NO;
-            [_web addSubview:_quickLook positioned:NSWindowAbove relativeTo:nil];
+            NSView *floating = _browser.floatingView;
+            [_web addSubview:_quickLook positioned:floating ? NSWindowBelow : NSWindowAbove relativeTo:floating];
             _quickLook.previewItem = (id<QLPreviewItem>)file;
         }
         _quickLook.frame = frame;
