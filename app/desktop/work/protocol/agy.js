@@ -6,6 +6,7 @@ import { changePreview } from '../algorithms/change.js'
 import { authError, isRecord, isReference, isToken, ProtocolError } from './rpc.js'
 import { agyPlan, agyStep } from './agy-steps.js'
 import { agyAgents } from './agy-agents.js'
+import { agyText } from './agy-text.js'
 
 const cancelled = { outcome: { outcome: 'cancelled' } }
 const selected = optionId => ({ outcome: { outcome: 'selected', optionId } })
@@ -153,12 +154,7 @@ async function permission(rpc, msg, tools) {
   return options.some(o => o.optionId === choice) ? selected(choice) : cancelled
 }
 
-function update(rpc, event, tools, agents) {
-  if (event?.sessionUpdate === 'agent_message_chunk' && event.content?.type === 'text' &&
-      typeof event.content.text === 'string' && event.content.text) {
-    rpc.emit({ type: 'delta', text: event.content.text })
-    return
-  }
+function updateTool(rpc, event, tools, agents) {
   const id = event?.toolCallId
   if (!['tool_call', 'tool_call_update'].includes(event?.sessionUpdate) || !isToken(id)) return
   const tool = tools.get(id) ?? { status: 'pending' }
@@ -204,11 +200,10 @@ function terminal(response, tools) {
   if (reason === 'cancelled') return { status: 'cancelled' }
   if (Object.hasOwn(stopErrors, reason)) return { status: 'failed', error: stopErrors[reason] }
   if (reason !== 'end_turn') throw new ProtocolError('agy 未返回可确认的结束原因。')
+  // A failed tool is a finished step. Only the prompt determines the turn outcome.
   if (tools.some(tool => !['completed', 'failed'].includes(tool.status))) {
     throw new ProtocolError('agy 仍有未结束的工具调用。')
   }
-  if (tools.some(tool => tool.status === 'failed')) return { status: 'failed', error: 'agy 有未成功的操作，请检查工作步骤。' }
-
   return { status: 'completed' }
 }
 
@@ -231,6 +226,7 @@ export async function agy(rpc) {
   prompt.push({ type: 'text', text: rpc.options.text })
   const tools = new Map()
   const agents = agyAgents(rpc)
+  const stream = agyText(rpc)
   let plan
   const id = rpc.start('session/prompt', { sessionId, prompt })
   rpc.interrupt = () => rpc.notify('session/cancel', { sessionId })
@@ -250,7 +246,7 @@ export async function agy(rpc) {
   }
   rpc.options.onSteerReady?.(supportsSteer ? steer : null)
   for (;;) {
-    const msg = await rpc.next()
+    const msg = await stream.next()
     if (!msg.method && prompts.has(msg.id)) {
       const input = prompts.get(msg.id)
       prompts.delete(msg.id)
@@ -263,14 +259,17 @@ export async function agy(rpc) {
         if (msg.id === id) boundary = true
       }
       if (prompts.size) continue
+      stream.close()
       const result = terminal(failure || last, [...tools.values()])
       if (result.status === 'completed') release()
       if (plan?.status === 'running') rpc.emit({ ...plan, status: result.status === 'completed' ? 'completed' : 'failed' })
       return result
     }
     if (msg.method && msg.id != null) {
-      if (msg.method === 'session/request_permission') rpc.handle(msg, { result: cancelled }, () => permission(rpc, msg, tools))
-      else rpc.unsupported(msg)
+      if (msg.method === 'session/request_permission') {
+        if (msg.params?.sessionId === sessionId) stream.close()
+        rpc.handle(msg, { result: cancelled }, () => permission(rpc, msg, tools))
+      } else rpc.unsupported(msg)
     } else if (msg.method === 'session/update') {
       const event = msg.params?.update
       if (msg.params?.sessionId !== sessionId) {
@@ -280,18 +279,25 @@ export async function agy(rpc) {
       // usage_update ends a model reply. Do not split that reply at the
       // keystroke or mistake progress from an existing tool for a new reply.
       const kind = event?.sessionUpdate
-      if (kind === 'usage_update') boundary = true
-      if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk' ||
-          (['tool_call', 'tool_call_update'].includes(kind) && !tools.has(event.toolCallId))) {
+      const isText = ['agent_message_chunk', 'agent_message', 'agent_thought_chunk', 'agent_thought'].includes(kind)
+      const newTool = ['tool_call', 'tool_call_update'].includes(kind) && !tools.has(event.toolCallId)
+      if (kind === 'usage_update') {
+        stream.close()
+        boundary = true
+      }
+      if (isText || newTool) {
+        if (newTool || boundary) stream.close()
         if (boundary) release()
         boundary = false
       }
-      if (kind === 'plan') {
+      if (isText) stream.receive(event)
+      else if (kind === 'plan') {
         const next = agyPlan(event.entries)
         if (!next) continue
+        stream.close()
         plan = next
         rpc.emit(plan)
-      } else update(rpc, event, tools, agents)
+      } else updateTool(rpc, event, tools, agents)
     }
   }
 }

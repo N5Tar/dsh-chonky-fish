@@ -1,3 +1,5 @@
+import { liveThoughtLine } from './live-thought.ts'
+
 // Earlier Codex rows had labels but no typed metadata or recorded output.
 const oldLabels = new Map([
   ['执行命令', 'command'], ['文件修改', 'edit'], ['分析', 'reasoning'], ['搜索网页', 'web'],
@@ -12,6 +14,7 @@ export function activityRows(messages, thread) {
   const groups = new Map()
   let current
   for (const message of messages) {
+    if (message.role === 'user') groups.delete(message.turnId)
     if (message.role === 'step' && message.title === '分析' && message.text === '' && !message.kind) continue
     if (message.role === 'agent') {
       // A child remains one link as its status, tools and replies change.
@@ -19,7 +22,7 @@ export function activityRows(messages, thread) {
       current = null
       const key = message.turnId
       if (!groups.has(key)) {
-        const row = { role: 'agents', id: message.id, provider: message.provider, agents: [] }
+        const row = { role: 'agents', id: message.id, turnId: key, provider: message.provider, agents: [] }
         groups.set(key, row)
         rows.push(row)
       }
@@ -31,10 +34,11 @@ export function activityRows(messages, thread) {
     const item = message.role === 'step' && !message.kind && !message.text && oldLabels.has(message.title)
       ? { ...message, kind: oldLabels.get(message.title) } : message
     if (item.role !== 'step') {
-      // Storage splits long assistant replies across rows. Reassemble before
-      // parsing so a boundary in HTML, script or a fence cannot break the page.
+      // Keep distinct replies separate. Only rejoin storage fragments
+      // (older stores marked both halves with an empty status).
       const previous = rows.at(-1)
-      if (item.role === 'assistant' && item.turnId && previous?.role === 'assistant' &&
+      const continuation = item.status === 'continuation' || (item.status === '' && previous?.status === '')
+      if (item.role === 'assistant' && continuation && item.turnId && previous?.role === 'assistant' &&
           previous.turnId === item.turnId && previous.provider === item.provider) {
         rows[rows.length - 1] = { ...previous, text: previous.text + item.text }
         continue
@@ -62,10 +66,16 @@ export function activityRows(messages, thread) {
     current.steps.push(item)
     if (separate) current = null
   }
-  if (['starting', 'running'].includes(thread?.status) && messages.length && messages.at(-1).role !== 'assistant' &&
-      !messages.some(item => (item.role === 'step' || item.role === 'agent') && item.status === 'running')) {
-    rows.push({ role: 'working', id: 'working/' + thread.turnId,
-      text: thread.status === 'starting' ? '正在启动执行器' : '正在处理' })
+  if (['starting', 'running'].includes(thread?.status) && messages.length && messages.at(-1).role !== 'assistant') {
+    // Only preview the latest uninterrupted activity, never an earlier response.
+    if (current && current.turnId === thread.turnId) {
+      const latest = current.steps.findLast(step => step.kind === 'reasoning' && (step.text || step.summary))
+      if (latest) current.preview = liveThoughtLine((latest.text || latest.summary).slice(0, __THOUGHT_PREVIEW_CHARS__).toWellFormed())
+    }
+    if (!messages.some(item => (item.role === 'step' || item.role === 'agent') && item.status === 'running')) {
+      rows.push({ role: 'working', id: 'working/' + thread.turnId,
+        text: thread.status === 'starting' ? '正在启动执行器' : '正在处理' })
+    }
   }
   return rows
 }

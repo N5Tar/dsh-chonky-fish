@@ -6,9 +6,11 @@
 static BOOL allowKey = YES, confirm = NO;
 static int prompts = 0, notices = 0;
 @interface SilentWindow : NSWindow
+@property(nonatomic) NSUInteger frontRequests;
 @end
 @implementation SilentWindow
 - (BOOL)isKeyWindow { return allowKey; }
+- (void)makeKeyAndOrderFront:(id)sender { self.frontRequests++; }
 @end
 
 @interface TestAlert : NSAlert
@@ -80,6 +82,17 @@ static int runTest(PetHostProcess *host, BOOL restart) {
         REQUIRE(!avatar.onQuickChatTap);
         REQUIRE(avatar.subviews.count == 1);
         REQUIRE(![avatar valueForKey:@"chatButton"]);
+        // Dock reopen must restore the panel even if AppKit counts the avatar as visible.
+        SilentWindow *panel = [[SilentWindow alloc] initWithContentRect:NSMakeRect(0,0,720,560)
+            styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        panel.releasedWhenClosed = NO;
+        HomeWindow = panel;
+        [NSUserDefaults.standardUserDefaults setBool:NO forKey:LastPageIsWork];
+        REQUIRE(![delegate applicationShouldHandleReopen:NSApp hasVisibleWindows:YES]);
+        REQUIRE(panel.frontRequests == 1 && CompanionWeb && panel.contentView == CompanionWeb);
+        WKWebView *original = CompanionWeb;
+        REQUIRE(![delegate applicationShouldHandleReopen:NSApp hasVisibleWindows:NO]);
+        REQUIRE(panel.frontRequests == 2 && HomeWindow == panel && panel.contentView == original);
         [delegate unloadContributions];
         REQUIRE(![avatar valueForKey:@"pointer"]);
         REQUIRE(![avatar valueForKey:@"playback"]);

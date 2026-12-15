@@ -1,5 +1,12 @@
 T3 Code · provider icons, sidebar presentation, chat Markdown rendering, styles and streaming algorithms
 https://github.com/pingdotgg/t3code/tree/18890592b7090a6e89a36efdc97f11cc642090bb
+Live activity previews
+https://github.com/pingdotgg/t3code/blob/1b6f3fbea43a5a723a66c6b3a0f20e8dbaf5f468/packages/client-runtime/src/work-log/presentation.ts
+Completed turns and reply selection
+https://github.com/pingdotgg/t3code/blob/1b6f3fbea43a5a723a66c6b3a0f20e8dbaf5f468/apps/web/src/components/chat/MessagesTimeline.logic.ts
+https://github.com/pingdotgg/t3code/blob/1b6f3fbea43a5a723a66c6b3a0f20e8dbaf5f468/packages/shared/src/turnFoldReplies.ts
+https://github.com/pingdotgg/t3code/blob/1b6f3fbea43a5a723a66c6b3a0f20e8dbaf5f468/packages/shared/src/orchestrationV2Timeline.ts
+https://github.com/pingdotgg/t3code/blob/1b6f3fbea43a5a723a66c6b3a0f20e8dbaf5f468/packages/shared/src/orchestrationTimingCopy.ts
 
 MIT License
 

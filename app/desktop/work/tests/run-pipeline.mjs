@@ -12,6 +12,8 @@ import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { createWorkspace } from '../../../macos/work/workspace.js'
+import { activityRows } from '../../../macos/work/algorithms/activity.js'
+import { foldTurns } from '../../../macos/work/algorithms/turn-fold.js'
 import { serveWorkspace } from '../host.js'
 import { runTurn } from '../protocol/index.js'
 import { openWorkspace } from '../store.js'
@@ -79,6 +81,7 @@ function drive(options, trace) {
         trace.blocks = params.input
         return codex('turn/completed', { turn: { id: step, status: 'completed' } })
       }
+      codex('item/completed', { item: { id: 'item', type: 'agentMessage', phase: 'commentary', text: response + '报告' } })
       codex('item/started', { item })
       codex('item/fileChange/requestApproval', { itemId: tool }, 101)
     } else if (method === 'session/prompt') {
@@ -87,6 +90,11 @@ function drive(options, trace) {
       assert(!Object.hasOwn(params, 'effort'))
       promptId = id
       assert.equal(params.prompt.at(-1).text, options.text)
+      if (!trace) for (const text of ['查找', '文件 API_KEY=secret-value']) {
+        send({ method: 'session/update', params: { sessionId: session, update: {
+          sessionUpdate: 'agent_thought_chunk', messageId: 'analysis', content: { type: 'text', text },
+        } } })
+      }
       send({ method: 'session/update', params: {
         sessionId: session, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: response } },
       } })
@@ -94,6 +102,13 @@ function drive(options, trace) {
         trace.blocks = params.prompt
         return reply({ stopReason: 'end_turn' })
       }
+      send({ method: 'session/update', params: { sessionId: session, update: {
+        sessionUpdate: 'agent_message', messageId: 'item', content: [{ type: 'text', text: response + '报告' }],
+      } } })
+      send({ method: 'session/update', params: { sessionId: session, update: {
+        sessionUpdate: 'tool_call', toolCallId: 'lookup', kind: 'execute', title: '查找文件',
+        status: 'failed', rawOutput: { exitCode: 1, stderr: '未找到匹配项' },
+      } } })
       send({ id: 102, method: 'session/request_permission', params: { sessionId: session, toolCall: call, options: [
         { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
         { optionId: 'always', name: 'Allow edits', kind: 'allow_always' },
@@ -104,6 +119,8 @@ function drive(options, trace) {
       writeFileSync(path, '已确认')
       codex('item/completed', { item: { ...item, status: 'completed' } })
       codex('turn/diff/updated', { diff })
+      codex('item/agentMessage/delta', { itemId: 'final', delta: '已修改' })
+      codex('item/completed', { item: { id: 'final', type: 'agentMessage', phase: 'final_answer', text: '已修改' } })
       codex('turn/completed', { turn: { id: step, status: 'completed' } })
     } else if (id === 102) {
       assert.deepEqual(result, { outcome: { outcome: 'selected', optionId: 'once' } })
@@ -111,6 +128,9 @@ function drive(options, trace) {
       send({ method: 'session/update', params: {
         sessionId: session, update: { sessionUpdate: 'tool_call', ...call, status: 'completed' },
       } })
+      send({ method: 'session/update', params: { sessionId: session, update: {
+        sessionUpdate: 'agent_message', messageId: 'final', content: [{ type: 'text', text: '已修改' }],
+      } } })
       send({ id: promptId, result: { stopReason: 'end_turn' } })
     }
   })
@@ -262,6 +282,13 @@ for (const provider of ['codex', 'agy']) test(provider + ' 窗口选模型与思
   assert.equal(thread.provider, provider)
   assert.equal(thread.model, models[provider])
   assert.equal(thread.effort, effort)
+  assert.deepEqual(thread.messages.filter(row => row.role === 'assistant').map(row => row.text), ['准备修改报告'])
+  assert.deepEqual(thread.completedTurns, {})
+  if (provider === 'agy') {
+    const analysis = thread.messages.filter(row => row.kind === 'reasoning')
+    assert.deepEqual(analysis.map(row => [row.status, row.text]), [['completed', '查找文件 API_KEY=•••']])
+    assert.doesNotMatch(JSON.stringify(thread), /secret-value/)
+  }
   assert.deepEqual(invoked, [[provider, models[provider], project]])
   assert.deepEqual(commands.slice(3).map(({ type, threadId }) => [type, threadId]), [
     ['saveSessionDraft', draftId], ['startTurn', draftId],
@@ -276,6 +303,19 @@ for (const provider of ['codex', 'agy']) test(provider + ' 窗口选模型与思
   await until(view => view.thread.status === 'completed')
   assert.equal(readFileSync(file, 'utf8'), '已确认')
   assert.equal(ui.view().thread.messages.filter(m => m.role === 'diff').length, 1)
+  assert.deepEqual(ui.view().thread.messages.filter(row => row.role === 'assistant').map(row => row.text),
+    ['准备修改报告', '已修改'])
+  const done = ui.view().thread
+  if (provider === 'codex') {
+    assert.deepEqual(done.messages.filter(row => row.role === 'assistant').map(row => row.phase),
+      ['commentary', 'final_answer'])
+  } else {
+    assert.equal(done.error, '')
+    assert.equal(done.messages.find(row => row.status === 'failed')?.exitCode, 1)
+  }
+  const folded = foldTurns(activityRows(done.messages, done), done.completedTurns, new Map())
+  assert.equal(folded.filter(row => row.role === 'turn-fold').length, 1)
+  assert.deepEqual(folded.filter(row => row.role === 'assistant').map(row => row.text), ['已修改'])
   assert.deepEqual(notices, [{ v: 1, kind: 'needs_attention' }, { v: 1, kind: 'completed' }])
 })
 

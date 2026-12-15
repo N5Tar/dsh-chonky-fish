@@ -34,7 +34,7 @@ test('ACP retains command, output, exit status and elapsed time across partial a
     update({ rawOutput: { stderr: 'error', exitCode: 2, durationMs: 217, auth: 'private' } }),
     update({ status: 'failed' }),
   )
-  assert.equal(result.status, 'failed')
+  assert.deepEqual(result, { status: 'completed' })
   assert.equal(events[0].status, 'running')
   assert.deepEqual(final, {
     type: 'step', id: 'call', kind: 'command', title: '执行命令', summary: 'npm test',
@@ -89,7 +89,7 @@ test('agy routes only native child text from a bound session and preserves paren
     { sessionId: 'child', sessionUpdate: 'agent_message', messageId: 'm', content: [text('final').content] },
     chunk('local', 'parent'),
   )
-  assert.deepEqual(events.at(-1), { type: 'delta', text: 'parent' })
+  assert.deepEqual(events.at(-1), { type: 'delta', id: 1, text: 'parent' })
   const messages = events.flatMap(e => e.message ?? [])
   assert.deepEqual(messages.map(m => m.text), ['check API_KEY=•••', 'early', 'early later', 'final'])
   assert.equal(messages[0].role, 'user')
@@ -142,12 +142,12 @@ test('ACP includes visible text and native terminal results, omitting unrelated 
   assert.equal(mcp.detail, 'visible')
 })
 
-test('ACP plan snapshots reuse one step and never expose thought chunks or internal tools', async () => {
+test('ACP plan snapshots reuse one step and never expose internal tools or non-text payloads', async () => {
   const entries = [
     { status: 'completed', content: '检查' }, { status: 'in_progress', content: '编码' }, { status: 'pending', content: '测试' },
   ]
   const { events } = await play(
-    { sessionUpdate: 'agent_thought_chunk', content: text('private').content },
+    { sessionUpdate: 'agent_thought_chunk', content: { type: 'image', data: 'private' } },
     start({ kind: 'think', title: 'private', content: [text('private')], status: 'completed' }),
     { sessionUpdate: 'plan', entries }, { sessionUpdate: 'plan', entries: [{ status: 'completed', content: '测试' }] },
   )
@@ -159,6 +159,35 @@ test('ACP plan snapshots reuse one step and never expose thought chunks or inter
   assert.equal(events[1].status, 'completed')
   assert.equal(events[0].detail, '- [x] 检查\n- [>] 编码\n- [ ] 测试')
   assert.equal(events[1].detail, '- [x] 测试')
+})
+
+test('ACP streams analysis separately, replaces snapshots and closes segments at tools and messages', async () => {
+  const part = (value, messageId) => ({ sessionUpdate: 'agent_thought_chunk', messageId,
+    content: { type: 'text', text: value, _meta: 'private' }, _meta: { signature: 'private' } })
+  const { events } = await play(
+    { ...part('private'), sessionId: 'other' },
+    part('先查'), part('代码', 'one'), part('第二步', 'two'),
+    { sessionUpdate: 'agent_thought', messageId: 'two', content: [text('**复查**').content, text('进度').content] },
+    start({ kind: 'read', title: 'Read' }), part('检查结果'), end({}), part('。'),
+    { sessionUpdate: 'agent_message_chunk', messageId: 'msg', content: text('已查').content },
+    { sessionUpdate: 'agent_message', messageId: 'msg', content: [text('已查完').content] },
+    { sessionUpdate: 'agent_message', messageId: 'final', content: [text('结论').content] },
+    part('收尾'),
+  )
+  const steps = events.filter(e => e.kind === 'reasoning')
+  assert.equal(steps[0].status, 'running')
+  assert.equal(steps[0].detail, '先查')
+  const done = steps.filter(e => e.status === 'completed')
+  assert.deepEqual(done.map(e => e.detail), ['先查代码', '**复查**\n进度', '检查结果。', '收尾'])
+  assert.equal(done[0].id, steps[0].id)
+  assert.equal(done[1].summary, '复查')
+  assert.equal(new Set(done.map(e => e.id)).size, done.length)
+  assert(events.indexOf(done[1]) < events.findIndex(e => e.kind === 'read'))
+  const replies = events.filter(e => e.type === 'delta')
+  assert.equal(replies[0].id, replies[1].id)
+  assert.equal(replies[1].replace, true)
+  assert.notEqual(replies[1].id, replies[2].id)
+  assert(!JSON.stringify(events).includes('private'))
 })
 
 test('ACP bounds large output and preserves the final error and zero-valued metrics', async () => {

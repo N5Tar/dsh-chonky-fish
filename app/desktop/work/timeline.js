@@ -77,8 +77,8 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
     // true through failed first sends until a successful turn advances seenSeq.
     const handoff = handoffText(missed.iterate(threadId, seenSeq, threadId, seenSeq ? provider : ''), limits.maxHandoffBytes)
     const turnId = randomUUID(), time = now()
-    db.prepare("INSERT INTO turn(id,threadId,inputId,provider,status,updatedAt) VALUES(?,?,?,?,'starting',?)")
-      .run(turnId, threadId, inputId, provider, time)
+    db.prepare("INSERT INTO turn(id,threadId,inputId,provider,status,updatedAt,startedAt) VALUES(?,?,?,?,'starting',?,?)")
+      .run(turnId, threadId, inputId, provider, time, time)
     db.prepare("UPDATE thread SET draft=?,turnId=?,updatedAt=?,settledAt=NULL,title=CASE WHEN title='' THEN ? ELSE title END WHERE id=?")
       .run(fromQueue ? thread.draft : '', turnId, time, titleOf(draft), threadId)
     message.run(randomUUID(), threadId, turnId, 'user', '', draft, '')
@@ -132,7 +132,7 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
     const { threadId, turnId, provider, model, effort, sessionId, accountKey, text, questions, controller } = task
     const { signal } = controller
     let assistant, events = 0, chars = 0, fault = false
-    const steps = new Map(), diffs = new Map()
+    const steps = new Map(), diffs = new Map(), replies = new Map()
     const recordAgent = recordAgents(db, message, threadId, turnId)
     function check() {
       signal.throwIfAborted()
@@ -170,6 +170,7 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
           if (item) {
             assistant = null
             message.run(item.id, threadId, turnId, 'user', '', item.text, '')
+            db.prepare('UPDATE message SET steeredAt=? WHERE id=?').run(now(), item.id)
           }
         } else if (type === 'visual') {
           // One immutable page, kept outside the text replay sent across providers.
@@ -178,14 +179,31 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
           assistant = null
           message.run(randomUUID(), threadId, turnId, 'visual', '', text, '')
         } else if (type === 'delta') {
-          account(text.length)
+          // Keep native message ids local to this turn. Commentary and the
+          // answer can be adjacent, and a late snapshot can correct either.
+          const keyed = event.id != null
+          const reply = (keyed ? replies.get(event.id) : assistant) ?? { ids: [], size: 0, tail: 0 }
+          if (keyed) replies.set(event.id, reply)
+          else assistant = reply
+          account(text.length, event.replace ? reply.size : 0)
+          if (event.replace) {
+            for (const id of reply.ids.splice(1)) db.prepare('DELETE FROM message WHERE id=?').run(id)
+            if (reply.ids.length) db.prepare("UPDATE message SET text='' WHERE id=?").run(reply.ids[0])
+            reply.size = reply.tail = 0
+          }
           for (const segment of segments(text)) {
-            if (!assistant || assistant.size + segment.length > limits.maxMessageChars) {
-              assistant = { id: randomUUID(), size: 0 }
-              message.run(assistant.id, threadId, turnId, 'assistant', '', '', '')
+            if (!reply.ids.length || reply.tail + segment.length > limits.maxMessageChars) {
+              const id = randomUUID()
+              message.run(id, threadId, turnId, 'assistant', '', '', reply.ids.length ? 'continuation' : 'start')
+              reply.ids.push(id)
+              reply.tail = 0
             }
-            db.prepare('UPDATE message SET text=text||? WHERE id=?').run(segment, assistant.id)
-            assistant.size += segment.length
+            db.prepare('UPDATE message SET text=text||? WHERE id=?').run(segment, reply.ids.at(-1))
+            reply.tail += segment.length
+            reply.size += segment.length
+          }
+          if (event.phase && reply.ids.length) {
+            db.prepare('UPDATE message SET phase=? WHERE id=?').run(event.phase, reply.ids[0])
           }
         } else if (type === 'agent') {
           if (recordAgent(event, account)) assistant = null

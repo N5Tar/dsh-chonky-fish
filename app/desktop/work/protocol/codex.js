@@ -9,13 +9,22 @@ import { codexSteps } from './codex-steps.js'
 function update(rpc, msg, streamed, steps) {
   const { method, params: p } = msg
   if (method === 'item/agentMessage/delta' && typeof p.delta === 'string' && p.delta && isToken(p.itemId)) {
-    streamed.add(p.itemId)
-    rpc.emit({ type: 'delta', text: p.delta })
+    const previous = streamed.get(p.itemId)
+    if (previous === null) return
+    streamed.set(p.itemId, (previous ?? '') + p.delta)
+    rpc.emit({ type: 'delta', id: p.itemId, text: p.delta })
   } else if (method === 'item/completed' && p.item?.type === 'agentMessage') {
     const { id, text } = p.item
-    if (isToken(id) && !streamed.has(id) && typeof text === 'string' && text) {
-      streamed.add(id)
-      rpc.emit({ type: 'delta', text })
+    if (!isToken(id)) return
+    const previous = streamed.get(id)
+    streamed.set(id, null)
+    if (previous === null) return
+    const phase = p.item.delivery === 'async' ? 'async' :
+      ['commentary', 'partial_answer', 'final_answer'].includes(p.item.phase) ? p.item.phase : undefined
+    if (typeof text === 'string' && text && text !== previous) {
+      rpc.emit({ type: 'delta', id, text, ...(phase && { phase }), ...(previous && { replace: true }) })
+    } else if (previous && phase) {
+      rpc.emit({ type: 'delta', id, text: '', phase })
     }
   } else steps(msg)
 }
@@ -93,7 +102,7 @@ export async function codex(rpc) {
     ...(Object.keys(context).length && { additionalContext: context }) })
   rpc.deadline(DESKTOP.work.setupTimeoutMs, 'Codex 未能确认开始本轮。')
   let turnId, agents, steps, bufferedBytes = 0
-  const buffered = [], streamed = new Set()
+  const buffered = [], streamed = new Map()
   const steers = new Set(), requests = new Map()
   function steer(clientUserMessageId, text) {
     steers.add(clientUserMessageId)

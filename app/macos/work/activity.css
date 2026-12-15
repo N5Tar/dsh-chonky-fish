@@ -1,4 +1,12 @@
 /* Activity stays on the conversation surface. Only expanded output gets a panel. */
+.message.turn-fold { margin: 0 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--cf-ring); }
+.turn-fold-toggle {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 0; border: 0; background: none;
+  color: var(--cf-ink-secondary); font-size: 13px; font-weight: 400; line-height: 20px;
+}
+.turn-fold-toggle:hover { color: var(--cf-ink); }
+.turn-fold .turn-fold-toggle .arrow { color: inherit; }
+.turn-fold-toggle[aria-expanded="true"] .arrow { transform: rotate(90deg); }
 .message.activity { margin: 0 0 14px; color: var(--cf-ink-secondary); font-size: 13px; }
 .activity + .activity { margin-top: -8px; }
 .work-line, .message .work-line, .message .change summary {
@@ -16,6 +24,15 @@
 .work-subject { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .work-line .work-subject { color: var(--cf-ink); }
 .work-toggle .work-subject, .step[data-kind="reasoning"] .work-subject { color: inherit; }
+.message .work-toggle { flex-direction: column; gap: 3px; }
+.work-progress, .work-preview { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 23px; }
+.work-preview { align-items: flex-start; color: var(--cf-ink-secondary); line-height: 1.65; }
+.work-preview .work-glyph { margin-top: 3px; }
+.work-toggle[aria-expanded="true"] .work-preview { display: none; }
+.work-preview span, .activity:not(.grouped) details[data-kind="reasoning"]:not([open]) .work-subject {
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical;
+  white-space: normal; overflow: hidden; overflow-wrap: anywhere;
+}
 .step[data-kind="command"] .work-subject { font: 12.5px/1.6 var(--cf-mono); }
 .step[open] .work-subject, div.step .work-subject { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .step[data-kind="command"][open] .work-subject { display: none; }

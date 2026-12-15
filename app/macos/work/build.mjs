@@ -46,6 +46,7 @@ export function buildWorkPage(outputFile) {
     define: {
       'process.env.NODE_ENV': '"production"',
       __MARKDOWN_CACHE_CHARS__: String(DESKTOP.work.markdownCacheChars),
+      __THOUGHT_PREVIEW_CHARS__: String(DESKTOP.work.thoughtPreviewSourceChars),
       __MARKDOWN_ENTRY_OVERHEAD__: String(DESKTOP.work.markdownEntryOverheadChars),
       __TABLE_IMAGE_LIMIT__: String(DESKTOP.work.tableImageLimit),
       __IMAGE_SCHEME__: JSON.stringify(DESKTOP.work.imageScheme),

@@ -73,7 +73,6 @@ writeFileSync(join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8
 <key>CFBundleName</key><string>大肥鱼</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
-<key>LSUIElement</key><true/>
 <key>NSFocusStatusUsageDescription</key><string>允许大肥鱼在你开启专注模式时静默工作提醒。</string>
 </dict></plist>
 `)

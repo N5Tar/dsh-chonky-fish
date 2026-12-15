@@ -37,6 +37,20 @@ function counts(el, { added, removed }) {
   if (added || removed) el.append(element('span', '+' + added, 'stat plus'), element('span', '−' + removed, 'stat minus'))
 }
 
+export function turnFoldRow(id, toggleFold) {
+  const row = element('div', '', 'message turn-fold')
+  const button = element('button', '', 'turn-fold-toggle')
+  const label = element('span')
+  button.type = 'button'
+  button.append(label, icon('arrow'))
+  button.addEventListener('click', () => toggleFold(id, button))
+  row.append(button)
+  return { row, update(item) {
+    label.textContent = item.text
+    button.setAttribute('aria-expanded', String(item.expanded))
+  } }
+}
+
 export function workingRow() {
   const row = element('div', '', 'message activity work-line')
   const label = element('span')
@@ -187,6 +201,11 @@ export function createActivity(position) {
   const row = element('article', '', 'message activity')
   const toggle = element('button', '', 'work-line work-toggle')
   toggle.type = 'button'
+  const previewLine = element('span', '', 'work-preview')
+  const previewText = element('span')
+  previewLine.append(icon('reasoning'), previewText)
+  const statusLine = element('span', '', 'work-progress')
+  toggle.append(previewLine, statusLine)
   const list = element('div', '', 'work-list')
   row.append(toggle, list)
   const children = new Map()
@@ -201,14 +220,17 @@ export function createActivity(position) {
     expand(open)
     if (open) for (const entry of children.values()) entry.updateBody()
   })
-  return { row, dispose() { for (const child of children.values()) child.dispose() }, update({ id, steps }, _streaming, cwd) {
+  return { row, dispose() { for (const child of children.values()) child.dispose() }, update({ id, steps, preview }, _streaming, cwd) {
     groupKey = 'group:' + id
     const grouped = steps.length > 1
     toggle.hidden = !grouped
     row.classList.toggle('grouped', grouped)
     if (grouped) {
+      previewLine.hidden = !preview
+      if (previewText.textContent !== (preview || '')) previewText.textContent = preview || ''
       const live = steps.findLast(item => item.status === 'running')
-      const label = live ? [live.title, live.summary].filter(Boolean).join('  ') :
+      const label = live?.kind === 'reasoning' && preview ? '正在分析' :
+        live ? [live.title, live.summary].filter(Boolean).join('  ') :
         groupLabel(steps)
       const status = live ? 'running' : 'completed'
       const count = steps.length + ' 步'
@@ -217,9 +239,9 @@ export function createActivity(position) {
         const subject = element('span', label, 'work-subject')
         subject.title = label
         toggle.dataset.status = status
-        toggle.replaceChildren(icon(live ? live.kind : 'group'), subject)
-        if (live) toggle.append(icon('active'))
-        toggle.append(element('span', count, 'work-time'), icon('arrow'))
+        statusLine.replaceChildren(icon(live ? live.kind : 'group'), subject)
+        if (live) statusLine.append(icon('active'))
+        statusLine.append(element('span', count, 'work-time'), icon('arrow'))
       }
       expand(position.open.get(groupKey) ?? steps.some(s => position.open.get('step:' + s.id)))
     } else list.hidden = false
@@ -238,7 +260,7 @@ export function createActivity(position) {
       }
       if (entry.node !== cursor) list.insertBefore(entry.node, cursor)
       cursor = entry.node.nextSibling
-      entry.update(item, cwd)
+      entry.update(!grouped && preview ? { ...item, summary: preview } : item, cwd)
     }
     for (const [id, child] of children) if (!ids.has(id)) {
       child.dispose()

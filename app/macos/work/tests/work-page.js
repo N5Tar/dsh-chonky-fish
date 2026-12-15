@@ -182,7 +182,65 @@
   const read = operation('read', 'read', '读取文件', 'src/counter.js', injection)
   const command = { ...operation('cmd', 'command', '执行命令', 'node check.js', '第一行'), status: 'running' }
   const plan = { ...operation('todo', 'plan', '执行计划', '检查测试', '- [x] 定位问题\n- [>] 检查测试\n- [ ] 写报告'), status: 'running' }
-  push({ messages: [user, plan, read, command] })
+  const thought = { ...operation('thought', 'reasoning', '分析', '第一段', '第一段'), status: 'running' }
+  const batch = Array.from({ length: 95 }, (_, index) => ({ ...read, id: 'batch-' + index }))
+  push({ status: 'running', messages: [user, ...batch, thought] })
+  const progress = query('.work-toggle .work-preview')
+  check(progress.offsetHeight && progress.textContent === '第一段' &&
+    query('.work-progress').textContent.includes('正在分析'), 'missing live reasoning in collapsed group')
+  thought.text = '检查 [文档](https://example.invalid) 的 `配置`。后半段。'
+  push()
+  check(progress.textContent === '检查 文档 的 配置。' && !progress.querySelector('a'), 'stale preview or raw markdown')
+  thought.status = 'completed'
+  const newer = { ...thought, id: 'newer', text: '**运行测试**\n详细说明' }
+  push({ messages: [user, ...batch, thought, newer, command] })
+  check(progress.textContent === '运行测试' && query('.work-progress').textContent.includes(command.summary),
+    'latest analysis and tool must be visible together')
+  progress.click()
+  check(!progress.offsetHeight && !query('.work-list').hidden, 'expanded group duplicated the preview')
+  query('[data-kind="reasoning"] summary').click()
+  check(query('.work-prose')?.textContent.includes('后半段'), 'missing full analysis after expansion')
+  query('.work-toggle').click()
+  check(progress.offsetHeight, 'preview not restored')
+  const comment = { id: 'comment', turnId: 't', role: 'assistant', provider: 'agy', status: 'start', text: '进度报告' }
+  push({ messages: [user, ...batch, thought, comment, { ...comment, id: 'final', text: '最终回复' }] })
+  check(!progress.offsetHeight && Array.from(document.querySelectorAll('#messages .message:not(.user) > .body'),
+    el => el.textContent).join('|') === '进度报告|最终回复', 'commentary merged with final answer or stale preview')
+  check(!query('#messages .message > strong'), 'unexpected CLI headings on adjacent replies')
+  push({ messages: [user, comment, { ...comment, id: 'final', provider: 'codex', turnId: 'next', text: '接手工作' }] })
+  check(!/agy|Codex/.test(get('messages').textContent), 'provider switch added CLI headings')
+  push({ status: 'completed', messages: [user, ...batch, thought] })
+  check(!progress.offsetHeight, 'completed turn retained live preview')
+  const completedTurns = { t: { startedAt: '2026-12-15T01:00:00Z', completedAt: '2026-12-15T01:02:06Z' } }
+  const finalAnswer = { ...comment, id: 'final', text: '最终回复' }
+  const initial = { ...user, turnId: 't' }
+  const longProgress = { ...comment, phase: 'commentary', text: '进度报告\n\n'.repeat(36) }
+  push({ status: 'running', historyTruncated: false, messages: [initial, ...batch, thought, longProgress, finalAnswer] })
+  const finalRow = get('messages').lastElementChild
+  check(!query('.turn-fold-toggle') && get('messages').textContent.includes('进度报告'), 'folded before completion')
+  push({ status: 'completed', completedTurns })
+  const fold = query('.turn-fold-toggle')
+  check(fold?.textContent === '工作了 2 分 6 秒' && fold.getAttribute('aria-expanded') === 'false' &&
+    !query('.work-toggle') && !get('messages').textContent.includes('进度报告') &&
+    get('messages').lastElementChild === finalRow && finalRow.textContent === '最终回复', 'wrong collapsed rows')
+  const foldTop = fold.getBoundingClientRect().top
+  fold.click()
+  check(fold.getAttribute('aria-expanded') === 'true' && query('.work-toggle') &&
+    get('messages').textContent.includes('进度报告') && Math.abs(fold.getBoundingClientRect().top - foldTop) < 2,
+    'expansion lost the anchor or intermediate output')
+  push()
+  check(query('.work-toggle') && finalRow.isConnected, 'snapshot reset a manually expanded turn')
+  fold.click()
+  check(!query('.work-toggle') && !get('messages').textContent.includes('进度报告'), 'could not collapse again')
+  const steer = { ...initial, id: 'steer', text: '追加要求', steeredAt: '2026-12-15T01:00:30Z' }
+  push({ messages: [initial, ...batch, steer, comment, thought, finalAnswer] })
+  const segment = document.querySelectorAll('.turn-fold-toggle')[1]
+  check(segment?.textContent === '继续工作了 1 分 36 秒' && segment.closest('.message').previousSibling.textContent === steer.text,
+    'steer and elapsed time misplaced')
+  segment.click()
+  check(fold.getAttribute('aria-expanded') === 'false' && !query('.grouped') && query('[data-kind="reasoning"]') &&
+    get('messages').textContent.includes('进度报告') && finalRow.isConnected, 'steer folds are not independent')
+  push({ completedTurns: {}, messages: [user, plan, read, command] })
   const toggle = query('#messages .grouped button')
   check(toggle.textContent.includes(command.summary) && toggle.getAttribute('aria-expanded') === 'false', 'live group preview')
   check(query('.work-plan .done') && query('.work-plan .current') && query('.work-plan .todo'), 'plan states')
@@ -255,6 +313,7 @@
   check(!get('retryAgent').hidden, 'missing retry feedback')
   get('retryAgent').click()
   await answerChild(next('agentThread'), [agentData('helper', injection)])
+  check(!query('#agentFeed .message > strong'), 'unexpected child reply heading')
   check(!agentPane.querySelector('img, textarea, input, [contenteditable], .composer') &&
     childFeed.textContent.includes('允许') && !childFeed.textContent.includes('onerror') && childFeed.textContent.includes('委派内容') &&
     agentPane.textContent.includes('只读') && !get('messages').textContent.includes(injection), 'unsafe or editable child reply')
@@ -506,7 +565,8 @@
   check(option('codex', 'codex/pro') && option('agy', 'agy-b'), 'could not search both CLIs after first turn')
   option('codex', 'codex/pro').click()
   check(trigger.dataset.provider === 'codex' && !get('handoff').hidden, 'missing switch notice')
-  check(query('#messages strong').textContent === 'agy', 'pending switch rewrote past attribution')
+  check(!query('#messages .message > strong') && get('messages').textContent.includes('已整理'),
+    'pending switch changed the historical reply')
   filter('')
   tab('agy').click()
   option('agy', 'agy-a').click()

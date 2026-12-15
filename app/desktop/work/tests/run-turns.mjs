@@ -63,6 +63,33 @@ const question = {
   options: [{ id: 'once', label: '允许本次' }, { id: 'no', label: '拒绝' }],
 }
 
+test('过程消息与最终回复各自更新，保存后不把分析内容交接给其他执行器', async t => {
+  const { create, request, thread, calls, draft, close, open } = fixture(t)
+  const id = create(undefined, 'agy')
+  request('startTurn', draft(id))
+  await setImmediate()
+  const emit = calls[0].onEvent
+  emit({ type: 'step', id: 1, kind: 'reasoning', title: '分析', detail: '仅供查看', status: 'completed' })
+  emit({ type: 'delta', id: 2, text: '进度' })
+  emit({ type: 'delta', id: 2, text: '旧'.repeat(DESKTOP.work.maxMessageChars) })
+  emit({ type: 'delta', id: 3, text: '最终' })
+  emit({ type: 'delta', id: 2, text: '新进度', replace: true })
+  emit({ type: 'delta', id: 3, text: '回复' })
+  calls[0].finish()
+  await setImmediate()
+  await close()
+  open()
+  const replies = thread(id).messages.filter(row => row.role === 'assistant')
+  assert.deepEqual(replies.map(row => row.text), ['新进度', '最终回复'])
+  assert(replies.every(row => row.status === 'start'))
+  request('saveDraft', { threadId: id, provider: 'codex', model: '', draft: '继续' })
+  request('startTurn', draft(id))
+  await setImmediate()
+  assert.match(calls[1].handoff, /最终回复/)
+  assert.doesNotMatch(calls[1].handoff, /仅供查看|旧/)
+  calls[1].finish()
+})
+
 test('看板独立保存，重启后完整恢复，切换执行器不交接页面脚本', async t => {
   const { create, request, thread, calls, draft, close, open } = fixture(t)
   const id = create()
@@ -106,12 +133,16 @@ test('会话列表只列已受理过的执行器，按首次使用排序，运�
   const permission = first.approve(question)
   const waiting = thread(id)
   assert.equal(waiting.startedAt, accepted.startedAt)
+  assert.deepEqual(waiting.completedTurns, {})
   const [approval] = waiting.approvals
   request('answer', { threadId: id, turnId: waiting.turnId, approvalId: approval.id, optionId: approval.options[0].id })
   await permission
   first.finish()
   await setImmediate()
   assert.equal(thread(id).startedAt, null)
+  const timing = thread(id).completedTurns[accepted.turnId]
+  assert.equal(timing.startedAt, accepted.startedAt)
+  assert(Date.parse(timing.completedAt) >= Date.parse(timing.startedAt))
   for (const provider of ['codex', 'agy', 'codex']) {
     const before = thread(id).usedProviders
     request('saveDraft', { threadId: id, provider, model: '', draft: '仅切换' })
@@ -130,6 +161,7 @@ test('会话列表只列已受理过的执行器，按首次使用排序，运�
   open()
   assert.deepEqual(thread(id).usedProviders, ['agy', 'codex'])
   assert.equal(thread(id).startedAt, null)
+  assert.deepEqual(thread(id).completedTurns[accepted.turnId], timing)
 })
 
 test('会话收尾独立于轮次完成，保留草稿，拒绝忙碌和待核实状态，只有新受理的发送自动恢复', async t => {
@@ -887,9 +919,11 @@ test('大回复和历史记录分批读取，重开不重复任何工作或审�
   open()
   const latest = thread(threadId)
   assert(latest.historyTruncated)
+  assert(latest.completedTurns[latest.turnId]?.startedAt)
   const rows = [...latest.messages]
   for (let i = 0; i < 10 && rows.length < 101; i++) {
     const page = request('history', { threadId, before: rows[0].id })
+    assert.deepEqual(page.completedTurns, latest.completedTurns)
     rows.unshift(...page.messages)
   }
   assert.equal(new Set(rows.map(row => row.id)).size, 101)
@@ -1138,6 +1172,27 @@ test('v9 升级新增工作树绑定，原项目路径、未发送草稿和 CLI 
   calls[1].finish()
 })
 
+test('v13 升级保留旧回复和完成状态，不用最后更新时间冒充开始时间', async t => {
+  const { request, create, calls, draft, directory, thread, close, open } = fixture(t)
+  const id = create()
+  const { turnId } = request('startTurn', draft(id))
+  await setImmediate()
+  calls[0].onEvent({ type: 'delta', text: '已有回复' })
+  calls[0].finish()
+  await setImmediate()
+  const before = thread(id)
+  await close()
+  const db = new DatabaseSync(join(directory, DESKTOP.files.workDirectory, DESKTOP.files.workStore))
+  db.exec(`ALTER TABLE turn DROP COLUMN startedAt;
+    ALTER TABLE message DROP COLUMN steeredAt;
+    ALTER TABLE message DROP COLUMN phase;
+    PRAGMA user_version=13`)
+  db.close()
+  open()
+  assert.deepEqual(thread(id).messages, before.messages)
+  assert.deepEqual(thread(id).completedTurns[turnId], { ...before.completedTurns[turnId], startedAt: null })
+})
+
 test('v7 升级保留原生会话和旧版标题，后续步骤能按新结构保存', async t => {
   const { request, create, calls, draft, directory, thread, close, open } = fixture(t)
   const threadId = create()
@@ -1190,6 +1245,8 @@ test('插话在启动期间等待，回执分开前后消息，重复请求与�
   request('startTurn', start)
   assert.equal(sent.length, 1)
   assert.deepEqual(thread(id).messages.map(m => m.text), [start.draft, '之前', input.draft, '之后'])
+  assert(Number.isFinite(Date.parse(thread(id).messages[2].steeredAt)))
+  assert.equal(thread(id).messages[0].steeredAt, undefined)
   assert.deepEqual(thread(id).followUps, [])
   assert.equal(calls.length, 1)
   call.finish()

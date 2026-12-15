@@ -390,13 +390,15 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
       if (!item.historyTruncated || !previous) return item
       if (!item.messages.length) {
         if (previous.messages.length && item.turnId === previous.turnId && item.updatedAt === previous.updatedAt) {
-          return { ...item, historyTruncated: previous.historyTruncated, messages: previous.messages }
+          return { ...item, historyTruncated: previous.historyTruncated, messages: previous.messages,
+            completedTurns: previous.completedTurns }
         }
         return item
       }
       const offset = previous.messages.findIndex(message => message.id === item.messages[0].id)
       if (offset < 1) return item
-      return { ...item, historyTruncated: previous.historyTruncated, messages: [...previous.messages.slice(0, offset), ...item.messages] }
+      return { ...item, historyTruncated: previous.historyTruncated, messages: [...previous.messages.slice(0, offset), ...item.messages],
+        completedTurns: { ...previous.completedTurns, ...item.completedTurns } }
     }) }
     for (const [id, item] of local) if (!state.projects.some(p => p.id === item.projectId)) local.delete(id)
     ready = true
@@ -480,6 +482,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
         const seen = new Set(item.messages.map(message => message.id))
         const earlier = reply.messages.filter(message => !seen.has(message.id))
         item.messages = [...earlier, ...item.messages]
+        item.completedTurns = { ...reply.completedTurns, ...item.completedTurns }
         item.historyTruncated = reply.historyTruncated === true
       } else fail(body, reason)
       pump()

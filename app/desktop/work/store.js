@@ -131,7 +131,8 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled }) 
   const turns = timeline({ ...database, available, runner, push, notice, workspaces })
   runner.onHealthChange?.(() => push())
   // Stream live output. Once settled, fetch longer logs only on expansion.
-  const recent = db.prepare(`SELECT m.id,m.turnId,m.role,m.title,m.status,t.provider,
+  const recent = db.prepare(`SELECT m.id,m.turnId,m.role,m.title,m.status,m.steeredAt,m.phase,t.provider,
+    t.startedAt AS turnStart,CASE WHEN t.status='completed' THEN t.updatedAt END AS turnEnd,
     ${legacyAgent} AS agentHistory, a.revision agentRevision,
     CASE WHEN s.kind='agent' THEN '' WHEN m.role='step' AND m.status!='running' AND length(m.text)>${limits.inlineStepChars}
       THEN NULL ELSE m.text END AS text, s.kind,s.summary,s.startedAt,s.exitCode,s.durationMs
@@ -142,18 +143,20 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled }) 
     const seq = before === 'latest' ? Number.MAX_SAFE_INTEGER :
       db.prepare('SELECT seq FROM message WHERE threadId=? AND id=?').get(threadId, before)?.seq
     if (!seq) reject('无法定位原消息。')
-    const messages = []
+    const messages = [], completedTurns = {}
     let historyTruncated = false
-    for (const item of recent.iterate(threadId, seq, limits.historyRows + 1)) {
+    for (const { turnStart, turnEnd, ...item } of recent.iterate(threadId, seq, limits.historyRows + 1)) {
       if (item.agentHistory) { item.agentHistory = true; item.role = 'agent' }
       else delete item.agentHistory
-      for (const key of ['kind', 'summary', 'startedAt', 'exitCode', 'durationMs', 'agentRevision']) if (item[key] === null) delete item[key]
-      const length = size(item) + 1
+      for (const key of ['kind', 'summary', 'startedAt', 'exitCode', 'durationMs', 'agentRevision', 'steeredAt', 'phase']) if (item[key] === null) delete item[key]
+      const timing = turnEnd && !completedTurns[item.turnId] ? { startedAt: turnStart, completedAt: turnEnd } : null
+      const length = size(item) + 1 + (timing ? size({ [item.turnId]: timing }) : 0)
       if (length > bytes || messages.length >= limits.historyRows) { historyTruncated = true; break }
+      if (timing) completedTurns[item.turnId] = timing
       messages.push(item)
       bytes -= length
     }
-    return { messages: messages.reverse(), historyTruncated }
+    return { messages: messages.reverse(), historyTruncated, completedTurns }
   }
 
   const providerHistory = db.prepare(`SELECT provider FROM turn WHERE threadId=?
@@ -172,18 +175,15 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled }) 
     const nextSidebar = new Map()
     const threads = db.prepare(`SELECT t.id,t.projectId,t.provider,t.draft,t.title,t.updatedAt,t.settledAt,t.model,t.effort,t.turnId,
       (SELECT provider FROM turn WHERE threadId=t.id AND status='completed' ORDER BY rowid DESC LIMIT 1) lastProvider,
-      coalesce(turn.status,'idle') status,coalesce(turn.error,'') error,turn.updatedAt turnUpdatedAt
-      FROM thread t LEFT JOIN turn ON t.turnId=turn.id ORDER BY t.updatedAt DESC,t.rowid DESC`).all().map(({ turnUpdatedAt, ...row }) => {
+      coalesce(turn.status,'idle') status,coalesce(turn.error,'') error,turn.startedAt turnStart
+      FROM thread t LEFT JOIN turn ON t.turnId=turn.id ORDER BY t.updatedAt DESC,t.rowid DESC`).all().map(({ turnStart, ...row }) => {
       if (!Object.hasOwn(health, row.provider)) reject('工作库中存在不支持的执行器。')
       const approvals = row.turnId ? questions.all(row.turnId).map(r => JSON.parse(r.body)) : []
-      // The startTurn reply is projected before dispatch. Its turn timestamp
-      // is the acceptance time; later progress and draft edits must not reset it.
       const cached = sidebar.get(row.turnId)
-      const startedAt = row.status === 'starting' ? turnUpdatedAt :
-        ['running', 'waiting', 'cancelling'].includes(row.status) ? cached?.startedAt ?? null : null
+      const startedAt = ['starting', 'running', 'waiting', 'cancelling'].includes(row.status) ? turnStart : null
       const usedProviders = cached?.usedProviders ?? (row.turnId
         ? providerHistory.all(row.id).map(r => r.provider).filter(id => Object.hasOwn(health, id)) : [])
-      if (row.turnId) nextSidebar.set(row.turnId, { usedProviders, startedAt })
+      if (row.turnId) nextSidebar.set(row.turnId, { usedProviders })
       return { ...row, ...projectThread(row), approvals, followUps: followUps.all(row.id),
         canSteer: turns.canSteer(row.turnId), startedAt, usedProviders, isDraft: row.turnId === null,
         title: row.title || titleOf(row.draft) || '新会话' }

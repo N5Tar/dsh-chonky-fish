@@ -171,6 +171,15 @@ export function openDatabase(directory) {
         db.exec("ALTER TABLE settings ADD COLUMN followUpMode TEXT NOT NULL DEFAULT 'steer'")
       }
     }
+    if (version < 14) {
+      // updatedAt changes during approvals. Old turns have no reliable start time.
+      if (!db.prepare('PRAGMA table_info(turn)').all().some(c => c.name === 'startedAt')) {
+        db.exec('ALTER TABLE turn ADD COLUMN startedAt TEXT')
+      }
+      const columns = db.prepare('PRAGMA table_info(message)').all().map(c => c.name)
+      if (!columns.includes('steeredAt')) db.exec('ALTER TABLE message ADD COLUMN steeredAt TEXT')
+      if (!columns.includes('phase')) db.exec('ALTER TABLE message ADD COLUMN phase TEXT')
+    }
     if (version < DESKTOP.work.schema) db.exec(`PRAGMA user_version = ${DESKTOP.work.schema}`)
     // Crash recovery is a view-only transition. Replaying a prompt or old approval is unsafe.
     db.exec(`

@@ -239,8 +239,8 @@ static void PetInstallMainMenu(void) {
 }
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
-    if (_view) [_view showPet];
-    else PetOpenMenu(nil);
+    // The floating avatar can be visible while the main window is closed or minimized.
+    PetOpenMenu(nil);
     return NO;
 }
 
@@ -251,7 +251,7 @@ int main(void) {
         NSApplication *app = NSApplication.sharedApplication;
         PetApp *delegate = [PetApp new];
         app.delegate = delegate;
-        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
         [app run];
     }
     return 0;

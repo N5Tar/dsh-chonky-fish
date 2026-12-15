@@ -400,7 +400,7 @@ test('Codex V2 keeps child conversations separate from parent steps, replies and
   ])
   assert.equal(messages('beta')[2].summary, 'pwd')
   for (const id of ['alpha', 'beta']) assert.equal(agents.findLast(e => e.agentId === id).status, 'completed')
-  assert.deepEqual(f.events.filter(e => e.type === 'delta'), [{ type: 'delta', text: '父回复' }])
+  assert.deepEqual(f.events.filter(e => e.type === 'delta'), [{ type: 'delta', id: 'answer', text: '父回复', phase: 'final_answer' }])
   assert.doesNotMatch(JSON.stringify(f.events), /不应展示/)
 })
 
@@ -723,10 +723,24 @@ test('ACP cancellation closes pending permissions exactly once and never treats 
   assert.equal((await g.done).status, 'unknown')
 })
 
-test('ACP cannot report success after truncation, refusal, unsupported stop, failed or active tools', async t => {
-  for (const reason of ['max_tokens', 'max_turn_requests', 'refusal', 'unsupported', 'in_progress', 'failed']) {
+test('ACP uses the prompt result even when an earlier tool failed', async t => {
+  for (const [stopReason, expected] of [['end_turn', 'completed'], ['refusal', 'failed'], ['cancelled', 'cancelled']]) {
     const f = await openAgy(t)
-    const tool = ['in_progress', 'failed'].includes(reason)
+    f.send(
+      update({ sessionUpdate: 'tool_call', toolCallId: 'first', kind: 'execute', status: 'failed' }),
+      update({ sessionUpdate: 'tool_call', toolCallId: 'retry', kind: 'execute', status: 'completed' }),
+      textChunk('已重试'),
+    )
+    f.reply(f.prompt, { stopReason })
+    assert.equal((await f.done).status, expected)
+    assert.deepEqual(f.events.filter(e => e.type === 'step').map(e => e.status), ['failed', 'completed'])
+  }
+})
+
+test('ACP cannot report success after truncation, refusal, unsupported stop or active tools', async t => {
+  for (const reason of ['max_tokens', 'max_turn_requests', 'refusal', 'unsupported', 'in_progress']) {
+    const f = await openAgy(t)
+    const tool = reason === 'in_progress'
     if (tool) f.send(update({ sessionUpdate: 'tool_call', toolCallId: 'task', kind: 'edit', status: reason }))
     f.reply(f.prompt, { stopReason: tool ? 'end_turn' : reason })
     assert.equal((await f.done).status, ['unsupported', 'in_progress'].includes(reason) ? 'unknown' : 'failed')
@@ -857,11 +871,29 @@ test('Codex steer binds to confirmed parent, accepts receipt before ACK once and
   f.send(codexEnd('completed'))
   assert.equal((await f.done).status, 'completed')
   assert.deepEqual(f.events.slice(1), [
-    { type: 'delta', text: '先前' }, { type: 'steered', id: 'input1' }, { type: 'steerFailed', id: 'input2' },
+    { type: 'delta', id: 'm', text: '先前' }, { type: 'steered', id: 'input1' }, { type: 'steerFailed', id: 'input2' },
   ])
 })
 
 const modernAgy = { ...acpHello, agentInfo: { ...acpHello.agentInfo, version: '1.5.30' } }
+test('agy publishes the last analysis chunk during a pause, before tools or a final reply', { timeout: 3000 }, async t => {
+  const visible = Promise.withResolvers()
+  const rows = []
+  const f = await openAgy(t, { onEvent(event) {
+    if (event.kind !== 'reasoning') return
+    rows.push(event)
+    if (event.detail === '检查文件') visible.resolve()
+  } }, modernAgy)
+  const chunk = text => update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text } })
+  f.send(chunk('检查'), chunk('文件'))
+  await visible.promise
+  assert.equal(rows.at(-1).status, 'running')
+  f.reply(f.prompt, { stopReason: 'end_turn' })
+  assert.equal((await f.done).status, 'completed')
+  assert.equal(rows.at(-1).status, 'completed')
+  assert.equal(new Set(rows.map(row => row.id)).size, 1)
+})
+
 for (const reverse of [false, true]) test('agy steers on the same session across usage_update, reverse=' + reverse, async t => {
   let steer
   const f = await openAgy(t, { onSteerReady: fn => { steer = fn } }, modernAgy)
@@ -875,8 +907,8 @@ for (const reverse of [false, true]) test('agy steers on the same session across
   f.reply(reverse ? f.prompt : extra, { stopReason: 'end_turn' })
   assert.equal((await f.done).status, 'completed')
   assert.deepEqual(f.events.slice(1), [
-    { type: 'delta', text: '之前' }, { type: 'delta', text: '还有' }, { type: 'steered', id: 'input' },
-    { type: 'delta', text: '之后' },
+    { type: 'delta', id: 1, text: '之前' }, { type: 'delta', id: 1, text: '还有' }, { type: 'steered', id: 'input' },
+    { type: 'delta', id: 2, text: '之后' },
   ])
 })
 
@@ -889,7 +921,7 @@ test('agy rejects a follow-up without killing the original turn, older versions 
   f.send({ id: extra.id, error: { code: -32600 } }, textChunk('原回复'))
   f.reply(f.prompt, { stopReason: 'end_turn' })
   assert.equal((await f.done).status, 'completed')
-  assert.deepEqual(f.events.slice(1), [{ type: 'steerFailed', id: 'input' }, { type: 'delta', text: '原回复' }])
+  assert.deepEqual(f.events.slice(1), [{ type: 'steerFailed', id: 'input' }, { type: 'delta', id: 1, text: '原回复' }])
   const legacy = await openAgy(t, opts, { ...acpHello, agentInfo: { version: '1.4.9' } })
   assert.equal(steer, null)
   legacy.reply(legacy.prompt, { stopReason: 'end_turn' })

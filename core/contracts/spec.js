@@ -163,7 +163,7 @@ export const DESKTOP = Object.freeze({
     preventIdleSleep: true,
   }),
   work: Object.freeze({
-    schema: 13,
+    schema: 14,
     maxFollowUps: 32,
     gitTimeoutMs: 60000,
     gitMaxBytes: 8388608,
@@ -173,6 +173,7 @@ export const DESKTOP = Object.freeze({
     branchPromptChars: 8000,
     maxStepChars: 32768,
     maxStepSummaryChars: 2048,
+    thoughtPreviewSourceChars: 8192,
     inlineStepChars: 2048,
     agentHistoryTimeoutMs: 10000,
     agentHistoryClockSkewMs: 3000,

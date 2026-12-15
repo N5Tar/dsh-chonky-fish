@@ -2,7 +2,8 @@ import { mountMessage } from './markdown/message.jsx'
 import { element, patch } from './elements.js'
 import { createAgentView } from './agents.js'
 import { activityRows } from './algorithms/activity.js'
-import { createActivity, diffHeading, workingRow } from './activity.js'
+import { foldTurns } from './algorithms/turn-fold.js'
+import { createActivity, diffHeading, turnFoldRow, workingRow } from './activity.js'
 export { element, patch } from './elements.js'
 
 // 审批、工具和差异保持独立的原生数据通道，Markdown 仅用于对话正文。
@@ -13,7 +14,8 @@ export const statusLabel = {
   completed: '已完成', failed: '未完成', cancelled: '已停止', unknown: '结果待核实',
 }
 
-function createRow(message, provider, position, review) {
+function createRow(message, position, review) {
+  if (message.role === 'turn-fold') return turnFoldRow(message.id, position.toggleFold)
   if (message.role === 'agents') return position.agentCard(position)
   if (message.role === 'activity') return createActivity(position)
   if (message.role === 'working') return workingRow()
@@ -47,7 +49,7 @@ function createRow(message, provider, position, review) {
       }
     } }
   }
-  if (!user) row.append(element('strong', position.item ? '子智能体' : providerLabel[message.provider ?? provider]))
+  if (!user) row.setAttribute('aria-label', position.item ? '子智能体回复' : '助手回复')
   const body = element('div', '', 'body')
   row.append(body)
   return { row, ...mountMessage(body, user) }
@@ -55,11 +57,17 @@ function createRow(message, provider, position, review) {
 
 // 只更新变化的行。工作进程回放完整快照时，阅读位置、文本选区和折叠状态保持不变。
 function reconcile(container, entries, thread, messages, position, review, cwd) {
+  // Remove folded rows first so the final reply and its frames stay attached.
+  const ids = new Set(messages.map(item => item.id))
+  for (const [id, entry] of entries) {
+    if (ids.has(id)) continue
+    entry.dispose?.()
+    entry.row.remove()
+    entries.delete(id)
+  }
   let node = container.firstChild
-  const ids = new Set()
   const live = ['starting', 'running', 'cancelling'].includes(thread?.status)
   for (const item of messages) {
-    ids.add(item.id)
     let entry = entries.get(item.id)
     const last = entry?.message
     const streaming = live && item.role === 'assistant' && item === messages.at(-1)
@@ -67,24 +75,19 @@ function reconcile(container, entries, thread, messages, position, review, cwd) 
       if (entry?.row === node) node = node.nextSibling
       entry?.dispose?.()
       entry?.row.remove()
-      entry = createRow(item, thread.provider, position, review)
+      entry = createRow(item, position, review)
       entries.set(item.id, entry)
     }
     if (entry.row !== node) container.insertBefore(entry.row, node)
     node = entry.row.nextSibling
     if (entry.streaming !== streaming || entry.cwd !== cwd || item.role === 'activity' || item.role === 'agents' ||
-        !last || item.text !== last.text || item.title !== last.title || item.status !== last.status || item.role !== last.role) {
+        !last || item.expanded !== last.expanded || item.text !== last.text || item.title !== last.title ||
+        item.status !== last.status || item.role !== last.role) {
       entry.update(item, streaming, cwd)
       entry.streaming = streaming
       entry.cwd = cwd
       entry.message = item
     }
-  }
-  for (const [id, entry] of entries) {
-    if (ids.has(id)) continue
-    entry.dispose?.()
-    entry.row.remove()
-    entries.delete(id)
   }
 }
 
@@ -113,6 +116,14 @@ export function createTimeline(render, readStep, readAgent, closeInspector) {
     if (!get('review').hidden) position.reviewTop = changes.scrollTop
   }
 
+  function toggleFold(id, button) {
+    const top = button.getBoundingClientRect().top
+    position.open.set(id, !position.open.get(id))
+    render()
+    feed.scrollTop += button.getBoundingClientRect().top - top
+    get('latest').hidden = bottom()
+  }
+
   function choose(layout) {
     if (!position || get('layouts').hidden) return
     closeInspector()
@@ -133,7 +144,7 @@ export function createTimeline(render, readStep, readAgent, closeInspector) {
       messages.replaceChildren()
       changes.replaceChildren()
       if (current && !positions.has(current)) {
-        positions.set(current, { layout: 'inline', bottom: true, scrollTop: 0, reviewTop: 0, open: new Map(), readStep, agentCard: agents.card })
+        positions.set(current, { layout: 'inline', bottom: true, scrollTop: 0, reviewTop: 0, open: new Map(), toggleFold, readStep, agentCard: agents.card })
       }
       position = positions.get(current)
     }
@@ -164,7 +175,8 @@ export function createTimeline(render, readStep, readAgent, closeInspector) {
     messages.hidden = !items.length
     if (thread?.isDraft) get('latest').hidden = true
     else if (!full) {
-      const visible = activityRows(items, thread).filter(item => layout === 'inline' || item.role !== 'diff')
+      const visible = foldTurns(activityRows(items, thread).filter(item => layout === 'inline' || item.role !== 'diff'),
+        thread?.completedTurns, position?.open)
       reconcile(messages, rows, thread, visible, position, false, cwd)
       if (anchor?.row.isConnected && messages.firstChild !== anchor.row) {
         feed.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top

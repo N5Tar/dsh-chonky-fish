@@ -35,17 +35,18 @@
   } })
 </script></body></html>`
   const user = { id: 'q', role: 'user', text: '做一个 dashboard 试试' }
-  const message = { id: 'a', turnId: 't', role: 'assistant', text: html.slice(0,-8) }
+  const message = { id: 'a', turnId: 't', role: 'assistant', status: 'start', text: html.slice(0,-8) }
   const thread = { id: 'a', projectId: 'p', provider: 'codex', title: '看板', draft: '', status: 'running', messages: [user,message] }
   const state = { revision: 0, projects: [{id:'p',name:'测试',path:'/tmp/project'}], threads: [thread],
     providers: { codex: {available:true}, agy: {available:true} } }
   const push = () => window.receiveWork({ type:'update',state:structuredClone({...state,revision:++state.revision}) })
   window.receiveWork({requestId:window.calls.shift().requestId,ok:true,state:structuredClone(state)})
   check(query('.visual-loading') && !query('iframe') && !query('#messages').textContent.includes(':root'), 'streaming')
-  thread.messages.push({ ...message, id:'continued', text:html.slice(-8) })
+  thread.messages.push({ ...message, id:'continued', status:'continuation', text:html.slice(-8) })
   thread.status = 'completed'
   push()
   const frame = query('.visual-frame iframe')
+  check(!query('#messages .message > strong'), 'unexpected CLI heading on visual')
   check(frame && frame.title === '店铺经营看板' && frame.sandbox.value === 'allow-scripts allow-forms', 'frame')
   await wait(() => reports.some(x => x.ready === '本月' && x.isolated), 'no app interaction')
   await wait(() => reports.some(x => x.bridge === false), 'subframe reached native bridge')
