@@ -10,7 +10,7 @@
   }
   const a = { id: 'a', projectId: 'p', title: '附件', provider: 'codex', draft: '', messages: [], status: 'idle' }
   const b = { ...a, id: 'b', title: '另一条', draft: '原草稿' }
-  const state = { revision: 1, projects: [{ id: 'p', name: '项目', path: '/tmp/repo' }], threads: [a, b],
+  const state = { revision: 1, providerSettings: true, projects: [{ id: 'p', name: '项目', path: '/tmp/repo' }], threads: [a, b],
     providers: { codex: { available: true }, agy: { available: true } }, followUpMode: 'steer' }
   function reply(type) {
     const request = calls.shift()
@@ -98,6 +98,7 @@
   dictation('keydown')
   check(voice.at(-1).action === 'stop', 'dictation toggle')
   emit('cancelled')
+  state.textGeneration = {cleanup:true}
   window.flushWorkDrafts()
   const saved = reply('saveDraft')
   check(saved.draft.includes('paste.txt') && !saved.draft.includes('YWJj'), 'metadata-only draft')
@@ -119,7 +120,12 @@
   emit('recording')
   key('Enter')
   check(voice.at(-1).action === 'stop', 'Enter while speaking')
-  emit('final', '完成')
+  const pending = emit('final', '呃完成')
+  const cleanup = calls.shift()
+  check(cleanup?.input?.op === 'speech' && cleanup.input.text === '呃完成' &&
+    cleanup.input.threadId === 'a' && editor.readOnly, 'wrong post-processing request')
+  window.receiveWork({requestId:cleanup.requestId,ok:true,data:{text:'完成'}})
+  await pending
   reply('saveDraft')
   const sent = a.draft
   check(sent.includes('完成') && sent.includes('doc.md'), 'lost dictation or files')

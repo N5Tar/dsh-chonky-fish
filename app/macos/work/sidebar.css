@@ -9,7 +9,6 @@
 #reminder:not(.muted) .muted-bell { display: none; }
 #reminder:hover { color: var(--cf-accent); background: var(--cf-accent-soft); }
 #reminder:focus-within { outline: 2px solid var(--cf-accent); outline-offset: -2px; }
-#notice { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 #sidebar .tool-icon { flex: none; padding: 0; }
 #sidebar .tool-icon:is([aria-expanded="true"], .filtered) { background: var(--cf-accent-soft); color: var(--cf-accent); }
 .thread-search { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 0 6px; border-radius: 6px; }

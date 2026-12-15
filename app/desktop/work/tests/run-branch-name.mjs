@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { branchMessage, formatBranchName } from '../algorithms/branch-name.js'
-import { generateBranchName } from '../branch-name.js'
+import { generateBranchName, generateCodexText } from '../branch-name.js'
 
 const mac = { skip: process.platform !== 'darwin' }
 const { files, work } = DESKTOP
@@ -156,4 +156,17 @@ test('invalid result or cancellation preserves the temporary name and cleans up'
   assert.ok(state.cancel.signal.aborted)
   assert.equal(await generate(), null)
   assert.equal(calls.length, 0)
+})
+
+test('short text uses a temporary read-only Codex session and a single output field', mac, async t => {
+  const { root, state, calls } = fixture(t)
+  state.output = JSON.stringify({ text:'标题' })
+  const value = await generateCodexText({ model:'gpt-6-luna', prompt:'请命名' })
+  assert.equal(value,'标题')
+  const { args, input, options, schema } = calls.at(-1)
+  assert.deepEqual(schema.required,['text'])
+  assert.match(input,/请命名/)
+  assert.ok(!args.includes('请命名') && args.includes('--ephemeral') && args.includes('read-only'))
+  assert.notEqual(options.cwd,root)
+  assert.deepEqual(readdirSync(root),['.local'])
 })

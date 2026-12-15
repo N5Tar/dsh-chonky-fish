@@ -15,6 +15,11 @@ static NSArray *Applications(void) {
     ];
 }
 
+static BOOL KnownApplication(NSString *identifier) {
+    for (NSArray *pair in Applications()) if ([pair.firstObject isEqual:identifier]) return YES;
+    return NO;
+}
+
 static NSString *EditorIcon(NSURL *url) {
     NSImage *icon = [NSWorkspace.sharedWorkspace iconForFile:url.path];
     NSBitmapImageRep *image = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:40 pixelsHigh:40
@@ -50,7 +55,7 @@ static NSString *EditorIcon(NSURL *url) {
             valid = YES;
             for (id item in value) if (![item isKindOfClass:NSString.class] || [item length]>48) valid = NO;
         } else if ([key isEqual:@"preferred"]) {
-            valid = [[Applications() valueForKey:@"firstObject"] containsObject:value];
+            valid = KnownApplication(value);
         } else if ([key isKindOfClass:NSString.class] && [[NSUUID alloc] initWithUUIDString:key] && [value isKindOfClass:NSNumber.class]) {
             valid = YES;
             if (![value boolValue]) value = nil;
@@ -70,7 +75,7 @@ static NSString *EditorIcon(NSURL *url) {
         }
     }
     if ([action isEqual:@"openEditor"] && [directory isKindOfClass:NSString.class] && [directory isEqual:body[@"cwd"]] &&
-        [[Applications() valueForKey:@"firstObject"] containsObject:body[@"id"]]) {
+        KnownApplication(body[@"id"])) {
         NSURL *app = [workspace URLForApplicationWithBundleIdentifier:body[@"id"]];
         NSURL *folder = [NSURL fileURLWithPath:directory isDirectory:YES];
         if (app) {

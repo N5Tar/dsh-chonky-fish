@@ -27,7 +27,7 @@ function levelLine(canvas) {
 
 // The recognizer never owns a draft. Bind its final result to the original
 // selection and discard late events after navigation or cancellation.
-export function createDictation(port, { editor, button, refresh, notice, submit }) {
+export function createDictation(port, { editor, button, refresh, notice, submit, workspace }) {
   let take, held
   button.hidden = !port
   if (!port) return {}
@@ -93,7 +93,7 @@ export function createDictation(port, { editor, button, refresh, notice, submit 
     refresh()
     send('start')
   }
-  window.workSpeechEvent = ({ id, phase, text, level }) => {
+  window.workSpeechEvent = async ({ id, phase, text, level }) => {
     if (!take || take.id !== id) return
     if (phase === 'level') {
       if (take.phase === 'recording') draw(level)
@@ -114,6 +114,18 @@ export function createDictation(port, { editor, button, refresh, notice, submit 
     }
     if (phase !== 'final') return
     const saved = take
+    const { state, thread } = workspace.view()
+    if (state.textGeneration?.cleanup && thread && text?.trim()) {
+      notice('正在整理转写文本…')
+      try {
+        const result = await workspace.providers({ action:'textGenerators', op:'speech', threadId:thread.id,
+          provider:thread.provider, projectId:thread.projectId, text })
+        if (result.text && result.text.length + saved.original.length - (saved.end - saved.start) <= editor.maxLength) {
+          text = result.text
+        }
+      } catch { /* Preserve the original transcript on failure. */ }
+      if (take !== saved || workspace.view().thread?.id !== thread.id) return
+    }
     end()
     if (!text?.trim() || editor.value !== saved.original) return
     if (editor.value.length + text.length - (saved.end - saved.start) > editor.maxLength) {

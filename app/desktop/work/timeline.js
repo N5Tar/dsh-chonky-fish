@@ -27,26 +27,26 @@ export function assertModel(info, model, effort) {
 
 // Only the current, live driver can attach a callback to a persisted pending item.
 // Replies and cancellation are dispatched after COMMIT, never while rolling back.
-export function timeline({ db, transaction, available, runner, push, notice, workspaces }) {
+export function timeline({ db, transaction, available, runner, inspect = runner.inspect, push, notice, workspaces }) {
   const live = new Map()
   const follow = followUps({ db, transaction, live, push })
   const message = db.prepare('INSERT INTO message(id,threadId,turnId,role,title,text,status) VALUES(?,?,?,?,?,?,?)')
-  const saveStep = db.prepare(`INSERT INTO stepInfo(messageId,kind,summary,startedAt,exitCode,durationMs)
-    VALUES(?,?,?,?,?,?) ON CONFLICT(messageId) DO UPDATE SET kind=excluded.kind,summary=excluded.summary,
-    exitCode=excluded.exitCode,durationMs=excluded.durationMs`)
+  const saveStep = db.prepare(`INSERT INTO stepInfo(messageId,kind,summary,startedAt,exitCode,durationMs,viewedImagePath)
+    VALUES(?,?,?,?,?,?,?) ON CONFLICT(messageId) DO UPDATE SET kind=excluded.kind,summary=excluded.summary,
+    exitCode=excluded.exitCode,durationMs=excluded.durationMs,viewedImagePath=excluded.viewedImagePath`)
   const setStatus = db.prepare('UPDATE turn SET status=?,error=?,updatedAt=? WHERE id=?')
   const pending = db.prepare('SELECT 1 FROM pending WHERE turnId=? LIMIT 1')
   const running = turnId => pending.get(turnId) ? 'waiting' : 'running'
   // The system marker separates pre-v4, view-only history from local CLI work.
   const missed = db.prepare(`SELECT t.provider,m.role,m.text FROM message m JOIN turn t ON t.id=m.turnId
     WHERE m.threadId=? AND m.seq>max(?,coalesce((SELECT max(seq) FROM message WHERE threadId=? AND role='system'),0))
-      AND t.provider<>? AND t.status='completed' AND m.role IN ('user','assistant') AND m.text<>''
+      AND coalesce(t.instanceId,t.provider)<>? AND t.status='completed' AND m.role IN ('user','assistant') AND m.text<>''
     ORDER BY m.seq DESC`)
 
   function start({ threadId, inputId, draft, expectedProvider, expectedProjectId, expectedModel, expectedEffort, expectedWorkspaceId }, fromQueue = false) {
     // The draft may change between the native snapshot and acceptance.
     const thread = db.prepare('SELECT * FROM thread WHERE id=?').get(threadId)
-    if (!thread || (expectedProvider !== undefined && thread.provider !== expectedProvider) ||
+    if (!thread || (expectedProvider !== undefined && (thread.instanceId || thread.provider) !== expectedProvider) ||
         (expectedProjectId !== undefined && thread.projectId !== expectedProjectId)) {
       reject('项目或执行器已变化，请核对后重新发送。')
     }
@@ -63,7 +63,8 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
     const { provider, model, effort } = thread
     if (expectedModel !== undefined && model !== expectedModel) reject('模型已变化，请核对后重新发送。')
     if (expectedEffort !== undefined && effort !== expectedEffort) reject('思考强度已变化，请核对后重新发送。')
-    const info = runner.inspect(provider)
+    const instanceId = thread.instanceId || provider
+    const info = inspect(instanceId, thread.projectId)
     if (!info.available) reject(info.reason)
     // Stored sessions can resume before discovery. Once an authoritative list
     // excludes their model, never silently substitute the provider's default.
@@ -72,19 +73,21 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
     if (live.size >= limits.maxActive) reject('工作台已达并行上限，请等其他线程结束。')
     const { sessionId: storedId, accountKey = null, seenSeq = 0 } = db.prepare(
       'SELECT sessionId,accountKey,seenSeq FROM providerSession WHERE threadId=? AND provider=?'
-    ).get(threadId, provider) ?? {}
+    ).get(threadId, instanceId) ?? {}
     const sessionId = storedId || null
     // A fresh context has seen neither provider's completed turns. Keep this
     // true through failed first sends until a successful turn advances seenSeq.
-    const handoff = handoffText(missed.iterate(threadId, seenSeq, threadId, seenSeq ? provider : ''), limits.maxHandoffBytes)
+    const handoff = handoffText(missed.iterate(threadId, seenSeq, threadId, seenSeq ? instanceId : ''), limits.maxHandoffBytes)
+    if (draft.trim() === '/compact' && (!sessionId || handoff)) reject('请先在当前提供方继续一次对话再压缩。')
     const turnId = randomUUID(), time = now()
-    db.prepare("INSERT INTO turn(id,threadId,inputId,provider,status,updatedAt,startedAt) VALUES(?,?,?,?,'starting',?,?)")
-      .run(turnId, threadId, inputId, provider, time, time)
+    db.prepare("INSERT INTO turn(id,threadId,inputId,provider,instanceId,status,updatedAt,startedAt) VALUES(?,?,?,?,?,'starting',?,?)")
+      .run(turnId, threadId, inputId, provider, thread.instanceId, time, time)
     db.prepare("UPDATE thread SET draft=?,turnId=?,updatedAt=?,settledAt=NULL,title=CASE WHEN title='' THEN ? ELSE title END WHERE id=?")
       .run(fromQueue ? thread.draft : '', turnId, time, titleOf(draft), threadId)
     message.run(randomUUID(), threadId, turnId, 'user', '', draft, '')
     return { turnId, threadId, afterCommit() {
-      const task = { threadId, turnId, provider, model, effort, sessionId, accountKey, plan, project: plan.target, handoff, text: draft,
+      const task = { threadId, turnId, provider, instanceId, model, effort, sessionId, accountKey, plan, project: plan.target, handoff, text: draft,
+        nameThread: !thread.turnId && !thread.title && !draft.trimStart().startsWith('/'), projectId: thread.projectId,
         controller: new AbortController(), questions: new Map() }
       live.set(turnId, task)
       task.done = new Promise(resolve => setImmediate(resolve)).then(() => execute(task))
@@ -132,7 +135,8 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
   async function execute(task) {
     const { threadId, turnId, provider, model, effort, sessionId, accountKey, text, questions, controller } = task
     const { signal } = controller
-    let assistant, events = 0, chars = 0, fault = false
+    let assistant, events = 0, chars = 0, fault = false, usageRevision = 0
+    const contextCount = () => db.prepare('SELECT used FROM contextUsage WHERE threadId=?').get(threadId)?.used
     const steps = new Map(), diffs = new Map(), replies = new Map()
     const recordAgent = recordAgents(db, message, threadId, turnId)
     function check() {
@@ -163,7 +167,7 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
           if (accountKey && event.accountKey !== accountKey) throw new Error()
           db.prepare(`INSERT INTO providerSession(threadId,provider,sessionId,accountKey) VALUES(?,?,?,?)
             ON CONFLICT(threadId,provider) DO UPDATE SET sessionId=excluded.sessionId,accountKey=excluded.accountKey`)
-            .run(threadId, provider, event.sessionId, event.accountKey || null)
+            .run(threadId, task.instanceId, event.sessionId, event.accountKey || null)
           db.prepare('UPDATE thread SET model=? WHERE id=?').run(event.model || model, threadId)
           setStatus.run(running(turnId), '', now(), turnId)
         } else if (type === 'steered' || type === 'steerFailed') {
@@ -209,10 +213,23 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
         } else if (type === 'agent') {
           if (recordAgent(event, account)) assistant = null
         } else if (type === 'step') {
-          const { title, summary, detail, exitCode, durationMs } = stepContent(event, limits)
           const prior = steps.get(event.id)
+          let compaction
+          if (event.kind === 'compaction') {
+            compaction = prior?.compaction ?? { before: contextCount(), revision: usageRevision }
+            if (status === 'completed') {
+              // Codex recomputes usage just before item/completed. Otherwise
+              // discard the pre-compaction sample until a new one arrives.
+              if (usageRevision === compaction.revision) db.prepare('DELETE FROM contextUsage WHERE threadId=?').run(threadId)
+              else if (compaction.before != null) {
+                const after = contextCount()
+                if (after != null) event = { ...event, summary: compaction.before.toLocaleString() + ' → ' + after.toLocaleString() + ' tokens' }
+              }
+            }
+          }
+          const { title, summary, detail, exitCode, durationMs, viewedImagePath } = stepContent(event, limits)
           const id = prior?.id ?? randomUUID()
-          const size = title.length + summary.length + detail.length
+          const size = title.length + summary.length + detail.length + (viewedImagePath?.length ?? 0)
           account(size, prior?.size)
           if (prior) {
             db.prepare('UPDATE message SET title=?,text=?,status=? WHERE id=?')
@@ -221,8 +238,8 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
             assistant = null
             message.run(id, threadId, turnId, 'step', title, detail, status)
           }
-          saveStep.run(id, event.kind || 'tool', summary, Date.now(), exitCode, durationMs)
-          steps.set(event.id, { id, size })
+          saveStep.run(id, event.kind || 'tool', summary, Date.now(), exitCode, durationMs, viewedImagePath ?? null)
+          steps.set(event.id, { id, size, compaction })
         } else if (type === 'diff') {
           const prior = event.id && diffs.get(event.id)
           account(text.length, prior?.size)
@@ -281,9 +298,22 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
       else if (!available(project)) result = { status: 'failed', error: '项目目录已变化，未启动执行器。' }
       else {
         launched = true
+        if (task.nameThread) {
+          workspaces.generators?.title(threadId, titleOf(text), draftSummary(text), {
+            provider: task.instanceId, projectId: task.projectId, signal,
+          }).catch(() => {})
+        }
         result = await runner.run({
-          provider, project, threadId, turnId, model, effort, sessionId, accountKey, handoff: task.handoff, text, signal, onEvent, approve,
-          onUsage: value => workspaces.details?.record(threadId, value),
+          provider, instanceId: task.instanceId, project, threadId, turnId, model, effort, sessionId, accountKey, handoff: task.handoff, text, signal, onEvent, approve,
+          onUsage(value) {
+            if (signal.aborted || live.get(turnId) !== task) return
+            workspaces.details?.record(threadId, value)
+            if (!Number.isSafeInteger(value.used) || value.used < 0) return
+            usageRevision++
+            const size = Number.isSafeInteger(value.size) && value.size > 0 ? value.size : null
+            update(() => db.prepare(`INSERT OR REPLACE INTO contextUsage(threadId,provider,model,used,size)
+              SELECT id,coalesce(instanceId,provider),model,?,? FROM thread WHERE id=?`).run(value.used, size, threadId))
+          },
           onSteerReady: steer => follow.ready(task, steer),
           onProcess(pid) { update(() => db.prepare('UPDATE turn SET pid=? WHERE id=?').run(pid, turnId)) },
         })
@@ -294,6 +324,7 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
         { status: 'failed', error: error instanceof WorkError ? error.message : '无法准备工作区，未启动执行器。' }
     }
     if (fault || questions.size || !terminal.has(result?.status)) result = { status: 'unknown', error: '本轮结果未确认，请核实。' }
+    if (result.status !== 'completed') runner.release?.(threadId)
     live.delete(turnId)
     abandon()
     const advance = result.status === 'completed' && !signal.aborted
@@ -302,6 +333,9 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
       transaction(() => {
         clearPending(turnId)
         follow.settle(turnId, advance)
+        db.prepare(`UPDATE message SET status=? WHERE turnId=? AND status='running'
+          AND id IN (SELECT messageId FROM stepInfo WHERE kind='compaction')`)
+          .run(result.status === 'cancelled' ? 'cancelled' : result.status === 'completed' ? 'completed' : 'failed', turnId)
         db.prepare("UPDATE message SET status=? WHERE turnId=? AND role='agent' AND status='running'")
           .run(result.status === 'completed' ? 'unknown' : result.status, turnId)
         db.prepare("UPDATE message SET status='failed' WHERE turnId=? AND status='running'").run(turnId)
@@ -309,12 +343,13 @@ export function timeline({ db, transaction, available, runner, push, notice, wor
         // A failed handshake or prompt must not consume the pending context.
         if (result.status === 'completed') {
           db.prepare(`UPDATE providerSession SET seenSeq=(SELECT max(seq) FROM message WHERE turnId=?)
-            WHERE threadId=? AND provider=?`).run(turnId, threadId, provider)
+            WHERE threadId=? AND provider=?`).run(turnId, threadId, task.instanceId)
         }
         db.prepare('UPDATE thread SET updatedAt=? WHERE id=?').run(now(), threadId)
       })
       if (advance) continued = follow.advance(turnId, start)
     } catch {
+      runner.release?.(threadId)
       // Never publish a terminal state we could not persist. Recovery retains the lock.
       push(true)
       return

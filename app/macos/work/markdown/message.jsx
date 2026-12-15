@@ -6,7 +6,7 @@ import { fileHref } from '../composer-files.js'
 import { copyText } from './actions.js'
 import { createPortal, flushSync } from 'react-dom'
 import { createMarkdownRenderer, preserveBreaks } from './algorithms/render.js'
-import { destination, referenceHref } from './algorithms/destination.js'
+import { destination, imageSource, referenceHref } from './algorithms/destination.js'
 import { splitMarkdownBlocks } from './algorithms/t3/markdownStreamBlocks.ts'
 import { handleMarkdownFragmentClick } from './algorithms/t3/markdownFragments.ts'
 import { hastPlainTextDeep } from './algorithms/t3/markdownHast.logic.ts'
@@ -52,20 +52,26 @@ function InlineCode({ children, node }) {
 function Image({ src, alt, node }) {
   const cwd = useContext(Directory)
   const [failed, setFailed] = useState(null)
+  const [retry, retryViewed] = useState(null)
   const [expanded, setExpanded] = useState(false)
   const original = node?.properties.dataLightSrc || src
   const name = alt || node?.properties.dataMarkdownTitle || '图片'
   const inline = /^data:image\/(?:png|gif|webp|jpeg);base64,[a-z\d+/]+=*$/i.test(original)
   const target = inline ? null : destination(original, cwd)
   const sidebar = target?.path && window.webkit?.messageHandlers?.workFiles
-  const image = inline ? original : sidebar ? target.href.replace(/^file:/, __IMAGE_SCHEME__ + ':') : null
+  const image = inline ? original : sidebar ? imageSource(target.href, retry === target.href) : null
+  function unavailable() {
+    // A reply can reuse a screenshot the CLI opened in the macOS temp directory.
+    if (sidebar && retry !== target.href && !target.path.startsWith(cwd + '/')) retryViewed(target.href)
+    else setFailed(image)
+  }
   if (!image || failed === image) {
     return target ? <Link href={target.href}>{name}</Link> : <span>{name}</span>
   }
   return <>
     <button type="button" className="markdown-image" data-preview-href={sidebar ? target.href : undefined}
       aria-label={(sidebar ? '在侧栏打开' : '放大') + name} onClick={sidebar ? undefined : () => setExpanded(true)}>
-      <img src={image} alt={name} onError={() => setFailed(image)} />
+      <img src={image} alt={name} onError={unavailable} />
     </button>
     {expanded && <Preview src={image} alt={name} close={() => setExpanded(false)} />}
   </>

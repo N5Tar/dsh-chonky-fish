@@ -752,6 +752,12 @@ body.cf-app-body {
   stroke-linejoin: round;
 }
 
+.cf-dropdown-menu[role=listbox] {
+  inset: auto;
+  margin: 0;
+  border: 0;
+  width: max-content;
+}
 .cf-dropdown-menu {
   position: fixed;
   z-index: 240;
@@ -1026,7 +1032,7 @@ body.cf-app-body {
   .cf-btn.is-secondary:hover { background: rgba(10, 102, 214, 0.16); }
   .cf-btn.is-ghost:hover { background: #f6f9fd; color: var(--cf-ink); }
   .cf-btn.is-danger:hover { background: rgba(201, 52, 63, 0.16); }
-  .cf-dropdown .cf-dropdown-trigger:hover:not(:disabled) { border-color: var(--cf-ring-hover); background: #fcfdff; }
+  .cf-dropdown .cf-dropdown-trigger:hover:not(:disabled) { border-color: var(--cf-ring-hover); background: var(--cf-surface-solid); }
   .desktop-notice-wrap > summary:hover, .cf-popover > summary:hover { background: rgba(196, 136, 32, 0.20); }
 }
 
@@ -1045,6 +1051,6 @@ body.cf-app-body {
     -webkit-backdrop-filter: none;
   }
   .cf-sidebar { background: #edf2f8; }
-  #desktop-access-notice.cf-toolbar, .cf-dropdown-menu { background: #fbfdff; }
+  #desktop-access-notice.cf-toolbar, .cf-dropdown-menu { background: var(--cf-surface-solid); }
   #desktop-access-notice.cf-toolbar::after { display: none; }
 }

@@ -1,6 +1,7 @@
 // ACP only guarantees a title and a call id. Project the optional native
 // fields into display text without copying arbitrary arguments or metadata.
 import { isAbsolute, relative } from 'node:path'
+import { viewedImagePath } from '../algorithms/step.js'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 
 const { maxStepChars, maxStepSummaryChars } = DESKTOP.work
@@ -14,7 +15,7 @@ function category({ kind, name, mcp }) {
   if (mcp) return 'mcp'
   if (/^(run_command|execute_command)$/i.test(name)) return 'command'
   if (/^(grep_search|find_by_name)$/i.test(name)) return 'search'
-  if (/^(view_file|read_file)$/i.test(name)) return 'read'
+  if (/^(view_file|read_file|view_image)$/i.test(name)) return 'read'
   if (/^(list_dir|list_directory|list_files)$/i.test(name)) return 'list'
   if (/^(search_web|read_url_content)$/i.test(name)) return 'web'
   if (/^mcp[_./:]/i.test(name)) return 'mcp'
@@ -39,10 +40,11 @@ function output(previous, next) {
 
 function inputFields(raw) {
   const command = raw?.CommandLine ?? raw?.commandLine ?? raw?.command ?? raw?.cmd ?? raw
+  const path = raw?.AbsolutePath ?? raw?.TargetFile ?? raw?.DirectoryPath ?? raw?.SearchPath ?? raw?.path ?? raw?.file_path ?? raw?.filePath
   return {
     command: line(Array.isArray(command) ? command.map(string).join(' ') : command),
     query: line(raw?.Query ?? raw?.query ?? raw?.Pattern ?? raw?.pattern),
-    path: line(raw?.AbsolutePath ?? raw?.TargetFile ?? raw?.DirectoryPath ?? raw?.SearchPath ?? raw?.path ?? raw?.file_path ?? raw?.filePath),
+    path: line(path), image: viewedImagePath(path, DESKTOP.work),
     url: line(raw?.Url ?? raw?.URL ?? raw?.url),
     cwd: line(raw?.Cwd ?? raw?.cwd),
   }
@@ -64,6 +66,8 @@ export function agyStep(cwd, tool, event, status) {
   const title = tool.kind === 'delete' ? '删除文件' : tool.kind === 'move' ? '移动文件' : labels[kind]
   if (event.rawInput != null) tool.input = inputFields(event.rawInput)
   const input = tool.input ?? {}
+  const image = kind === 'read' && (input.image ||
+    (!input.path && viewedImagePath(tool.locations?.[0]?.path, DESKTOP.work)))
   const places = (tool.locations ?? []).filter(loc => string(loc?.path)).map(loc =>
     file(cwd, loc.path) + (Number.isSafeInteger(loc.line) ? ':' + loc.line : ''))
   const parts = Array.isArray(event.content) ? event.content : []
@@ -90,6 +94,7 @@ export function agyStep(cwd, tool, event, status) {
   return {
     type: 'step', id: event.toolCallId, kind, title, summary, status,
     detail: output(context, tool.output) || '',
+    ...(image && { viewedImagePath: image }),
     ...(tool.exitCode != null && { exitCode: tool.exitCode }),
     ...(tool.durationMs != null && { durationMs: tool.durationMs }),
   }

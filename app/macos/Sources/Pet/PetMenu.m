@@ -1,5 +1,6 @@
 #import "PetMenu.h"
 #import "PetHostProcess.h"
+#import "PanelAppearance.h"
 #import "PetBuildConfig.h"
 #import "WorkWindow.h"
 #import <WebKit/WebKit.h>
@@ -10,9 +11,33 @@ static WKWebView *CompanionWeb;
 static NSString *const LastCompanionPage = @"PanelCompanionPage";
 static NSString *const LastPageIsWork = @"PanelShowsWork";
 
+@interface PetMainWindow : NSWindow
+@end
+
+@implementation PetMainWindow
+- (void)sendEvent:(NSEvent *)event {
+    // Full-size WebKit content paints the wallpaper behind the transparent
+    // title bar. Only reclaim clicks there that AppKit would send to the page.
+    if (event.type == NSEventTypeLeftMouseDown && (event.clickCount == 1 || event.clickCount == 2) &&
+        (self.styleMask & NSWindowStyleMaskFullSizeContentView) &&
+        !(self.styleMask & NSWindowStyleMaskFullScreen) && !self.attachedSheet &&
+        event.locationInWindow.y >= NSMaxY(self.contentLayoutRect)) {
+        NSView *root = self.contentView;
+        while (root.superview) root = root.superview;
+        NSView *hit = [root hitTest:event.locationInWindow];
+        if ([hit isDescendantOf:self.contentView]) {
+            if (event.clickCount == 2) [self performZoom:nil];
+            else [self performWindowDragWithEvent:event];
+            return;
+        }
+    }
+    [super sendEvent:event];
+}
+@end
+
 NSWindow *PetPanelWindow(void) {
     if (!HomeWindow) {
-        HomeWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1100, 760)
+        HomeWindow = [[PetMainWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1100, 760)
             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
             backing:NSBackingStoreBuffered defer:NO];
         HomeWindow.minSize = NSMakeSize(720, 520);
@@ -35,6 +60,7 @@ void PetShowPanelPage(NSView *page, BOOL work) {
     [NSUserDefaults.standardUserDefaults setBool:work forKey:LastPageIsWork];
     if (window.isMiniaturized) [window deminiaturize:nil];
     [window makeKeyAndOrderFront:nil];
+    [PanelAppearance present:window];
     [NSApp activateIgnoringOtherApps:YES];
 }
 
@@ -229,7 +255,12 @@ static void openHome(NSInteger port, BOOL plugins) {
         if ([PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK]) {
             [config.userContentController addScriptMessageHandler:bridge name:@"openWork"];
         }
+        [PanelAppearance configure:config window:PetPanelWindow()];
+        [PanelAppearance installScript:config.userContentController];
         CompanionWeb = [[WKWebView alloc] initWithFrame:PetPanelWindow().contentView.bounds configuration:config];
+        [PanelAppearance bind:CompanionWeb allows:^BOOL(NSURL *url) {
+            return PageIdentifier(url, PetHostProcess.shared.currentPort) != nil;
+        }];
         CompanionWeb.navigationDelegate = bridge;
         CompanionWeb.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     }

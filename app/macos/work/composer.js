@@ -49,7 +49,7 @@ export function createComposer(workspace, { refresh, fit, submit, newSession }) 
     editor.focus({ preventScroll: true })
   }
   const intake = createIntake(attachments, { box: get('draftBox'), pick, refresh, add, notice, current: () => files })
-  const speech = createDictation(voice, { editor, button, refresh, notice, submit })
+  const speech = createDictation(voice, { editor, button, refresh, notice, submit, workspace })
   const menu = createComposerMenu({ editor, menu: get('composerMenu'), attachments, voice, workspace, add, notice, newSession })
 
   function render(view) {

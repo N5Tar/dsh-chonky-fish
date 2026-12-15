@@ -17,14 +17,14 @@
 .dt-card section:first-child { padding-top: 8px; }
 .dt-card section + section:not(:empty) { border-top: 1px solid var(--cf-ring); }
 .dt-card h4 { margin: 7px 8px 12px; font-size: 11.5px; font-weight: 550; color: var(--cf-ink-secondary); }
-.dt-card:is([data-density=compact],[data-density=essential]) :is(.dt-environment,.dt-agents,.dt-stats,section:has(.dt-listener)),
+.dt-card:is([data-density=compact],[data-density=essential]) :is(.dt-environment,.dt-agents,.dt-stats:not(:has(.dt-context)),section:has(.dt-listener)),
 .dt-card[data-density=essential] :is(.dt-open,.dt-repositories) { display: none; }
 .dt-row, .dt-line, .dt-counts, .dt-dialog footer, .dt-dialog header { display: flex; min-width: 0; align-items: center; }
-:is(.dt-card,.dt-menu,.dt-dialog) button {
+:is(.dt-card,.dt-menu,.dt-dialog) button:where(:not(.cf-dropdown-trigger,.cf-dropdown-option)) {
   background: none; display: flex; align-items: center; min-width: 0; gap: 9px; text-align: left;
   border: 0; padding: 5px 9px; color: inherit; font: inherit; border-radius: 7px; min-height: 32px;
 }
-:is(.dt-card,.dt-menu,.dt-dialog) button:is(:hover:enabled,:focus-visible,[aria-expanded=true],[aria-pressed=true]) {
+:is(.dt-card,.dt-menu,.dt-dialog) button:where(:not(.cf-dropdown-trigger,.cf-dropdown-option)):is(:hover:enabled,:focus-visible,[aria-expanded=true],[aria-pressed=true]) {
   background: var(--cf-ring); color: var(--cf-ink);
 }
 .dt-row > button:first-child, .dt-menu .dt-line > button:first-child { flex: 1; }
@@ -66,7 +66,10 @@
 .dt-dialog p, .dt-card p { margin: 2px 7px; overflow-wrap: anywhere; }
 .dt-card p { padding: 10px; }
 .dt-dialog footer { justify-content: flex-end; }
-.dt-dialog :is(input:not([type=checkbox]),textarea,select) {
+.dt-dialog .cf-dropdown { --cf-control-h: 32px; }
+.dt-dialog.dt-changes .cf-dropdown { width: auto; max-width: min(50%, 420px); }
+.dt-dialog.dt-script .dt-line .cf-dropdown { flex: 0 0 106px; }
+.dt-dialog :is(input:not([type=checkbox]),textarea) {
   appearance: auto; font: inherit; padding: 7px 10px; border: 1px solid var(--cf-ring-strong); background: var(--cf-surface);
   border-radius: 8px; min-width: 0; color: var(--cf-ink); max-width: 100%; outline-color: var(--cf-accent);
 }
@@ -95,3 +98,10 @@
   background: var(--cf-ink); color: var(--cf-surface-solid); padding: 12px; border-radius: 10px;
 }
 .dt-terminal button { flex: none; }
+
+.dt-context { display: flex; align-items: center; gap: 9px; padding: 6px 9px; font-variant-numeric: tabular-nums; }
+.dt-context svg { color: var(--cf-ink-secondary); }
+.dt-context span { flex: 1; background: var(--cf-ring); border-radius: 4px; overflow: hidden; }
+.dt-context i { display: block; background: var(--cf-accent); height: 5px; }
+.dt-context[data-tone=warning] i { background: #d59026; }
+.dt-context[data-tone=high] i { background: #d55555; }

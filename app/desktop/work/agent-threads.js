@@ -6,8 +6,8 @@ import { stepContent } from './algorithms/step.js'
 
 const limits = DESKTOP.work
 const title = value => stepContent({ title: value || '子智能体' }, limits).title
-const publicItem = ({ role, text, kind, title, summary, status, exitCode, durationMs }) =>
-  role === 'step' ? { role, text, kind, title, summary, status, exitCode, durationMs } : { role, text }
+const publicItem = ({ role, text, kind, title, summary, status, exitCode, durationMs, viewedImagePath }) =>
+  role === 'step' ? { role, text, kind, title, summary, status, exitCode, durationMs, viewedImagePath } : { role, text }
 
 export function recordAgents(db, insert, threadId, turnId) {
   const children = new Map()
@@ -60,19 +60,19 @@ function visibleAgent(agent, budget) {
 
 export function agentReader(db, runner, active) {
   const find = db.prepare(`SELECT m.title,m.status,m.turnId,t.provider,t.status turnStatus,
-    a.nativeTurnId,a.childId FROM message m JOIN turn t ON t.id=m.turnId
+    a.nativeTurnId,a.childId,t.instanceId FROM message m JOIN turn t ON t.id=m.turnId
     LEFT JOIN stepInfo s ON s.messageId=m.id LEFT JOIN agentThread a ON a.messageId=m.id
     WHERE m.threadId=? AND m.id=? AND (m.role='agent' OR (${legacyAgent}))`)
-  const binding = db.prepare(`SELECT p.sessionId,p.accountKey,t.updatedAt,coalesce(c.path,j.path) cwd
+  const binding = db.prepare(`SELECT p.sessionId,p.accountKey,t.updatedAt,t.instanceId,coalesce(c.path,j.path) cwd
     FROM turn t JOIN thread h ON h.id=t.threadId JOIN project j ON j.id=h.projectId
     LEFT JOIN checkout c ON c.threadId=t.threadId
-    JOIN providerSession p ON p.threadId=t.threadId AND p.provider=t.provider
+    JOIN providerSession p ON p.threadId=t.threadId AND p.provider=coalesce(t.instanceId,t.provider)
     WHERE t.id=? AND t.provider='codex' AND t.status='completed' AND p.sessionId<>'' AND p.accountKey IS NOT NULL`)
   // A follow-up can reuse the same native conversation. Keep its prior
   // messages in the pane, stopping at the parent entry that was opened.
   const items = db.prepare(`SELECT i.body,i.messageId FROM agentItem i JOIN agentThread a ON i.messageId=a.messageId
     JOIN message m ON m.id=a.messageId JOIN turn t ON t.id=m.turnId
-    WHERE m.threadId=? AND t.provider=? AND a.childId=? AND (m.id=? OR
+    WHERE m.threadId=? AND coalesce(t.instanceId,t.provider)=? AND a.childId=? AND (m.id=? OR
       (a.nativeTurnId IS NOT NULL AND m.seq<(SELECT seq FROM message WHERE id=?)))
     ORDER BY i.seq DESC LIMIT ?`)
   const legacy = db.prepare(`SELECT 1 FROM message m JOIN turn t ON t.id=m.turnId
@@ -82,12 +82,12 @@ export function agentReader(db, runner, active) {
     AND (s.summary=? OR s.kind IS NULL) LIMIT 1`)
   return async ({ threadId, messageId, requestId }) => {
     const unavailable = { requestId, ok: false }
-    const reply = agents => ({ requestId, ok: true, agents: agents.map(a => visibleAgent(a, limits.historyBytes / agents.length)) })
+    const reply = agents => ({ requestId, ok: true, threadId, agents: agents.map(a => visibleAgent(a, limits.historyBytes / agents.length)) })
     const row = find.get(threadId, messageId)
     if (!row) return unavailable
     let local
     if (row.childId) {
-      const messages = items.all(threadId, row.provider, row.childId, messageId, messageId, limits.historyRows + 1)
+      const messages = items.all(threadId, row.instanceId || row.provider, row.childId, messageId, messageId, limits.historyRows + 1)
       local = reply([{ name: row.title, status: row.status,
         messages: messages.slice(0, limits.historyRows).reverse().map(item => JSON.parse(item.body)) }])
       if (messages.length > limits.historyRows) local.agents[0].truncated = true
@@ -101,8 +101,8 @@ export function agentReader(db, runner, active) {
     const earlierTurns = db.prepare(`SELECT t.updatedAt,max(a.nativeTurnId) nativeTurnId
       FROM turn t JOIN message m ON m.turnId=t.id LEFT JOIN agentThread a ON a.messageId=m.id
       WHERE t.threadId=? AND t.status='completed' AND t.provider='codex'
-        AND t.rowid<(SELECT rowid FROM turn WHERE id=?)
-      GROUP BY t.id ORDER BY t.rowid DESC LIMIT ?`).all(threadId, row.turnId, limits.historyRows)
+        AND t.instanceId IS ? AND t.rowid<(SELECT rowid FROM turn WHERE id=?)
+      GROUP BY t.id ORDER BY t.rowid DESC LIMIT ?`).all(threadId, row.instanceId, row.turnId, limits.historyRows)
       .map(turn => ({ completedAt: Date.parse(turn.updatedAt), nativeTurnId: turn.nativeTurnId }))
     const agents = await runner.agentThreads({ ...original, turnId: row.turnId, nativeTurnId: row.nativeTurnId, earlierTurns,
       completedAt: Date.parse(original.updatedAt), steps }).catch(() => null)

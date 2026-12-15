@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { DESKTOP } from '../../../core/contracts/spec.js'
+import { viewedImagePath } from './algorithms/step.js'
 import { acquireDesktopLock } from '../plugin-host.js'
 
 export class WorkError extends Error {}
@@ -180,6 +181,54 @@ export function openDatabase(directory) {
       if (!columns.includes('steeredAt')) db.exec('ALTER TABLE message ADD COLUMN steeredAt TEXT')
       if (!columns.includes('phase')) db.exec('ALTER TABLE message ADD COLUMN phase TEXT')
     }
+    if (version < 15 && !db.prepare('PRAGMA table_info(stepInfo)').all().some(c => c.name === 'viewedImagePath')) {
+      db.exec('ALTER TABLE stepInfo ADD COLUMN viewedImagePath TEXT')
+      // Before v15, only Codex imageView had a dedicated, path-only label.
+      // Never grant external access based on general tool summaries or prose.
+      const prior = db.prepare(`SELECT s.messageId,s.summary FROM stepInfo s JOIN message m ON m.id=s.messageId
+        JOIN turn t ON t.id=m.turnId WHERE t.provider='codex' AND s.kind='read' AND m.title='查看图片'`)
+      const save = db.prepare('UPDATE stepInfo SET viewedImagePath=? WHERE messageId=?')
+      for (const { messageId, summary } of prior.iterate()) {
+        const path = viewedImagePath(summary, DESKTOP.work)
+        if (path) save.run(path, messageId)
+      }
+    }
+    if (version < 16) {
+      if (!db.prepare('PRAGMA table_info(settings)').all().some(c => c.name === 'providerRefreshSeconds')) {
+        db.exec('ALTER TABLE settings ADD COLUMN providerRefreshSeconds INTEGER NOT NULL DEFAULT 0')
+      }
+      for (const table of ['thread', 'turn']) {
+        if (!db.prepare('PRAGMA table_info(' + table + ')').all().some(c => c.name === 'instanceId')) {
+          db.exec('ALTER TABLE ' + table + ' ADD COLUMN instanceId TEXT')
+        }
+      }
+      // Keep the concrete driver constraints on turns/threads. A native session
+      // belongs to one instance of that driver, even inside a shared account.
+      db.exec(`CREATE TABLE instanceSession(
+        threadId TEXT NOT NULL REFERENCES thread(id) ON DELETE CASCADE,
+        provider TEXT NOT NULL, sessionId TEXT NOT NULL, accountKey TEXT, seenSeq INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(threadId,provider)
+      ) STRICT;
+      INSERT INTO instanceSession SELECT * FROM providerSession;
+      DROP TABLE providerSession;
+      ALTER TABLE instanceSession RENAME TO providerSession;
+      CREATE TABLE IF NOT EXISTS workProvider(id TEXT PRIMARY KEY, config TEXT NOT NULL, secrets BLOB) STRICT;
+      CREATE TABLE IF NOT EXISTS providerOverride(
+        projectId TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE, provider TEXT NOT NULL,
+        enabled INTEGER NOT NULL, PRIMARY KEY(projectId,provider)
+      ) STRICT;`)
+    }
+    if (version < 17) db.exec(`
+      CREATE TABLE IF NOT EXISTS contextUsage(
+        threadId TEXT PRIMARY KEY REFERENCES thread(id) ON DELETE CASCADE,
+        provider TEXT NOT NULL, model TEXT NOT NULL, used INTEGER NOT NULL, size INTEGER
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS textGenerator(
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, endpoint TEXT NOT NULL,
+        secret BLOB, models TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS textTask(task TEXT PRIMARY KEY, provider TEXT NOT NULL, model TEXT NOT NULL) STRICT;
+    `)
     if (version < DESKTOP.work.schema) db.exec(`PRAGMA user_version = ${DESKTOP.work.schema}`)
     // Crash recovery is a view-only transition. Replaying a prompt or old approval is unsafe.
     db.exec(`

@@ -43,6 +43,15 @@ test('ACP retains command, output, exit status and elapsed time across partial a
   assert(!JSON.stringify(events).includes('private'))
 })
 
+test('ACP preserves actual image paths on status-only updates and ignores other tool locations', async () => {
+  const path = '/var/folders/test/试验  1 #2.png'
+  const { events } = await play(start({ name: 'view_image', rawInput: { AbsolutePath: path } }), end({}))
+  assert.deepEqual(events.map(e => [e.kind, e.viewedImagePath]), [['read', path], ['read', path]])
+  const location = { locations: [{ path, line: 1 }] }
+  assert.equal((await play(start({ ...location, kind: 'read' }), end({}))).final.viewedImagePath, path)
+  assert.equal((await play(start({ ...location, kind: 'execute' }), end({}))).final.viewedImagePath, undefined)
+})
+
 test('ACP file, search, web, directory and MCP calls have typed targets without opaque payloads', async () => {
   const inputs = [
     [{ kind: 'read', locations: [{ path: '/project/notes.md', line: 4 }] }, 'read', 'notes.md:4'],

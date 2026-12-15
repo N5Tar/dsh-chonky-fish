@@ -1,12 +1,18 @@
 // Adapted from T3 Code's MarkdownCodeBlock and incrementalHighlighting (MIT).
-import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Check, CodeXml, Copy, Eye, WrapText, X } from 'lucide-react'
+import pierreDark from '@pierre/highlights/themes/pierre-dark'
 import pierreLight from '@pierre/highlights/themes/pierre-light'
 import { FileIcon } from './file-icon.jsx'
 import { readableSyntaxTheme } from './algorithms/code-theme.js'
 import { copyText } from './actions.js'
 
-const theme = readableSyntaxTheme(pierreLight)
+const light = readableSyntaxTheme(pierreLight)
+const syntaxTheme = () => document.documentElement.dataset.fish === 'dark' ? pierreDark : light
+function subscribeTheme(notify) {
+  document.addEventListener('fish-appearance-change', notify)
+  return () => document.removeEventListener('fish-appearance-change', notify)
+}
 let engine, loading
 
 // The WebAssembly module is bundled locally. A disabled JIT must not prevent the
@@ -53,13 +59,14 @@ export const Line = memo(function Line({ tokens }) {
 })
 
 const Source = memo(function Source({ code, language, streaming }) {
+  const theme = useSyncExternalStore(subscribeTheme, syntaxTheme, () => light)
   const live = useRef(null)
   const [lines, setLines] = useState(null)
   const lang = language === 'gitignore' ? 'ini' : language.toLowerCase()
   useLayoutEffect(() => () => {
     live.current?.dispose()
     live.current = null
-  }, [lang])
+  }, [lang, theme])
   useLayoutEffect(() => {
     if (/^(?:text|txt|plain|plaintext)$/.test(lang)) return setLines(null)
     let stale = false
@@ -85,7 +92,7 @@ const Source = memo(function Source({ code, language, streaming }) {
     if (engine) highlight()
     else loadHighlights().then(highlight)
     return () => { stale = true }
-  }, [code, lang, streaming])
+  }, [code, lang, streaming, theme])
   return <div className="chat-markdown-shiki">
     <pre tabIndex={0}><code>{lines ? lines.map((tokens, i) =>
       <React.Fragment key={i}>{i > 0 && '\n'}<Line tokens={tokens} /></React.Fragment>

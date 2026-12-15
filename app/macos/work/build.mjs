@@ -21,7 +21,7 @@ function workNotices(inputs) {
     const root = resolve(input).match(/^(.+\/node_modules\/(?:@[^/]+\/)?[^/]+)\//)?.[1]
     if (root) packages.add(root)
   }
-  const sections = [read('T3-LICENSE.txt')]
+  const sections = [read('T3-LICENSE.txt'), read('terminal/ghostty/LICENSE'), read('terminal/ghostty/fonts/LICENSE')]
   for (const root of [...packages].sort()) {
     const { name, version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
     const files = readdirSync(root).filter(file => /^(?:licen[cs]e|notice)(?:\.(?:md|txt))?$/i.test(file))
@@ -33,12 +33,13 @@ function workNotices(inputs) {
 export function buildWorkPage(outputFile) {
   const css = [read('../../desktop/ui/tokens.css'), read('../../desktop/ui/components.css'),
     read('work.css').replace('{{TOOLBAR_HEIGHT}}', String(DESKTOP.work.inspectorToolbarHeight)),
-    read('details/details.css'), read('composer.css'), read('activity.css'), read('branch-toolbar.css'), read('settings.css'), read('sidebar.css'),
+    read('details/details.css'), read('composer.css'), read('activity.css'), read('timeline-minimap.css'), read('branch-toolbar.css'), read('../settings/shell.css'), read('settings.css'), read('provider-panel.css'), read('sidebar.css'),
     read('inspector.css'), read('preview-content.css'),
     ...['message', 'code-block', 'table', 'diagram', 'visual-frame'].map(name => read('markdown/' + name + '.css'))].join('\n')
   const bundle = buildSync({
     metafile: true,
     entryPoints: [fileURLToPath(new URL('./client.js', import.meta.url))],
+    loader: { '.wasm': 'base64', '.woff2': 'base64' },
     alias: {
       '@pierre/words/core': join(words, 'core.js'),
       '@pierre/words/wasm': join(words, 'words.wasm.mjs'),
@@ -46,14 +47,19 @@ export function buildWorkPage(outputFile) {
     define: {
       'process.env.NODE_ENV': '"production"',
       __MARKDOWN_CACHE_CHARS__: String(DESKTOP.work.markdownCacheChars),
+      __MINIMAP_PREVIEW_CHARS__: String(DESKTOP.work.minimapPreviewChars),
       __THOUGHT_PREVIEW_CHARS__: String(DESKTOP.work.thoughtPreviewSourceChars),
       __MARKDOWN_ENTRY_OVERHEAD__: String(DESKTOP.work.markdownEntryOverheadChars),
       __TABLE_IMAGE_LIMIT__: String(DESKTOP.work.tableImageLimit),
       __IMAGE_SCHEME__: JSON.stringify(DESKTOP.work.imageScheme),
       __DETAILS__: JSON.stringify(DESKTOP.work.details),
       __WORK_COMPOSER__: JSON.stringify(DESKTOP.work.composer),
+      __PROVIDER_ID_LENGTH__: String(DESKTOP.work.providerSettings.name),
+      __PROVIDER_COLOR__: JSON.stringify(DESKTOP.work.providerSettings.accent),
+      __PROVIDER_REFRESH_MS__: String(DESKTOP.work.providerSettings.refreshMs),
       __WORK_PATH_LIMIT__: String(DESKTOP.work.maxPathChars),
       __WORK_PREVIEW_LIMITS__: JSON.stringify(DESKTOP.work.previewLimits),
+      __WORK_TERMINAL_SCROLLBACK__: String(DESKTOP.work.terminal.scrollbackBytes),
       __WORK_BROWSER_TABS__: String(DESKTOP.work.browserMaxTabs),
       __WORK_BROWSER_URL__: String(DESKTOP.work.browserMaxUrl),
       __VISUAL_LAYOUT__: JSON.stringify(DESKTOP.work.visualLayout),
@@ -66,7 +72,7 @@ export function buildWorkPage(outputFile) {
   writeFileSync(join(dirname(outputFile), DESKTOP.files.workNotices), workNotices(bundle.metafile.inputs))
   const policy = [
     "default-src 'none'", "script-src 'wasm-unsafe-eval' " + hash(js), 'style-src ' + hash(css),
-    'img-src data: ' + DESKTOP.work.imageScheme + ':', 'media-src data:', "connect-src 'none'", "object-src 'none'", 'frame-src ' + DESKTOP.work.visualScheme + ':', "base-uri 'none'", "form-action 'none'",
+    'img-src data: ' + DESKTOP.work.imageScheme + ': ' + DESKTOP.appearance.scheme + ':', 'media-src data:', "connect-src 'none'", "object-src 'none'", 'frame-src ' + DESKTOP.work.visualScheme + ':', "base-uri 'none'", "form-action 'none'",
   ].join('; ')
   const { avatar } = JSON.parse(read('../../../' + ASSETS.file))
   if (!/^data:image\/(webp|png);base64,[a-zA-Z0-9+/=]+$/.test(avatar)) throw new Error('工作台头像资源无效')
@@ -84,5 +90,5 @@ export function buildWorkPage(outputFile) {
 <title>工作台 · 大肥鱼</title>
 <!-- ${read('T3-LICENSE.txt')} -->
 <style>${css}</style></head>
-<body class="cf-app-body">${body}<div class="file-icon-sprite" aria-hidden="true">${icons}</div><script>${js}</script></body></html>`)
+<body class="cf-app-body" data-cf-controls="manual">${body}<div class="file-icon-sprite" aria-hidden="true">${icons}</div><script>${js}</script></body></html>`)
 }

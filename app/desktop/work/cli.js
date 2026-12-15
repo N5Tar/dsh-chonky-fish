@@ -19,16 +19,16 @@ const identities = {
 }
 const cache = new Map()
 
-function executable(provider) {
+function executable(provider, binaryPath) {
   if (process.platform !== 'darwin' || !Object.hasOwn(identities, provider)) throw new Error()
   const home = realpathSync(homedir())
-  for (const dir of [join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']) {
+  for (const dir of binaryPath ? [null] : [join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']) {
     try {
-      const path = realpathSync.native(join(dir, provider))
+      const path = realpathSync.native(binaryPath || join(dir, provider))
       const stat = lstatSync(path, { bigint: true })
       const allowed = [join(home, '.local/bin/'), '/usr/local/bin/', '/opt/homebrew/bin/', '/opt/homebrew/Caskroom/',
         '/usr/local/Caskroom/', ...(provider === 'codex' ? [join(home, files.codexHome, 'packages/standalone/releases/')] : [])]
-      if (!allowed.some(root => path.startsWith(root)) || basename(path) !== provider || !stat.isFile() ||
+      if ((!binaryPath && !allowed.some(root => path.startsWith(root))) || basename(path) !== provider || !stat.isFile() ||
           stat.mode & 0o022n || !(stat.mode & 0o111n) || ![0n, BigInt(process.getuid())].includes(stat.uid)) continue
       return { path, key: [path, stat.dev, stat.ino, stat.ctimeNs, stat.size].join(':') }
     } catch { /* Only known installations are eligible. */ }
@@ -48,12 +48,14 @@ function verify(path, provider) {
   if (check.status !== 0) throw new Error()
 }
 
-function verifiedPath(provider) {
-  const { path, key } = executable(provider)
-  if (cache.get(provider) !== key) {
+const cacheKey = (provider, binaryPath) => binaryPath ? provider + ':' + binaryPath : provider
+
+function verifiedPath(provider, binaryPath) {
+  const { path, key } = executable(provider, binaryPath)
+  if (cache.get(cacheKey(provider, binaryPath)) !== key) {
     verify(path, provider)
-    if (executable(provider).key !== key) throw new Error()
-    cache.set(provider, key)
+    if (executable(provider, binaryPath).key !== key) throw new Error()
+    cache.set(cacheKey(provider, binaryPath), key)
   }
   return path
 }
@@ -78,27 +80,28 @@ export function createInstallationMonitor() {
   const { signal } = lifetime
   let changed
 
-  async function check(provider, { path, key }) {
+  async function check(provider, binaryPath, { path, key }) {
     try {
       await promisify(execFile)('/usr/bin/codesign', requirements(path, provider), {
         cwd: '/', env: {}, timeout: work.signatureTimeoutMs, signal, killSignal: 'SIGKILL',
       })
-      if (!signal.aborted && executable(provider).key === key) cache.set(provider, key)
+      if (!signal.aborted && executable(provider, binaryPath).key === key) cache.set(cacheKey(provider, binaryPath), key)
     } catch {
       // Don't retry a failed signature on every draft edit or status update.
-      failed.set(provider, key)
+      failed.set(cacheKey(provider, binaryPath), key)
     }
   }
 
-  function inspect(provider) {
+  function inspect(provider, binaryPath) {
+    const id = cacheKey(provider, binaryPath)
     if (signal.aborted) return unavailable()
     let target
-    try { target = executable(provider) } catch { return unavailable() }
-    if (cache.get(provider) === target.key) return installed()
-    if (failed.get(provider) === target.key) return unavailable()
-    if (!pending.has(provider)) {
-      pending.set(provider, check(provider, target).finally(() => {
-        pending.delete(provider)
+    try { target = executable(provider, binaryPath) } catch { return unavailable() }
+    if (cache.get(cacheKey(provider, binaryPath)) === target.key) return installed()
+    if (failed.get(id) === target.key) return unavailable()
+    if (!pending.has(id)) {
+      pending.set(id, check(provider, binaryPath, target).finally(() => {
+        pending.delete(id)
         if (!signal.aborted) changed?.()
       }))
     }
@@ -107,6 +110,10 @@ export function createInstallationMonitor() {
 
   return {
     inspect,
+    async ready(provider, path) {
+      if (inspect(provider, path).checking) await pending.get(cacheKey(provider, path))
+      return inspect(provider, path).available
+    },
     onHealthChange(callback) { changed = callback },
     retryHealth() { failed.clear() },
     async close() {
@@ -116,8 +123,8 @@ export function createInstallationMonitor() {
   }
 }
 
-function environment(provider) {
-  // No work-host control variables, injected credentials or private HOME.
+function environment(provider, runtime) {
+  // Inherit only the CLI baseline. Additional entries come from the selected instance.
   const env = { HOME: homedir() }
   for (const key of ['USER', 'LOGNAME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE',
     'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME',
@@ -125,15 +132,29 @@ function environment(provider) {
     if (process.env[key] !== undefined) env[key] = process.env[key]
   }
   if (provider === 'codex' && isAbsolute(process.env.CODEX_HOME || '')) env.CODEX_HOME = process.env.CODEX_HOME
-  return env
+  if (provider === 'codex' && runtime?.homePath) env.CODEX_HOME = runtime.homePath
+  return { ...env, ...runtime?.env }
+}
+
+export async function providerCommand(provider, runtime, operation, signal) {
+  const args = { version: ['--version'], login: ['login'], logout: ['logout'], update: ['update'],
+    status: provider === 'agy' ? ['login', '--status'] : ['login', 'status'] }
+  if (!Object.hasOwn(args, operation)) throw new Error()
+  const path = verifiedPath(provider, runtime.binaryPath)
+  const env = environment(provider, runtime)
+  if (provider === 'agy' && operation !== 'update') env.AGY_CLI_DISABLE_AUTO_UPDATE = 'true'
+  const result = await promisify(execFile)(path, args[operation], { signal, cwd: '/', env,
+    killSignal: 'SIGKILL', maxBuffer: work.maxFrameBytes, timeout: work.providerSettings.authMs })
+  return result.stdout + '\n' + result.stderr
 }
 
 // The ACP model picker normally requires session/new. The native list command
 // exposes the same invocation IDs without opening or mutating a conversation.
-export async function agyModelOutput(signal) {
+export async function agyModelOutput(signal, runtime) {
   signal?.throwIfAborted()
-  const { stdout } = await promisify(execFile)(verifiedPath('agy'), ['models'], {
-    cwd: '/', env: environment('agy'), signal, killSignal: 'SIGKILL',
+  const { stdout } = await promisify(execFile)(verifiedPath('agy', runtime?.binaryPath), ['models'], {
+    cwd: '/', env: { ...environment('agy', runtime), AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
+    signal, killSignal: 'SIGKILL',
     maxBuffer: work.maxFrameBytes, encoding: 'utf8',
   })
   return stdout
@@ -141,15 +162,15 @@ export async function agyModelOutput(signal) {
 
 // Text generation is separate from a full-access work turn. Pin every
 // capability probe and the final invocation to the same signed installation.
-export async function codexBranchNameOutput({ cwd, model, prompt, schema, output, signal }) {
+export async function codexBranchNameOutput({ cwd, model, prompt, schema, output, signal, runtime, source }) {
   if (!isAbsolute(cwd)) throw new Error()
   signal.throwIfAborted()
-  const target = executable('codex')
-  const path = verifiedPath('codex')
-  const env = environment('codex')
+  const target = executable('codex', runtime?.binaryPath)
+  const path = verifiedPath('codex', runtime?.binaryPath)
+  const env = environment('codex', runtime)
   function run(args, input = '') {
     signal.throwIfAborted()
-    if (path !== target.path || executable('codex').key !== target.key) throw new Error()
+    if (path !== target.path || executable('codex', runtime?.binaryPath).key !== target.key) throw new Error()
     return new Promise((resolve, reject) => {
       const child = execFile(path, args, { cwd, env, signal, killSignal: 'SIGKILL',
         timeout: input ? work.branchNameTimeoutMs : work.branchListTimeoutMs,
@@ -188,21 +209,34 @@ export async function codexBranchNameOutput({ cwd, model, prompt, schema, output
     for (const name of names) if (/^[\w-]+$/.test(name)) overrides.push('--config', 'mcp_servers.' + name + '.enabled=false')
     if ((await enabledServers()).length) return false
   }
-  await run(['exec', ...overrides, '--ephemeral', '--thread-source', 'branch_name', '--skip-git-repo-check',
+  await run(['exec', ...overrides, '--ephemeral', '--thread-source', source, '--skip-git-repo-check',
     '--sandbox', 'read-only', '--model', model, '--config', 'model_reasoning_effort="low"',
     '--output-schema', schema, '--output-last-message', output, '-'], prompt)
   return true
 }
 
-export function launchCli(provider, cwd, signal, tools) {
+// Compare only after the installation monitor has verified the current executable.
+export function verifiedIdentity(provider, binaryPath) {
+  return cache.get(cacheKey(provider, binaryPath))
+}
+
+export function launchAgyText(cwd, signal, runtime) {
+  return spawnCli('agy', cwd, signal, undefined, runtime, ['acp', '--stdio'])
+}
+
+export function launchCli(provider, cwd, signal, tools, runtime) {
+  return spawnCli(provider, cwd, signal, tools, runtime, [...identities[provider].args, ...(runtime?.args ?? [])])
+}
+
+function spawnCli(provider, cwd, signal, tools, runtime, args) {
   if (!isAbsolute(cwd)) throw new Error()
-  const path = verifiedPath(provider)
+  const path = verifiedPath(provider, runtime?.binaryPath)
   signal?.throwIfAborted()
-  const env = environment(provider)
+  const env = environment(provider, runtime)
   for (const key of ['CHONKYFISH_VISUAL', 'CHONKYFISH_VISUAL_DIR', 'CHONKYFISH_BROWSER', 'CHONKYFISH_BROWSER_SOCKET', 'CHONKYFISH_WORK_THREAD']) {
     if (tools?.[key]) env[key] = tools[key]
   }
-  const child = spawn(path, identities[provider].args, { cwd, env, stdio: 'pipe' })
+  const child = spawn(path, args, { cwd, env, stdio: 'pipe' })
   const exited = new Promise(resolve => {
     child.once('error', () => { if (!child.pid) resolve() })
     child.once('exit', resolve)

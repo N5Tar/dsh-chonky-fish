@@ -21,7 +21,8 @@
   const bridge = {
     async postMessage(m) {
       calls.push(m)
-      if (m.action === 'navigate' && redirect) {
+      if (m.action === 'restore') return []
+      if (m.action === 'prepare' && m.navigate && redirect) {
         window.workBrowserChanged({tab:m.tab, url:redirect, loading:false})
         redirect = undefined
       }
@@ -35,6 +36,10 @@
       return true
     }
   }
+  const shell = []
+  Object.defineProperty(handlers, 'workTerminal', { configurable:true, value: {
+    async postMessage(m) { shell.push(m); return true }
+  } })
   for (const name of ['workFiles','workBrowser','workAutomation']) {
     Object.defineProperty(handlers, name, { value: bridge, configurable: true })
   }
@@ -52,19 +57,33 @@
   const state = { revision:0, projects:[project], threads:[a,b], providers:{codex:{available:true},agy:{available:true}} }
   window.receiveWork({requestId:window.calls.shift().requestId,ok:true,state:structuredClone(state)})
   const panel = get('inspector')
-  const tabs = () => panel.querySelectorAll('.tab-picker optgroup:first-child option')
+  const tabs = () => panel.querySelectorAll('.inspector-tab')
+  const tab = value => Array.from(tabs()).find(t => t.dataset.tabId === value)
+  const current = () => q('.inspector-tab[data-active=true]')
+  const menus = []
+  let choice
+  Object.defineProperty(handlers, 'workTabMenu', { value: {
+    async postMessage(menu) { menus.push(menu); const item = choice; choice = ''; return item || '' }
+  }, configurable: true })
   function pick(value) {
-    const menu = q('.tab-picker select')
-    menu.value = value
-    check(menu.value === value, 'tab action missing')
-    menu.dispatchEvent(new Event('change', { bubbles:true }))
+    if (value === 'close') return current().querySelector('.tab-close').click()
+    if (value === 'expand') return q('#inspectorTabs [data-action=expand]').click()
+    if (value === 'new') { choice = 'browser'; return q('#inspectorTabs [data-action=new]').click() }
+    tab(value).querySelector('.tab-title').click()
   }
-  function singleToolbar() {
+  function context(node, action) {
+    choice = action
+    node.dispatchEvent(new MouseEvent('contextmenu', { bubbles:true, cancelable:true }))
+    check(menus.at(-1).items.includes(action), 'context menu missing ' + action)
+  }
+  function toolbars() {
     const bar = q('.bar').getBoundingClientRect(), tools = q('.inspector-bar')
-    const rect = tools.getBoundingClientRect()
+    const rect = tools.getBoundingClientRect(), actions = get('inspectorActions')
     check(bar.top === 0 && rect.top === bar.top && rect.height === bar.height &&
-      rect.bottom === get('inspectorBody').getBoundingClientRect().top, 'stacked inspector toolbar')
-    check(tools.scrollWidth <= tools.clientWidth && q('.bar').scrollWidth <= q('.bar').clientWidth, 'toolbar overflow')
+      rect.bottom === actions.getBoundingClientRect().top &&
+      actions.getBoundingClientRect().bottom === get('inspectorBody').getBoundingClientRect().top, 'inspector toolbar alignment')
+    check(tools.scrollWidth <= tools.clientWidth && actions.scrollWidth <= actions.clientWidth &&
+      q('.bar').scrollWidth <= q('.bar').clientWidth, 'toolbar overflow')
     if (innerWidth > 1040) check(Math.abs(bar.right - panel.getBoundingClientRect().left) < 1, 'thread header covers panel')
   }
   check(panel.hidden && !get('inspectButtons').hidden, 'initial state')
@@ -75,9 +94,67 @@
   check(q('#messages a[href="file:///tree/reports/week.csv"]') && q('#messages a[href="file:///tree/readme.txt"]') &&
         q('#messages a[href="http://localhost:8080/"]') && !q('pre a[href$="foo.js"]'), 'plain and inline links')
   check(q('.step-file[href="file:///tree/src/main.js"]') && q('.patch a[href="file:///tree/src/test.js"]'), 'tool and patch links')
+  get('toggleInspector').click()
+  await wait(() => q('.inspector-launcher'), 'missing launcher')
+  check(!tabs().length && q('[data-surface=browser] kbd').textContent === 'B' &&
+    q('[data-surface=terminal] kbd').textContent === 'T' && !q('[data-surface=files]'), 'empty panel choices')
+  const key = (element, key) => element.dispatchEvent(new KeyboardEvent('keydown',{ key, bubbles:true, cancelable:true }))
+  key(get('draft'), 't')
+  check(!shell.length && q('.inspector-launcher'), 'typing in the composer opened a panel')
+  key(q('.inspector-launcher'), 't')
+  await wait(() => shell.some(m => m.action === 'open') || q('.terminal-panel [role=status]'), 'terminal launch')
+  const term = shell.find(m => m.action === 'open')
+  check(current().textContent === '终端 1', 'numbered terminal')
+  check(term?.cwd === '/tree' && term.cols > 0 && term.rows > 0, 'terminal cwd and size ' + panel.innerText)
+  const canvas = q('.terminal-surface canvas'), input = q('.t3-ghostty-input')
+  input.value = '你好'
+  input.dispatchEvent(new InputEvent('input',{ bubbles:true }))
+  check(shell.at(-1).text === '你好', 'terminal input')
+  window.workTerminalOutput(term.tab, btoa('test'))
+  pick('new')
+  await wait(() => tabs().length === 2 && q('.web-tools input'), 'browser next to terminal')
+  check(menus.at(-1).items.join('/') === 'browser/terminal/files' && current().textContent === '浏览器', 'available surfaces')
+  // Exercise the pointer sensor, not just the pure reorder operation.
+  const sourceTab = tab(term.tab), destination = current()
+  const start = sourceTab.getBoundingClientRect(), end = destination.getBoundingClientRect()
+  const pointer = (node, type, x) => node.dispatchEvent(new PointerEvent(type, {
+    pointerId:1, pointerType:'mouse', button:0, buttons:1, isPrimary:true, cancelable:true, bubbles:true,
+    clientX:x, clientY:start.top + 10,
+  }))
+  pointer(sourceTab.querySelector('.tab-title'), 'pointerdown', start.left + 25)
+  pointer(document, 'pointermove', start.left + 35)
+  await wait(() => sourceTab.dataset.dragging === 'true', 'pointer drag did not start')
+  pointer(document, 'pointermove', end.right - 8)
+  await wait(() => sourceTab.getBoundingClientRect().left > start.left + 30, 'drag did not move')
+  await wait(() => destination.dataset.over === 'true', 'drag target not recognized')
+  pointer(document, 'pointerup', end.right - 8)
+  await wait(() => tabs()[0] === destination && tabs()[1] === sourceTab, 'horizontal reordering')
+  check(current() === destination, 'drag switched tabs')
+  // dnd-kit suppresses the synthetic click immediately after pointerup.
+  await new Promise(resolve => setTimeout(resolve, 70))
+  pick(term.tab)
+  await wait(() => q('.terminal-surface canvas') === canvas, 'session was lost when switching tabs')
+  q('[aria-label="关闭侧栏"]').click()
+  get('toggleInspector').click()
+  await wait(() => q('.terminal-surface canvas') === canvas, 'session was lost when reopening panel')
+  q('.thread[data-thread-id=b]').click()
+  check(panel.hidden, 'terminal leaked into another conversation')
+  q('.thread[data-thread-id=a]').click()
+  await wait(() => q('.terminal-surface canvas') === canvas, 'switching threads restarted the shell')
+  check(shell.filter(m => m.action === 'open').length === 1, 'shell was restarted')
+  context(current(), 'all')
+  await wait(() => panel.hidden && shell.at(-1).action === 'close', 'terminal close')
+  get('toggleInspector').click()
+  await wait(() => q('.inspector-launcher'), 'launcher after closing all')
+  key(q('.inspector-launcher'), 'b')
+  await wait(() => q('.web-tools input') && tabs().length === 1, 'browser launcher shortcut')
+  pick('close')
+  await wait(() => panel.hidden, 'last tab did not close')
+  check(shell.filter(m => m.action === 'confirmClose').length === 1, 'one terminal close confirmation per batch')
+  calls.length = 0
   get('showFiles').click()
   await wait(() => q('.file-tree-row button'), 'file tree')
-  singleToolbar()
+  toolbars()
   q('.file-tree-row button').click()
   await wait(() => q('.tree-children button'), 'expand')
   q('.tree-children button').click()
@@ -85,9 +162,12 @@
   check(calls.find(m => m.action==='read')?.href === 'file:///tree/src/app.js', 'worktree root')
   check(panel.clientWidth > 284 && panel.getBoundingClientRect().right <= innerWidth + 1 &&
     q('.bar').scrollWidth <= q('.bar').clientWidth, 'panel bounds')
+  check(current().dataset.preview === 'true', 'file tree opened a permanent tab')
+  current().querySelector('.tab-title').dispatchEvent(new MouseEvent('dblclick', { bubbles:true }))
+  await wait(() => current().dataset.preview === 'false', 'double click should keep the preview')
   window.openWorkPreview('file:///tree/src/app.js',2)
   await wait(() => q('.preview-source .is-selected')?.textContent==='second', 'jump to line')
-  singleToolbar()
+  toolbars()
   check(tabs().length === 2, 'duplicate file tab')
   get('showBrowser').click()
   await wait(() => q('.web-tools input'), 'new tab')
@@ -103,10 +183,10 @@
   navigate('localhost:8173')
   await wait(() => calls.some(m => m.action === 'show'), 'browser was not mounted')
   const frame = calls.find(m => m.action==='show')
-  singleToolbar()
+  toolbars()
   check(frame.url==='http://localhost:8173/' && frame.width > 275 && frame.height > 160 &&
     frame.x+frame.width <= innerWidth && frame.y+frame.height <= innerHeight &&
-    frame.y === q('.bar').getBoundingClientRect().bottom, 'frame bounds')
+    frame.y === get('inspectorBody').getBoundingClientRect().top, 'frame bounds')
   check(address.value === frame.url && q('.web-host').textContent === 'localhost:8173', 'address field lost URL')
   get('workSettings').showModal()
   await wait(() => calls.at(-1).action==='hide', 'settings should cover native page')
@@ -121,9 +201,9 @@
     for (let i = 0; i < 10; i++) grip.dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight' }))
     window.workBrowserChanged({tab:frame.tab,canGoForward:true,human:true,agent:'Codex',colorScheme:'dark'})
     await wait(() => q('.takeover')?.textContent === '交还控制', 'handoff controls')
-    singleToolbar()
+    toolbars()
     check(panel.offsetWidth === 300 && address.clientWidth > 40 &&
-      q('.web-tools').getBoundingClientRect().right <= get('inspectorTabs').getBoundingClientRect().left,
+      q('.web-tools').getBoundingClientRect().top >= get('inspectorTabs').getBoundingClientRect().bottom,
       'address field or controls squeezed out during takeover')
     window.workBrowserChanged({tab:frame.tab,human:false,agent:null,colorScheme:'system'})
     grip.dispatchEvent(new MouseEvent('dblclick'))
@@ -143,12 +223,38 @@
   pick('expand')
   await wait(() => !panel.classList.contains('is-wide') && q('.bar').offsetWidth, 'restore panel')
   pick('new')
-  await wait(() => tabs().length === 4 && !q('.web-tools input').value, 'create from tab menu')
+  await wait(() => tabs().length === 4 && q('.web-tools input')?.value === '', 'create from tab menu')
+  const extra = current().dataset.tabId
+  context(tab(frame.tab), 'duplicate')
+  await wait(() => tabs().length === 5 && q('.web-tools input')?.value === frame.url, 'duplicate browser tab')
+  const copy = current().dataset.tabId
+  check(copy !== frame.tab && copy !== extra, 'duplicate must have its own tab')
+  tab(extra).querySelector('.tab-title').dispatchEvent(new MouseEvent('click', { shiftKey:true, bubbles:true }))
+  await wait(() => panel.querySelectorAll('[data-range=true]').length === 2, 'shift selection')
+  check(current().dataset.tabId === copy, 'range changed active tab')
+  key(document.body, 'Escape')
+  await wait(() => !q('[data-range=true]') && !panel.hidden, 'escape closed panel instead of clearing selection')
+  context(current(),'close')
+  await wait(() => tabs().length === 4 && current().dataset.tabId === extra, 'close rightmost tab')
   pick(frame.tab)
   await wait(() => q('.web-tools input')?.value === frame.url, 'select by tab ID')
   pick('close')
   await wait(() => calls.some(m=>m.action==='close' && m.tab===frame.tab), 'native tab not released')
-  q('[aria-label="关闭侧栏"]').click()
+  await wait(() => current()?.dataset.tabId === extra, 'active close should prefer right neighbor')
+  for (let i=0; i<6; i++) window.openWorkPreview('file:///tree/src/long-file-name-' + i + '.js')
+  const viewport = () => q('.tab-viewport')
+  await wait(() => q('[aria-label="向左滚动标签页"]:enabled') && viewport().scrollLeft > 0, 'tab overflow')
+  toolbars()
+  const before = viewport().scrollLeft
+  viewport().dispatchEvent(new WheelEvent('wheel',{deltaY:-80,bubbles:true,cancelable:true}))
+  check(viewport().scrollLeft < before, 'vertical wheel did not scroll tabs')
+  context(tab(extra), 'right')
+  await wait(() => tabs().length === 3 && current().dataset.tabId === extra, 'close tabs on right')
+  tab('files').querySelector('.tab-title').dispatchEvent(new MouseEvent('click', { shiftKey:true, bubbles:true }))
+  await wait(() => panel.querySelectorAll('[data-range=true]').length === 3, 'batch select')
+  context(current(), 'selected')
+  await wait(() => panel.hidden, 'close selection')
+  check(calls.filter(m => m.action==='close' && m.tab===extra).length===1, 'batch leaked or double closed browser')
   function turn(status) {
     Object.assign(a, { status, turnId:'run' })
     state.revision++
@@ -167,8 +273,20 @@
   window.workBrowserChanged({tab:tabId, url, title:'新闻', loading:false})
   const status = async () => (await command('status')).tabs.find(t => t.tabId === tabId)
   q('.thread[data-thread-id=b]').click()
-  check(calls.at(-1).action === 'hide' && calls.at(-1).tab === tabId &&
-    (await command('status')).error?.includes('not visible'), 'player leaked into a different thread')
+  check(calls.at(-1).action === 'hide' && calls.at(-1).tab === tabId && !(await status()).visible,
+    'player leaked into a different thread')
+  const background = await command('snapshot', { tabId })
+  check(background.tabId === tabId && !background.pending && !background.tabs[0].floating, 'background snapshot blocked')
+  const from = calls.length
+  const other = await command('open', { url, reuseExistingTab: false })
+  check(other.tabId && other.tabId !== tabId && calls.at(-1).action === 'prepare', 'background open blocked')
+  window.workBrowserChanged({tab:other.tabId, url, title:'后台', loading:false})
+  check((await command('act', {tabId:other.tabId})).tabId === other.tabId, 'background tab not ready')
+  await command('close', {tabId:other.tabId})
+  await command('open', {tabId})
+  check(!calls.slice(from).some(m => m.action === 'show') && panel.hidden, 'background tab stole a surface')
+  check((await window.workBrowserTarget({threadId:'a',turnId:'old',command:{operation:'status'}})).error,
+    'obsolete turn still controls the tab')
   q('.thread[data-thread-id=a]').click()
   await wait(async () => (await status()).floating && panel.hidden, 'return to running thread did not restore mini player')
   get('showFiles').click()
@@ -185,6 +303,7 @@
   await wait(() => lastSurface().action === 'hide', 'modal should hide floating website')
   const hidden = await status()
   check(!hidden.visible && !hidden.floating, 'CLI saw a floating tab behind a modal')
+  check((await command('snapshot')).tabId === tabId, 'modal blocked automation')
   get('workSettings').close()
   await wait(() => lastSurface().action === 'show', 'restore player after settings')
   window.workMiniPlayerAction(tabId, 'control')
@@ -196,6 +315,7 @@
   await wait(() => panel.hidden && lastFrame().floating, 'close sidebar to mini player')
   window.workMiniPlayerAction(tabId, 'dismiss')
   check(!(await status()).visible && !calls.some(c => c.tab === tabId && c.action === 'close'), 'dismiss closed the document')
+  check((await command('snapshot')).tabId === tabId && !(await status()).visible, 'dismiss stopped automation')
   await command('open', {tabId})
   await wait(async () => (await status()).floating && panel.hidden, 'explicit reopen did not restore floating tab')
   const next = await command('open', {url, reuseExistingTab:false})
@@ -214,7 +334,8 @@
   await command('open', retry)
   check(frames().length === 2 && !(await command('status', retry)).loadError, 'explicit reopen did not retry')
   window.workBrowserChanged({tab:retry.tabId, url, loading:false, error:'network offline'})
-  const navigations = () => calls.filter(c => c.tab === retry.tabId && c.action === 'navigate')
+  const beforeRetry = calls.length
+  const navigations = () => calls.slice(beforeRetry).filter(c => c.tab === retry.tabId && c.action === 'prepare' && c.navigate)
   check((await command('status', {...retry, poll:true})).error === 'network offline' &&
     !navigations().length, 'poll navigated again after a load error')
   redirect = url + '/redirect'
@@ -225,15 +346,24 @@
   rejectNext = true
   const stale = await command('open', { url, reuseExistingTab:false })
   const change = { tabId:stale.tabId, url:url + '/new' }
-  check((await command('open', change)).resumeOpen, 'new URL should remount before navigating')
-  await command('open', { ...change, poll:true })
-  check(calls.some(c => c.tab === stale.tabId && c.action === 'navigate' && c.url === change.url), 'retry lost new URL')
+  await command('open', change)
+  check(calls.some(c => c.tab === stale.tabId && c.action === 'prepare' && c.navigate && c.url === change.url),
+    'retry lost new URL')
   await command('close', {tabId:stale.tabId})
   await command('open', {tabId})
   turn('completed')
   check(calls.at(-1).action === 'hide' && calls.at(-1).tab === tabId && panel.hidden, 'turn leaked mini player')
   check((await window.workBrowserTarget({threadId:'a',turnId:null,command:{operation:'open',url}})).error,
     'empty turn ID reactivated completed automation')
+  turn('running')
+  await command('open', { tabId })
+  q('.thread[data-thread-id=b]').click()
+  turn('cancelling')
+  check((await command('act', { tabId })).error?.includes('turn has ended') &&
+    calls.some(m => m.tab === tabId && m.action === 'control' && m.release), 'background cancellation retained control')
+  turn('completed')
+  q('.thread[data-thread-id=a]').click()
+  check(panel.hidden && (await command('status')).error, 'finished background turn was reactivated')
   const previous = window.workBrowserTarget
   delete handlers.workAutomation
   turn('running')
@@ -242,6 +372,7 @@
   check((await previous({ threadId:'a', turnId:'run', command:{ operation:'open', url } })).error,
     'old controller retained access after disposal')
   delete handlers.workFiles
+  delete handlers.workTerminal
   turn('running')
   check(get('showFiles').hidden && !get('showBrowser').hidden, 'manual toolbar')
   window.openWorkPreview('file:///tree/src/app.js')
@@ -259,7 +390,8 @@
   check(panel.hidden, 'disabled browser opened a tab')
   get('showFiles').click()
   await wait(() => q('.file-tree'), 'files without browser')
-  check(!q('.tab-picker option[value=new]') && !q('[data-action=new]'), 'file-only menu created browser tabs')
+  q('#inspectorTabs [data-action=new]').click()
+  check(menus.at(-1).items.join('/') === 'files', 'file-only menu created browser tabs')
   delete handlers.workFiles
   turn('completed')
   check(panel.hidden && get('inspectButtons').hidden && !window.openWorkPreview && !get('showFiles').onclick,

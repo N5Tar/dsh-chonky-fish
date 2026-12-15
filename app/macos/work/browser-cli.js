@@ -13,6 +13,7 @@ function main() {
   if (operation === 'help' || operation === '--help') return console.log([
     'FishBrowser <operation> [JSON object or - to read stdin]. Optional tabId, timeoutMs. Commands also accept the preview_ prefix.',
     'status   List tabs in the work thread and show control, viewport and loading state.',
+    'Tabs remain usable in the background during this turn. Keep using the same tabId when visibility changes.',
     'open     {"url":"https://example.org","reuseExistingTab":false} or {"target":{"kind":"environment-port","port":3000,"path":"/"}}',
     'navigate {"url":"https://example.org"}',
     'resize   {"mode":"preset","preset":"iphone-12-pro","orientation":"landscape"} | {"mode":"freeform","width":1280,"height":800} | {"mode":"fill"}',

@@ -1,3 +1,4 @@
+import { Dropdown } from '../dropdown.jsx'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X, FolderOpen, Square, ArrowUp, FileCode, GitBranch, CloudUpload, GitPullRequest, GitCommitHorizontal, CloudDownload, Check } from 'lucide-react'
@@ -15,7 +16,20 @@ export function Counts({item}) {
   return <span className="dt-counts"><b>+{item.added.toLocaleString('en-US')}</b><b>−{item.deleted.toLocaleString('en-US')}</b></span>
 }
 
-function Commit({modal:{op,git},info,execute,busy}) {
+function Commit({modal:{op,git},info,execute,busy,request:read}) {
+  const [writing,write] = useState(false)
+  const [generationError,fail] = useState('')
+  const latest = useRef(null)
+  async function suggest() {
+    const current = latest.current
+    write(true)
+    fail('')
+    try {
+      const {text} = await read({action:'suggestCommit',version:git.version,files:[...selected]})
+      if (latest.current===current) setMessage(text)
+    } catch (e) { fail(e.message) }
+    finally { write(false) }
+  }
   const [selected,set] = useState(()=>new Set(git.entries.map(f=>f.path)))
   const [message,setMessage] = useState('')
   const [name,rename] = useState(info.cwd.split('/').pop())
@@ -28,6 +42,7 @@ function Commit({modal:{op,git},info,execute,busy}) {
   const needsBranch = op==='commitPushPR' && git.primary
   const request = {action:'git',op,version:git.version,files:[...selected],message,service,protocol,
     branch:create?branch.trim():'',name,public:isPublic}
+  latest.current = JSON.stringify([git.version,message,[...selected]])
   const sending = push && git.primary && !create
   return <>
     {git.repo && <p className="dt-caption">{info.cwd} · {git.branch || 'HEAD'}{git.upstream && ' → '+git.upstream}</p>}
@@ -43,7 +58,9 @@ function Commit({modal:{op,git},info,execute,busy}) {
         }}/><code>{f.status}</code><span className="truncate" title={f.path}>{f.path}</span>
       </label>)}</div>
       {git.entries.length<git.dirty && <small>仅列出前 {git.entries.length} 个文件</small>}
-      <textarea placeholder="提交信息（留空时根据文件名生成）" value={message} maxLength={__DETAILS__.maxCommandChars}
+      <button disabled={busy || writing || !selected.size} onClick={suggest}>{writing?'正在生成…':'生成提交信息'}</button>
+      {generationError && <small role="alert">{generationError}</small>}
+      <textarea placeholder="提交信息（可选）"  value={message} maxLength={__DETAILS__.maxCommandChars}
         onChange={e=>setMessage(e.target.value)} rows={3}/>
       <label className="dt-check"><input type="checkbox" checked={create} disabled={needsBranch}
         onChange={e=>toggle(e.target.checked)}/>创建新分支</label>
@@ -51,12 +68,12 @@ function Commit({modal:{op,git},info,execute,busy}) {
     </>}
     {op==='publish' && <>
       <div className="dt-line">
-        <select aria-label="服务商" value={service} onChange={e=>choose(e.target.value)}>
+        <Dropdown aria-label="服务商" value={service} onChange={e=>choose(e.target.value)}>
           <option value="gh">GitHub</option><option value="glab">GitLab</option>
-        </select>
-        <select aria-label="协议" value={protocol} onChange={e=>connect(e.target.value)}>
+        </Dropdown>
+        <Dropdown aria-label="协议" value={protocol} onChange={e=>connect(e.target.value)}>
           <option value="https">HTTPS</option><option value="ssh">SSH</option>
-        </select>
+        </Dropdown>
       </div>
       <label>仓库名<input value={name} onChange={e=>rename(e.target.value)}/></label>
       <label className="dt-check"><input type="checkbox" checked={isPublic} onChange={e=>share(e.target.checked)}/>公开仓库</label>
@@ -66,7 +83,7 @@ function Commit({modal:{op,git},info,execute,busy}) {
     {op==='pull' && <p>仅允许快进，从 {git.upstream} 拉取 {git.behind} 个提交。</p>}
     {sending && <p className="dt-warn">将直接推送到 {git.remote}/{git.branch}，请确认目标分支。</p>}
     {op.endsWith('PR') || op==='pr' ? <p>使用本机 {git.forge} 创建合并请求。</p> : null}
-    <footer><button className="dt-primary" disabled={busy || (commit && !selected.size) || (create && !branch.trim())}
+    <footer><button className="dt-primary" disabled={busy || writing || (commit && !selected.size) || (create && !branch.trim())}
       onClick={()=>execute(request)}>{busy?'正在执行…':sending?'确认'+actions[op][0]:actions[op][0]}</button></footer>
   </>
 }
@@ -100,10 +117,10 @@ function Changes({modal,info,request,dismiss}) {
   },[git,file])
   return <>
     <div className="dt-line">
-      <select aria-label="对比基准" value={git.compare} disabled={loading} onChange={e=>compare(e.target.value)}>
+      <Dropdown aria-label="对比基准" value={git.compare} disabled={loading} onChange={e=>compare(e.target.value)}>
         <option value="HEAD">工作区 · 对比 HEAD</option>
         {git.refs.map(ref=><option key={ref} value={ref}>对比 {ref}</option>)}
-      </select>
+      </Dropdown>
       <span className="truncate">{git.count} 个文件{git.partial?'（部分统计）':''}</span><Counts item={git}/>
     </div>
     {error && <div role="alert">{error}</div>}
@@ -130,12 +147,12 @@ function Script({modal,execute,busy}) {
   }
   const check = (key,label)=><label className="dt-check"><input type="checkbox" {...prop(key,true)}/>{label}</label>
   return <>
-    {modal.imports && <label>选择要导入的脚本<select value={script.name} onChange={e=>update(modal.imports.find(s=>s.name===e.target.value))}>
-      {modal.imports.map(s=><option key={s.name}>{s.name}</option>)}</select></label>}
+    {modal.imports && <label>选择要导入的脚本<Dropdown aria-label="选择要导入的脚本" value={script.name} onChange={e=>update(modal.imports.find(s=>s.name===e.target.value))}>
+      {modal.imports.map(s=><option key={s.name}>{s.name}</option>)}</Dropdown></label>}
     <div className="dt-line">
-      <select aria-label="脚本图标" {...prop('icon')}>
+      <Dropdown aria-label="脚本图标" {...prop('icon')}>
         {Object.entries({play:'运行',test:'测试',lint:'检查',configure:'配置',build:'构建',debug:'调试'}).map(([k,v])=><option value={k} key={k}>{v}</option>)}
-      </select>
+      </Dropdown>
       <input placeholder="脚本名称" maxLength={__DETAILS__.maxLabelChars} {...prop('name')}/>
     </div>
     <label>命令<textarea rows={3} maxLength={__DETAILS__.maxCommandChars} placeholder="输入要执行的命令" {...prop('command')}/></label>

@@ -4,10 +4,14 @@ import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { bindProject, validateProject } from './project.js'
+import { decodeDraft } from './algorithms/composer.js'
 import { checkouts } from './checkouts.js'
 import { now, openDatabase, reject, WorkError } from './database.js'
 import { assertModel, timeline, titleOf } from './timeline.js'
 import { agentReader, legacyAgent } from './agent-threads.js'
+import { textGeneration } from './text-generation.js'
+import { providerSettings } from './provider-settings.js'
+import { driverOf, providerId } from './algorithms/provider-settings.js'
 import { providers } from './manifest.js'
 import { isEffort, isModelId } from './models.js'
 
@@ -34,9 +38,11 @@ function localDeviceName(onChange) {
 
 const commands = new Map([
   ['snapshot', []], ['loadModels', []], ['refreshModels', []], ['history', ['threadId', 'before']],
+  ['historyIndex', ['threadId', 'before']],
   ['stepOutput', ['threadId', 'messageId']], ['agentThread', ['threadId', 'messageId']],
   ['openProject', ['path']], ['removeProject', ['projectId']],
   ['loadRefs', ['projectId']],
+  ['providerSettings', ['input']],
   ['threadDetails', ['threadId', 'projectId', 'workspaceId', 'input']],
   ['listWorktrees', []], ['cleanWorktrees', ['worktreeIds']],
   ['setWorkspace', ['threadId','projectId','envMode','branch','isRemote','startFromOrigin','previousThreadId']],
@@ -88,7 +94,7 @@ function validate(request) {
   }
   if (!keys || Object.keys(request).length !== keys.length + 2 ||
       !keys.every(key => Object.hasOwn(request, key) && validField(key, request[key]))) reject('工作请求格式不正确。')
-  if ('provider' in request && !Object.hasOwn(providers, request.provider)) reject('只能选择 Codex 或 agy。')
+  if ('provider' in request && !providerId(request.provider)) reject('只能选择 Codex 或 agy。')
   if (['saveSessionDraft', 'moveSessionDraft'].includes(request.type) &&
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(request.threadId)) {
     reject('草稿标识无效。')
@@ -130,30 +136,61 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       }
     } catch { /* Losing a bubble must never affect execution. */ }
   }
-  const workspaces = checkouts({ ...database, directory, policy, available, push, runner })
+  const settings = runner.configure && providerSettings({ ...database, directory }, runner)
+  const inspect = (id, projectId) => settings ? settings.inspect(id, projectId) : runner.inspect(id)
+  const generators = settings && textGeneration({ ...database, directory, runner, inspect, push })
+  const workspaces = checkouts({ ...database, directory, policy, available, push, runner, generators })
+  workspaces.generators = generators
   const panel = details?.({ db, workspaces, enabled: detailsEnabled, runner })
   workspaces.details = panel
-  const turns = timeline({ ...database, available, runner, push, notice, workspaces })
+  const turns = timeline({ ...database, available, runner, inspect, push, notice, workspaces })
   runner.onHealthChange?.(() => push())
   // Stream live output. Once settled, fetch longer logs only on expansion.
   const recent = db.prepare(`SELECT m.id,m.turnId,m.role,m.title,m.status,m.steeredAt,m.phase,t.provider,
     t.startedAt AS turnStart,CASE WHEN t.status='completed' THEN t.updatedAt END AS turnEnd,
     ${legacyAgent} AS agentHistory, a.revision agentRevision,
-    CASE WHEN s.kind='agent' THEN '' WHEN m.role='step' AND m.status!='running' AND length(m.text)>${limits.inlineStepChars}
-      THEN NULL ELSE m.text END AS text, s.kind,s.summary,s.startedAt,s.exitCode,s.durationMs
+    CASE WHEN s.kind='agent' THEN '' WHEN m.role='step' AND s.kind!='compaction' AND m.status!='running' AND length(m.text)>${limits.inlineStepChars}
+      THEN NULL ELSE m.text END AS text, s.kind,s.summary,s.startedAt,s.exitCode,s.durationMs,s.viewedImagePath
     FROM message m JOIN turn t ON t.id=m.turnId LEFT JOIN stepInfo s ON s.messageId=m.id
     LEFT JOIN agentThread a ON a.messageId=m.id
     WHERE m.threadId=? AND m.seq<? ORDER BY m.seq DESC LIMIT ?`)
-  function history(threadId, before, bytes) {
+  function cursor(threadId, before) {
     const seq = before === 'latest' ? Number.MAX_SAFE_INTEGER :
       db.prepare('SELECT seq FROM message WHERE threadId=? AND id=?').get(threadId, before)?.seq
     if (!seq) reject('无法定位原消息。')
+    return seq
+  }
+
+  // Index only the selected thread, independently of the 80-row transcript
+  // pages. Never send step output or the composer's attachment metadata.
+  const prompts = db.prepare(`SELECT id,role,CASE WHEN role='user' THEN text ELSE substr(text,1,?) END AS text
+    FROM message WHERE threadId=? AND seq<? AND role IN ('user','assistant') ORDER BY seq DESC`)
+  function historyIndex(threadId, before) {
+    const items = []
+    let assistant = '', bytes = limits.historyBytes
+    for (const row of prompts.iterate(limits.minimapPreviewChars, threadId, cursor(threadId, before))) {
+      if (row.role === 'assistant') {
+        assistant ||= row.text
+        continue
+      }
+      const user = decodeDraft(row.text).text.slice(0, limits.minimapPreviewChars).toWellFormed()
+      const item = { id: row.id, user, assistant }
+      bytes -= size(item) + 1
+      if (bytes < 0 || items.length === limits.historyRows) return { items: items.reverse(), more: true }
+      items.push(item)
+      assistant = ''
+    }
+    return { items: items.reverse(), more: false }
+  }
+
+  function history(threadId, before, bytes) {
+    const seq = cursor(threadId, before)
     const messages = [], completedTurns = {}
     let historyTruncated = false
     for (const { turnStart, turnEnd, ...item } of recent.iterate(threadId, seq, limits.historyRows + 1)) {
       if (item.agentHistory) { item.agentHistory = true; item.role = 'agent' }
       else delete item.agentHistory
-      for (const key of ['kind', 'summary', 'startedAt', 'exitCode', 'durationMs', 'agentRevision', 'steeredAt', 'phase']) if (item[key] === null) delete item[key]
+      for (const key of ['kind', 'summary', 'startedAt', 'exitCode', 'durationMs', 'viewedImagePath', 'agentRevision', 'steeredAt', 'phase']) if (item[key] === null) delete item[key]
       const timing = turnEnd && !completedTurns[item.turnId] ? { startedAt: turnStart, completedAt: turnEnd } : null
       const length = size(item) + 1 + (timing ? size({ [item.turnId]: timing }) : 0)
       if (length > bytes || messages.length >= limits.historyRows) { historyTruncated = true; break }
@@ -164,13 +201,13 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     return { messages: messages.reverse(), historyTruncated, completedTurns }
   }
 
-  const providerHistory = db.prepare(`SELECT provider FROM turn WHERE threadId=?
-    GROUP BY provider ORDER BY min(rowid)`)
+  const providerHistory = db.prepare(`SELECT coalesce(instanceId,provider) provider FROM turn WHERE threadId=?
+    GROUP BY coalesce(instanceId,provider) ORDER BY min(rowid)`)
   let sidebar = new Map()
   const deviceName = localDeviceName(() => { if (sidebar.size) push() })
   function snapshot() {
     const meta = db.prepare('SELECT * FROM settings').get()
-    const health = Object.fromEntries(Object.keys(providers).map(name => [name, runner.inspect(name)]))
+    const health = settings?.health() ?? Object.fromEntries(Object.keys(providers).map(name => [name, runner.inspect(name)]))
     const projects = db.prepare('SELECT * FROM project ORDER BY rowid').all().map(row => ({
       id: row.id, name: row.name, path: row.path, unavailable: !available(row),
     }))
@@ -178,10 +215,13 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     const questions = db.prepare('SELECT body FROM pending WHERE turnId=? ORDER BY rowid')
     const projectThread = workspaces.projectThreads(projects)
     const nextSidebar = new Map()
-    const threads = db.prepare(`SELECT t.id,t.projectId,t.provider,t.draft,t.title,t.updatedAt,t.settledAt,t.model,t.effort,t.turnId,
-      (SELECT provider FROM turn WHERE threadId=t.id AND status='completed' ORDER BY rowid DESC LIMIT 1) lastProvider,
-      coalesce(turn.status,'idle') status,coalesce(turn.error,'') error,turn.startedAt turnStart
-      FROM thread t LEFT JOIN turn ON t.turnId=turn.id ORDER BY t.updatedAt DESC,t.rowid DESC`).all().map(({ turnStart, ...row }) => {
+    const threads = db.prepare(`SELECT t.id,t.projectId,coalesce(t.instanceId,t.provider) provider,t.draft,t.title,t.updatedAt,t.settledAt,t.model,t.effort,t.turnId,
+      (SELECT coalesce(instanceId,provider) FROM turn WHERE threadId=t.id AND status='completed' ORDER BY rowid DESC LIMIT 1) lastProvider,
+      coalesce(turn.status,'idle') status,coalesce(turn.error,'') error,turn.startedAt turnStart,
+      u.used,u.size,p.sessionId!='' hasSession FROM thread t LEFT JOIN turn ON t.turnId=turn.id
+      LEFT JOIN providerSession p ON p.threadId=t.id AND p.provider=coalesce(t.instanceId,t.provider)
+      LEFT JOIN contextUsage u ON u.threadId=t.id AND u.provider=coalesce(t.instanceId,t.provider) AND u.model=t.model
+      ORDER BY t.updatedAt DESC,t.rowid DESC`).all().map(({ turnStart, used, size, hasSession, ...row }) => {
       if (!Object.hasOwn(health, row.provider)) reject('工作库中存在不支持的执行器。')
       const approvals = row.turnId ? questions.all(row.turnId).map(r => JSON.parse(r.body)) : []
       const cached = sidebar.get(row.turnId)
@@ -189,7 +229,8 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       const usedProviders = cached?.usedProviders ?? (row.turnId
         ? providerHistory.all(row.id).map(r => r.provider).filter(id => Object.hasOwn(health, id)) : [])
       if (row.turnId) nextSidebar.set(row.turnId, { usedProviders })
-      return { ...row, ...projectThread(row), approvals, followUps: followUps.all(row.id),
+      return { ...row, ...(used != null && { contextUsage: { used, size } }), ...projectThread(row), approvals, followUps: followUps.all(row.id),
+        canCompact: !!hasSession && row.lastProvider === row.provider && !startedAt,
         canSteer: turns.canSteer(row.turnId), startedAt, usedProviders, isDraft: row.turnId === null,
         title: row.title || titleOf(row.draft) || '新会话' }
     })
@@ -197,6 +238,10 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     const state = { ...meta, projects, threads, deviceName: deviceName(), providers: health,
       supportsWorktrees: true, supportsSettlement: true, noticeEnabled: runner.notices() }
     if (panel) state.details = true
+    if (settings) {
+      state.providerSettings = true
+      state.textGeneration = { cleanup: generators.voice() }
+    }
     // Page older rows instead of truncating diffs, losing a draft or overflowing the pipe.
     let bytes = Math.min(limits.maxTimelineBytes, limits.maxResponseBytes - size(state) - limits.maxRequestBytes)
     for (const thread of threads) {
@@ -208,7 +253,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
   }
 
   function readDraft(id, projectId) {
-    const row = db.prepare('SELECT projectId,provider,model,effort,turnId FROM thread WHERE id=?').get(id)
+    const row = db.prepare('SELECT projectId,coalesce(instanceId,provider) provider,model,effort,turnId FROM thread WHERE id=?').get(id)
     if (row && (row.projectId !== projectId || row.turnId !== null ||
         db.prepare('SELECT 1 FROM turn WHERE threadId=? LIMIT 1').get(id))) {
       reject('此草稿已发送或不属于所选项目。')
@@ -228,9 +273,9 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     const model = request.model ?? previous?.model ?? ''
     const sameModel = model === previous?.model
     const effort = request.effort ?? (sameModel ? previous.effort : '')
-    if (effort && (provider !== 'codex' || !model)) reject('请先选择支持思考强度的 Codex 模型。')
+    if (effort && (driverOf(provider) !== 'codex' || !model)) reject('请先选择支持思考强度的 Codex 模型。')
     if (model && (!sameModel || (effort && effort !== previous.effort))) {
-      assertModel(runner.inspect(provider), model, effort)
+      assertModel(inspect(provider, request.projectId || row?.projectId), model, effort)
     }
     return { model, effort }
   }
@@ -272,24 +317,25 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         if (!row || row.provider !== provider) checkDestination(projectId)
         const { model, effort } = selectedModel(row, provider, request)
         if (row) {
-          db.prepare('UPDATE thread SET provider=?, model=?, effort=?, draft=?, updatedAt=? WHERE id=?')
-            .run(provider, model, effort, draft, now(), id)
+          db.prepare('UPDATE thread SET provider=?, instanceId=?, model=?, effort=?, draft=?, updatedAt=? WHERE id=?')
+            .run(driverOf(provider), provider.includes('.') ? provider : null, model, effort, draft, now(), id)
           return { threadId: id }
         }
         if (db.prepare('SELECT count(*) n FROM thread').get().n >= limits.maxThreads) reject('线程数量已达上限。')
-        db.prepare('INSERT INTO thread (id, projectId, provider, model, effort, draft, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)')
-          .run(id, projectId, provider, model, effort, draft ?? '', now())
+        db.prepare('INSERT INTO thread (id, projectId, provider, instanceId, model, effort, draft, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(id, projectId, driverOf(provider), provider.includes('.') ? provider : null, model, effort, draft ?? '', now())
         return { threadId: id }
       }
       case 'saveDraft': {
-        const row = db.prepare('SELECT provider,model,effort,turnId FROM thread WHERE id=?').get(threadId)
+        const row = db.prepare('SELECT projectId,coalesce(instanceId,provider) provider,model,effort,turnId FROM thread WHERE id=?').get(threadId)
         if (!row) reject('此线程已不存在。')
         const target = provider ?? row.provider
         if (target !== row.provider && (!row.turnId || request.model === undefined)) reject('请明确选择下一轮使用的模型。')
         const { model, effort } = selectedModel(row, target, request)
         if (target !== row.provider || model !== row.model || effort !== row.effort) turns.assertIdle([threadId])
-        db.prepare('UPDATE thread SET provider=?,model=?,effort=?,draft=?,updatedAt=? WHERE id=?')
-          .run(target, model, effort, draft, now(), threadId)
+        if (target !== row.provider || model !== row.model) db.prepare('DELETE FROM contextUsage WHERE threadId=?').run(threadId)
+        db.prepare('UPDATE thread SET provider=?,instanceId=?,model=?,effort=?,draft=?,updatedAt=? WHERE id=?')
+          .run(driverOf(target), target.includes('.') ? target : null, model, effort, draft, now(), threadId)
         return { threadId }
       }
       case 'setSettled': {
@@ -300,7 +346,10 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
           const time = now()
           db.prepare('UPDATE thread SET settledAt=?,updatedAt=? WHERE id=?')
             .run(request.settled ? time : null, time, threadId)
-          if (request.settled && panel) return { threadId, afterCommit: () => panel.settled(threadId) }
+          if (request.settled) return { threadId, afterCommit: () => {
+            runner.release?.(threadId)
+            panel?.settled(threadId)
+          } }
         }
         return { threadId }
       }
@@ -313,7 +362,10 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         const result = type === 'deleteThread' ? db.prepare('DELETE FROM thread WHERE id=?').run(threadId)
           : db.prepare('DELETE FROM project WHERE id=?').run(projectId)
         if (!result.changes) reject('此记录已不存在。')
-        return { afterCommit: () => panel?.removed(ids) }
+        return { afterCommit: () => {
+          for (const id of ids) runner.release?.(id)
+          panel?.removed(ids)
+        } }
       }
       case 'setFollowUpMode':
         db.prepare('UPDATE settings SET followUpMode=?').run(request.mode)
@@ -339,6 +391,22 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     try {
       if (closing || broken) reject('请重新连接工作台，核实运行状态。')
       validate(request)
+      if (request.provider && !(settings?.has(request.provider) ?? Object.hasOwn(providers, request.provider))) reject('提供方不存在。')
+      if (request.type === 'providerSettings') {
+        if (!settings) reject('提供方设置不可用。')
+        if (request.input.action === 'textGenerators') {
+          return generators.handle(request.input).then(data => ({ requestId, ok: true, data }))
+            .catch(error => ({ requestId, ok: false, error: error instanceof WorkError ? error.message : '生成器连接失败，请检查网络和配置。' }))
+        }
+        const data = settings.handle(request.input)
+        const update = request.input.action !== 'read'
+        if (update) push()
+        // A large collection of settings travels separately from the scheduled
+        // snapshot so a successful save cannot overflow the native pipe.
+        const response = { requestId, ok: true, data }
+        if (update && size(response) < limits.maxRequestBytes) response.state = snapshot()
+        return response
+      }
       if (request.type === 'threadDetails') {
         if (!panel) reject('会话详情插件未启用。')
         return panel.handle(request).then(data => {
@@ -358,6 +426,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       }
       if (request.type === 'setWorkspace' || request.type === 'switchBranch' || request.deleteWorktree === true) {
         turns.assertIdle([request.threadId])
+        runner.release?.(request.threadId)
         return workspaces.update(request)
           .then(result => {
             if (request.type === 'deleteThread') panel?.removed([request.threadId])
@@ -373,8 +442,11 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         if (!row) reject('未找到对应的步骤记录。')
         return { requestId, ok: true, text: row.text }
       }
+      if (request.type === 'historyIndex') {
+        return { requestId, ok: true, ...historyIndex(request.threadId, request.before) }
+      }
       if (request.type === 'history') {
-        return { requestId, ok: true, ...history(request.threadId, request.before, limits.historyBytes) }
+        return { requestId, ok: true, threadId: request.threadId, ...history(request.threadId, request.before, limits.historyBytes) }
       }
       if (request.type === 'snapshot' || request.type === 'refreshModels' || request.type === 'loadModels') {
         if (request.type !== 'loadModels') runner.retryHealth?.()
@@ -410,6 +482,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       clearTimeout(timer)
       // Cancel discovery and ongoing turns together within the native quit timeout.
       const stopping = turns.shutdown()
+      generators?.close()
       panel?.close()
       try { await runner.close?.() }
       finally {

@@ -134,6 +134,10 @@ export const desktopPlugins = [
   plugin('desktop.plugins', '插件管理', ['routes', 'plugins.manage'], ({ runtime }) => {
     installUiAssets(runtime)
   }, { ...page('plugins'), ...native('plugins'), required: true, recovery: true }),
+  plugin('desktop.appearance', '外观与皮肤', [], null, {
+    ...native('appearance', ['desktop.plugins']), defaultWith: 'desktop.plugins',
+    introducedAfter: DESKTOP.plugins.preAppearanceSchema,
+  }),
   plugin('desktop.home', '桌面主页', ['routes'], homePlugin, { ...native('home'), views: ['home'] }),
   plugin('desktop.ui-kit', '组件库', ['routes'], null, { ...page('ui-kit'), local: true }),
   plugin('desktop.preferences', '桌面偏好', ['routes', 'power'], ({ runtime, context }, { desktopDir, onPreferenceChange }) =>

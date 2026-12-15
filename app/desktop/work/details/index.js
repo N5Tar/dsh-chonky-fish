@@ -21,6 +21,11 @@ export function createDetails({db,workspaces,enabled}) {
     const {input,threadId,projectId} = request
     const ctx = workspaces.detailsContext(request,input.action==='git')
     const {cwd} = ctx
+    const generators = workspaces.generators
+    const writeText = (name,text)=>{
+      const thread = db.prepare('SELECT coalesce(instanceId,provider) provider,projectId FROM thread WHERE id=?').get(threadId)
+      return thread && generators?.generate(name,text,thread)
+    }
     const jobs = ()=>scripts.scoped(threadId)
     const scan = ()=>listeners(threadId,active.get(threadId)?.pid || -1,
       new Map(jobs().filter(j=>!j.finished).map(j=>[j.child.pid,j])))
@@ -46,11 +51,20 @@ export function createDetails({db,workspaces,enabled}) {
         return {}
       }
       case 'patch': return git.patch(await git.resolve(cwd,input.repository),input)
+      case 'suggestCommit':
+        return git.suggest(await git.resolve(cwd,input.repository),input,writeText)
       case 'git':
         return workspaces.withProject(projectId,async()=>{
           if (ctx.tree) await checkWorktree(ctx.base,cwd)
           check()
-          return git.act(await git.resolve(cwd,input.repository),input)
+          const path = await git.resolve(cwd,input.repository)
+          const writer = generators?.hasWriter() && writeText
+          if (writer && ['commit','commitPush','commitPushPR'].includes(input.op) && typeof input.message==='string' && !input.message.trim()) {
+            const suggestion = await git.suggest(path,input,writer).catch(()=>null)
+            check()
+            if (suggestion) return git.act(path,{...input,message:suggestion.text},writer)
+          }
+          return git.act(path,input,writer)
         })
       case 'runtime': return {
         jobs:jobs().map(({id,name,spec,finished,code,log})=>({id,name,finished,code,

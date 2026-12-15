@@ -1,3 +1,4 @@
+import '../../desktop/ui/components.js'
 import { createThreadDetails } from './details/panel.jsx'
 import { createComposer } from './composer.js'
 import { createSidebar } from './sidebar.js'
@@ -13,7 +14,6 @@ import { createTimeline, element, get, patch, providerLabel, statusLabel } from 
 const bridge = window.webkit?.messageHandlers?.work
 installLinkTooltip()
 const inspector = createInspector()
-const timeline = createTimeline(render, id => workspace.readStep(id), id => workspace.readAgent(id), inspector.close)
 const tones = { starting: 'is-accent', running: 'is-accent', waiting: 'is-warn', completed: 'is-ok', failed: 'is-danger', unknown: 'is-warn' }
 let lastSelection = window.initialWorkSelection
 let lastThread = null, lastApprovals = '', composing = false
@@ -24,6 +24,7 @@ const workspace = createWorkspace({
   maxDraftChars: get('draft').maxLength,
   changed: render,
 })
+const timeline = createTimeline(render, workspace.readStep, workspace.readAgent, inspector.close, workspace.history)
 
 const followUps = createFollowUpControls(workspace, () => composing, renderControls)
 const composer = createComposer(workspace, {
@@ -39,6 +40,12 @@ const settings = createWorkSettings(workspace, () => {
   branchToolbar.close()
   if (document.body.classList.contains('show-nav')) drawer(false)
 })
+
+window.ChonkyFishUI.enhanceAllSelects(document)
+// Keep the bell and project heading as the visible, focusable menu buttons.
+for (const host of [get('reminder'), document.querySelector('.project-picker')]) {
+  host.querySelector('.cf-dropdown-trigger').replaceChildren(...host.querySelectorAll(':scope > span, :scope > svg'))
+}
 
 // 定位只交给原生面板，无需工作进程回执。空白草稿落盘后才有可恢复的会话 ID。
 function rememberSelection({ ready, project, thread, persisted }) {
@@ -83,7 +90,7 @@ function renderDraft(view) {
   if (!draft) return
   const select = get('draftProject')
   get('projectName').textContent = project.name
-  select.title = project.path
+  select.parentElement.title = project.path
   select.disabled = !ready || busy
   const signature = JSON.stringify(state.projects)
   if (select.dataset.projects !== signature) {
@@ -107,6 +114,7 @@ function renderDraft(view) {
 function renderHealth({ state, ready, busy, thread, project, conflict, modelUnavailable, running }) {
   const provider = thread?.provider || 'codex'
   const health = state.providers?.[provider]
+  const displayName = health?.name || providerLabel[provider] || provider
   const available = health?.available === true
   for (const [id, label] of Object.entries(providerLabel)) {
     const info = state.providers?.[id]
@@ -124,7 +132,7 @@ function renderHealth({ state, ready, busy, thread, project, conflict, modelUnav
   const handoff = !running && thread?.lastProvider && thread.lastProvider !== provider
   const hints = []
   if (!running && thread?.worktreeCleaned) hints.push('工作树已清理，下次发送时将从原分支恢复。')
-  if (handoff) hints.push('切换到 ' + providerLabel[provider] + ' 后，下次发送将附上它未收到的近期对话。')
+  if (handoff) hints.push('切换到 ' + displayName + ' 后，下次发送将附上它未收到的近期对话。')
   get('handoff').hidden = !hints.length
   get('handoff').textContent = hints.join(' ')
   get('permission').textContent = (available || health?.checking) && ready ? '本机 CLI · 默认全权限' : '仅保存本机草稿'
@@ -133,8 +141,8 @@ function renderHealth({ state, ready, busy, thread, project, conflict, modelUnav
   else if (thread?.worktreeUnavailable) reason = '工作树不可用。请恢复原工作树，或选择其他已检出的分支。'
   else if (conflict) reason = '工作目录正由「' + conflict.title + '」占用，请先结束或核实该轮工作。'
   else if (modelUnavailable) reason = '所选模型或思考强度已不可用，请重新选择。'
-  else if (health?.checking) reason = '正在验证本机 ' + providerLabel[provider] + '，可以先写草稿。'
-  else if (!available) reason = health?.reason || '请在「插件」中启用 ' + providerLabel[provider] + ' 执行器。'
+  else if (health?.checking) reason = '正在验证本机 ' + displayName + '，可以先写草稿。'
+  else if (!available) reason = health?.reason || '请在「插件」中启用 ' + displayName + ' 执行器。'
   get('readiness').hidden = !reason || !ready
   get('reason').textContent = reason
   get('retry').textContent = conflict ? '查看会话' : modelUnavailable ? '选择模型' : '重新检查'
@@ -263,8 +271,9 @@ function render(reason) {
     editor.scrollTop = 0
     fitDraft()
   }
-  timeline.show(thread, view.state.threads, cwd)
+  // Restore the thread's panel width before measuring wrapped messages.
   inspector.sync(view, cwd)
+  timeline.show(thread, view.state.threads, cwd)
   details.sync(view)
   if (reason === 'focus' && thread && !get('conversation').hidden && !composing) editor.focus({ preventScroll: true })
 }

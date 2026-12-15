@@ -38,7 +38,7 @@ for (const provider of ['codex', 'agy']) {
       }
       const hello = await rpc.setup('initialize', {
         protocolVersion: 1, clientInfo: { name: 'chonkyfish_work', version: '1.0.0' },
-        clientCapabilities: {},
+        clientCapabilities: { session: { notices: {}, compaction: {} } },
       })
       assert.equal(hello.protocolVersion, 1)
       assert(hello.agentCapabilities)

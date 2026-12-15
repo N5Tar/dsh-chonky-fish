@@ -2,7 +2,7 @@ import { splitVisualBlocks } from '../markdown/algorithms/visual-blocks.js'
 import { findTerminalTurnFoldAssistantIndex, selectRetainedTurnFoldAssistantIds } from './turn-fold-replies.ts'
 
 // T3's orchestrationTimingCopy.formatDuration, with Chinese units.
-function duration(ms) {
+export function duration(ms) {
   if (ms < 1000) return Math.max(1, ms) + ' 毫秒'
   if (ms < 10000) return Math.round(ms / 100) / 10 + ' 秒'
   const total = Math.round(ms / 1000)

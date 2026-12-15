@@ -85,6 +85,11 @@ async function openCodex(t, options = {}, identity = codexAccount, result = code
     ...(options.model && { model: options.model }), ...(options.sessionId && { threadId: sessionId, excludeTurns: true }),
   })
   f.reply(thread, result)
+  if (options.text === '/compact') {
+    const prompt = await f.take('thread/compact/start')
+    assert.deepEqual(prompt.params, { threadId: sessionId })
+    return { ...f, prompt }
+  }
   const prompt = await f.take('turn/start')
   assert.deepEqual(prompt.params, {
     threadId: sessionId, input, ...(options.effort && { effort: options.effort }),
@@ -99,7 +104,7 @@ async function openCodex(t, options = {}, identity = codexAccount, result = code
 async function openAgy(t, options = {}, helloResult = acpHello, expected) {
   const f = fixture(t, 'agy', options)
   const hello = await f.take('initialize')
-  assert.deepEqual(hello.params.clientCapabilities, {})
+  assert.deepEqual(hello.params.clientCapabilities, { session: { notices: {}, compaction: {} } })
   f.reply(hello, helloResult)
   const req = await f.take('session/new')
   assert.deepEqual(req.params, { cwd, mcpServers: [] })
@@ -245,6 +250,24 @@ test('Codex limits live command buffers, preserving the tail if the final frame 
   assert.equal(row.durationMs, 250)
   assert(row.detail.length <= 2 * DESKTOP.work.maxStepChars)
   assert(row.detail.startsWith('start') && row.detail.endsWith('END'))
+})
+
+test('Codex projects typed viewed and saved images without provider bytes, URLs or prompt guesses', async t => {
+  const f = await openCodex(t)
+  f.reply(f.prompt, { turn: { id: turnId } })
+  const path = '/var/folders/x/T/图片  1#2%.PNG'
+  const item = { type: 'imageView', id: 'read', path }
+  f.send(codexEvent('item/started', { item }),
+    codexEvent('item/completed', { item }),
+    codexEvent('item/completed', { item: { type: 'imageGeneration', id: 'generated', result: 'private', savedPath: '/tmp/art.png' } }),
+    codexEvent('item/completed', { item: { type: 'imageGeneration', id: 'prompt', revisedPrompt: '/tmp/not-a-file.png' } }),
+    codexEvent('item/completed', { item: { ...item, id: 'remote', path: 'https://example.org/x.png' } }),
+    codexEnd('completed'))
+  assert.equal((await f.done).status, 'completed')
+  assert.deepEqual(f.events.filter(e => e.type === 'step').map(e => [e.status, e.viewedImagePath]), [
+    ['running', path], ['completed', path], ['completed', '/tmp/art.png'], ['completed', undefined], ['completed', undefined],
+  ])
+  assert(!JSON.stringify(f.events).includes('private'))
 })
 
 test('Codex shows only public reasoning summaries, live plans, tool text and search results', async t => {
@@ -971,4 +994,66 @@ test('composer distinguishes typed paths from explicit references and carries th
   assert.equal((await g.done).status, 'completed')
   writeFileSync(path, 'plain file, not an image')
   assert.deepEqual(promptBlocks(text, 'agy', { images: true }), [plain])
+})
+
+for (const early of [false,true]) test('Codex compact/start pairs the ACK with turn/started, early=' + early, async t => {
+  const usage = []
+  const f = await openCodex(t, { sessionId, text: '/compact', onUsage: value => usage.push(value) })
+  const started = codexEvent('turn/started', { turn: { id: turnId } })
+  const ack = { id: f.prompt.id, result: {} }
+  const item = { id: 'compact-1', type: 'contextCompaction' }
+  const tokens = { last:{totalTokens:230}, total:{totalTokens:123456}, modelContextWindow:65536 }
+  f.send(...(early ? [started,ack] : [ack,started]),
+    codexEvent('item/started', { item }),
+    codexEvent('item/completed', { item, threadId:'unrelated' }),
+    codexEvent('item/completed', { item }),
+    codexEvent('thread/tokenUsage/updated', { tokenUsage:tokens }), codexEnd('completed'))
+  assert.equal((await f.done).status,'completed')
+  assert.deepEqual(f.events.filter(e=>e.kind==='compaction').map(e=>[e.id,e.status]),[
+    ['compact-1','running'],['compact-1','completed']])
+  assert.deepEqual(usage,[{ used:230, size:65536, total:123456 }])
+})
+
+test('agy only consumes current-session compaction summaries and native window sizes', async t => {
+  const usage = []
+  const f = await openAgy(t, { onUsage: value => usage.push(value) })
+  const event = { sessionUpdate:'compaction_update', compactionId:'c-1' }
+  const chunk = { ...event, sessionUpdate:'compaction_summary_chunk', content:{ type:'text', text:'摘要' } }
+  f.send(update({ ...event, status:'in_progress' }), update(chunk),
+    acp('session/update', { sessionId:'other', update:chunk }),
+    update({ ...event, status:'completed' }), update({ sessionUpdate:'usage_update',used:330,size:32000 }))
+  f.reply(f.prompt,{stopReason:'end_turn'})
+  assert.equal((await f.done).status,'completed')
+  const rows = f.events.filter(e=>e.kind==='compaction')
+  assert.deepEqual(rows.map(e=>[e.status,e.detail]),[['running',''],['running','摘要'],['completed','摘要']])
+  assert.equal(new Set(rows.map(e=>e.id)).size,1)
+  assert.deepEqual(usage,[{ used:330, size:32000 }])
+})
+
+test('only restore trusted application context after the compacted turn ends',async t=>{
+  const f = await openCodex(t,{visualInstructions:'visual',browserInstructions:'browser'})
+  f.reply(f.prompt,{turn:{id:turnId}})
+  f.send(codexEvent('item/completed',{item:{id:'c',type:'contextCompaction'}}),codexEnd('completed'))
+  assert.equal((await f.done).status,'completed')
+  const restore = f.sent.map(line=>JSON.parse(line)).find(m=>m.method==='thread/inject_items')
+  assert.equal(restore.params.threadId,sessionId)
+  assert.deepEqual(restore.params.items.map(i=>[i.role,i.content[0].text]),[
+    ['developer','<fish_visual>visual</fish_visual>'],['developer','<fish_browser>browser</fish_browser>']])
+})
+
+for (const supported of [false,true]) test('agy manual compaction checks commands on the resumed session '+supported,async t=>{
+  const f = fixture(t,'agy',{sessionId,text:'/compact'})
+  f.reply(await f.take('initialize'),{...acpHello,agentCapabilities:{loadSession:true}})
+  const load = await f.take('session/load')
+  f.send(update({sessionUpdate:'available_commands_update',availableCommands:supported?[{name:'compact'}]:[]}))
+  f.reply(load,{sessionId})
+  if (supported) {
+    const request = await f.take('session/prompt')
+    assert.deepEqual(request.params.prompt,[{type:'text',text:'/compact'}])
+    f.reply(request,{stopReason:'end_turn'})
+    assert.equal((await f.done).status,'completed')
+  } else {
+    assert.match((await f.done).error,/compact/)
+    assert.ok(!f.sent.some(line=>JSON.parse(line).method==='session/prompt'))
+  }
 })

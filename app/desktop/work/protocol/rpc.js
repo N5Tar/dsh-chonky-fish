@@ -41,11 +41,59 @@ async function* frames(stdout, acp) {
   }
 }
 
-// One child, one turn. The caller exclusively owns process launch and termination.
+// The decoder and request sequence belong to the process. One pending read
+// bridges idle -> active so trailing frames never become the next reply.
+export class SessionTransport {
+  sequence = 0
+  #idleRead
+
+  constructor(child, provider) {
+    this.input = frames(child.stdout, provider === 'agy')
+    if (provider === 'agy') this.compactCommands = new Map()
+  }
+
+  // ACP can advertise slash commands during session/load or between turns.
+  // Remember the capability on this transport only, not across CLI restarts.
+  async read() {
+    const frame = await this.input.next()
+    const { method, params } = frame.value ?? {}
+    if (this.compactCommands && method === 'session/update' && isReference(params?.sessionId) &&
+        params.update?.sessionUpdate === 'available_commands_update') {
+      const commands = params.update.availableCommands
+      if (this.compactCommands.size >= limits.maxTurnEvents) this.compactCommands.clear()
+      this.compactCommands.set(params.sessionId, Array.isArray(commands) && commands.some(c => typeof c?.name === 'string' && c.name.trim().toLowerCase() === 'compact'))
+    }
+    return frame
+  }
+
+  next() {
+    const pending = this.#idleRead
+    this.#idleRead = undefined
+    return pending ?? this.read()
+  }
+
+  park(retire) {
+    const pending = this.#idleRead = this.read()
+    const disconnect = () => {
+      this.disconnected = true
+      retire()
+    }
+    pending.then(({ done, value }) => {
+      if (this.#idleRead !== pending) return
+      const closed = value?.method === 'thread/closed' || value?.method === 'session/closed'
+      const id = value?.params?.threadId ?? value?.params?.sessionId
+      if (done || (value.method && value.id != null) || value.method === 'account/updated' ||
+          (closed && (!id || id === this.session.sessionId))) {
+        disconnect()
+      } else this.park(retire)
+    }, disconnect)
+  }
+}
+
+// Approval state, pending calls, interrupts and abort signals last only one turn.
 // Reading frames in order keeps a result and its following updates in the same
 // chunk from overtaking one another. File and approval requests run concurrently.
 export class Connection {
-  #sequence = 0
   #pending = new Map()
   #seen = new Set()
   #timer
@@ -59,7 +107,7 @@ export class Connection {
     this.options = options
     this.signal = this.#abort.signal
     this.acp = options.provider === 'agy'
-    this.input = frames(options.child.stdout, this.acp)
+    this.transport = options.transport ?? new SessionTransport(options.child, options.provider)
   }
 
   #fail = () => this.#lost.reject(new ProtocolError('执行器连接中断。'))
@@ -109,8 +157,10 @@ export class Connection {
       signal?.removeEventListener('abort', this.#cancel)
       child.removeListener('error', this.#fail)
       child.stdin.removeListener('error', this.#fail)
-      child.stdout.destroy()
-      this.input.return().catch(() => {})
+      if (!this.options.transport) {
+        child.stdout.destroy()
+        this.transport.input.return().catch(() => {})
+      }
     }
   }
 
@@ -138,13 +188,13 @@ export class Connection {
   }
 
   send(method, params) {
-    const id = ++this.#sequence
+    const id = ++this.transport.sequence
     this.#write({ id, method, params })
     return id
   }
 
   async next() {
-    const { done, value } = await this.input.next()
+    const { done, value } = await this.transport.next()
     if (done || this.#closed) throw new ProtocolError('执行器未返回完整结果就已断开。')
     return value
   }

@@ -34,11 +34,21 @@ NSURL *WorkLinkDestination(NSString *href, NSArray<NSString *> *roots, BOOL imag
     return nil;
 }
 
+static NSString *MediaType(NSString *extension, NSData *data);
+
 // Never follow a replacement symlink between validation and opening the file.
 // Read a bounded regular file, with a matching extension and raster signature.
 NSData *WorkImageData(NSURL *file, NSString **mime) {
     NSString *ext = file.pathExtension.lowercaseString;
     if (![@[@"png", @"jpg", @"jpeg", @"gif", @"webp"] containsObject:ext]) return nil;
+    return WorkPreviewImageData(file, mime);
+}
+
+// The viewer can decode more formats than the composer's CLI attachment set.
+NSData *WorkPreviewImageData(NSURL *file, NSString **mime) {
+    NSString *ext = file.pathExtension.lowercaseString;
+    if (![@[@"png", @"jpg", @"jpeg", @"jfif", @"gif", @"webp", @"tif", @"tiff", @"avif", @"heic",
+           @"heif", @"ico", @"bmp", @"svg"] containsObject:ext]) return nil;
     int fd = open(file.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW_ANY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) return nil;
     struct stat info;
@@ -52,12 +62,16 @@ NSData *WorkImageData(NSURL *file, NSString **mime) {
     NSData *data = [handle readDataUpToLength:size error:NULL];
     [handle closeAndReturnError:NULL];
     if (data.length != size) return nil;
-    const unsigned char *b = data.bytes;
-    if ([ext isEqual:@"png"] && !memcmp(b, "\x89PNG\r\n\x1a\n", 8)) *mime = @"image/png";
-    else if (([ext isEqual:@"jpg"] || [ext isEqual:@"jpeg"]) && !memcmp(b, "\xff\xd8\xff", 3)) *mime = @"image/jpeg";
-    else if ([ext isEqual:@"gif"] && (!memcmp(b, "GIF87a", 6) || !memcmp(b, "GIF89a", 6))) *mime = @"image/gif";
-    else if ([ext isEqual:@"webp"] && !memcmp(b, "RIFF", 4) && !memcmp(b + 8, "WEBP", 4)) *mime = @"image/webp";
-    else return nil;
+    // As in the file inspector, SVG stays an isolated WebKit image document.
+    // Never load it as a page or interpolate it into the workbench DOM.
+    if ([ext isEqual:@"svg"]) {
+        NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        if (!text || [text rangeOfString:@"<svg"].location == NSNotFound) return nil;
+        *mime = @"image/svg+xml";
+    } else {
+        *mime = MediaType(ext, data);
+        if (![*mime hasPrefix:@"image/"]) return nil;
+    }
     return data;
 }
 
@@ -171,7 +185,9 @@ static NSString *MediaType(NSString *extension, NSData *data) {
     if (data.length < 12) return nil;
     const unsigned char *b = data.bytes;
     if ([extension isEqual:@"png"] && !memcmp(b, "\x89PNG\r\n\x1a\n", 8)) return @"image/png";
-    if (([extension isEqual:@"jpg"] || [extension isEqual:@"jpeg"]) && !memcmp(b, "\xff\xd8\xff", 3)) return @"image/jpeg";
+    if ([extension isEqual:@"bmp"] && !memcmp(b, "BM", 2)) return @"image/bmp";
+    if ([extension isEqual:@"ico"] && !memcmp(b, "\x00\x00\x01\x00", 4)) return @"image/x-icon";
+    if (([extension isEqual:@"jpg"] || [extension isEqual:@"jpeg"] || [extension isEqual:@"jfif"]) && !memcmp(b, "\xff\xd8\xff", 3)) return @"image/jpeg";
     if ([extension isEqual:@"gif"] && (!memcmp(b, "GIF87a", 6) || !memcmp(b, "GIF89a", 6))) return @"image/gif";
     if (([extension isEqual:@"tif"] || [extension isEqual:@"tiff"]) &&
         (!memcmp(b, "II*\0", 4) || !memcmp(b, "MM\0*", 4))) return @"image/tiff";
@@ -184,7 +200,8 @@ static NSString *MediaType(NSString *extension, NSData *data) {
         if ([extension isEqual:@"mov"]) return @"video/quicktime";
         if ([extension isEqual:@"m4a"]) return @"audio/mp4";
         if ([extension isEqual:@"avif"] && !memcmp(b+8, "avif", 4)) return @"image/avif";
-        if ([extension isEqual:@"heic"] && !memcmp(b+8, "heic", 4)) return @"image/heic";
+        if (([extension isEqual:@"heic"] || [extension isEqual:@"heif"]) &&
+            (!memcmp(b+8, "heic", 4) || !memcmp(b+8, "heix", 4) || !memcmp(b+8, "mif1", 4))) return @"image/heic";
     }
     if ([extension isEqual:@"webm"] && !memcmp(b, "\x1a\x45\xdf\xa3", 4)) return @"video/webm";
     if ([extension isEqual:@"mp3"] && (!memcmp(b, "ID3", 3) || (b[0] == 0xff && (b[1] & 0xe0) == 0xe0))) return @"audio/mpeg";

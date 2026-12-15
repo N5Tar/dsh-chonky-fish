@@ -161,7 +161,21 @@ export function createGit() {
     const text = await read(cwd,'diff',...diffFlags,...(state.base?[state.base]:[]),'--',file.path)
     return { text:text.slice(0,limits.maxPatchBytes),truncated:text.length>limits.maxPatchBytes }
   }
-  async function act(cwd,input) {
+  async function suggest(cwd,input,writeText) {
+    const state = await status(cwd)
+    const {files} = input
+    const allowed = new Set(state.entries.map(file=>file.path))
+    if (!state.repo || state.conflicts || state.version!==input.version || !Array.isArray(files) ||
+        !files.length || files.length>allowed.size || !files.every(file=>allowed.has(file))) reject(stale)
+    // Include only the tracked changes the user selected. New files may
+    // contain credentials, so use their names only.
+    const diff = await maybe(cwd,'diff',...diffFlags,...(state.head?[state.head]:[]),'--',...files)
+    const text = await writeText('commit',files.join('\n')+'\n'+diff)
+    if (!text || text.length>limits.maxCommandChars) reject('未生成提交信息，请检查文本生成器或手动输入。')
+    if ((await status(cwd)).version!==input.version) reject(stale)
+    return {text}
+  }
+  async function act(cwd,input,writeText) {
     const state = await status(cwd)
     if (state.version!==input.version) reject(stale)
     const {op,branch,message,files} = input
@@ -212,7 +226,18 @@ export function createGit() {
       await write(cwd,'push','--set-upstream',state.remote,'HEAD:refs/heads/'+dest)
     }
     if (pr) {
-      await command(cwd,state.forge,state.forge==='gh'?['pr','create','--fill']:['mr','create','--fill','--yes'],false,true)
+      const gh = state.forge==='gh'
+      let flags = ['--fill']
+      if (writeText) {
+        const range = state.base ? state.base+'..HEAD' : 'HEAD'
+        const log = await maybe(cwd,'log','--format=%s',range,'--')
+        const proposal = log && await writeText('pr',log)
+        if (proposal) {
+          const [title,...body] = proposal.split('\n')
+          flags = ['--title',title,gh?'--body':'--description',body.join('\n').trim() || title]
+        }
+      }
+      await command(cwd,state.forge,gh?['pr','create',...flags]:['mr','create',...flags,'--yes'],false,true)
       cache.delete(cwd)
     }
     return {}
@@ -257,5 +282,5 @@ export function createGit() {
     }
     return result
   }
-  return { status,patch,act,sections,resolve }
+  return { status,patch,suggest,act,sections,resolve }
 }

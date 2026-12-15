@@ -76,7 +76,7 @@ try {
   assert(!requests.includes('/popup'))
   assert(requests.includes('/a') && requests.includes('/b') && requests.includes('/redirect'))
   assert(requests.includes('/form') && requests.includes('/other'))
-  console.log('PASS FishBrowser pipe and socket, real sidebar, fitted desktop edges, pointer pixels, refs, form input, file selection, screenshots, viewport, appearance, takeover, cleanup and private host isolation')
+  console.log('PASS FishBrowser pipe and socket, background tabs, workbench reload, real sidebar, fitted desktop edges, pointer pixels, refs, form input, file selection, screenshots, viewport, appearance, takeover, cleanup and private host isolation')
 } finally {
   for (const fixture of [site, companion]) { fixture.close(); fixture.closeAllConnections() }
   rmSync(dir, { recursive: true, force: true })

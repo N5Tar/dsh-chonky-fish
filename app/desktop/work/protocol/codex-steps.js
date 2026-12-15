@@ -1,7 +1,7 @@
 // Project app-server's public v2 items into workbench rows. Never serialize
 // whole items: they may contain reasoning.content, private metadata or images.
 import { DESKTOP } from '../../../../core/contracts/spec.js'
-import { stepContent } from '../algorithms/step.js'
+import { stepContent, viewedImagePath } from '../algorithms/step.js'
 import { changePreview } from '../algorithms/change.js'
 import { isRecord, isToken } from './rpc.js'
 
@@ -29,7 +29,8 @@ function command(item, cwd) {
         return join([entry.query, local(entry.path, cwd)], ' · ')
       })
       const summary = join([...new Set(objects)], '、')
-      if (summary) return { kind, title: { read: '读取文件', list: '列出目录', search: '搜索' }[kind], summary, prefix: raw }
+      if (summary) return { kind, title: { read: '读取文件', list: '列出目录', search: '搜索' }[kind], summary, prefix: raw,
+        viewedImagePath: kind === 'read' && actions.length === 1 ? actions[0].path : undefined }
     }
   }
   return { kind: 'command', title: '执行命令', summary: raw }
@@ -94,10 +95,10 @@ function describe(item, cwd) {
     case 'plan': return { kind: 'plan', title: '制定计划', output: text(item.text) }
     case 'mcpToolCall': case 'dynamicToolCall': return tool(item)
     case 'webSearch': return search(item)
-    case 'imageView': return { kind: 'read', title: '查看图片', summary: local(item.path, cwd) }
-    case 'imageGeneration': return { kind: 'tool', title: '生成图片', summary: text(item.savedPath) || text(item.revisedPrompt) }
+    case 'imageView': return { kind: 'read', title: '查看图片', summary: local(item.path, cwd), viewedImagePath: item.path }
+    case 'imageGeneration': return { kind: 'tool', title: '生成图片', viewedImagePath: item.savedPath, summary: text(item.savedPath) || text(item.revisedPrompt) }
     case 'enteredReviewMode': case 'exitedReviewMode': return { kind: 'tool', title: '审阅', output: text(item.review) }
-    case 'contextCompaction': return { kind: 'tool', title: '压缩上下文' }
+    case 'contextCompaction': return { kind: 'compaction', title: '压缩上下文' }
     case 'sleep': return { kind: 'tool', title: '等待' }
   }
 }
@@ -119,12 +120,13 @@ export function publicChildItem(item, cwd) {
   const fields = describe(item, cwd)
   if (!fields || (['reasoning', 'plan'].includes(fields.kind) && !fields.output.trim())) return
   const { kind, prefix, output } = fields
-  const { title, summary, detail, exitCode, durationMs } = stepContent({
+  const { title, summary, detail, exitCode, durationMs, viewedImagePath } = stepContent({
     ...fields, summary: fields.summary ?? headline(output || ''), detail: join([prefix, output], '\n\n'),
     exitCode: item.exitCode, durationMs: item.durationMs,
   }, limits)
   const failed = item.success === false || ['failed', 'declined', 'cancelled'].includes(item.status)
   return { id, role: 'step', kind, title, summary, text: detail, exitCode, durationMs,
+    ...(viewedImagePath && { viewedImagePath }),
     status: failed ? 'failed' : item.status === 'inProgress' ? 'running' : 'completed' }
 }
 
@@ -196,6 +198,7 @@ export function codexSteps(rpc, agents) {
         row.kind = fields.kind
         row.title = fields.title
         row.summary = fields.summary
+        row.viewedImagePath = viewedImagePath(fields.viewedImagePath, limits)
       }
       if (fields.prefix) row.prefix = bounded(fields.prefix)
       if (fields.output) row.output = row.kind === 'edit' ? fields.output : bounded(fields.output)
@@ -226,6 +229,7 @@ export function codexSteps(rpc, agents) {
       type: 'step', id, kind: row.kind, title: row.title,
       status: !done ? 'running' : failed ? 'failed' : 'completed',
       summary: row.summary ?? headline(row.output), detail,
+      ...(row.viewedImagePath && { viewedImagePath: row.viewedImagePath }),
       ...(Number.isInteger(item?.exitCode) && { exitCode: item.exitCode }),
       ...(Number.isFinite(durationMs) && durationMs >= 0 && { durationMs }),
     }

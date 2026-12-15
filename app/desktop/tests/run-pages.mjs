@@ -315,6 +315,11 @@ await test('ChonkyFishUI.enhanceSelect 渐进增强下拉框：渲染菜单、�
     const componentsJs = await (await fetch(`${base}${DESKTOP.routes.uiComponentsJs}`)).text()
     const componentsCss = await (await fetch(`${base}${DESKTOP.routes.uiComponentsCss}`)).text()
     assert.equal(componentsCss.includes('.cf-dropdown-menu'), true, 'components.css defines .cf-dropdown-menu')
+    const { page, settingsPage, plugins, uiKitPage, uiComponentsJs, uiComponentsCss } = DESKTOP.routes
+    for (const path of [page + '?view=chat', page + '?view=social', settingsPage, plugins, uiKitPage, ROUTES.modelsPage, ROUTES.mcpPage]) {
+      const html = await (await fetch(base + path)).text()
+      assert.ok(html.includes(`src="${uiComponentsJs}"`) && html.includes(`href="${uiComponentsCss}"`), `missing dropdown assets on ${path}`)
+    }
 
     function makeNode(tag) {
       const attrs = new Map()

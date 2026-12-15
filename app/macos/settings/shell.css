@@ -1,0 +1,73 @@
+dialog.fish-preferences {
+  --pane-bg: color-mix(in srgb, var(--cf-bg-canvas) 88%, var(--cf-surface-solid));
+  --prefs-side: color-mix(in srgb, var(--cf-ink) 6%, var(--pane-bg));
+  --prefs-hover: color-mix(in srgb, var(--cf-ink) 6%, transparent);
+  --prefs-selection: color-mix(in srgb, var(--cf-ink) 11%, transparent);
+  --prefs-muted: color-mix(in srgb, var(--cf-ink) 62%, var(--pane-bg));
+  position: fixed; margin: auto; inset: var(--fish-top, 0px) 0 0;
+  padding: 0; border: 0; border-radius: 17px; box-sizing: border-box;
+  width: min(1280px, 96vw); height: min(880px, var(--fish-height, 100dvh) - 34px);
+  max-height: none; max-width: none; overflow: hidden;
+  font: 14px/1.45 var(--cf-font); color: var(--cf-ink); text-align: left;
+  background: var(--pane-bg); box-shadow: 0 0 0 1px var(--cf-ring-strong), var(--cf-shadow-modal);
+}
+.fish-preferences::backdrop {
+  background: rgba(20,24,35,.12); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.fish-preferences .prefs-layout { height: 100%; display: grid; grid-template-columns: clamp(177px, 18.6vw, 240px) minmax(0,1fr); }
+.fish-preferences .prefs-sidebar {
+  padding: 11px 8px; border-right: 1px solid var(--cf-ring-strong); overflow: auto;
+  background: var(--prefs-side); color: var(--prefs-muted);
+}
+.prefs-sidebar nav { display: grid; gap: 3px; }
+.prefs-sidebar nav small { margin: 14px 9px 1px; font-size: 12px; font-weight: 520; }
+.prefs-sidebar nav small:has(+ button[hidden]) { display:none; }
+.prefs-sidebar nav button, .prefs-title button, .prefs-sidebar .prefs-search {
+  display: flex; align-items: center; gap: 9px; padding: 0 11px; height: 33px;
+  background: transparent; color: inherit; cursor: pointer; font: inherit;
+  border: 0; border-radius: 9px; white-space: nowrap; text-align: left;
+}
+.prefs-sidebar nav button:is(:hover,.focused), .prefs-title button:hover { background: var(--prefs-hover); color: var(--cf-ink); }
+.prefs-sidebar nav button[aria-current] { background: var(--prefs-selection); color: var(--cf-ink); font-weight: 550; }
+.prefs-sidebar svg, .prefs-title svg { width:16px; height:16px; flex:none; stroke:currentColor; stroke-width:1.65; fill:none; stroke-linecap:round; stroke-linejoin:round; }
+.prefs-sidebar .prefs-search { margin-bottom: 8px; cursor: text; }
+.prefs-sidebar .prefs-search:focus-within { box-shadow: 0 0 0 2px var(--cf-focus-ring); background: var(--pane-bg); }
+.prefs-sidebar .prefs-search input {
+  appearance: none; background: transparent; border: none; border-radius: 0;
+  font: inherit; outline: none; height: auto; width: 100%; min-width: 0; padding: 0; color: var(--cf-ink);
+}
+.prefs-sidebar kbd { font: 12px/18px var(--cf-font); width: 18px; flex: none; text-align: center; border-radius: 4px; background: var(--prefs-hover); }
+.prefs-none { padding: 10px; font-size: 13px; }
+.prefs-content { display:flex; flex-direction:column; min-height:0; min-width:0; }
+.prefs-title {
+  height: 49px; flex: none; display:flex; align-items:center; padding: 0 11px 0 20px;
+  gap: 12px; border-bottom: 1px solid var(--cf-ring-strong); color: var(--prefs-muted);
+}
+.prefs-title strong { font-weight: 530; color: var(--cf-ink); }
+.prefs-title button { margin-left: auto; padding: 0 8px; }
+.prefs-title button:focus:not(:focus-visible) { outline: none; }
+.prefs-title button:focus-visible { outline: 1px solid var(--cf-ring-strong); }
+.prefs-body { flex:1; min-height:0; }
+.prefs-body > [data-panel] { height:100%; overflow-y:auto; overscroll-behavior:contain; }
+.prefs-layout [hidden] { display:none !important; }
+.prefs-group { width: min(850px, 92%); margin: 30px auto; }
+.prefs-group h2 { font: 600 16px/1.5 var(--cf-font); margin: 0 14px 13px; }
+.prefs-group label {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap: 12px;
+  padding: 16px; background: var(--prefs-side); border-radius: 12px; border: 1px solid var(--cf-ring);
+}
+.prefs-group label small { display:block; margin-top:4px; font-size:12px; color:var(--prefs-muted); }
+.prefs-group label .cf-dropdown { flex: 0 1 170px; --cf-control-h: 30px; }
+@media (max-width: 740px) {
+  .fish-preferences .prefs-layout { grid-template-columns: 140px minmax(0,1fr); }
+  .prefs-sidebar .prefs-search { padding-inline: 6px; }
+}
+@media (max-width: 560px) {
+  .fish-preferences .prefs-layout { grid-template-columns: 100%; grid-template-rows: auto minmax(0,1fr); }
+  .fish-preferences .prefs-sidebar { padding-block: 5px; }
+  .prefs-sidebar nav small { display: none; }
+  .prefs-sidebar nav { display: flex; overflow-x: auto; }
+  .prefs-sidebar nav button { padding: 0 8px; font-size: 12px; gap: 4px; }
+  .prefs-sidebar .prefs-search { margin-bottom: 3px; height: 25px; }
+  .prefs-title { height: 36px; }
+}

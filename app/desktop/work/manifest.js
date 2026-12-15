@@ -18,6 +18,8 @@ export const workBrowser = entry('work.browser', '内嵌浏览器', 'workBrowser
 export const workAutomation = entry('work.browser.automation', '网页自动化', 'workAutomation',
   ['work.automate', 'work.read'], [workBrowser.id], initial)
 const execution = ['work.execute', 'work.read', 'work.edit', 'network', 'process']
+export const workTerminal = entry('work.terminal', '内嵌终端', 'workTerminal', execution,
+  [workInspector.id], { ...initial, introducedAfter: DESKTOP.plugins.preTerminalSchema })
 export const providers = Object.freeze({
   codex: entry('work.codex', 'Codex 执行器', 'codex', execution, [workWindow.id]),
   agy: entry('work.agy', 'agy 执行器', 'agy', execution, [workWindow.id]),
@@ -32,4 +34,4 @@ export const workDetails = entry('work.details', '会话详情与项目操作', 
   { ...initial, introducedAfter: DESKTOP.plugins.preDetailsSchema })
 export const workNotice = entry('work.notice', '鱼鱼工作提醒', 'workNotice', ['work.notify'], [workWindow.id, 'pet.avatar'])
 export const workPlugins = Object.freeze([workWindow, workVisual, workInspector, workFiles, workBrowser,
-  workAutomation, ...Object.values(providers), workNotice, workAttachments, workDictation, workDetails])
+  workAutomation, ...Object.values(providers), workNotice, workAttachments, workDictation, workDetails, workTerminal])

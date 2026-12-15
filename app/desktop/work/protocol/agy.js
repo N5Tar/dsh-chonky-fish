@@ -52,25 +52,32 @@ async function selectModel(rpc, result, id, model) {
     // The current family's thought_level options say nothing about another
     // family. Config-only resume can still request a full ID and verify it.
     const available = names.includes(model) || (listed ?? names.some(name => model.startsWith(name + '-')))
-    if (!available) throw new ProtocolError('指定的 agy 模型不可用。')
+    // An explicit custom ID may be absent from discovery. Still require ACP
+    // to acknowledge the exact selection before submitting any prompt.
+    if (!available && !rpc.options.customModel) throw new ProtocolError('指定的 agy 模型不可用。')
     const changed = await rpc.setup('session/set_config_option', { sessionId: id, configId: picker.id, value: model })
     if (confirmedModel(changed, id) !== model) throw new ProtocolError('agy 未确认指定模型。')
-  } else if (listed) {
+  } else if (listed || rpc.options.customModel) {
     // Legacy ACP acknowledges set_model with an empty result.
     const changed = await rpc.setup('session/set_model', { sessionId: id, modelId: model })
     const actual = confirmedModel(changed, id)
-    if (actual && actual !== model) throw new ProtocolError('agy 未确认指定模型。')
+    if ((actual || !listed) && actual !== model) throw new ProtocolError('agy 未确认指定模型。')
   } else throw new ProtocolError('指定的 agy 模型不可用。')
   return model
 }
 
-async function openSession(rpc) {
+export async function openSession(rpc) {
   const { sessionId, model, cwd } = rpc.options
+  if (rpc.options.transport?.session) {
+    const previous = rpc.options.transport.session
+    rpc.session(previous.sessionId, previous.model, 'agy')
+    return previous
+  }
   const hello = await rpc.setup('initialize', {
     protocolVersion: 1,
     clientInfo: { name: 'chonkyfish_work', title: '大肥鱼工作台', version: '1.0.0' },
     // agy owns files, commands and permissions. No editor-side replacements.
-    clientCapabilities: {},
+    clientCapabilities: { session: { notices: {}, compaction: {} } },
   })
   const caps = hello.agentCapabilities
   if (hello.protocolVersion !== 1 || !isRecord(caps) ||
@@ -88,11 +95,24 @@ async function openSession(rpc) {
   if (result.cwd != null && result.cwd !== cwd) throw new ProtocolError('agy 返回的工作目录与所选项目不一致。')
   const id = result.sessionId ?? sessionId
   if (!isReference(id) || (sessionId && id !== sessionId)) throw new ProtocolError('agy 会话不匹配。')
+  if (rpc.options.textOnly) {
+    const mode = option(result.configOptions, 'mode')
+    if ((mode?.currentValue ?? result.modes?.currentModeId) !== 'default') {
+      if (!mode && result.modes) await rpc.setup('session/set_mode', { sessionId: id, modeId: 'default' })
+      else {
+        const changed = await rpc.setup('session/set_config_option', { sessionId: id, configId: mode?.id || 'mode', value: 'default' })
+        const confirmed = option(changed.configOptions, 'mode')?.currentValue
+        if (confirmed && confirmed !== 'default') throw new ProtocolError('未能切换到默认模式。')
+      }
+    }
+  }
   const current = await selectModel(rpc, result, id, model)
   rpc.session(id, current, 'agy')
   const version = /^v?(\d+)\.(\d+)\./.exec(hello.agentInfo?.version)
   const supportsSteer = !!version && (+version[1] > 1 || (+version[1] === 1 && +version[2] >= 5))
-  return { supportsSteer, images: caps.promptCapabilities?.image === true }
+  const capabilities = { supportsSteer, images: caps.promptCapabilities?.image === true }
+  if (rpc.options.transport) rpc.options.transport.session = { ...rpc.identity, ...capabilities }
+  return capabilities
 }
 
 // ACP tool calls are executed by agy. Diffs are reports, never write instructions.
@@ -216,7 +236,19 @@ export async function agy(rpc) {
   }
   const { supportsSteer, images } = await openSession(rpc)
   const input = text => promptBlocks(text, 'agy', { attachments: rpc.options.attachments, images })
+  const compactions = new Map()
   const { sessionId } = rpc.identity
+  const compact = rpc.options.text.trim() === '/compact'
+  if (compact) {
+    const commands = rpc.transport.compactCommands
+    const unavailable = '当前 agy 会话未提供 /compact 命令，未发送消息。'
+    rpc.deadline(DESKTOP.work.acpCommandsTimeoutMs, unavailable)
+    while (!commands.has(sessionId)) {
+      const message = await rpc.next()
+      if (message.id != null) rpc.unsupported(message)
+    }
+    if (!commands.get(sessionId)) throw new ProtocolError(unavailable)
+  }
   const prompt = []
   // ACP has no developer context field. Leave native slash commands first.
   if (rpc.options.visualInstructions && !rpc.options.text.trimStart().startsWith('/')) {
@@ -247,7 +279,7 @@ export async function agy(rpc) {
     prompts.set(request, inputId)
     deferred.add(inputId)
   }
-  rpc.options.onSteerReady?.(supportsSteer ? steer : null)
+  rpc.options.onSteerReady?.(supportsSteer && !compact ? steer : null)
   for (;;) {
     const msg = await stream.next()
     if (!msg.method && prompts.has(msg.id)) {
@@ -284,8 +316,25 @@ export async function agy(rpc) {
       const kind = event?.sessionUpdate
       const isText = ['agent_message_chunk', 'agent_message', 'agent_thought_chunk', 'agent_thought'].includes(kind)
       const newTool = ['tool_call', 'tool_call_update'].includes(kind) && !tools.has(event.toolCallId)
+      if (kind === 'compaction_update' || kind === 'compaction_summary_chunk') {
+        if (!isToken(event.compactionId)) continue
+        stream.close()
+        const id = 'compaction:' + event.compactionId
+        const previous = compactions.get(id)
+        if (previous && previous.status !== 'running') continue
+        const status = ['completed', 'failed', 'cancelled'].includes(event.status) ? event.status : 'running'
+        let detail = previous?.detail || ''
+        if (Array.isArray(event.summary)) detail = event.summary.filter(c => c?.type === 'text').map(c => c.text).join('\n')
+        if (kind === 'compaction_summary_chunk' && event.content?.type === 'text') detail += event.content.text
+        if (typeof event.error === 'string' && event.error) detail += '\n' + event.error
+        const step = { type: 'step', id, kind: 'compaction', title: '压缩上下文', status,
+          detail: detail.slice(0, DESKTOP.work.maxStepChars).toWellFormed() }
+        compactions.set(id, step)
+        rpc.emit(step)
+        continue
+      }
       if (kind === 'usage_update') {
-        if (Number.isFinite(event.used) && Number.isFinite(event.size)) rpc.options.onUsage?.({ used:event.used, size:event.size })
+        if (Number.isFinite(event.used)) rpc.options.onUsage?.({ used:event.used, size:event.size })
         stream.close()
         boundary = true
       }

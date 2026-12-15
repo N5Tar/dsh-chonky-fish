@@ -1,51 +1,16 @@
 import React from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { Copy, Maximize2, Minimize2, PanelRightClose, Plus } from 'lucide-react'
+import { Tabs, Launcher } from './inspector-tabs.jsx'
+import { afterClosing, isWebTab, moveTabs, nextTerminalNumber } from './algorithms/inspector-tabs.js'
 import { destination } from './markdown/algorithms/destination.js'
 import { inspectorWidth } from './algorithms/inspector.js'
-import { Tool, nameOf } from './inspector-tools.jsx'
+import { startTerminals } from './terminal/session.js'
 import { FileExplorer, FileTools, mountFile } from './file-panel.jsx'
 import { Browser, postBrowser } from './browser-panel.jsx'
 import { startBrowserAutomation } from './browser-automation.js'
 
 const get = id => document.getElementById(id)
-
-function tabName(tab) {
-  return tab.path ? nameOf(tab.path) : tab.title || (tab.url ? new URL(tab.url).host : '新标签页')
-}
-
-// A system menu stays above the native web/Quick Look surface without
-// detaching it, so opening the tab picker doesn't disrupt focus or playback.
-function Tabs({ state, select, remove, close, toggle, add }) {
-  const { active, tabs, full } = state
-  const expand = full ? '恢复并排' : '展开侧栏'
-  function choose(event) {
-    const key = event.target.value
-    if (key === 'new') add?.()
-    else if (key === 'close') remove(active)
-    else if (key === 'expand') toggle()
-    else select(tabs.find(tab => tab.key === key))
-  }
-  return <>
-    {add && <Tool label="新建浏览器标签页" icon={Plus} data-action="new" onClick={add} />}
-    <label className="tab-picker" title={'切换标签页 · ' + tabName(active)}>
-      <Copy aria-hidden="true" /><span aria-hidden="true">{tabs.length}</span>
-      <select aria-label="侧栏标签页" value={active.key} onChange={choose}>
-        <optgroup label="标签页">
-          {tabs.map(tab => <option key={tab.key} value={tab.key} title={tab.path || tab.url}>{tabName(tab)}</option>)}
-        </optgroup>
-        <optgroup label="操作">
-          {add && <option value="new">新建浏览器标签页</option>}
-          {!active.tree && <option value="close">关闭当前标签页</option>}
-          <option value="expand">{expand}</option>
-        </optgroup>
-      </select>
-    </label>
-    <Tool label={expand} icon={full ? Minimize2 : Maximize2} data-action="expand" onClick={toggle} />
-    <Tool label="关闭侧栏" icon={PanelRightClose} onClick={close} />
-  </>
-}
 
 // Native contributions have separate ports. No page listeners, globals or
 // React roots exist until at least one panel plugin has actually started.
@@ -60,25 +25,28 @@ export function createInspector() {
     dispose,
     sync(view, cwd) {
       const ports = window.webkit?.messageHandlers
-      const files = !!ports?.workFiles, browser = !!ports?.workBrowser
+      const files = !!ports?.workFiles, browser = !!ports?.workBrowser, terminal = !!ports?.workTerminal
       const automation = browser && !!ports?.workAutomation
-      const key = [files, browser, automation].join('/')
+      const key = [files, browser, automation, terminal].join('/')
       if (instance?.key !== key || view.disconnected) dispose()
-      if (view.disconnected || (!files && !browser)) return
-      instance ??= startInspector({ key, withFiles: files, withBrowser: browser, withAutomation: automation })
+      if (!view.ready || view.disconnected || (!files && !browser && !terminal)) return
+      instance ??= startInspector({ key, withFiles: files, withBrowser: browser, withAutomation: automation, withTerminal: terminal })
       instance.sync(view, cwd)
     },
   }
 }
 
-function startInspector({ key, withFiles, withBrowser, withAutomation }) {
+const liveTurn = thread => ['starting','running','waiting'].includes(thread?.status) ? thread.turnId : null
+
+function startInspector({ key, withFiles, withBrowser, withAutomation, withTerminal }) {
   const panel = get('inspector'), body = get('inspectorBody'), grip = get('inspectorGrip')
   const toggle = get('toggleInspector'), files = get('showFiles'), web = get('showBrowser')
   const tabs = createRoot(get('inspectorTabs'))
   const sessions = new Map()
   let state, current, root, viewer
   const lifetime = new AbortController()
-  const automation = withAutomation ? startBrowserAutomation({ current: () => state, show, select, add, remove }) : null
+  const terminals = withTerminal ? startTerminals(open) : null
+  const automation = withAutomation ? startBrowserAutomation({ current: () => state, session: id => sessions.get(id), show, select, add, remove }) : null
   files.hidden = !withFiles
   web.hidden = !withBrowser
   function clear() {
@@ -90,27 +58,51 @@ function startInspector({ key, withFiles, withBrowser, withAutomation }) {
   function show() {
     const active = state?.visible ? state.active : null
     get('inspectorNote').hidden = true
-    panel.hidden = !active
+    panel.hidden = !state?.visible
     panel.classList.toggle('is-wide', !!state?.full)
-    toggle.setAttribute('aria-expanded', String(!!active))
+    toggle.setAttribute('aria-expanded', String(!panel.hidden))
     files.setAttribute('aria-pressed', String(!!active?.tree))
-    web.setAttribute('aria-pressed', String(!!active && !active.path && !active.tree))
+    web.setAttribute('aria-pressed', String(isWebTab(active)))
     const docking = active && automation?.isFloating(active)
     if (!docking) automation?.sync(active)
-    if (!active) { clear(); tabs.render(null); return }
-    tabs.render(<Tabs state={state} select={select} remove={remove} close={close}
-      add={withBrowser ? () => openBrowser('') : null} toggle={() => { state.full = !state.full; show() }} />)
+    if (panel.hidden) { clear(); tabs.render(null); return }
+    const actions = {
+      browser: withBrowser && (() => openBrowser('')),
+      files: withFiles && !state.unavailable && openFiles,
+      terminal: withTerminal && (() => {
+        const number = nextTerminalNumber(state.tabs)
+        add({ terminal: true, number, cwd: state.terminalCwd, title: '终端 ' + number })
+      }),
+    }
+    tabs.render(<Tabs key={state.key} state={state} actions={actions} select={select} remove={remove}
+      close={close} duplicate={tab => openBrowser(tab.url, true)} toggle={() => { state.full = !state.full; show() }}
+      keep={tab => { tab.preview = false; show() }} move={(moving, target) => {
+        state.tabs = moveTabs(state.tabs, moving, target)
+        for (const tab of moving) tab.preview = false
+        show()
+      }} />)
+    if (!active) {
+      if (current !== state) {
+        clear()
+        current = state
+        root = createRoot(body)
+      }
+      root.render(<Launcher actions={actions}/>)
+      return
+    }
     if (current !== active) {
       clear()
       current = active
       const node = document.createElement('div')
       node.className = 'preview-body'
       body.append(node)
-      if (active.path) {
+      if (active.terminal) viewer = terminals.mount(active, node)
+      else if (active.path) {
         root = createRoot(get('inspectorActions'))
         viewer = mountFile(node, active, open)
       } else root = createRoot(node)
     }
+    if (active.terminal) return
     if (active.tree) root.render(<FileExplorer state={state} open={open} />)
     else if (active.path) {
       root.render(<FileTools active={active} state={state} viewer={viewer} />)
@@ -132,54 +124,64 @@ function startInspector({ key, withFiles, withBrowser, withAutomation }) {
     if (!get('review').hidden && get('conversation').hidden) get('return').click()
     state.active = tab
     state.visible = true
-    if (!tab.path && !tab.tree) {
+    if (isWebTab(tab)) {
       state.lastWeb = tab
       tab.dismissed = false
     }
     show()
   }
   function release(tab) {
-    if (!tab.tree && !tab.path) postBrowser({ action: 'close', tab: tab.key }).catch(() => {})
+    if (tab.terminal) terminals.close(tab)
+    if (isWebTab(tab)) postBrowser({ action: 'close', tab: tab.key }).catch(() => {})
   }
-  function remove(tab) {
-    const i = state.tabs.indexOf(tab)
-    if (i < 0 || tab.tree) return
-    state.tabs.splice(i, 1)
-    if (state.target === tab) state.target = null
-    if (state.lastWeb === tab) state.lastWeb = state.tabs.findLast(t => !t.path && !t.tree)
-    if (state.active === tab) {
-      state.active = state.tabs[i] || state.tabs[i - 1]
-      if (!state.active) { state.visible = false; show() }
-      else if (state.visible) select(state.active)
+  function remove(value, owner = state) {
+    const removed = owner.tabs.filter(t => Array.isArray(value) ? value.includes(t) : t === value)
+    if (!removed.length) return
+    const selected = removed.includes(owner.active)
+    Object.assign(owner, afterClosing(owner.tabs, owner.active, removed))
+    if (removed.includes(owner.target)) owner.target = null
+    if (removed.includes(owner.lastWeb)) owner.lastWeb = owner.tabs.findLast(isWebTab)
+    if (!owner.tabs.length) { owner.visible = false; owner.full = false }
+    if (owner === state) {
+      if (selected && owner.visible && owner.active) select(owner.active)
       else show()
-    } else show()
-    release(tab)
+    }
+    removed.forEach(release)
   }
-  function add(values, reveal = true) {
+  function add(values, reveal = true, owner = state) {
     const tab = { key: crypto.randomUUID(), ...values }
-    state.tabs.push(tab)
-    if (reveal) select(tab)
+    const index = tab.preview ? owner.tabs.findIndex(t => t.preview) : -1
+    if (index >= 0) owner.tabs[index] = tab
+    else owner.tabs.push(tab)
+    if (!reveal && owner === state && owner.visible) show()
+    if (reveal && owner === state) select(tab)
     return tab
   }
-  function openBrowser(url) {
-    const existing = url && state.tabs.find(t => t.url === url)
+  function openFiles() {
+    const tree = state.tabs.find(t => t.tree)
+    if (tree) select(tree)
+    else add({ tree: true, title: '文件', key: 'files' })
+  }
+  function openBrowser(url, duplicate = false) {
+    const existing = !duplicate && url && state.tabs.find(t => t.url === url)
     if (existing) return select(existing)
     // Never evict another thread's live page or unsent form.
-    if (state.tabs.filter(t => !t.path && !t.tree).length >= __WORK_BROWSER_TABS__) {
+    if (state.tabs.filter(isWebTab).length >= __WORK_BROWSER_TABS__) {
       select(state.lastWeb)
       get('inspectorNote').hidden = false
       return
     }
     add({ url })
   }
-  function open(href, line) {
+  function open(href, line, preview = false) {
     if (!state) return
     const target = destination(href, state.cwd)
     if (!target || (target.path ? !withFiles : !withBrowser)) return
     if (!target.path) return openBrowser(target.href)
     const at = Number.isSafeInteger(line) && line > 0 ? line : target.line
     const existing = state.tabs.find(t => t.path === target.path)
-    if (!existing) return add({ ...target, line: at })
+    if (!existing) return add({ ...target, line: at, preview })
+    if (!preview) existing.preview = false
     if (at) existing.line = at
     select(existing)
     if (at) viewer?.goToLine(at)
@@ -187,7 +189,7 @@ function startInspector({ key, withFiles, withBrowser, withAutomation }) {
   window.openWorkPreview = open
   const browserChanged = details => {
     for (const saved of sessions.values()) {
-      const tab = saved.tabs.find(t => t.key === details.tab && !t.path && !t.tree)
+      const tab = saved.tabs.find(t => t.key === details.tab && isWebTab(t))
       if (!tab) continue
       Object.assign(tab, { error: '', ...details })
       if (saved === state && (state.visible || state.target === tab)) show()
@@ -195,11 +197,11 @@ function startInspector({ key, withFiles, withBrowser, withAutomation }) {
     }
   }
   if (withBrowser) window.workBrowserChanged = browserChanged
-  if (withFiles) files.onclick = () => state && state.visible && state.active.tree ? close() : select(state?.tabs[0])
+  if (withFiles) files.onclick = () => state && (state.visible && state.active?.tree ? close() : openFiles())
   if (withBrowser) web.onclick = () => {
     if (!state) return
     const preferred = state.target || state.lastWeb
-    if (state.visible && state.active === preferred) close()
+    if (preferred && state.visible && state.active === preferred) close()
     else if (preferred) select(preferred)
     else openBrowser('')
   }
@@ -207,10 +209,14 @@ function startInspector({ key, withFiles, withBrowser, withAutomation }) {
     if (!state) return
     if (state.visible) close()
     else if (state.tabs.length) select(state.active || state.tabs[0])
-    else if (withBrowser) openBrowser('')
+    else {
+      if (!get('review').hidden && get('conversation').hidden) get('return').click()
+      state.visible = true
+      show()
+    }
   }
   document.addEventListener('keydown', event => {
-    if (panel.hidden || event.key !== 'Escape' || event.isComposing || document.querySelector('dialog:modal') ||
+    if (panel.hidden || event.defaultPrevented || event.key !== 'Escape' || event.isComposing || document.querySelector('dialog:modal') ||
         document.body.classList.contains('show-nav') || !get('modelMenu').hidden || !get('branchMenu').hidden ||
         !get('workspaceMenu').hidden || event.target.closest('input,textarea,select,[contenteditable]')) return
     event.preventDefault()
@@ -240,6 +246,7 @@ function startInspector({ key, withFiles, withBrowser, withAutomation }) {
     automation?.dispose()
     clear()
     for (const entry of sessions.values()) entry.tabs.forEach(release)
+    terminals?.dispose()
     sessions.clear()
     state = null
     tabs.unmount()
@@ -249,34 +256,45 @@ function startInspector({ key, withFiles, withBrowser, withAutomation }) {
     grip.onpointerdown = grip.onpointermove = grip.onkeydown = grip.ondblclick = null
     panel.hidden = get('inspectButtons').hidden = true
   }
-  function sync({ project, thread, state: snapshot }, cwd) {
+  function sync({ project, thread, state: snapshot, localDrafts = [] }, cwd) {
     const key = thread?.id || project?.id
     const enabled = !!(key && cwd)
     get('inspectButtons').hidden = !enabled
     files.disabled = !!(project?.unavailable || thread?.worktreeUnavailable || thread?.worktreeCleaned)
-    for (const [id, entry] of sessions) {
-      if (id === key ? entry.cwd !== cwd || entry.unavailable !== files.disabled :
-          !snapshot.threads.some(t => t.id === id) && !snapshot.projects.some(p => p.id === id)) {
+    // A running thread may never have been selected (e.g. a queued turn).
+    // Reconcile all live owners from the same snapshot, independently of focus.
+    const threads = new Map([...localDrafts, ...snapshot.threads].map(t => [t.id, t]))
+    const projects = new Map(snapshot.projects.map(p => [p.id, p]))
+    const owners = new Set(sessions.keys())
+    if (enabled) owners.add(key)
+    if (automation) for (const t of threads.values()) if (liveTurn(t)) owners.add(t.id)
+    const previousTurn = state?.turn
+    for (const id of owners) {
+      const t = id === key ? thread : threads.get(id)
+      const p = id === key ? project : projects.get(t?.projectId || id)
+      const path = id === key ? cwd : t?.worktreePath || p?.path
+      const unavailable = !!(p?.unavailable || t?.worktreeUnavailable || t?.worktreeCleaned)
+      let entry = sessions.get(id)
+      if (entry && (entry.cwd !== path || entry.unavailable !== unavailable)) {
         entry.tabs.forEach(release)
         sessions.delete(id)
+        entry = null
       }
-    }
-    if (enabled && !sessions.has(key)) {
-      const tree = withFiles ? { tree: true, title: '文件', key: 'files' } : null
-      sessions.set(key, { key, cwd, unavailable: files.disabled, tabs: tree ? [tree] : [], active: tree, expanded: new Set() })
+      if (!path) continue
+      if (!entry) {
+        entry = { key: id, cwd: path, unavailable, tabs: [], expanded: new Set() }
+        sessions.set(id, entry)
+      }
+      entry.terminalCwd = unavailable ? p?.path : path
+      entry.provider = t?.provider === 'agy' ? 'agy' : 'Codex'
+      const turn = liveTurn(t)
+      if (entry.turn === turn) continue
+      entry.turn = turn
+      automation?.releaseTarget(entry)
+      for (const tab of entry.tabs) tab.generation = (tab.generation || 0) + 1
     }
     const next = enabled ? sessions.get(key) : null
-    const turn = ['starting','running','waiting'].includes(thread?.status) ? thread.turnId : null
-    if (next) next.provider = thread?.provider === 'agy' ? 'agy' : 'Codex'
-    if (state !== next || (next && next.turn !== turn)) {
-      if (next && next.turn !== turn) {
-        next.turn = turn
-        next.target = null
-        for (const tab of next.tabs) {
-          tab.agent = null
-          tab.generation = (tab.generation || 0) + 1
-        }
-      }
+    if (state !== next || previousTurn !== next?.turn) {
       state = next
       show()
     }

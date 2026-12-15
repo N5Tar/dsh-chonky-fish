@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readdirSync, readSync, realpathSync, rmSync } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { DESKTOP } from '../../../core/contracts/spec.js'
@@ -32,13 +32,18 @@ function readPage(path) {
   finally { if (fd !== undefined) closeSync(fd) }
 }
 
-export function createVisualSession(tool, onEvent, signal) {
+export function createVisualSession(tool, onEvent, signal, previous) {
   const fallback = { instructions: visualInstructions(false), onEvent }
   if (!tool || !isAbsolute(tool) || basename(tool) !== files.workVisual) return fallback
   let directory, owner
   try {
     if (!lstatSync(tool).isFile()) return fallback
-    directory = mkdtempSync(join(realpathSync(tmpdir()), files.visualTempPrefix))
+    // The CLI retains its environment. Recreate the private path exclusively,
+    // with a fresh owner, callbacks and lifetime for each turn.
+    if (previous) {
+      mkdirSync(previous, { mode: 0o700 })
+      directory = previous
+    } else directory = mkdtempSync(join(realpathSync(tmpdir()), files.visualTempPrefix))
     owner = lstatSync(directory)
   } catch { return fallback }
   const seen = new Set()

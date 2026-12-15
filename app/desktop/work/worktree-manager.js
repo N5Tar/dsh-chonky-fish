@@ -9,7 +9,7 @@ const eligible = status => status === 'clean' || status === 'linked'
 
 // The renderer can only select opaque IDs from the latest inspection. Paths,
 // filesystem identities and the owning checkout stay in the work process.
-export function worktreeManager({ db, transaction, root, available, bind, checkFree, withProject }) {
+export function worktreeManager({ db, transaction, root, available, bind, checkFree, withProject, release }) {
   const projects = db.prepare('SELECT * FROM project ORDER BY rowid')
   const owners = db.prepare(`SELECT c.*,h.projectId,h.turnId,h.draft <> '' AS hasDraft,
       EXISTS(SELECT 1 FROM turn t WHERE t.threadId=h.id AND t.status IN ${locked}) AS active
@@ -86,10 +86,12 @@ export function worktreeManager({ db, transaction, root, available, bind, checkF
       const { status, owner } = inspect(tree, project, target, roots, owners.all())
       if (!eligible(status) || checkoutId !== owner?.id || turnId !== owner?.turnId) reject(stale)
       checkFree(target)
+      return owner
     }
     removing = tree.path
     try {
-      verify(tree)
+      const owner = verify(tree)
+      if (owner) await release?.(owner.threadId)
       await removeWorktree(project.path, tree.path, verify)
       if (checkoutId) transaction(() => {
         if (!markCleaned.run(randomUUID(), checkoutId).changes) reject(stale)

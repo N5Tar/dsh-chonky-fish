@@ -11,10 +11,12 @@ function cachePath(directory, provider) {
   const parent = join(directory, files.workDirectory)
   const stat = lstatSync(parent)
   if (!stat.isDirectory() || stat.uid !== process.getuid() || stat.mode & 0o077) throw new Error()
-  return join(parent, files.workModelCaches[provider])
+  const [driver, instance] = provider.split('.')
+  if (!/^(codex|agy)(?:\.[a-zA-Z0-9_-]+)?$/.test(provider)) throw new Error()
+  return join(parent, files.workModelCaches[driver] + (instance ? '.' + Buffer.from(instance).toString('hex') : ''))
 }
 
-export function readModelCache(directory, provider) {
+export function readModelCache(directory, provider, generation) {
   if (!directory) return
   try {
     const path = cachePath(directory, provider)
@@ -26,15 +28,15 @@ export function readModelCache(directory, provider) {
       const data = Buffer.alloc(stat.size + 1)
       if (readSync(fd, data) !== stat.size) return
       const record = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data.subarray(0, stat.size)))
-      if (record?.provider === provider) return record.models
+      if (record?.provider === provider && record.generation === generation) return record.models
     } finally { closeSync(fd) }
   } catch { /* Cold start. */ }
 }
 
-export function writeModelCache(directory, provider, models) {
+export function writeModelCache(directory, provider, models, generation) {
   // Bound fresh lists as well. A single oversized CLI response must not fill
   // the native snapshot pipe or supersede a usable list in memory.
-  const data = JSON.stringify({ provider, models })
+  const data = JSON.stringify({ provider, models, generation })
   if (Buffer.byteLength(data) > work.maxModelCacheBytes) throw new Error()
   if (!directory) return
   try {

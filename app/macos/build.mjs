@@ -4,7 +4,9 @@ import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { buildSync } from 'esbuild'
 import { petBuildConfig } from './native-plugin-config.mjs'
+import { buildAppearance } from './appearance/build.mjs'
 import { buildWorkPage } from './work/build.mjs'
+import { buildWorkShell } from './build-work-shell.mjs'
 import { buildWorkFiles } from './build-work-files.mjs'
 import { buildWorkVisual } from './build-work-visual.mjs'
 import { buildWorkBrowser } from './build-work-browser.mjs'
@@ -60,9 +62,11 @@ if (iconutil.status !== 0) throw new Error(iconutil.stderr?.toString() || 'iconu
 
 writeFileSync(join(here, '.build/PetBuildConfig.h'), petBuildConfig())
 buildWorkFiles(macos)
+buildWorkShell(macos)
 buildWorkVisual(macos)
 buildWorkBrowser(macos)
 buildWorkPage(join(resources, 'work.html'))
+buildAppearance(resources)
 
 writeFileSync(join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -90,6 +94,7 @@ const compiled = spawnSync('clang', [
   '-framework', 'WebKit',
   '-framework', 'CoreGraphics',
   '-framework', 'ImageIO',
+  '-framework', 'UniformTypeIdentifiers',
   '-framework', 'QuickLookUI',
   '-larchive',
   '-framework', 'Intents',
@@ -101,7 +106,10 @@ const compiled = spawnSync('clang', [
   ...[
     'WorkHostProcess.m',
     'WorkWindow.m',
+    'WorkTerminal.m',
+    'WorkTabMenu.m',
     'WorkComposer.m', 'WorkDetails.m',
+    'PanelAppearance.m',
     'WorkDictation.m',
     'WorkPreviewFiles.m',
     'WorkPreviewOffice.m',

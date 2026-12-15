@@ -35,6 +35,10 @@ function codexEfforts(model, levels, defaultEffort) {
 
 export async function codexModels(rpc) {
   await initializeCodex(rpc)
+  return readCodexModels(rpc)
+}
+
+export async function readCodexModels(rpc) {
   const models = new Map(), seen = new Set()
   let cursor
   do {
@@ -83,12 +87,12 @@ function agyFamilies(models) {
 }
 
 // A listing has no project, thread, prompt or account-login operation.
-export async function listModels(provider, parentSignal) {
+export async function listModels(provider, parentSignal, runtime) {
   const timeout = AbortSignal.timeout(limits.modelListTimeoutMs)
   const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout
-  if (provider === 'agy') return agyModels(await agyModelOutput(signal))
+  if (provider === 'agy') return agyModels(await agyModelOutput(signal, runtime))
   if (provider !== 'codex') throw new Error()
-  const cli = launchCli(provider, '/', signal)
+  const cli = launchCli(provider, '/', signal, undefined, runtime)
   try {
     const result = await new Connection({ provider, child: cli.child, signal }).run(async rpc =>
       ({ models: await codexModels(rpc) }))
@@ -113,13 +117,13 @@ function catalogRows(name, rows) {
   return name === 'agy' ? agyFamilies(models) : [...models.values()]
 }
 
-export function createModelCatalog(health, { directory, load = listModels } = {}) {
+export function createModelCatalog(health, { directory, load = listModels, names = Object.keys(providers), driver = id => id, generation = () => undefined } = {}) {
   const cache = new Map(), pending = new Map()
   const lifetime = new AbortController()
 
   function entryFor(name) {
     if (!cache.has(name)) {
-      const models = catalogRows(name, readModelCache(directory, name))
+      const models = catalogRows(driver(name), readModelCache(directory, name, generation(name)))
       cache.set(name, models ? { models, modelsStatus: 'ready' } : { models: [], modelsStatus: 'idle' })
     }
     return cache.get(name)
@@ -134,20 +138,20 @@ export function createModelCatalog(health, { directory, load = listModels } = {}
 
   // Opening the picker fills only cold groups. Refresh is deliberate, so a
   // missing or failed CLI cannot force rediscovery of its cached sibling.
-  function refreshModels(onChange, onlyMissing = false) {
+  function refreshModels(onChange, onlyMissing = false, ids = names, discover = load) {
     if (lifetime.signal.aborted) return
-    for (const name of Object.keys(providers)) {
+    for (const name of ids) {
       if (pending.has(name) || !health(name).available) continue
       const entry = entryFor(name)
       if (onlyMissing && entry.modelsStatus !== 'idle') continue
       const previous = entry.models
       cache.set(name, { models: previous, modelsStatus: 'loading' })
-      const request = load(name, lifetime.signal).then(rows => {
+      const request = discover(name, lifetime.signal).then(rows => {
         if (lifetime.signal.aborted) return
         if (!health(name).available) { cache.set(name, entry); return }
-        const models = catalogRows(name, rows)
+        const models = catalogRows(driver(name), rows)
         if (!models) throw new Error()
-        writeModelCache(directory, name, models)
+        writeModelCache(directory, name, models, generation(name))
         cache.set(name, { models, modelsStatus: 'ready' })
       }).catch(() => {
         // Never pass through diagnostics, URLs, or partial CLI output.

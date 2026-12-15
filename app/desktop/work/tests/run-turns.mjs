@@ -691,7 +691,8 @@ test('升级 v4 保留模型、草稿与历史，首次发送用新 CLI 上下�
   db.exec('ALTER TABLE thread DROP COLUMN effort; PRAGMA user_version = 4')
   db.close()
   open()
-  assert.deepEqual(thread(id), before)
+  assert.equal(before.canCompact, true)
+  assert.deepEqual(thread(id), { ...before, canCompact: false }) // migration clears the native session
   assert.equal(thread(id).effort, '')
   request('startTurn', { ...next, expectedEffort: '' })
   await setImmediate()
@@ -716,7 +717,8 @@ for (const provider of ['codex', 'agy']) test('v6 ' + provider + ' 清除旧限�
   db.exec("UPDATE providerSession SET sessionId='restricted'; PRAGMA user_version=6")
   db.close()
   open()
-  assert.deepEqual(thread(id), before)
+  assert.equal(before.canCompact, true)
+  assert.deepEqual(thread(id), { ...before, canCompact: false })
   assert.equal(calls.length, 1)
   for (const status of ['failed', 'completed']) {
     request('startTurn', draft(id, '继续'))
@@ -920,6 +922,11 @@ test('大回复和历史记录分批读取，重开不重复任何工作或审�
   open()
   const latest = thread(threadId)
   assert(latest.historyTruncated)
+  const index = request('historyIndex', { threadId, before: latest.messages[0].id })
+  assert.equal(index.items.length, 1)
+  assert.equal(index.items[0].user, '工作内容')
+  assert.equal(index.items[0].assistant, '')
+  assert.equal(index.more, false)
   assert(latest.completedTurns[latest.turnId]?.startedAt)
   const rows = [...latest.messages]
   for (let i = 0; i < 10 && rows.length < 101; i++) {
@@ -1192,6 +1199,48 @@ test('v13 升级保留旧回复和完成状态，不用最后更新时间冒充�
   open()
   assert.deepEqual(thread(id).messages, before.messages)
   assert.deepEqual(thread(id).completedTurns[turnId], { ...before.completedTurns[turnId], startedAt: null })
+})
+
+test('图片步骤保存原始路径，翻页和重新加载保留同一条记录，不把图片放进会话正文', async t => {
+  const { request, create, calls, draft, thread, close, open } = fixture(t)
+  const threadId = create()
+  request('startTurn', draft(threadId))
+  await setImmediate()
+  const step = { type: 'step', id: 'image', kind: 'read', title: '查看图片', summary: '图片 1.png',
+    viewedImagePath: '/var/folders/test/图片  1.png' }
+  calls[0].onEvent({ ...step, status: 'running' })
+  const id = thread(threadId).messages.at(-1).id
+  calls[0].onEvent({ ...step, status: 'completed' })
+  calls[0].finish()
+  await setImmediate()
+  await close()
+  open()
+  const row = thread(threadId).messages.find(m => m.id === id)
+  assert.equal(row.viewedImagePath, step.viewedImagePath)
+  assert.equal(row.status, 'completed')
+  assert.equal(row.text, '')
+  const page = request('history', { threadId, before: 'latest' })
+  assert.equal(page.threadId, threadId)
+  assert.deepEqual(page.messages.find(m => m.id === id), row)
+})
+
+test('v14 历史只还原 Codex 查看图片的路径，不根据工具输出或普通标题授权', async t => {
+  const { request, create, calls, draft, directory, thread, close, open } = fixture(t)
+  const id = create()
+  request('startTurn', draft(id))
+  await setImmediate()
+  const summary = '/var/folders/test/旧图.png'
+  for (const title of ['查看图片', '读取文件']) {
+    calls[0].onEvent({ type: 'step', id: title, kind: 'read', status: 'completed', title, summary })
+  }
+  calls[0].finish()
+  await setImmediate()
+  await close()
+  const db = new DatabaseSync(join(directory, DESKTOP.files.workDirectory, DESKTOP.files.workStore))
+  db.exec('ALTER TABLE stepInfo DROP COLUMN viewedImagePath; PRAGMA user_version=14')
+  db.close()
+  open()
+  assert.deepEqual(thread(id).messages.filter(m => m.role === 'step').map(m => m.viewedImagePath), [summary, undefined])
 })
 
 test('v7 升级保留原生会话和旧版标题，后续步骤能按新结构保存', async t => {

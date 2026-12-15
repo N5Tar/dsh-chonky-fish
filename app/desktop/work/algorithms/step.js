@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from 'node:util'
+import { localImagePath } from './image-path.js'
 
 // Tool output is for display only. Keep terminal controls out of SQLite and
 // mask common credential formats before projection, including command lines.
@@ -20,13 +21,22 @@ function clip(text, max) {
   return (text.slice(0, start) + omission + text.slice(start + omission.length - max)).toWellFormed()
 }
 
+// Only a typed CLI path may identify a read outside the checkout. Never
+// turn prose, a redacted string, a remote URL or a tool's raw output into one.
+export function viewedImagePath(value, limits) {
+  const path = localImagePath(value)
+  if (path && path.length <= limits.maxPathChars && !path.includes('•••') && display(path) === path) return path
+}
+
 export function stepContent(event, limits) {
+  const image = viewedImagePath(event.viewedImagePath, limits)
   const line = text => display(text || '').replace(/\s+/g, ' ').trim()
   const title = line(event.title) || '工具步骤'
   const summary = event.kind === 'command' ? display(event.summary || '').trim() : line(event.summary)
   const short = text => text.length <= limits.maxStepSummaryChars ? text :
     text.slice(0, limits.maxStepSummaryChars - 1).toWellFormed() + '…'
   return {
+    ...(image && { viewedImagePath: image }),
     title: short(title), summary: short(summary),
     detail: clip(display(event.detail || ''), limits.maxStepChars),
     exitCode: Number.isSafeInteger(event.exitCode) ? event.exitCode : null,

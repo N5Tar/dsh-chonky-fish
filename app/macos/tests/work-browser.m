@@ -162,7 +162,9 @@ int main(int argc, const char **argv) {
         hostPort = atoi(argv[2]);
         NSString *site = [@"http://127.0.0.1:" stringByAppendingString:@(argv[1])];
         NSString *private = [@"http://127.0.0.1:" stringByAppendingString:@(argv[2])];
-        WKWebView *parent = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 1120, 720)];
+        WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+        config.preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicyNone;
+        WKWebView *parent = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 1120, 720) configuration:config];
         NSWindow *window = [[NSWindow alloc] initWithContentRect:parent.bounds styleMask:NSWindowStyleMaskTitled
             backing:NSBackingStoreBuffered defer:NO];
         window.contentView = parent;
@@ -275,9 +277,11 @@ int main(int argc, const char **argv) {
         NSURL *page = [NSURL fileURLWithPath:[NSHomeDirectory() stringByAppendingPathComponent:@"work.html"]];
         [parent loadFileURL:page allowingReadAccessToURL:page];
         CHECK(waitFor(^BOOL { return !parent.loading && [parent.URL isEqual:page]; }));
-        CHECK([evaluate(parent, @"window.receiveWork({requestId:first.requestId,ok:true,state:{revision:1,"
+        NSString *initialState = @"window.receiveWork({requestId:first.requestId,ok:true,state:{revision:1,"
             "projects:[{id:'p',name:'demo',path:'/project'}],providers:{codex:{available:true}},"
-            "threads:[{id:'a',projectId:'p',title:'demo',turnId:'t',provider:'codex',draft:'',status:'running',messages:[]}]}});true") boolValue]);
+            "threads:[{id:'a',projectId:'p',title:'demo',turnId:'t',provider:'codex',draft:'',status:'running',messages:[]},"
+            "{id:'b',projectId:'p',title:'other',turnId:'u',provider:'agy',draft:'',status:'running',messages:[]}]}});true";
+        CHECK([evaluate(parent, initialState) boolValue]);
         __block NSDictionary *answer;
         WorkHostProcess *host = [[WorkHostProcess alloc] initWithReply:^(NSDictionary *reply) { answer = reply; }];
         // Render behind other windows without taking focus or mouse input.
@@ -286,6 +290,10 @@ int main(int argc, const char **argv) {
         __block BOOL parked = NO, typed = NO, clicked = NO, visible = NO, hovered = NO, corner = NO;
         __block BOOL selected = NO, scrolled = NO;
         host.browserRequest = ^(NSDictionary *request, void (^finish)(NSDictionary *)) {
+            if ([request[@"threadId"] isEqual:@"b"]) {
+                [browser automate:request reply:finish];
+                return;
+            }
             [browser automate:request reply:^(NSDictionary *result) {
                 WKWebView *web = siteView(parent);
                 NSView *pointer = [web valueForKey:@"pointer"];
@@ -416,10 +424,51 @@ int main(int argc, const char **argv) {
             CHECK(interrupted[@"error"] && [evaluate(siteTab, @"!window.clicked") boolValue]);
             CHECK([evaluate(parent, @"document.querySelector('.browser-control button:last-of-type').click(); true") boolValue]);
         }
+        // Switch conversations, then detach the workbench as when the user
+        // opens the companion. An action must still reach the original page.
+        NSDictionary *(^run)(NSDictionary *) = ^NSDictionary *(NSDictionary *command) {
+            __block NSDictionary *response;
+            [browser automate:@{@"threadId":@"a", @"turnId":@"t", @"command":command}
+                        reply:^(NSDictionary *value) { response = value; }];
+            return waitFor(^BOOL { return response != nil; }) ? response : nil;
+        };
+        CHECK([evaluate(floating, @"document.querySelector('button').onclick=()=>window.hits++;window.hits=0; true") boolValue]);
+        CHECK([evaluate(parent, @"document.querySelector('.thread[data-thread-id=b]').click();true") boolValue]);
+        CHECK(waitFor(^BOOL { return !floating.superview && !siteView(parent); }));
+        foreground = NO;
+        window.contentView = [[NSView alloc] initWithFrame:parent.bounds];
+        CHECK(!parent.window);
+        NSDictionary *click = @{@"operation":@"act", @"action":@"click", @"selector":@"button"};
+        NSDictionary *response = run(click);
+        CHECK(response[@"tabId"] && ![response[@"tabs"][0][@"visible"] boolValue] && !response[@"error"]);
+        NSDictionary *capture = run(@{@"operation":@"snapshot", @"includeImage":@YES});
+        CHECK([capture[@"png"] length] && !siteView(parent));
+        CHECK([evaluate(floating, @"window.hits === 1") boolValue]);
+        foreground = YES;
+        window.contentView = parent;
+        CHECK([evaluate(parent, @"document.querySelector('.thread[data-thread-id=a]').click();true") boolValue]);
+        CHECK(waitFor(^BOOL { return siteView(parent) == floating; }));
+        CHECK([evaluate(floating, @"window.hits === 1") boolValue]);
+        // Reload the trusted document without reloading the actual site.
+        // Keep the handoff and never dispatch commands before restoration.
+        CHECK([run(@{@"operation":@"handoff"})[@"control"][@"owner"] isEqual:@"human"]);
+        [browser beginReload];
+        CHECK([run(click)[@"retry"] boolValue]);
+        [parent reload];
+        CHECK(waitFor(^BOOL { return !parent.loading && [evaluate(parent, @"!!window.first") boolValue]; }));
+        CHECK([evaluate(parent, initialState) boolValue]);
+        CHECK(waitFor(^BOOL { return browser.floatingView && siteView(parent) == floating; }));
+        CHECK([run(@{@"operation":@"status"})[@"tabId"] isEqual:response[@"tabId"]]);
+        CHECK([run(click)[@"error"] containsString:@"User has control"]);
+        CHECK([evaluate(floating, @"window.hits === 1") boolValue]);
+        CHECK([evaluate(parent, @"document.getElementById('showBrowser').click();true") boolValue]);
+        CHECK(waitFor(^BOOL { return !browser.floatingView && siteView(parent) == floating; }));
+        CHECK([evaluate(parent, @"document.querySelector('.browser-control button:last-of-type').click(); true") boolValue]);
         CHECK([evaluate(parent, @"window.receiveWork({type:'update',state:{revision:2,"
             "projects:[{id:'p',name:'demo',path:'/project'}],providers:{codex:{available:true}},"
             "threads:[{id:'a',projectId:'p',title:'demo',turnId:'t',provider:'codex',draft:'',status:'completed',messages:[]}]}});true") boolValue]);
         CHECK(waitFor(^BOOL { return pointer.hidden; }));
+        CHECK(run(click)[@"error"] && [evaluate(floating, @"window.hits === 1") boolValue]);
         [host stop];
         [WorkHostProcess waitForShutdown];
         [browser reset];

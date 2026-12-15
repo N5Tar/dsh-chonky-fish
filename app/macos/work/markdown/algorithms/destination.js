@@ -23,6 +23,12 @@ export function destination(raw, cwd) {
   } catch { return null }
 }
 
+// Only the native file plugin can resolve a viewed URL. It checks the
+// selected thread and the host's completed image steps on each request.
+export function imageSource(href, viewed = false) {
+  return href.replace(/^file:\/\//, __IMAGE_SCHEME__ + '://' + (viewed ? 'viewed' : ''))
+}
+
 // Prose gets a narrower grammar than explicit links. In particular avoid
 // turning method names, versions or domains into local file references.
 const knownFile = /\.(?:[cm]?[jt]sx?|py|go|rs|sh|swift|java|kt|rb|php|c|cpp|h|m|css|scss|vue|svelte|sql|jsonl?|ya?ml|toml|ini|xml|html?|mdx?|markdown|mmd|mermaid|txt|csv|tsv|log|pdf|docx?|xlsx?|pptx?|png|jpe?g|webp|gif|svg|avif|heic|tiff?|mp[34]|m4v|mov|wav|m4a|webm|flac|zip)(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?$/i

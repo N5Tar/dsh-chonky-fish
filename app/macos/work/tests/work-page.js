@@ -36,7 +36,7 @@
     document.querySelectorAll('.thread')[index].click()
   }
   reply(next('snapshot'))
-  check(get('settings').hidden, 'old work host exposed unavailable settings')
+  check(!get('settings').hidden, 'chat and notification settings unavailable without worktrees')
   check(get('title').textContent === a.title && !window.selections.length, 'did not restore the saved selection')
   check(get('readiness').hidden && !get('login') && !window.calls.length, 'unexpected per-session login')
   check(get('permission').textContent === '本机 CLI · 默认全权限' && !get('reminder').hidden, 'local CLI and notice controls')
@@ -44,6 +44,11 @@
   const pages = query('.page-switch').getBoundingClientRect()
   check(pages.width && pages.top + pages.height / 2 === query('.bar').offsetHeight / 2 &&
     query('#sidebar #companion') && query('.thread-footer #notice') && query('.thread-footer #refresh'), 'global tools not in sidebar')
+  const bell = query('#reminder .cf-dropdown-trigger')
+  check(bell?.offsetWidth && bell.querySelector('svg'), 'missing reminder menu')
+  bell.click()
+  key(bell, 'Escape')
+  check(!document.body.classList.contains('show-nav') === !narrow && bell.getAttribute('aria-expanded') === 'false', 'Escape escaped reminder menu')
   if (narrow) get('scrim').click()
   const draft = get('draft')
   draft.dispatchEvent(new CompositionEvent('compositionstart'))
@@ -148,6 +153,8 @@
   const step = { id: 'step', role: 'step', title: '核对资料', text: injection }
   push({ messages: [user, replyText, changes, step], historyTruncated: true })
   check(query('#messages .added') && query('#messages .removed') && !query('details.step').open, 'inline file diff and steps')
+  const indexRequest = next('historyIndex')
+  window.receiveWork({ ok: true, requestId: indexRequest.requestId, items: [] })
   get('earlier').click()
   const earlier = next('history')
   check(earlier.before === 'u', 'wrong history cursor')
@@ -195,7 +202,7 @@
   thought.status = 'completed'
   const newer = { ...thought, id: 'newer', text: '**运行测试**\n详细说明' }
   push({ messages: [user, ...batch, thought, newer, command] })
-  check(progress.textContent === '运行测试' && query('.work-progress').textContent.includes(command.summary),
+  check(progress.textContent === '运行测试' && query('.work-progress .work-subject').textContent === 'node' && query('.work-progress').title.includes(command.summary),
     'latest analysis and tool must be visible together')
   progress.click()
   check(!progress.offsetHeight && !query('.work-list').hidden, 'expanded group duplicated the preview')
@@ -233,6 +240,14 @@
   check(query('.work-toggle') && finalRow.isConnected, 'snapshot reset a manually expanded turn')
   fold.click()
   check(!query('.work-toggle') && !get('messages').textContent.includes('进度报告'), 'could not collapse again')
+  const compressionItem = { ...thought, id:'compressionItem', title:'压缩上下文', kind:'compaction', text:'保留任务目标', status:'completed' }
+  push({ messages:[initial, ...batch, compressionItem, longProgress, finalAnswer] })
+  check(query('.compaction')?.textContent.includes('上下文已压缩') && !query('.work-toggle') &&
+    finalRow.isConnected, 'compaction disappeared into folded work')
+  query('.compaction summary').click()
+  check(query('.compaction details').open && query('.compaction details').textContent.includes('保留任务目标'), 'summary lost')
+  push({ messages:[initial, ...batch, { ...compressionItem, kind:'tool', provider:'codex', text:'' }, finalAnswer] })
+  check(query('.compaction details').hidden, 'old compaction item not recognized')
   const steer = { ...initial, id: 'steer', text: '追加要求', steeredAt: '2026-12-15T01:00:30Z' }
   push({ messages: [initial, ...batch, steer, comment, thought, finalAnswer] })
   const segment = document.querySelectorAll('.turn-fold-toggle')[1]
@@ -613,8 +628,11 @@
   push()
   const picker = get('draftProject')
   check(picker.value === parked.projectId && !picker.disabled, 'draft project selection unavailable')
-  picker.value = 'another'
-  picker.dispatchEvent(new Event('change', { bubbles: true }))
+  const projectButton = query('.project-picker .cf-dropdown-trigger')
+  check(projectButton?.offsetWidth && projectButton.contains(get('projectName')), 'native draft project selection')
+  projectButton.click()
+  const projectMenu = get(projectButton.getAttribute('aria-controls'))
+  Array.from(projectMenu.querySelectorAll('[role=option]')).find(b => b.textContent === '另一份工作').click()
   const move = next('moveSessionDraft')
   check(move.threadId === parked.id && move.projectId === parked.projectId && move.targetProjectId === 'another', 'move lost scope')
   parked.projectId = move.targetProjectId
@@ -812,6 +830,15 @@
   check(settings.getBoundingClientRect().top >= get('health').getBoundingClientRect().bottom &&
     settings.getBoundingClientRect().bottom <= innerHeight, 'settings escaped sidebar footer')
   settings.click()
+  check(!window.calls.length && !query('[data-panel=general]').hidden && query('[data-setting=appearance]').hidden, 'inactive appearance or eager worktree scan')
+  const prefsFilter = query('.prefs-search input')
+  key(get('closeSettings'), '/')
+  check(document.activeElement === prefsFilter, 'settings search shortcut')
+  prefsFilter.value = '插话'
+  prefsFilter.dispatchEvent(new Event('input'))
+  key(prefsFilter, 'Enter')
+  check(!query('[data-panel=chat]').hidden && get('followUpMode').value === 'steer', 'settings keyboard search')
+  query('[data-setting=worktrees]').click()
   const written = next('saveDraft')
   worktreeDraft.draft = written.draft
   reply(written)

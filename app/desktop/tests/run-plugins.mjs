@@ -125,6 +125,14 @@ async function verifyWorkGrants() {
     assert.equal(active(host, panel.id), active(host, owner) && patch[panel.id] !== false)
     await host.close()
   }
+  const terminal = { ...byId('work.terminal'), start() {} }
+  for (const patch of [{}, { [terminal.id]: false }, { [owner]: false }]) {
+    writeFileSync(file, JSON.stringify({ schema: DESKTOP.plugins.preTerminalSchema, revision: 'previous',
+      selection: { ...original.selection, ...patch } }))
+    host = await launch([...definitions, terminal])
+    assert.equal(active(host, terminal.id), active(host, owner) && patch[terminal.id] !== false)
+    await host.close()
+  }
   const additions = ['work.attachments', 'work.dictation'].map(id => ({ ...byId(id), start() {} }))
   for (const patch of [{}, { 'work.dictation': false }, { [owner]: false }, { [side]: false }]) {
     writeFileSync(file, JSON.stringify({ schema: DESKTOP.plugins.preComposerSchema, revision: 'previous',
@@ -213,6 +221,28 @@ async function verifyWorkGrants() {
   assert.deepEqual(host.catalog.active, ids.slice(0, -1))
   await host.close()
   console.log('ok 工作台合并授权、旧版升级、附属权限变化、独立停用与重启')
+}
+
+async function verifyAppearanceUpgrade() {
+  const directory = join(root, 'appearance-upgrade')
+  mkdirSync(directory)
+  const path = join(directory, files.pluginState)
+  const ids = ['desktop.plugins', 'desktop.appearance']
+  const definitions = ids.map(id => ({ ...byId(id), start() {} }))
+  const launch = async () => {
+    const host = createPluginHost({ definitions, directory, logger })
+    await host.start()
+    const enabled = active(host, ids[1])
+    await host.close()
+    return enabled
+  }
+  assert.ok(await launch())
+  const owner = JSON.parse(readFileSync(path, 'utf8')).selection[ids[0]]
+  for (const [selection, enabled] of [[{ [ids[0]]: owner }, true], [{ [ids[0]]: owner, [ids[1]]: false }, false], [{}, false]]) {
+    writeFileSync(path, JSON.stringify({ schema: DESKTOP.plugins.preAppearanceSchema, revision: 'old', selection }))
+    assert.equal(await launch(), enabled)
+    assert.equal(await launch(), enabled)
+  }
 }
 
 async function verifyToggles() {
@@ -386,6 +416,7 @@ async function verifyControl() {
 try {
   await verifyHost()
   await verifyWorkGrants()
+  await verifyAppearanceUpgrade()
   await verifyToggles()
   await verifyReadOnly()
   await verifyRecovery()

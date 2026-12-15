@@ -14,14 +14,14 @@ const workspace = {
   async handle({ requestId, site }) {
     const controller = new AbortController()
     const scope = { threadId: 'a', turnId: 't', signal: controller.signal }
-    let session
+    let session, background
     try {
       assert(tool, 'No packaged FishBrowser command')
       session = await createBrowserSession(tool, broker, scope)
       assert(session, 'Missing per-turn browser session')
-      const run = async (op, input = {}) => {
+      const run = async (op, input = {}, target = session) => {
         try {
-          const { stdout } = await promisify(execFile)(tool, [op, JSON.stringify(input)], { env: session.environment })
+          const { stdout } = await promisify(execFile)(tool, [op, JSON.stringify(input)], { env: target.environment })
           return JSON.parse(stdout)
         } catch (error) { throw new Error(op + ' ' + (error.stderr || error.message)) }
       }
@@ -68,8 +68,35 @@ const workspace = {
       await run('set_appearance', { colorScheme: 'dark' })
       assert.equal((await run('evaluate', { expression: 'matchMedia("(prefers-color-scheme: dark)").matches' })).value, true)
       await run('resize', { mode: 'fill' })
-      await assert.rejects(broker.request({ ...scope, threadId: 'wrong' }, { operation: 'status' }, scope.signal), /not visible/)
-      await assert.rejects(broker.request({ ...scope, turnId: 'wrong' }, { operation: 'status' }, scope.signal), /not visible/)
+      await assert.rejects(broker.request({ ...scope, threadId: 'wrong' }, { operation: 'status' }, scope.signal), /turn has ended/)
+      await assert.rejects(broker.request({ ...scope, turnId: 'wrong' }, { operation: 'status' }, scope.signal), /turn has ended/)
+      // This other live turn has never been selected. It must not replace
+      // the current turn's floating view or gain access to its page.
+      background = await createBrowserSession(tool, broker, { ...scope, threadId: 'b', turnId: 'u' })
+      const hidden = (op, input) => run(op, input, background)
+      await assert.rejects(hidden('snapshot', { tabId: opened.tabId }), /tab closed/)
+      const offscreen = await hidden('open', { url: site + '/background' })
+      assert.equal(offscreen.tabs.length, 1)
+      assert(!offscreen.tabs[0].visible && !offscreen.tabs[0].floating)
+      assert.deepEqual(offscreen.viewport, { width: 1280, height: 800 })
+      await assert.rejects(run('snapshot', { tabId: offscreen.tabId }), /tab closed/)
+      const view = await hidden('snapshot', { includeImage: true })
+      assert.equal(readFileSync(view.screenshotPath).toString('ascii', 1, 4), 'PNG')
+      await hidden('act', { action: 'type', selector: '#field', text: '后台输入' })
+      await hidden('act', { action: 'click', selector: 'button' })
+      assert.equal((await hidden('evaluate', { expression: 'document.querySelector("output").innerText' })).value, '后台输入')
+      await hidden('act', { action: 'upload', selector: '#upload', paths: [process.env.HOME + '/attachment-test.txt'] })
+      assert.equal((await hidden('evaluate', { expression: 'document.querySelector("#upload").files[0].name' })).value, 'attachment-test.txt')
+      await hidden('resize', { mode: 'freeform', width: 1000, height: 600 })
+      assert.equal((await hidden('evaluate', { expression: 'innerWidth' })).value, 1000)
+      await hidden('navigate', { url: site + '/background-2' })
+      await hidden('act', { action: 'back' })
+      await hidden('wait_for', { selector: '#field', text: '提交' })
+      assert.equal((await hidden('evaluate', { expression: 'location.pathname' })).value, '/background')
+      const front = await run('status')
+      assert.equal(front.tabId, opened.tabId)
+      assert(front.tabs[0].floating && front.tabs[0].visible)
+      await hidden('close')
       const other = await run('open', { url: site + '/other', reuseExistingTab: false })
       assert.notEqual(other.tabId, opened.tabId)
       assert.equal((await run('status')).tabs.length, 2)
@@ -88,7 +115,7 @@ const workspace = {
       assert(!existsSync(snapshot.screenshotPath))
       return { requestId, ok: true }
     } catch (error) { return { requestId, ok: false, error: error.stack } }
-    finally { session?.close() }
+    finally { background?.close(); session?.close() }
   },
 }
 await serveWorkspace(process.stdin, process.stdout, workspace, broker)

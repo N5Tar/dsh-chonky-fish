@@ -9,6 +9,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { openWorkspace } from '../store.js'
 import { once } from 'node:events'
+import { createGit } from '../details/git.js'
 import { createDetails } from '../details/index.js'
 import { quickAction } from '../algorithms/detail-git.js'
 import { cardLayout } from '../../../macos/work/algorithms/details.js'
@@ -86,6 +87,15 @@ test('details: exact literal partial commit, local remote, patches and invalidat
   assert.equal(state.quick,'commitPush')
   assert.equal(state.compare,'origin/main')
   assert.deepEqual([state.added,state.deleted,state.count],[3,1,2])
+  const {suggest} = createGit()
+  const suggestion = await suggest(repo,{version:state.version,files:['file']},async(kind,text)=>{
+    assert.equal(kind,'commit')
+    assert.match(text,/\+next/)
+    assert.ok(!text.includes(name))
+    return 'Edit file'
+  })
+  assert.deepEqual(suggestion,{text:'Edit file'})
+  await assert.rejects(()=>suggest(repo,{version:state.version,files:['../other']},()=>assert.fail()))
   const request = {action:'patch',path:name,version:state.version,base:state.base}
   assert.match((await panel(request)).text,/\+abc/)
   await panel({...request,path:'../other'},false)

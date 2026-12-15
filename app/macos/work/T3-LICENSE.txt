@@ -1,5 +1,20 @@
 T3 Code · provider icons, sidebar presentation, chat Markdown rendering, styles and streaming algorithms
 https://github.com/pingdotgg/t3code/tree/18890592b7090a6e89a36efdc97f11cc642090bb
+RightPanelTabs, rightPanelStore, ThreadTerminalDrawer, Ghostty web terminal and supporting utilities
+https://github.com/pingdotgg/t3code/tree/c635788f8711a317c4c3e2e7dd3e4805ef4bb3d7/apps/web/src
+https://github.com/pingdotgg/t3code/tree/c635788f8711a317c4c3e2e7dd3e4805ef4bb3d7/packages/shared/src
+ViewedImagesTimelineRow, workEntriesViewedImages, ChatMarkdownMedia, ExpandedImageDialog and viewedImagePreviewPath
+https://github.com/pingdotgg/t3code/blob/main/packages/shared/src/mediaPreview.ts
+https://github.com/pingdotgg/t3code/tree/main/apps/web/src/components/chat
+https://github.com/pingdotgg/t3code/blob/main/packages/client-runtime/src/work-log/presentation.ts
+TimelineMinimap, timelineMinimapItems, timelineMinimapWheel, MessagesTimeline.logic and TimelineWorkGroupRows
+https://github.com/pingdotgg/t3code/tree/v0.1.13/apps/web/src/components/chat
+https://github.com/pingdotgg/t3code/blob/v0.1.13/packages/client-runtime/src/work-log/commandLabel.ts
+ProviderSettingsPanel, ProviderInstanceCard, ProviderSettingsForm and ProviderModelsSection
+https://github.com/pingdotgg/t3code/tree/main/apps/web/src/components/settings
+https://github.com/pingdotgg/t3code/blob/main/packages/contracts/src/settings.ts
+SettingsSidebarNav, ThemeSettings, ThemeWireframe and ThemePreviewCircles
+https://github.com/pingdotgg/t3code/tree/v0.1.13/apps/web/src/components/settings
 ThreadDetailsPanel, threadDetailsCardLayout, GitActionsControl, ProjectScriptsControl, ThreadServersPanel and PortScanner
 https://github.com/pingdotgg/t3code/tree/v0.1.13/apps/web/src/components
 https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/preview/PortScanner.ts

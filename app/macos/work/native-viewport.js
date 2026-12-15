@@ -10,7 +10,7 @@ export function trackViewport(area, show, hide, changed, alternatives = []) {
     if (disposed) return
     const rect = (areas.find(node => node.clientWidth && node.clientHeight) || area).getBoundingClientRect()
     const blocked = !rect.width || !rect.height || document.hidden ||
-      document.querySelector('dialog:modal,body.show-nav,#modelMenu:not([hidden]),#branchMenu:not([hidden]),#workspaceMenu:not([hidden]),.table-copy-menu,.dt-menu,.dt-card.popover')
+      document.querySelector('dialog:modal,body.show-nav,#modelMenu:not([hidden]),#branchMenu:not([hidden]),#workspaceMenu:not([hidden]),.table-copy-menu,.cf-dropdown-menu[role=listbox],.dt-menu,.dt-card.popover')
     const bounds = browserBounds(rect, innerWidth, innerHeight)
     const next = blocked ? 'hide' : JSON.stringify(bounds)
     if (prev === next) return

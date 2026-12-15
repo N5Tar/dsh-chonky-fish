@@ -6,7 +6,7 @@ import { trackViewport } from './native-viewport.js'
 
 const get = id => document.getElementById(id)
 export function postBrowser(body) {
-  const port = body.floating || body.action === 'control' ? 'workAutomation' : 'workBrowser'
+  const port = body.floating || ['control', 'prepare', 'restore'].includes(body.action) ? 'workAutomation' : 'workBrowser'
   const handler = window.webkit?.messageHandlers?.[port]
   return handler ? handler.postMessage(body) : Promise.reject(new Error('浏览器插件未启用'))
 }
@@ -83,6 +83,8 @@ export function Browser({ tab, update, automation }) {
     <InspectorTools className="web-tools">
       <Tool label="后退" icon={ChevronLeft} disabled={!tab.canGoBack} onClick={() => command('back')} />
       <Tool label="前进" icon={ChevronRight} disabled={!tab.canGoForward} onClick={() => command('forward')} />
+      <Tool label={tab.loading ? '停止载入' : '重新载入'} icon={tab.loading ? X : RotateCw}
+        disabled={!loaded} onClick={() => command(tab.loading ? 'stop' : 'reload')} />
       <div className="inspector-input web-address" title={[tab.title, tab.url].filter(Boolean).join(' · ')}>
         <input ref={field} type="url" value={edit ?? tab.url} aria-label="网页地址" placeholder="输入网址"
           autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={__WORK_BROWSER_URL__}
@@ -94,8 +96,6 @@ export function Browser({ tab, update, automation }) {
           }} />
         {edit !== null ? <Tool label="前往" icon={ArrowRight} onClick={go} /> : loaded && <>
           <span className="web-host truncate" aria-hidden="true">{new URL(tab.url).host}</span>
-          <Tool label={tab.loading ? '停止载入' : '重新载入'} icon={tab.loading ? X : RotateCw}
-            onClick={() => command(tab.loading ? 'stop' : 'reload')} />
         </>}
       </div>
       {(owner || reset) && <div className="browser-control" data-human={!!tab.human}>

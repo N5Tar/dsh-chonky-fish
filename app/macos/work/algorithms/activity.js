@@ -1,3 +1,6 @@
+import { imagePath } from './viewed-images.js'
+import { duration } from './turn-fold.js'
+import { commandProgramName } from './command-program.ts'
 import { liveThoughtLine } from './live-thought.ts'
 
 // Earlier Codex rows had labels but no typed metadata or recorded output.
@@ -29,6 +32,12 @@ export function activityRows(messages, thread) {
       const group = groups.get(key)
       if (!message.agentHistory || !group.agents.length) group.agents.push(message)
       else if (!group.agents[0].summary && message.summary) group.agents[0] = message
+      continue
+    }
+    if (message.role === 'step' && (message.kind === 'compaction' ||
+        (message.provider === 'codex' && message.kind === 'tool' && message.title === '压缩上下文'))) {
+      current = null
+      rows.push({ ...message, role: 'compaction' })
       continue
     }
     const item = message.role === 'step' && !message.kind && !message.text && oldLabels.has(message.title)
@@ -66,18 +75,48 @@ export function activityRows(messages, thread) {
     current.steps.push(item)
     if (separate) current = null
   }
-  if (['starting', 'running'].includes(thread?.status) && messages.length && messages.at(-1).role !== 'assistant') {
-    // Only preview the latest uninterrupted activity, never an earlier response.
-    if (current && current.turnId === thread.turnId) {
+  if (rows.length && thread?.turnId && ['starting', 'running', 'waiting', 'cancelling'].includes(thread.status)) {
+    const tail = rows.at(-1)
+    const boundary = rows.findLastIndex(row => row.role === 'user' || (row.turnId && row.turnId !== thread.turnId))
+    rows.splice(boundary + 1, 0, { role: 'working', id: 'working/' + thread.turnId,
+      startedAt: thread.startedAt, text: thread.preparingWorktree ? '正在准备工作树…' : '' })
+    // Match T3's live row. Only the uninterrupted tail of this response can
+    // own it. Keep the last successful tool visible between short calls.
+    if (thread.status === 'running' && current?.turnId === thread.turnId && current === tail) {
+      current.live = current.steps.findLast(step => step.status === 'running') ?? current.steps.at(-1)
       const latest = current.steps.findLast(step => step.kind === 'reasoning' && (step.text || step.summary))
       if (latest) current.preview = liveThoughtLine((latest.text || latest.summary).slice(0, __THOUGHT_PREVIEW_CHARS__).toWellFormed())
     }
-    if (!messages.some(item => (item.role === 'step' || item.role === 'agent') && item.status === 'running')) {
-      rows.push({ role: 'working', id: 'working/' + thread.turnId,
-        text: thread.status === 'starting' ? '正在启动执行器' : '正在处理' })
+    if (!current?.live && !(tail.role === 'compaction' && tail.status === 'running') && !thread.preparingWorktree && thread.status !== 'waiting' &&
+        (tail.role !== 'assistant' || tail.phase === 'commentary' || thread.status === 'cancelling')) {
+      const agents = tail.role === 'agents' ? tail.agents.filter(agent => agent.status === 'running').length : 0
+      const text = thread.status === 'starting' ? '正在连接执行器' : thread.status === 'cancelling' ? '正在停止' :
+        agents ? '正在等待 ' + agents + ' 个子智能体' : '正在思考'
+      rows.push({ role: 'thinking', id: 'thinking/' + thread.turnId, text })
     }
   }
   return rows
+}
+
+// WorkingTimer uses whole elapsed seconds. Completed folds retain sub-second precision.
+export function workingTime(startedAt, now) {
+  const ms = now - Date.parse(startedAt)
+  if (!Number.isFinite(ms)) return { text: '工作中…' }
+  const seconds = Math.floor(Math.max(0, ms) / 1000)
+  return { text: '已工作 ' + (seconds < 60 ? seconds + ' 秒' : duration(seconds * 1000)), next: 1000 - Math.max(0, ms) % 1000 }
+}
+
+const actions = { read: '正在读取', edit: '正在编辑', list: '正在查看目录', search: '正在搜索',
+  command: '正在运行', web: '正在浏览', reasoning: '正在分析', mcp: '正在调用', tool: '正在调用' }
+
+export function liveStepLabel(step) {
+  const { kind, summary, title, status } = step
+  const image = kind === 'read' && imagePath(step)
+  if (image) return { action: status === 'completed' ? '已读取' : '正在读取', subject: image }
+  const action = actions[kind] ?? '正在执行'
+  if (kind === 'reasoning') return { action, subject: '' }
+  const subject = kind === 'command' ? commandProgramName(summary || '') || '命令' : summary || title || '工具'
+  return { action, subject }
 }
 
 const counts = {

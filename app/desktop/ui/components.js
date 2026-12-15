@@ -327,7 +327,7 @@
   /**
    * Apple macOS Pop-Up Button 渐进增强：
    * 保留底层 <select>（表单提交、.value 读写、change 事件完全兼容），
-   * 渲染自定义毛玻璃菜单（Portal 到 body 防裁切）与键盘无障碍交互。
+   * 将菜单挂在当前对话框或 body，支持键盘操作。
    */
   function enhanceSelect(selectEl) {
     if (!selectEl || selectEl.tagName !== 'SELECT') return null
@@ -373,6 +373,7 @@
     var menu = null
     var isOpen = false
     var activeIdx = -1
+    var menuHost = null
     var optionButtons = []
     var closeTimer = null
     var typeahead = ''
@@ -386,14 +387,17 @@
 
     function syncTrigger() {
       var opt = currentOption()
-      labelEl.textContent = opt ? (opt.textContent || opt.label || '') : ''
+      var label = opt ? (opt.textContent || opt.label || '') : ''
+      if (labelEl.textContent !== label) labelEl.textContent = label
       trigger.disabled = Boolean(selectEl.disabled)
       wrap.hidden = Boolean(selectEl.hidden)
+      if (isOpen && (trigger.disabled || wrap.hidden)) close(false)
     }
 
     function setActive(nextIdx) {
-      if (!optionButtons.length) { activeIdx = -1; return }
-      activeIdx = nextIdx
+      activeIdx = optionButtons[nextIdx] ? nextIdx : -1
+      if (optionButtons[activeIdx]) trigger.setAttribute('aria-activedescendant', optionButtons[activeIdx].id)
+      else trigger.removeAttribute('aria-activedescendant')
       optionButtons.forEach(function (btn, i) {
         btn.classList.toggle('is-active', i === activeIdx)
       })
@@ -411,6 +415,11 @@
         if (!optionButtons[i].disabled) return i
       }
       return -1
+    }
+
+    function initialIndex() {
+      var index = selectEl.selectedIndex
+      return optionButtons[index] && !optionButtons[index].disabled ? index : findNextEnabled(-1, 1)
     }
 
     function commitOption(optIndex) {
@@ -443,6 +452,8 @@
         var btn = document.createElement('button')
         btn.type = 'button'
         btn.className = 'cf-dropdown-option'
+        btn.id = menuId + '-' + myFlatIndex
+        btn.tabIndex = -1
         btn.setAttribute('role', 'option')
         btn.disabled = Boolean(optEl.disabled || (optEl.parentNode && optEl.parentNode.disabled))
         var selected = myFlatIndex === selectEl.selectedIndex
@@ -500,9 +511,9 @@
       var rect = trigger.getBoundingClientRect()
       var vw = window.innerWidth || document.documentElement.clientWidth || 1024
       var vh = window.innerHeight || document.documentElement.clientHeight || 768
-      var minW = Math.max(Math.round(rect.width), 168)
+      var minW = Math.min(Math.max(Math.round(rect.width), 168), vw - 16)
       menu.style.minWidth = minW + 'px'
-      var menuW = Math.min(Math.max(menu.offsetWidth || minW, minW), Math.min(360, vw - 16))
+      var menuW = menu.offsetWidth || minW
       var left = Math.min(Math.max(8, rect.left), Math.max(8, vw - menuW - 8))
       menu.style.left = Math.round(left) + 'px'
 
@@ -537,7 +548,12 @@
       if (isOpen) close(false)
     }
     function onDocKeydown(event) {
-      if (!isOpen) return
+      if (!isOpen || event.isComposing) return
+      // Consume menu navigation before the containing dialog or sidebar handles it.
+      if (['Escape','ArrowDown','ArrowUp','Home','End','Enter',' '].includes(event.key) ||
+          (event.key?.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey)) {
+        event.stopPropagation()
+      }
       if (event.key === 'Escape') {
         event.preventDefault()
         close(true)
@@ -572,7 +588,7 @@
     }
 
     function open() {
-      if (isOpen || trigger.disabled) return
+      if (isOpen || selectEl.disabled || selectEl.hidden) return
       if (activeDropdownClose && activeDropdownClose !== close) activeDropdownClose(false)
       clearTimeout(closeTimer)
       if (!menu) {
@@ -583,41 +599,56 @@
         if (ariaLabel) menu.setAttribute('aria-label', ariaLabel)
       }
       buildMenuItems()
-      if (!menu.parentNode) document.body.appendChild(menu)
+      // A modal makes body siblings inert. Keep the list inside the dialog
+      // and promote it above its scroll/blur layers when WebKit supports it.
+      menuHost = trigger.closest?.('dialog[open]') || document.body
+      if (menu.parentNode !== menuHost) menuHost.appendChild(menu)
+      menu.inert = false
+      if (menuHost !== document.body) {
+        menuHost.addEventListener('close', onHostClose)
+        if (menu.showPopover) {
+          menu.setAttribute('popover', 'manual')
+          if (!menu.matches(':popover-open')) menu.showPopover()
+        }
+      }
       isOpen = true
       activeDropdownClose = close
       wrap.classList.add('is-open')
       trigger.setAttribute('aria-expanded', 'true')
       positionMenu()
-      var start = selectEl.selectedIndex >= 0 && optionButtons[selectEl.selectedIndex] && !optionButtons[selectEl.selectedIndex].disabled
-        ? selectEl.selectedIndex
-        : findNextEnabled(-1, 1)
-      setActive(start)
+      setActive(initialIndex())
       requestAnimationFrame(function () {
         if (menu && isOpen) menu.classList.add('is-open')
       })
       document.addEventListener('pointerdown', onDocPointerDown, true)
       document.addEventListener('scroll', onDocScroll, true)
-      document.addEventListener('keydown', onDocKeydown, true)
+      window.addEventListener('keydown', onDocKeydown, true)
       window.addEventListener('resize', onWindowResize)
     }
+
+    function onHostClose() { close(false) }
 
     function close(restoreFocus) {
       if (!isOpen) return
       isOpen = false
+      if (menuHost !== document.body) menuHost.removeEventListener('close', onHostClose)
+      menuHost = null
       if (activeDropdownClose === close) activeDropdownClose = null
       wrap.classList.remove('is-open')
       trigger.setAttribute('aria-expanded', 'false')
       document.removeEventListener('pointerdown', onDocPointerDown, true)
       document.removeEventListener('scroll', onDocScroll, true)
-      document.removeEventListener('keydown', onDocKeydown, true)
+      window.removeEventListener('keydown', onDocKeydown, true)
+      trigger.removeAttribute('aria-activedescendant')
       window.removeEventListener('resize', onWindowResize)
       if (menu) {
         var closingMenu = menu
+        closingMenu.inert = true
         closingMenu.classList.remove('is-open')
         clearTimeout(closeTimer)
         closeTimer = setTimeout(function () {
           if (!isOpen && closingMenu.parentNode) closingMenu.parentNode.removeChild(closingMenu)
+          closingMenu.removeAttribute('popover')
         }, prefersReducedMotion() ? 0 : 170)
       }
       if (restoreFocus && typeof trigger.focus === 'function') trigger.focus()
@@ -635,6 +666,11 @@
         open()
       }
     }
+    // Labels can still activate their original control by forwarding clicks.
+    function onNativeClick(event) {
+      event.preventDefault()
+      trigger.click()
+    }
     function onNativeFocus() {
       if (typeof trigger.focus === 'function') trigger.focus()
     }
@@ -644,6 +680,7 @@
 
     trigger.addEventListener('click', onTriggerClick)
     trigger.addEventListener('keydown', onTriggerKeydown)
+    selectEl.addEventListener('click', onNativeClick)
     selectEl.addEventListener('focus', onNativeFocus)
     selectEl.addEventListener('change', onNativeChange)
 
@@ -684,11 +721,14 @@
 
     var mo = null
     if (typeof MutationObserver === 'function') {
-      mo = new MutationObserver(function () {
+      mo = new MutationObserver(function (records) {
         syncTrigger()
-        if (isOpen && menu) {
+        // Work snapshots repeatedly set disabled. Only option edits need a
+        // rebuild, otherwise keyboard navigation would reset mid-selection.
+        if (isOpen && records.some(function (r) { return r.target !== selectEl || r.type !== 'attributes' })) {
           buildMenuItems()
           positionMenu()
+          setActive(initialIndex())
         }
       })
       mo.observe(selectEl, { childList: true, subtree: true, attributes: true, characterData: true })
@@ -707,6 +747,7 @@
         if (mo) mo.disconnect()
         trigger.removeEventListener('click', onTriggerClick)
         trigger.removeEventListener('keydown', onTriggerKeydown)
+        selectEl.removeEventListener('click', onNativeClick)
         selectEl.removeEventListener('focus', onNativeFocus)
         selectEl.removeEventListener('change', onNativeChange)
         if (patchedValue) { try { delete selectEl.value } catch {} }
@@ -760,8 +801,12 @@
     }
   }
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initAll)
-  else initAll()
+  // The streaming workbench mounts its own controls. Avoid observing messages
+  // and reparenting controls managed by React or rendered in Markdown.
+  if (document.body?.dataset?.cfControls !== 'manual') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initAll)
+    else initAll()
+  }
 
   global.ChonkyFishUI = {
     spring: spring,

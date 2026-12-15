@@ -6,10 +6,16 @@
 static BOOL testWindowKey = YES;
 @interface SilentWindow : NSWindow
 @property(nonatomic) int presentations;
+@property(nonatomic, strong) NSEvent *probe, *dragged, *forwarded;
 @end
 @implementation SilentWindow
 - (BOOL)isKeyWindow { return testWindowKey; }
 - (void)makeKeyAndOrderFront:(id)sender { self.presentations++; }
+- (void)performWindowDragWithEvent:(NSEvent *)event { self.dragged = event; }
+- (void)sendEvent:(NSEvent *)event {
+    if (event == self.probe) self.forwarded = event;
+    else [super sendEvent:event];
+}
 @end
 
 static NSURL *pickedFolder;
@@ -48,13 +54,24 @@ static NSUInteger prompts;
 }
 @end
 
-static NSURL *openedLink, *revealedPath;
+static NSURL *openedLink, *revealedPath, *openedDirectory, *openedApplication;
 @interface TestWorkspace : NSObject
 @end
 @implementation TestWorkspace
 + (instancetype)sharedWorkspace { return [self new]; }
 - (BOOL)openURL:(NSURL *)url { openedLink = url; return YES; }
 - (void)activateFileViewerSelectingURLs:(NSArray<NSURL *> *)urls { revealedPath = urls.firstObject; }
+// Use the real app registry, but capture launches instead of opening Terminal on the desktop.
+- (NSURL *)URLForApplicationWithBundleIdentifier:(NSString *)identifier {
+    return [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:identifier];
+}
+- (NSImage *)iconForFile:(NSString *)path { return [NSWorkspace.sharedWorkspace iconForFile:path]; }
+- (void)openURLs:(NSArray<NSURL *> *)urls withApplicationAtURL:(NSURL *)app configuration:(NSWorkspaceOpenConfiguration *)config
+    completionHandler:(void (^)(NSRunningApplication *, NSError *))handler {
+    openedDirectory = urls.count == 1 ? urls.firstObject : nil;
+    openedApplication = app;
+    handler(NSRunningApplication.currentApplication, nil);
+}
 @end
 
 #define NSAlert TestAlert
@@ -63,6 +80,7 @@ static NSURL *openedLink, *revealedPath;
 #define NSApp ((NSApplication *)nil)
 #import "PetMenu.m"
 #define NSWorkspace TestWorkspace
+#import "WorkDetails.m"
 #import "WorkWindow.m"
 #undef NSWorkspace
 #undef NSApp
@@ -91,6 +109,52 @@ static BOOL unlocked = YES;
 @end
 
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#expr); return 1; } } while (0)
+
+// Intercept drags and button presses, but exercise real AppKit zoom on the hidden panel.
+static void sendPanelClick(NSPoint point, NSInteger clicks) {
+    SilentWindow *panel = HomeWindow;
+    panel.dragged = panel.forwarded = nil;
+    panel.probe = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:point modifierFlags:0
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:panel.windowNumber context:nil
+        eventNumber:1 clickCount:clicks pressure:1];
+    [panel sendEvent:panel.probe];
+}
+
+static BOOL forwardsPanelClicks(NSPoint point) {
+    for (NSInteger clicks = 1; clicks <= 2; clicks++) {
+        sendPanelClick(point, clicks);
+        if (HomeWindow.forwarded != HomeWindow.probe || HomeWindow.dragged) return NO;
+    }
+    return YES;
+}
+
+static int checkPanelTitleBar(void) {
+    NSWindow *panel = HomeWindow;
+    [panel.contentView.superview layoutSubtreeIfNeeded];
+    CGFloat top = NSMaxY(panel.contentLayoutRect);
+    CGFloat height = NSHeight(panel.contentView.bounds);
+    CHECK(height > top);
+    CHECK(forwardsPanelClicks(NSMakePoint(150, top - 1)));
+    CHECK(forwardsPanelClicks(NSMakePoint(150, top / 2)));
+    for (NSNumber *kind in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
+        NSButton *button = [panel standardWindowButton:kind.unsignedIntegerValue];
+        NSPoint center = NSMakePoint(NSMidX(button.bounds), NSMidY(button.bounds));
+        CHECK(forwardsPanelClicks([button convertPoint:center toView:nil]));
+    }
+    NSRect original = panel.frame;
+    for (int i = 0; i < 2; i++) {
+        [panel.contentView.superview layoutSubtreeIfNeeded];
+        CGFloat y = (NSMaxY(panel.contentLayoutRect) + NSHeight(panel.contentView.bounds)) / 2;
+        NSPoint point = NSMakePoint(i ? NSWidth(panel.frame) - 100 : 150, y);
+        sendPanelClick(point, 1);
+        CHECK(HomeWindow.dragged == HomeWindow.probe && !HomeWindow.forwarded);
+        sendPanelClick(point, 2);
+        CHECK(!HomeWindow.dragged && !HomeWindow.forwarded);
+        CHECK(panel.zoomed == (i == 0));
+        CHECK(NSEqualRects(original, panel.frame) == (i == 1));
+    }
+    return 0;
+}
 
 static BOOL waitUntil(BOOL (^check)(void), double seconds) {
     NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
@@ -128,9 +192,83 @@ static id attachmentRequest(WKWebView *web, NSDictionary *request) {
     return waitUntil(^BOOL {return value != nil;}, 4) ? value : nil;
 }
 
-static int checkWorkLinks(WKWebView *web, NSURL *project) {
+static int checkTerminal(WKWebView *web, NSURL *project) {
+    WorkTabMenu *menu = [WorkTabMenu menuFor:@{@"items":@[@"browser",@"terminal",@"files"], @"disabled":@[@"files"]}];
+    CHECK(menu.numberOfItems == 3 && [menu.itemArray[1].keyEquivalent isEqual:@"t"] && !menu.itemArray[2].enabled);
+    CHECK([script(web, @"document.getElementById('toggleInspector').click(); true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(web,@"!!document.querySelector('[data-surface=terminal]')") boolValue]; }, 3));
+    CHECK([script(web, @"window.ptyData=''; const receiveTerm=window.workTerminalOutput;"
+        "window.workTerminalOutput=(id,data)=>{window.ptyData+=atob(data); receiveTerm(id,data)};"
+        "document.querySelector('[data-surface=terminal]').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(web,@"!!window.ptyData || !!document.querySelector('.terminal-panel [role=status]')") boolValue]; }, 6));
+    CHECK([script(web,@"!!window.ptyData && !!document.querySelector('.terminal-surface canvas')") boolValue]);
+    CHECK([script(web,@"const inputTerm=document.querySelector('.t3-ghostty-input');"
+        "inputTerm.dispatchEvent(new InputEvent('input',{bubbles:true,data:'test -t 0 && test -t 1 && printf \"fish-%s:%s\" shell \"$PWD\" >/dev/tty\\r'}));true") boolValue]);
+    BOOL printed = waitUntil(^BOOL { return [script(web,@"new TextDecoder().decode(Uint8Array.from(window.ptyData,c=>c.charCodeAt(0))).includes('fish-shell:' + document.querySelector('.inspector-tab').title)") boolValue]; }, 4);
+    CHECK(printed);
+    CHECK([script(web, @"document.querySelector('.inspector-tab').title") isEqual:project.path]);
+    NSUInteger before = prompts;
+    confirm = NO;
+    CHECK([script(web, @"document.querySelector('.tab-close').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL {return prompts > before;}, 3));
+    CHECK([script(web, @"!!document.querySelector('.terminal-panel')") boolValue]);
+    confirm = YES;
+    CHECK([script(web, @"document.querySelector('.tab-close').click(); window.workTerminalOutput=receiveTerm;true") boolValue]);
+    CHECK(waitUntil(^BOOL {return prompts == before + 2;}, 3));
+    confirm = NO;
+    CHECK(waitUntil(^BOOL { return [script(web,@"document.getElementById('inspector').hidden") boolValue] &&
+        ![[CurrentWork.terminals valueForKey:@"shells"] count]; }, 3));
+    NSLog(@"PASS Ghostty input, login shell, controlling tty, workspace path and terminal tab teardown");
+    return 0;
+}
+
+static int checkViewedImages(WKWebView *web, NSDictionary *state, NSURL *inside, NSURL *outside) {
+    NSMutableDictionary *thread = [state[@"threads"][0] mutableCopy];
+    thread[@"isDraft"] = @NO;
+    thread[@"status"] = @"running";
+    thread[@"turnId"] = @"turn";
+    NSMutableDictionary *snapshot = [state mutableCopy];
+    snapshot[@"threads"] = @[thread];
+    NSString *temporary = [outside.path stringByReplacingOccurrencesOfString:@"/private/var/" withString:@"/var/"];
+    NSDictionary *(^step)(NSString *, NSString *, NSString *) = ^NSDictionary *(NSString *key, NSString *path, NSString *status) {
+        return @{@"role":@"step", @"kind":@"read", @"id":key, @"turnId":@"turn", @"provider":@"codex",
+                 @"title":@"查看图片", @"summary":path, @"viewedImagePath":path, @"text":@"", @"status":status};
+    };
+    NSDictionary *first = step(@"a", inside.path, @"completed");
+    thread[@"messages"] = @[first, step(@"b", temporary, @"running")];
+    [CurrentWork respond:@{@"type":@"update", @"state":snapshot}];
+    CHECK(waitUntil(^BOOL { return [script(web,@"!!document.querySelector('#messages .viewed-pending') && "
+        "document.querySelectorAll('#messages .viewed-images img').length===1 && "
+        "document.querySelector('#messages .viewed-images img').naturalWidth===1") boolValue]; }, 4));
+    CHECK([script(web,@"window.firstRead=document.querySelector('.viewed-images img');true") boolValue]);
+    thread[@"messages"] = @[first, step(@"b", temporary, @"completed")];
+    [CurrentWork respond:@{@"type":@"update", @"state":snapshot}];
+    CHECK(waitUntil(^BOOL { return [script(web,@"document.querySelectorAll('.viewed-images img').length===2 && "
+        "document.querySelectorAll('.viewed-images img')[1].naturalWidth===1") boolValue]; }, 4));
+    CHECK([script(web,@"firstRead===document.querySelector('.viewed-images img') && "
+        "document.querySelector('.work-list').hidden && document.querySelector('.work-progress').textContent.startsWith('已读取')") boolValue]);
+    CHECK(!imageLoads(web, outside)); // A regular Markdown request is still out of scope.
+    CHECK([script(web,@"firstRead.click();true") boolValue]);
+    CHECK(waitUntil(^BOOL {return [script(web,@"document.querySelector('dialog[open] .gallery-count')?.textContent==='1 / 2'") boolValue];}, 2));
+    CHECK([script(web,@"document.querySelector('dialog[open]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(web,@"document.querySelector('dialog[open] img')?.alt==='outside.png'") boolValue]; }, 2));
+    CHECK([script(web,@"document.querySelector('dialog[open]').close();document.querySelector('.work-toggle').click();true") boolValue]);
+    CHECK([script(web,@"!document.querySelector('.work-list').hidden && document.querySelectorAll('.viewed-images img').length===2") boolValue]);
+    NSString *answer = [NSString stringWithFormat:@"![预览](%@)", temporary];
+    thread[@"messages"] = [thread[@"messages"] arrayByAddingObject:@{@"role":@"assistant", @"turnId":@"turn", @"id":@"answer", @"text":answer}];
+    thread[@"status"] = @"completed";
+    thread[@"completedTurns"] = @{@"turn":@{@"startedAt":@"2026-12-15T10:00:00Z", @"completedAt":@"2026-12-15T10:00:04Z"}};
+    [CurrentWork respond:@{@"type":@"update", @"state":snapshot}];
+    CHECK(waitUntil(^BOOL {return [script(web,@"!!document.querySelector('.turn-fold') && !document.querySelector('.viewed-images,dialog[open]')") boolValue];}, 3));
+    CHECK(waitUntil(^BOOL {return [script(web,@"document.querySelector('#messages .chat-markdown img')?.naturalWidth===1") boolValue];}, 4));
+    [CurrentWork respond:@{@"type":@"update", @"state":state}];
+    CHECK(waitUntil(^BOOL {return [script(web,@"document.getElementById('messages').hidden") boolValue];}, 3));
+    return 0;
+}
+
+static int checkWorkLinks(WKWebView *web, NSURL *project, NSDictionary *state) {
     CHECK(CurrentWork.visuals && [script(web,@"!!window.webkit.messageHandlers.workVisual") boolValue]);
-    CHECK(CurrentWork.browser && [script(web,@"['workFiles','workBrowser','workAutomation','workDictation','workAttachments','workDetails'].every(k=>!!window.webkit.messageHandlers[k])") boolValue]);
+    CHECK(CurrentWork.browser && [script(web,@"['workFiles','workBrowser','workAutomation','workDictation','workAttachments','workDetails','workTerminal','workTabMenu'].every(k=>!!window.webkit.messageHandlers[k])") boolValue]);
     CHECK([script(web,@"!window.webkit.messageHandlers.workLink") boolValue]);
     CHECK([script(web,@"(()=>{const a=document.createElement('a');a.href='https://example.invalid';"
         "document.getElementById('messages').append(a);const ok=!a.dispatchEvent(new MouseEvent('click',"
@@ -194,7 +332,7 @@ static int checkWorkLinks(WKWebView *web, NSURL *project) {
     CHECK(waitUntil(^BOOL { return [script(web,@"!!document.querySelector('#inspector .file-tree-row button[title$=\"example.js\"]')") boolValue]; }, 4));
     CHECK([script(web,@"document.querySelector('#inspector .file-tree-row button[title$=\"example.js\"]').click();true") boolValue]);
     CHECK(waitUntil(^BOOL { return [script(web,@"!!document.querySelector('#inspector .preview-source')") boolValue]; }, 4));
-    CHECK([script(web,@"document.querySelectorAll('#inspector .tab-picker optgroup:first-child option').length===3") boolValue]);
+    CHECK([script(web,@"document.querySelectorAll('#inspector [data-tab-id]').length===3") boolValue]);
     [CurrentWork activateWorkLink:@{@"href":outside.absoluteString,@"external":@NO,@"line":@0}];
     CHECK(waitUntil(^BOOL { return [script(web,@"document.querySelector('#inspector .preview-media img')?.naturalWidth===1") boolValue]; }, 4));
     // A temporary sparse file exercises the native large-file fallback.
@@ -214,20 +352,37 @@ static int checkWorkLinks(WKWebView *web, NSURL *project) {
     CHECK([script(web,@"delete document.hidden") boolValue]);
     CHECK(!openedLink);
     CHECK([script(web,@"document.querySelector('#inspector button[aria-label=关闭侧栏]').click();document.getElementById('inspector').hidden") boolValue]);
+    NSURL *svg = [project URLByAppendingPathComponent:@"示例.svg"];
+    NSString *vector = @"<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><script>parent.unsafe=true</script></svg>";
+    CHECK([vector writeToURL:svg atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
+    CHECK(imageLoads(web, svg) && [script(web, @"!window.unsafe") boolValue]);
     CHECK(imageLoads(web, inside));
     CHECK(!imageLoads(web, link) && !imageLoads(web, outside) && !imageLoads(web, wrong));
+    CHECK(checkViewedImages(web, state, inside, outside) == 0);
     // A checkout is a separate allowed root only for the selected live binding.
     NSArray *original = CurrentWork.threads;
     NSMutableDictionary *thread = [original.firstObject mutableCopy];
-    NSURL *checkout = [project.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"fish-test" isDirectory:YES];
+    NSURL *checkout = [project.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"fish-测试 John's worktree" isDirectory:YES];
     CHECK([NSFileManager.defaultManager createDirectoryAtURL:checkout withIntermediateDirectories:NO attributes:nil error:NULL]);
     NSURL *image = [checkout URLByAppendingPathComponent:@"sample.png"];
     CHECK([png writeToURL:image atomically:YES]);
-    thread[@"worktreePath"] = checkout.path;
     thread[@"worktreeCleaned"] = thread[@"worktreeUnavailable"] = @NO;
     CurrentWork.threads = @[thread];
+    thread[@"worktreePath"] = NSNull.null;
+    CHECK([CurrentWork.workLinkRoots.lastObject isEqual:project.path]);
+    thread[@"worktreePath"] = checkout.path;
+    CHECK([CurrentWork.workLinkRoots.lastObject isEqual:checkout.path]);
+    openedDirectory = nil;
+    NSDictionary *launch = @{@"action":@"openEditor", @"id":@"com.apple.Terminal", @"cwd":checkout.path};
+    [WorkDetails handle:launch directory:CurrentWork.workLinkRoots.lastObject reply:^(id result, NSString *error) {}];
+    CHECK(openedDirectory.isFileURL && openedDirectory.hasDirectoryPath && [openedDirectory.path isEqual:checkout.path]);
+    CHECK([[NSBundle bundleWithURL:openedApplication].bundleIdentifier isEqual:@"com.apple.Terminal"]);
     CHECK(imageLoads(web, image));
     thread[@"worktreeCleaned"] = @YES;
+    CHECK([CurrentWork.workLinkRoots.lastObject isEqual:project.path]);
+    openedDirectory = nil;
+    [WorkDetails handle:launch directory:CurrentWork.workLinkRoots.lastObject reply:^(id result, NSString *error) {}];
+    CHECK(!openedDirectory);
     CHECK(!WorkLinkDestination(image.absoluteString, CurrentWork.workLinkRoots, NO));
     CurrentWork.threads = original;
     NSFileHandle *handle = [NSFileHandle fileHandleForWritingToURL:image error:NULL];
@@ -235,7 +390,7 @@ static int checkWorkLinks(WKWebView *web, NSURL *project) {
     [handle closeAndReturnError:NULL];
     NSString *mime = nil;
     CHECK(!WorkImageData(image, &mime));
-    NSLog(@"PASS isolated Markdown links, project-only local images, symlink and format checks");
+    NSLog(@"PASS scoped Markdown and CLI images, pending reads, gallery navigation, turn fold, symlink and format checks");
     return 0;
 }
 
@@ -259,6 +414,44 @@ static BOOL selectDefaultModel(WKWebView *web, NSString *provider) {
     return [script(web, js) boolValue];
 }
 
+static int checkAppearance(WKWebView *work, WKWebView *home) {
+    CHECK(waitUntil(^BOOL { return [script(work,@"document.querySelector('[data-panel=appearance]')?.dataset.available==='true'") boolValue]; },4));
+    CHECK([script(work,@"!window.webkit.messageHandlers.fishAppearance && !window.fishApplyAppearance && !document.querySelector('.fish-open')") boolValue]);
+    CHECK([script(work,@"document.getElementById('settings').click();document.querySelector('[data-setting=appearance]').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(work,@"window.skin=document.querySelector('[data-panel=appearance]')?.shadowRoot;"
+        @"!!skin && skin.querySelectorAll('[data-skin]').length===5 && skin.querySelectorAll('.orb').length===10 && skin.querySelectorAll('.mode').length===3") boolValue]; },5));
+    CHECK([script(work,@"window.option = text => [...skin.querySelectorAll('button')].find(b=>b.textContent===text);"
+        @"option('浅色').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(work,@"document.documentElement.dataset.fish==='light'") boolValue]; },2));
+    CHECK([script(work,@"skin.querySelector('[data-skin=dafeiyu-armor] [data-half=light]').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL {return [script(work,@"getComputedStyle(document.documentElement,'::before').backgroundImage.includes('dafeiyu-armor') && "
+        @"skin.querySelector('.preview img')?.naturalWidth>0 && !!skin.querySelector('[data-skin=default] [data-half=dark][aria-pressed=true]')") boolValue];},3));
+    CHECK(waitUntil(^BOOL { return [script(home,@"getComputedStyle(document.documentElement,'::before').backgroundImage.includes('dafeiyu-armor')") boolValue]; },4));
+    CHECK([script(work,@"getComputedStyle(document.documentElement,'::before').position==='fixed' && "
+        @"document.body.getBoundingClientRect().top>0 && Math.abs(document.body.getBoundingClientRect().bottom-innerHeight)<1") boolValue]);
+    CHECK([script(work,@"option('本地图片').click(); true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(work,@"var current=skin.querySelector('.preview img');"
+        @"!!current && current.naturalWidth>0 && !current.src.includes('armor')") boolValue]; },3));
+    CHECK([script(work,@"window.wall=skin.querySelector('.preview img').src;option('导出当前主题').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(work,@"!skin.querySelector('fieldset').disabled") boolValue]; },3));
+    CHECK([script(work,@"option('添加主题').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(work,@"!!option('保存主题')") boolValue]; },4));
+    CHECK([script(work,@"option('保存主题').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(work,@"skin.querySelectorAll('[data-skin]').length===6 && "
+        @"skin.querySelector('.preview img')?.naturalWidth>0 && skin.querySelector('.preview img').src!==wall") boolValue]; },4));
+    CHECK([script(work,@"skin.querySelector('[data-skin]:last-child .tile-caption button').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL {return [script(work,@"!!option('删除主题')") boolValue];},2));
+    CHECK([script(work,@"option('删除主题').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL {return [script(work,@"!!option('确认删除')") boolValue];},2));
+    CHECK([script(work,@"option('确认删除').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(work,@"skin.querySelectorAll('[data-skin]').length===5") boolValue]; },2));
+    CHECK([script(work,@"skin.querySelector('[data-skin=dafeiyu-armor] .whole').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL {return [script(work,@"getComputedStyle(document.documentElement,'::before').backgroundImage.includes('dafeiyu-armor')") boolValue];},3));
+    CHECK([script(work,@"document.getElementById('closeSettings').click();true") boolValue]);
+    NSLog(@"PASS settings, dual-mode previews, panel skin, companion/work sync, pick, export, import and removal");
+    return 0;
+}
+
 static int run(BOOL enabled, NSURL *project) {
     PetHostProcess *companion = PetHostProcess.shared;
     NSInteger port = [companion ensureRunningPort];
@@ -274,6 +467,7 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK([script(home,@"!!document.getElementById('open-work')") boolValue] == enabled);
     CHECK(![script(home,@"!!window.webkit.messageHandlers.work") boolValue]);
     if (!enabled) {
+        CHECK(![script(home,@"!!document.querySelector('.companion-preferences')") boolValue]);
         OpenWorkWindow();
         CHECK(!CurrentWork);
         NSLog(@"PASS disabled plugin has no window, button or bridge");
@@ -281,9 +475,17 @@ static int run(BOOL enabled, NSURL *project) {
     }
     CHECK(!CurrentWork);
     NSWindow *panel = HomeWindow;
+    CHECK(checkPanelTitleBar() == 0);
     PetOpenPlugins();
     CHECK(waitUntil(^BOOL {return !home.loading && [home.URL isEqual:PageURL(port,@CHONKYFISH_ROUTE_PLUGINS)];},5));
     CHECK([[defaults stringForKey:LastCompanionPage] isEqual:@"plugins"]);
+    CHECK([script(home,@"(()=>{const filter=document.getElementById('plugin-filter');"
+        "const button=filter.parentNode.querySelector('.cf-dropdown-trigger');"
+        "if(!button?.offsetWidth || getComputedStyle(filter).pointerEvents!=='none')return false;"
+        "button.click();const menu=document.getElementById(button.getAttribute('aria-controls'));"
+        "menu.querySelectorAll('[role=option]')[1].click();"
+        "return filter.value==='active' && button.textContent==='已启用' && "
+        "Array.from(document.querySelectorAll('.plugin-row')).every(row=>row.hidden===(row.dataset.status!=='active'))})()") boolValue]);
     CHECK([script(home,@"window.marker='unchanged'; true") boolValue]);
     [panel close];
     PetOpenMenu(nil);
@@ -305,6 +507,9 @@ static int run(BOOL enabled, NSURL *project) {
     WKWebView *work = CurrentWork.web;
     CHECK(work != home && CurrentWork.window == panel && HomeWindow.contentView == work && [work.URL isEqual:CurrentWork.document]);
     CHECK(work.URL.isFileURL && !work.configuration.websiteDataStore.persistent);
+    CHECK(checkAppearance(work,home) == 0);
+    CHECK(checkPanelTitleBar() == 0);
+    NSLog(@"PASS native title bar drag, zoom and restore, traffic lights and content input on both panel pages");
     CHECK(![script(work,@"!!window.webkit.messageHandlers.desktopPlugins || !!window.webkit.messageHandlers.openWork") boolValue]);
     CHECK(waitUntil(^BOOL {return [script(work,@"!!document.querySelector('#choose:not(:disabled)')") boolValue];},5));
     NSTask *worker = [CurrentWork.host valueForKey:@"task"];
@@ -313,7 +518,7 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK(worker.standardInput != pet.standardInput && worker.standardOutput != pet.standardOutput);
     CHECK(!worker.environment[@"COMPANION_TEST_ONLY"] && [worker.environment[@"PATH"] isEqual:@"/usr/bin:/bin"]);
     CHECK([worker.environment[@"CODEX_HOME"] isEqual:[worker.environment[@"HOME"] stringByAppendingPathComponent:@"custom-codex"]]);
-    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.attachments,work.dictation,work.details"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.attachments,work.dictation,work.details,work.terminal"]);
     CHECK([worker.environment[@"CHONKYFISH_WORK_BROWSER"] hasSuffix:@"/" CHONKYFISH_WORK_BROWSER_TOOL]);
     CHECK([worker.environment[@"CHONKYFISH_WORK_VISUAL"] hasSuffix:@"/" CHONKYFISH_WORK_VISUAL_TOOL]);
     CHECK(!worker.environment[@"CHONKYFISH_WORK_MUTE"] && !companion.isCompanionReadOnly);
@@ -348,6 +553,9 @@ static int run(BOOL enabled, NSURL *project) {
         return [script(work,@"!!document.querySelector('.dt-open img') && !!document.querySelector('.dt-import') && "
             @"!document.querySelector('.dt-card .dt-muted,.dt-card .dt-error')") boolValue];
     }, 4));
+    CHECK([script(work,@"[...document.querySelectorAll('.dt-card button:enabled')].find(b=>b.textContent==='在终端中打开').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [openedDirectory.path isEqual:project.path]; }, 4));
+    CHECK([[NSBundle bundleWithURL:openedApplication].bundleIdentifier isEqual:@"com.apple.Terminal"]);
     NSDictionary *query = @{@"type":@"threadDetails", @"projectId":projectID, @"threadId":NSUUID.UUID.UUIDString.lowercaseString,
         @"workspaceId":@"", @"input":@{@"action":@"info"}};
     CHECK([request(work,query)[@"data"][@"cwd"] isEqual:project.path]);
@@ -405,7 +613,8 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK([response[@"state"][@"threads"] count] == 1);
     NSDictionary *saved = response[@"state"][@"threads"][0];
     CHECK([saved[@"provider"] isEqual:@"agy"] && [saved[@"draft"] isEqual:@"本机草稿"]);
-    CHECK(checkWorkLinks(work, project) == 0);
+    CHECK(checkTerminal(work, project) == 0);
+    CHECK(checkWorkLinks(work, project, response[@"state"]) == 0);
     CHECK([saved[@"isDraft"] isEqual:@YES] && ![saved[@"messages"] count] && !CurrentWork.hasLiveWork);
     CHECK(selectDefaultModel(work, @"codex"));
     CHECK(waitUntil(^BOOL {return [[CurrentWork thread:saved[@"id"]][@"provider"] isEqual:@"codex"];}, 4));
@@ -633,7 +842,7 @@ static int runBridge(BOOL muted) {
     NSTask *worker = [CurrentWork.host valueForKey:@"task"];
     CHECK([worker.environment[@"CHONKYFISH_WORK_MUTE"] boolValue] == muted);
     CHECK(!worker.environment[@"FIXTURE_MODE"] && !worker.environment[@"COMPANION_TEST_ONLY"]);
-    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.codex,work.agy,work.notice,work.attachments,work.dictation,work.details"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.codex,work.agy,work.notice,work.attachments,work.dictation,work.details,work.terminal"]);
 
     __block NSUInteger count = 0;
     __block WorkNoticeKind received;
@@ -666,6 +875,7 @@ static int runBridge(BOOL muted) {
         forged[key] = @"forged-model";
         CHECK([request(web, forged)[@"error"] isEqual:@"工作台请求无效。"]);
     }
+    CHECK([request(web,@{@"type":@"historyIndex", @"threadId":@"codex", @"before":input})[@"ok"] boolValue]);
     CHECK([request(web,@{@"type":@"history", @"threadId":@"codex", @"before":input})[@"ok"] boolValue]);
     CHECK([request(web,@{@"type":@"history", @"threadId":@"codex", @"before":@"latest"})[@"ok"] boolValue]);
     CHECK([request(web,@{@"type":@"history", @"threadId":@"codex", @"before":@"invalid"})[@"ok"] isEqual:@NO]);
@@ -820,12 +1030,21 @@ static int runRestore(void) {
     CHECK(waitUntil(^BOOL {return CurrentWork.threads.count == 1;}, 6));
     CHECK([script(CurrentWork.web,@"window.initialWorkSelection?.threadId") isEqual:CurrentWork.threads.firstObject[@"id"]]);
     CHECK(waitUntil(^BOOL {return [script(CurrentWork.web,@"document.getElementById('draft').value") isEqual:@"仅存本机 · 退出前保存"];}, 4));
+    CHECK(waitUntil(^BOOL {return [script(CurrentWork.web,@"document.documentElement.dataset.fish==='light' && getComputedStyle(document.documentElement,'::before').backgroundImage.includes('dafeiyu-armor')") boolValue];},4));
+    CHECK([script(CurrentWork.web,@"document.getElementById('settings').click();document.querySelector('[data-setting=appearance]').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL {return [script(CurrentWork.web,@"!!document.querySelector('[data-panel=appearance]')?.shadowRoot?.querySelector('[data-skin=published-dafeiyu-armor]')") boolValue];},4));
+    CHECK([script(CurrentWork.web,@"document.getElementById('closeSettings').click();true") boolValue]);
     PetBringCompanionForward();
     CHECK(waitUntil(^BOOL {return !CompanionWeb.loading && [CompanionWeb.URL isEqual:PageURL(port,@CHONKYFISH_ROUTE_PLUGINS)];}, 6));
     CHECK(HomeWindow.contentView == CompanionWeb && CurrentWork.window == HomeWindow);
-    NSLog(@"PASS real relaunch restores work selection and companion page on the new host port");
+    CHECK(waitUntil(^BOOL {return [script(CompanionWeb,@"!!document.querySelector('.cf-sidebar .companion-preferences')") boolValue];},4));
+    CHECK([script(CompanionWeb,@"document.querySelector('.companion-preferences').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL {return [script(CompanionWeb,@"!!document.querySelector('[data-panel=appearance]')?.shadowRoot?.querySelector('[data-skin=dafeiyu-armor] [data-half=light][aria-pressed=true]')") boolValue];},4));
+    CHECK([script(CompanionWeb,@"document.getElementById('closeSettings').click();true") boolValue]);
+    NSLog(@"PASS real relaunch restores work selection, panel appearance and companion page on the new host port");
     NSWindow *panel = HomeWindow;
     [panel setContentSize:NSMakeSize(720, 560)];
+    CHECK(checkPanelTitleBar() == 0);
     [CompanionWeb loadRequest:[NSURLRequest requestWithURL:PageURL(port,@CHONKYFISH_ROUTE_CHAT_PAGE)]];
     CHECK(waitUntil(^BOOL {return !CompanionWeb.loading && [CompanionWeb.URL isEqual:PageURL(port,@CHONKYFISH_ROUTE_CHAT_PAGE)];}, 6));
     CHECK([script(CompanionWeb,@"document.getElementById('chat-input').value='留下未发送的文字';"
@@ -849,6 +1068,7 @@ static int runPanelPlugins(BOOL files, BOOL browser) {
     OpenWorkWindow();
     CHECK(waitUntil(^BOOL {return CurrentWork.web.URL && !CurrentWork.web.loading &&
         [script(CurrentWork.web,@"!!document.querySelector('#choose:not(:disabled)')") boolValue];}, 7));
+    CHECK([script(CurrentWork.web, @"!window.webkit.messageHandlers.workTerminal") boolValue]);
     CHECK((CurrentWork.files != nil) == files && (CurrentWork.browser != nil) == browser);
     CHECK(!CurrentWork.browser.automation && !CurrentWork.host.browserRequest);
     CHECK([script(CurrentWork.web, @"!!window.webkit.messageHandlers.workAttachments && !document.getElementById('attach').hidden") boolValue] == (files || browser));

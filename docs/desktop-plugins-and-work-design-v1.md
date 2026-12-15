@@ -11,7 +11,7 @@
 
 [原生工作页](../app/macos/Sources/Pet/WorkWindow.m)通过私有管道连接[工作进程](../app/desktop/work/host.js)。[工作库](../app/desktop/work/database.js)在首次打开时升级旧草稿。每条线程绑定一个项目，每轮使用一种执行器，同一执行器的线程共用本机已有的登录状态。任务只使用本轮激活且已授权的执行器。已完成的记录和本机草稿可以离线查看。
 
-[启动器](../app/desktop/work/cli.js)检查已知安装目录、签名标识和发布者，在所选项目目录直接启动本机 CLI。认证由 CLI 自己管理。工作台不创建独立 HOME、登录标记、执行器副本或网络隧道，不读取和复制认证文件。工作台默认使用当前用户的全权限。CLI 可以直接执行命令、联网、读写项目外的文件并向服务端发送内容，无需逐次确认。请只打开可信项目。
+[启动器](../app/desktop/work/cli.js)检查默认安装位置或用户指定的可执行文件，验证官方签名标识和发布者，在所选项目目录直接启动本机 CLI。认证由 CLI 自己管理。工作台不创建独立 HOME、登录标记、执行器副本或网络隧道，不读取和复制认证文件。工作台默认使用当前用户的全权限。CLI 可以直接执行命令、联网、读写项目外的文件并向服务端发送内容，无需逐次确认。请只打开可信项目。
 
 ## 1. 主人看到什么
 
@@ -209,6 +209,7 @@ sequenceDiagram
 | `work.visual` | 随工作台加载的本机预览、发布和交互看板 | 页面不能访问工作台桥接接口、磁盘文件、网络或陪伴数据 |
 | `work.inspector` | 随工作台加载的侧栏容器、会话标签和布局 | 直接读文件、联网或操作网页 |
 | `work.files` | 项目文件树、只读预览、Quick Look 和本地缩略图 | 浏览器控制、写入文件 |
+| `work.terminal` | Ghostty 交互终端、当前项目或工作树下的本机登录 Shell，具有当前用户的读写、执行和网络权限 | CLI 自动化控制、陪伴进程数据桥接 |
 | `work.browser` | 手动浏览网页、标签页和独立 WebKit 实例 | CLI 网页操作、工作台脚本接口 |
 | `work.browser.automation` | 当前轮次的网页操作、虚拟鼠标和浮动小窗，依赖内嵌浏览器 | 其他会话的网页控制权、已交给用户的输入控制权 |
 | `work.codex`、`work.agy` | 各自的协议、会话句柄、能力协商与事件转换，按需启动 | 任意 CLI 入口、其它执行器的认证和历史、直接发气泡 |
@@ -231,17 +232,19 @@ sequenceDiagram
 
 工作台页面将脚本、WASM 和图标打包在本地。用户消息对 HTML 转义，助手正文仅保留许可的结构和属性，普通 HTML 代码片段按源码显示。原生窗口校验链接点击来源和本机文件范围。
 
+**对话索引与进度**　参照 T3 Code 的 [TimelineMinimap](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/web/src/components/chat/TimelineMinimap.tsx) 和 [TimelineWorkGroupRows](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/web/src/components/chat/TimelineWorkGroupRows.tsx)。至少有两条提问时，对话左侧每条短线对应一条用户消息。悬停预览问题和该轮最后一条回复，点击跳转。历史索引只读取文本摘要，跳转时按需加载消息。执行时从本轮受理时间起按整秒计时，插话不重置。最近一组连续步骤优先显示仍在执行的操作，点击展开原始记录，完成后沿用工作过程折叠规则。
+
 **右侧栏**　参照 T3 Code 的 [FileBrowserPanel](https://github.com/pingdotgg/t3code/blob/fdc395d273183b97767df56a567509480dec4ae0/apps/web/src/components/files/FileBrowserPanel.tsx)、[FilePreviewPanel](https://github.com/pingdotgg/t3code/blob/fdc395d273183b97767df56a567509480dec4ae0/apps/web/src/components/files/FilePreviewPanel.tsx) 和 [HostedBrowserWebview](https://github.com/pingdotgg/t3code/blob/fdc395d273183b97767df56a567509480dec4ae0/apps/web/src/browser/HostedBrowserWebview.tsx)。[侧栏](../app/macos/work/inspector.jsx)按会话保留文件和网页标签。对话、子智能体、文件操作和差异共用链接入口，默认在窗口内查看。相对路径从当前工作树或项目目录解析，[原生读取器](../app/macos/Sources/Pet/WorkPreviewFiles.m)在用户主动打开时遵循 macOS 账户的读取权限。项目外的绝对路径、隐藏文件和符号链接均可查看。超过 16 MiB 的文件通过内嵌 QLPreviewView 读取。对话内自动加载的缩略图仍校验工作目录，内置 HTML 文件预览沿用离线看板沙箱。
 
 [浏览器](../app/macos/Sources/Pet/WorkBrowser.m)按标签创建独立的 WKWebView，使用临时网站数据存储，不注册工作台的脚本消息接口，阻止对陪伴宿主端口的请求。参考 T3 Code 的 [preview 操作](https://github.com/pingdotgg/t3code/blob/fdc395d273183b97767df56a567509480dec4ae0/apps/server/src/mcp/toolkits/preview/handlers.ts)、[会话与标签绑定](https://github.com/pingdotgg/t3code/blob/fdc395d273183b97767df56a567509480dec4ae0/apps/server/src/mcp/PreviewAutomationBroker.ts)和[设备尺寸](https://github.com/pingdotgg/t3code/blob/fdc395d273183b97767df56a567509480dec4ae0/packages/shared/src/previewViewport.ts)。工作台与网页分别持有独立的 WebKit 配置。网页没有工作台的本机文件读取、CLI 或控制通道。
 
-工作宿主按轮次为 Codex、agy 提供 [FishBrowser](../app/macos/work/browser-cli.js) 的命令路径和临时 Unix 域套接字。Codex 通过应用上下文、agy 通过 ACP 消息获取操作说明。[请求转发](../app/desktop/work/browser.js)复用原生宿主的标准输入输出，无需 MCP、TCP 服务或全局技能。浏览器指令以工作线程、当前轮次和标签 ID 定位。页面快照生成元素引用，换页、再次快照或接管后应重新定位。浏览器操作没有逐步确认，接管时保留状态查询、快照和等待，暂停写操作及脚本执行。临时截图和控制套接字在本轮结束或取消时清理，显式保存的截图保留。
+工作宿主按轮次为 Codex、agy 提供 [FishBrowser](../app/macos/work/browser-cli.js) 的命令路径和临时 Unix 域套接字。Codex 通过应用上下文、agy 通过 ACP 消息获取操作说明。[请求转发](../app/desktop/work/browser.js)复用原生宿主的标准输入输出，无需 MCP、TCP 服务或全局技能。浏览器指令以工作线程、当前轮次和标签 ID 定位。工作台只在当前会话显示网页，后台会话可以创建和操作自己的标签。切换会话、收起小窗或隐藏工作台只卸载显示区域。工作台页面重新加载时，原生端在内存中保留本轮控制的网页，收到新快照后按会话和轮次重新绑定。等待恢复的请求沿用原超时，已派发的操作不自动重放。退出应用或工作进程断开后释放网页。页面快照生成元素引用，换页、再次快照或接管后应重新定位。浏览器操作没有逐步确认，接管时保留状态查询、快照和等待，暂停写操作及脚本执行。临时截图和控制套接字在本轮结束或取消时清理，显式保存的截图保留。
 
 浏览器小窗参照 T3 Code 的 [agentOpenedPreviews](https://github.com/pingdotgg/t3code/blob/cbbafdc59cb278ec7524739c5f649c1ef6f4c0f8/apps/web/src/components/preview/agentOpenedPreviews.ts)、[ThreadPreviewMiniPlayer](https://github.com/pingdotgg/t3code/blob/cbbafdc59cb278ec7524739c5f649c1ef6f4c0f8/apps/web/src/components/preview/ThreadPreviewMiniPlayer.tsx) 和 [previewMiniPlayerLayout](https://github.com/pingdotgg/t3code/blob/cbbafdc59cb278ec7524739c5f649c1ef6f4c0f8/apps/web/src/components/preview/previewMiniPlayerLayout.ts)。工作台按会话分别记录当前轮次的目标标签和用户选中的侧栏标签。两者 ID 一致且侧栏可见时，目标网页只在侧栏出现。其余情况下，[原生小窗](../app/macos/Sources/Pet/WorkMiniPlayer.m)复用同一个 WKWebView，默认锚定消息区右下角，避开输入框。切换侧栏、缩放和拖动均不重新加载网页。手动收起小窗后保留标签，重新打开该页可恢复预览。本轮结束时清除跟随目标。
 
 小窗按 [browserViewportLayout](https://github.com/pingdotgg/t3code/blob/cbbafdc59cb278ec7524739c5f649c1ef6f4c0f8/apps/web/src/browser/browserViewportLayout.ts#L47-L72) 和 [HostedBrowserWebview](https://github.com/pingdotgg/t3code/blob/cbbafdc59cb278ec7524739c5f649c1ef6f4c0f8/apps/web/src/browser/HostedBrowserWebview.tsx#L461-L471) 分开处理网页布局和显示缩放。T3 Code 桌面版通过 Electron 渲染 Chromium 页面。大肥鱼保留 macOS 的 WebKit，用原生容器的 `bounds` 和 `frame` 等比映射完整视口，网页本身保持 100% 缩放。默认小窗采用 1280 × 800 的桌面视口，通常显示为 320 × 200。侧栏随可用空间布局，其宽高不覆盖小窗的桌面视口。显式指定的设备或自定义视口在两处都保留。
 
-虚拟鼠标参照 [T3 Code 的 AgentBrowserCursor](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/preview/AgentBrowserCursor.tsx)。智能体接手标签时显示实心蓝色指针，两次操作之间保持可见，手动接管时淡化。WebKit 独立脚本环境将操作目标的 CSS 坐标交给标签的原生覆盖层。普通点击等指针到达后再派发，移动期间若用户接管或目标离开工作台则取消点击。文件选择保留 WebKit 要求的同步触发。覆盖层跟随网页缩放和标签切换，忽略鼠标命中测试，不进入网页截图。
+虚拟鼠标参照 [T3 Code 的 AgentBrowserCursor](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/preview/AgentBrowserCursor.tsx)。智能体接手标签时显示实心蓝色指针，两次操作之间保持可见，手动接管时淡化。WebKit 独立脚本环境将操作目标的 CSS 坐标交给标签的原生覆盖层。前台点击等指针到达后再派发，后台操作跳过指针动画。移动期间若用户接管或关闭标签，则取消点击。文件选择保留 WebKit 要求的同步触发。覆盖层跟随网页缩放和标签切换，忽略鼠标命中测试，不进入网页截图。
 
 网页操作基于 WebKit DOM 事件，同源框架及开放的 Shadow DOM 可使用元素引用。跨域子框架、要求真实硬件输入的网站和浏览器原生弹窗可能需要人工处理。
 
@@ -249,7 +252,11 @@ sequenceDiagram
 
 历史助手回复中的完整 HTML 文档、含完整页面的 `html` 围栏和显式的 `fish-html` 围栏在 Markdown 解析前识别，原文不改写。工作台通过一次性本地地址在独立沙箱里加载页面，允许内嵌 CSS、脚本、SVG、Canvas 和数据图片，禁止访问网络、任意本地文件和宿主接口。每页最多 512,000 字节。用户可在原窗口内全屏、缩放、刷新、查看源码、复制和保存原始 HTML。
 
-**模型与思考强度**　参照 T3 Code 的[组合选择器](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/chat/ProviderModelPicker.tsx)和[强度列](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/chat/ComposerModelEffort.tsx)。从输入框左下角打开，左侧切换 CLI 分组，中间选择型号，右侧列出该型号支持的思考强度。浏览分组不改变草稿，选择型号或强度立即生效。上下键移动，Enter 选中，左右键在列间切换，Esc 收起并回到输入框。草稿和已有会话都支持跨组搜索。工作进程先返回项目、草稿和本地模型列表，后台并行校验已启用的执行器。校验通过前只能写草稿和选择缓存中的模型。首次展开只对缺少缓存的分组调用 Codex `model/list` 或 `agy models`，不创建执行会话。列表和强度选项按 CLI 存在工作目录，不保存账号或凭证。缓存不自动过期，手动刷新失败时保留上次结果。
+**智能体提供方**　在工作台左下角的设置中管理本机 Codex 和 Antigravity。参考 T3 Code 的[实例编辑器](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/settings/ProviderInstanceCard.tsx)。各项目可以单独覆盖启用状态。名称、颜色、启动参数、环境、模型排序与可见性由本机上的同一实例共享。启用实例仍需对应执行器插件已获授权。工作库 v16 按实例区分原生会话与模型缓存。修改启动环境会解除该实例的原生会话绑定，保留工作台历史。
+
+默认沿用本机登录。切换账号、退出登录和更新 CLI 会影响使用同一安装或配置的其它应用。敏感变量在工作库中加密保存，密钥文件仅当前用户可读写。运行时会把变量交给选定的 CLI，拥有同一用户权限的进程也能访问这些数据。启动参数和普通变量按明文保存。后台检查和额外用量访问默认关闭。
+
+**模型与思考强度**　参照 T3 Code 的[组合选择器](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/chat/ProviderModelPicker.tsx)和[强度列](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/chat/ComposerModelEffort.tsx)。从输入框左下角打开，左侧切换 CLI 分组，中间选择型号，右侧列出该型号支持的思考强度。浏览分组不改变草稿，选择型号或强度立即生效。上下键移动，Enter 选中，左右键在列间切换，Esc 收起并回到输入框。草稿和已有会话都支持跨组搜索。工作进程先返回项目、草稿和本地模型列表，后台并行校验已启用的执行器。校验通过前只能写草稿和选择缓存中的模型。首次展开只对缺少缓存的分组调用 Codex `model/list` 或 `agy models`，不创建执行会话。模型缓存按实例保存在工作目录，缓存中不含账号或凭证。缓存不自动过期，手动刷新失败时保留上次结果。
 
 选择随草稿保存。会话空闲时可以调整 CLI、模型和强度。发送前核对项目、执行器、模型和强度。Codex 根据模型声明的可选档位和默认档位展示，明确选择的档位随每轮 `turn/start` 传入。agy 把同一型号的不同档位合并为一行，首次选择该型号时沿用列表中首个可用选项，保存完整调用 ID，通过 ACP 确认型号和思考强度。选「跟随 CLI 设置」时不指定模型或档位。列表更新后无法匹配原选择时提示重新选择，禁止静默改用其它模型或档位。工作库从 v4 升到 v5 时新增思考强度字段，保留会话、模型、草稿和历史。
 
@@ -319,7 +326,9 @@ flowchart TD
 | 待决与停止 | 转发当前轮及其子智能体的命令、文件、额外权限和 MCP 确认请求，`turn/interrupt` | `session/request_permission`，`session/cancel`。只在主动停止时取消会话 |
 | 判定结果 | 校验匹配的 `turn/completed` 及其 status，区分失败、中断与完成 | 按 prompt 返回原因、错误与工具状态判定。截断、拒绝、后台仍运行分别显示，不以退出码推断成功 |
 
-认证、续期和退出由本机 CLI 管理。启动前只检查签名和插件授权。Codex 在发送前读取账号状态，有可用的稳定身份时继续核对账号指纹。agy 通过 ACP 报告认证失败。登录失效时提示主人在终端恢复对应 CLI 的登录，工作台不代为登录、不自动重发，也不切换到其它执行器。
+[执行器](../app/desktop/work/turn-executor.js)在成功完成后短暂保留本机 CLI 进程，最多保留四个空闲进程，空闲五分钟回收。只有同一工作线程、原生会话、执行器、模型、目录身份和工具环境匹配时才复用。复用时继续检查插件授权和 Codex 账号，单独创建每轮的浏览器连接、可视化目录、待决请求和停止信号。失败或取消后关闭进程。空闲进程退出后，下次发送按已有会话标识恢复。
+
+认证、续期和退出由本机 CLI 管理。启动前只检查签名和插件授权。Codex 在发送前读取账号状态，有可用的稳定身份时继续核对账号指纹。agy 通过 ACP 报告认证失败。登录失效时可在提供方设置中调用本机 CLI 登录，也可在终端完成。工作台不会自动重发或切换执行器。
 
 工作库升级到 v4 时保留项目、消息和草稿。旧的原生会话 ID、账号指纹和模型绑定只对应旧版的独立目录，升级时解除这些绑定并提示主人。下一次主动发送才在本机 CLI 中建立新上下文，旧消息不会重放。旧目录中的文件不读取、不迁移、不删除。
 

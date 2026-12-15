@@ -18,14 +18,14 @@ const inside = (path, root) => path === root || path.startsWith(root + '/')
 
 // Project ownership stays fixed. The selected checkout, not the sidebar's
 // project id, determines both the CLI cwd and which other turns conflict.
-export function checkouts({ db, transaction, directory, policy, available, push, runner }) {
+export function checkouts({ db, transaction, directory, policy, available, push, runner, generators }) {
   const root = join(dirname(realpathSync.native(directory)), DESKTOP.files.worktrees)
   const project = db.prepare('SELECT * FROM project WHERE id=?')
   const thread = db.prepare('SELECT * FROM thread WHERE id=?')
   const checkout = db.prepare('SELECT * FROM checkout WHERE threadId=?')
   const running = db.prepare(`SELECT DISTINCT h.projectId,h.id FROM thread h JOIN turn t ON h.id=t.threadId WHERE t.status IN ${locked}`)
   const busy = new Map(), reads = new Map()
-  const manager = worktreeManager({ db, transaction, root, available, bind, checkFree, withProject })
+  const manager = worktreeManager({ db, transaction, root, available, bind, checkFree, withProject, release: runner?.release })
   function resolve(id) {
     const item = project.get(id)
     if (!item || !available(item)) reject('项目目录已变化，无法发送。')
@@ -51,6 +51,7 @@ export function checkouts({ db, transaction, directory, policy, available, push,
       // Never resume a process pinned to a different cwd. Keep the account
       // check and pass the visible conversation through the normal handoff.
       db.prepare("UPDATE providerSession SET sessionId='',seenSeq=0 WHERE threadId=?").run(id)
+      db.prepare('DELETE FROM contextUsage WHERE threadId=?').run(id)
     }
     db.prepare(`INSERT OR REPLACE INTO checkout(threadId,id,mode,branch,isRemote,startFromOrigin,path,device,inode)
       VALUES(?,?,?,?,?,?,?,?,?)`).run(id, randomUUID(), plan.envMode, plan.branch || '', Number(!!plan.isRemote),
@@ -115,8 +116,9 @@ export function checkouts({ db, transaction, directory, policy, available, push,
         baseRef: row.branch, isRemote: !!row.isRemote, startFromOrigin: !!row.startFromOrigin, signal,
         beforeCreate(path) {
           try { checkDestinationPath(path, policy) } catch { reject('工作树存放目录不可用。') }
-          if (first && task.provider === 'codex' && runner.branchName) {
-            proposed = runner.branchName({ cwd: base.path, text: draftSummary(task.text),
+          if (first && (generators?.hasWriter() || task.provider === 'codex' && runner.branchName)) {
+            const generate = generators?.branch || runner.branchName
+            proposed = generate({ projectId: task.projectId, instanceId: task.instanceId, cwd: base.path, text: draftSummary(task.text),
               signal: AbortSignal.any([stop.signal, signal]) }).catch(() => null)
           }
         },

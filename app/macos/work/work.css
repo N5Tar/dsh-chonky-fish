@@ -111,7 +111,11 @@ h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; font-weight: 670; }
 #draftHeading > span { flex: none; }
 .project-picker { position: relative; min-width: 0; display: inline-flex; gap: 5px; align-items: center; color: var(--cf-accent); font-weight: 610; }
 .project-picker svg { flex: none; width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.project-picker select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+:is(.project-picker, #reminder) .cf-dropdown .cf-dropdown-trigger {
+  height: 100%; justify-content: center; gap: 5px; padding: 0; border: none;
+  font: inherit; color: inherit; background: none; box-shadow: none;
+}
+#reminder .cf-dropdown { height: 100%; }
 .project-picker:hover { color: var(--cf-pond); }
 .project-picker:focus-within { outline: 2px solid var(--cf-focus-ring); outline-offset: 4px; border-radius: 6px; }
 /* The popup spans both panes. Keep the selected model and its levels in a single control. */

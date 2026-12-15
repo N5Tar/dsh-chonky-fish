@@ -11,7 +11,36 @@ import { workWindow } from '../../../desktop/work/manifest.js'
 import { projectIdentity, sidebarSections, sidebarTime } from '../algorithms/sidebar.js'
 import { buildWorkPage } from '../build.mjs'
 import { createWorkspace } from '../workspace.js'
+import { localImagePath } from '../../../desktop/work/algorithms/image-path.js'
+import { viewedImages } from '../algorithms/viewed-images.js'
+import { activityRows, liveStepLabel, workingTime } from '../algorithms/activity.js'
+import { resolveTimelineMinimapCurrentIndex, isTimelineMinimapTurnVisible,
+  resolveTimelineMinimapIndexFromPointer, resolveTimelineMinimapHitStrip } from '../algorithms/timeline-minimap.ts'
+import { isWebTab, nextTerminalNumber, tabRange, moveTabs, groupSorting, afterClosing, scrollStep, wheelDistance } from '../algorithms/inspector-tabs.js'
 import { foldTurns } from '../algorithms/turn-fold.js'
+
+test('读取图片按组去重，失败不展示，运行中不加载，摘要仅兼容读取步骤', () => {
+  const read = { kind: 'read', status: 'completed' }
+  assert.equal(localImagePath('file:///work/a%20b.avif'), '/work/a b.avif')
+  assert.equal(localImagePath('file://server/share/x.png'), undefined)
+  assert.equal(localImagePath('file:///work/x%0a.png'), undefined)
+  assert.equal(localImagePath('file:///work/a%2Fb.png'), undefined)
+  assert.equal(localImagePath('https://assets.example.org/image.svg'), undefined)
+  const first = { ...read, viewedImagePath: '/tmp/中文  1%23#?.PNG' }
+  const images = viewedImages([
+    { ...first, status: 'running' }, { ...read, summary: 'assets/logo.jpg' }, first,
+    { ...first, status: 'running' }, { ...read, summary: '/work/assets/logo.jpg' },
+    { ...read, summary: 'pending.webp', status: 'running' }, { ...read, summary: 'failed.png', status: 'failed' },
+    { ...read, summary: 'https://example.com/a.png' }, { ...read, summary: 'data:image/png;base64,x.png' },
+    { ...read, summary: 'foo\\nbar.png' }, { ...read, kind: 'command', summary: 'cat hidden.png' },
+    { ...read, kind: 'tool', summary: '/tmp/never.png' }, { ...read, summary: 'note.md' },
+  ], '/work')
+  assert.deepEqual(images.map(i => [i.path, i.pending, i.viewed]), [
+    [first.viewedImagePath, false, true], ['/work/assets/logo.jpg', false, false], ['/work/pending.webp', true, false],
+  ])
+  assert.equal(decodeURIComponent(new URL(images[0].href).pathname), first.viewedImagePath)
+  assert.deepEqual(liveStepLabel(first), { action: '已读取', subject: first.viewedImagePath })
+})
 
 const project = { id: 'p', name: '项目', path: '/project' }
 const thread = (id, provider = 'codex') => ({ id, projectId: 'p', provider, title: id, draft: '', messages: [] })
@@ -45,6 +74,28 @@ test('主页仅在工作台已加载时展示双入口，切换页面的消息�
   assert.deepEqual(calls, [{}])
 })
 
+test('侧栏支持跨类型选区拖动，关闭后优先激活右邻，终端不参与网页自动化', () => {
+  const a = { tree:true }, b = { path:'/file' }, c = { terminal:true }, d = { url:'' }, e = { url:'https://example.org' }
+  const tabs = [a,b,c,d,e]
+  assert.deepEqual(tabs.filter(isWebTab), [d,e])
+  assert.equal(nextTerminalNumber([{terminal:true,number:3},{terminal:true,number:1}]), 2)
+  const group = tabRange(tabs,c,b)
+  assert.deepEqual(group,[b,c])
+  assert.deepEqual(tabRange(tabs, c, {}), [])
+  assert.deepEqual(moveTabs(tabs,group,d), [a,d,b,c,e])
+  assert.deepEqual(moveTabs(tabs,group,a), [b,c,a,d,e])
+  assert.equal(moveTabs(tabs,group,b),tabs)
+  assert.deepEqual(afterClosing(tabs,c,group), {tabs:[a,d,e],active:d})
+  assert.equal(afterClosing(tabs,e,[d,e]).active,c)
+  assert.equal(afterClosing(tabs,a,[d,e]).active,a)
+  const sort = groupSorting(0,2,() => null)
+  const rects = [{ left:0, right:32 }, { left:36, right:76 }]
+  assert.equal(sort({ activeIndex:0, index:2, overIndex:2, rects }).x, -80)
+  assert.equal(wheelDistance({deltaX:0, deltaY:2, deltaMode:1}, 190),32)
+  assert.equal(wheelDistance({deltaX:100, deltaY:1}, 190),0)
+  assert.equal(scrollStep(320,-1),-240)
+})
+
 test('工作页使用本机资源和严格 CSP，审阅与发送仅经专有桥接', () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'chonky-work-ui-')))
   try {
@@ -52,7 +103,7 @@ test('工作页使用本机资源和严格 CSP，审阅与发送仅经专有桥�
     buildWorkPage(path)
     const html = readFileSync(path, 'utf8')
     const notices = readFileSync(join(dir, DESKTOP.files.workNotices), 'utf8')
-    for (const name of ['T3 Tools Inc.', '@pierre/words@', '@pierre/highlights@', '@pierre/trees@', 'lucide-react@', 'react-dom@', 'pele@', 'katex@']) {
+    for (const name of ['T3 Tools Inc.', '@pierre/words@', '@pierre/highlights@', '@pierre/trees@', 'lucide-react@', '@dnd-kit/core@', 'react-dom@', 'pele@', 'katex@']) {
       assert.ok(notices.includes(name), 'missing license for ' + name)
     }
     const policy = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1]
@@ -73,7 +124,7 @@ test('工作页使用本机资源和严格 CSP，审阅与发送仅经专有桥�
     assert.match(html, /window\.flushWorkDrafts/)
     assert.match(html, /本机 CLI · 默认全权限/)
     assert.match(policy, /; script-src 'wasm-unsafe-eval' 'sha256-[\w+/=]+';/)
-    assert.ok(policy.includes("img-src data: " + DESKTOP.work.imageScheme + ":;"))
+    assert.ok(policy.includes("img-src data: " + DESKTOP.work.imageScheme + ": " + DESKTOP.appearance.scheme + ":;"))
     assert.doesNotMatch(html, /unsafe-inline|'unsafe-eval'|<script src=|<link |localStorage|desktopPlugins|__CHONKYFISH_STATE__/)
     // React DOM and Pele contain their own DOM/network helpers. Check our sources
     // separately and enforce isolation of the whole bundle through the CSP above.
@@ -819,4 +870,64 @@ test('仅展开已结束的长步骤时加载内容，不阻塞输入和切换�
   const pending = model.readStep('log')
   model.receive({ type: 'disconnected' })
   assert.equal(await pending, null)
+})
+
+test('实时计时向下取整，插话后保留整轮起点，只有本轮最后一组步骤显示当前操作', () => {
+  const startedAt = '2026-12-15T11:00:00.000Z'
+  const at = elapsed => workingTime(startedAt, Date.parse(startedAt) + elapsed).text
+  assert.equal(at(-1000), '已工作 0 秒')
+  assert.equal(at(59999), '已工作 59 秒')
+  assert.equal(at(60000), '已工作 1 分 0 秒')
+  assert.equal(at(3666555), '已工作 1 小时 1 分 6 秒')
+  const thread = { turnId: 't', status: 'running', startedAt }
+  const step = { role: 'step', kind: 'command', summary: '/bin/zsh -lc "pwd"', turnId: 't', status: 'running' }
+  const messages = [
+    { role: 'user', turnId: 't' }, { ...step, id: 'a', status: 'completed' },
+    { role: 'user', turnId: 't', steeredAt: '2026-12-15T11:00:12.000Z' },
+    { role: 'assistant', turnId: 't', text: '准备检查目录。', phase: 'commentary' },
+    { ...step, id: 'b' }, { ...step, id: 'c', kind: 'read', status: 'completed', summary: 'file.txt' },
+  ]
+  const rows = activityRows(messages, thread)
+  assert.deepEqual(rows.map(row => row.role), ['user', 'activity', 'user', 'working', 'assistant', 'activity'])
+  assert.equal(rows[3].startedAt, startedAt)
+  assert.equal(rows[1].live, undefined)
+  assert.deepEqual(liveStepLabel(rows.at(-1).live), { action: '正在运行', subject: 'pwd' })
+  messages[4].status = 'completed'
+  assert.deepEqual(liveStepLabel(activityRows(messages, thread).at(-1).live), { action: '正在读取', subject: 'file.txt' })
+  assert.equal(activityRows(messages, { ...thread, status: 'completed' }).some(row => row.role === 'working' || row.live), false)
+})
+
+test('索引按可见轮次高亮，长回答沿用提问位置，窄边栏不会挡住正文', () => {
+  const rowIndices = [0, 5, 9, 15]
+  const current = (visibleStart, visibleEnd) => resolveTimelineMinimapCurrentIndex({ rowIndices, visibleStart, visibleEnd })
+  assert.equal(current(6, 8), 1)
+  assert.equal(current(6, 12), 2)
+  assert.deepEqual(rowIndices.map((row, i) => isTimelineMinimapTurnVisible(row, rowIndices[i + 1], 6, 12)),
+    [false, true, true, false])
+  assert.deepEqual(resolveTimelineMinimapHitStrip(23), { left: 0, width: 8 })
+  assert.deepEqual(resolveTimelineMinimapHitStrip(70), { left: 32, width: 38 })
+  const index = pointerY => resolveTimelineMinimapIndexFromPointer({ pointerY, railTop: 120, railHeight: 56, itemCount: 8 })
+  assert.deepEqual([115, 126, 161, 180].map(index), [0, 1, 5, 7])
+})
+
+test('索引跨页跳转只拼接一次，切换会话会丢弃延迟返回的旧页面', async () => {
+  const { model, sent, push } = execution()
+  const entry = id => ({ role: 'user', id, text: id })
+  push({ historyTruncated: true, messages: [entry('c')] })
+  const load = () => model.history.loadThrough('a', new AbortController().signal)
+  const receive = (id, more) => model.receive({ ok: true, requestId: sent.shift().requestId,
+    messages: [entry(id)], historyTruncated: more })
+  const aborted = load()
+  model.select('p', 'b')
+  receive('b', true)
+  assert.equal(await aborted, false)
+  model.select('p', 'a')
+  const jump = load()
+  receive('b', true)
+  await Promise.resolve()
+  assert.equal(sent[0].before, 'b')
+  assert.deepEqual(model.view().thread.messages.map(m => m.id), ['c'])
+  receive('a', false)
+  assert.equal(await jump, true)
+  assert.deepEqual(model.view().thread.messages.map(m => m.id), ['a', 'b', 'c'])
 })

@@ -1,16 +1,14 @@
-import { providers, workAttachments, workDetails, workNotice, workVisual, workAutomation } from './manifest.js'
-import { createInstallationMonitor, launchCli } from './cli.js'
-import { createModelCatalog } from './models.js'
-import { runTurn } from './protocol/index.js'
+import { providers, workNotice } from './manifest.js'
+import { branchModel } from './algorithms/branch-name.js'
+import { launchCli } from './cli.js'
+import { providerRuntime } from './provider-runtime.js'
+import { createTurnExecutor } from './turn-executor.js'
 import { Connection } from './protocol/rpc.js'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 
 export function workRunner(directory, enabled, muted, broker) {
-  const monitor = createInstallationMonitor()
-  const health = name => Object.hasOwn(providers, name) && enabled(providers[name])
-    ? monitor.inspect(name)
-    : { available: false, reason: '请在插件中启用工作台和对应执行器，然后重启应用。', model: '' }
-  const catalog = createModelCatalog(health, { directory })
+  const catalog = providerRuntime(directory, enabled)
+  const turns = createTurnExecutor(enabled, broker)
   const history = new Map()
   const shutdown = new AbortController()
   async function recover(options) {
@@ -19,7 +17,7 @@ export function workRunner(directory, enabled, muted, broker) {
     try {
       const { readAgentHistory } = await import('./protocol/codex-history.js')
       // History never needs to load a project's hooks or resume a thread.
-      cli = launchCli('codex', '/', signal)
+      cli = launchCli('codex', '/', signal, undefined, catalog.runtime(options.instanceId || 'codex'))
       const result = await new Connection({ ...options, child: cli.child, signal, provider: 'codex' }).run(readAgentHistory)
       return result.status === 'completed' ? result.agents : null
     } finally { await cli?.close() }
@@ -27,11 +25,9 @@ export function workRunner(directory, enabled, muted, broker) {
 
   return {
     ...catalog,
-    onHealthChange: monitor.onHealthChange,
-    retryHealth: monitor.retryHealth,
     async close() {
       shutdown.abort()
-      await Promise.allSettled([monitor.close(), catalog.close(), ...history.values()])
+      await Promise.allSettled([turns.close(), catalog.close(), ...history.values()])
     },
     async agentThreads(options) {
       const allowed = () => !shutdown.signal.aborted && enabled(providers.codex)
@@ -45,41 +41,36 @@ export function workRunner(directory, enabled, muted, broker) {
       return allowed() ? rows : null
     },
     notices: () => !muted && enabled(workNotice),
+    async generateText({ provider, model, prompt, signal }) {
+      const runtime = catalog.runtime(provider)
+      const info = catalog.inspect(provider)
+      if (!info.available || signal.aborted) return
+      if (provider.split('.')[0] === 'agy') {
+        const { generateAgyText } = await import('./agy-text-generation.js')
+        return generateAgyText({ runtime, model, prompt, signal })
+      }
+      const { generateCodexText } = await import('./branch-name.js')
+      return generateCodexText({ runtime, model: model || branchModel(info.models), prompt, signal })
+    },
     async branchName(options) {
-      if (!health('codex').available || options.signal.aborted) return null
+      const id = options.instanceId || 'codex'
+      if (!catalog.inspect(id).available || options.signal.aborted) return null
       const { generateBranchName } = await import('./branch-name.js')
-      return generateBranchName({ ...options, models: catalog.inspect('codex').models })
+      return generateBranchName({ ...options, models: catalog.inspect(id).models, runtime: catalog.runtime(id) })
     },
     async run(options) {
-      const { provider, project, signal, onProcess } = options
-      const info = health(provider)
+      const { provider } = options
+      const id = options.instanceId || provider
+      const info = catalog.inspect(id)
       if (!info.available) return { status: 'failed', error: info.reason }
-      let cli, visual, browser
-      try {
-        if (enabled(workVisual)) {
-          const { createVisualSession } = await import('./visuals.js')
-          visual = createVisualSession(process.env.CHONKYFISH_WORK_VISUAL, options.onEvent, signal)
-        }
-        if (broker && enabled(workAutomation)) {
-          const { createBrowserSession } = await import('./browser.js')
-          browser = await createBrowserSession(process.env.CHONKYFISH_WORK_BROWSER, broker, options)
-        }
-        cli = launchCli(provider, project.path, signal, { ...visual?.environment, ...browser?.environment,
-          ...(enabled(workDetails) && { CHONKYFISH_WORK_THREAD: options.threadId }) })
-        if (!cli.child.pid) return { status: 'failed', error: '无法启动本机执行器。' }
-        onProcess(cli.child.pid)
-        const result = await runTurn({ ...options, child: cli.child, cwd: project.path,
-          attachments: enabled(workAttachments), browserInstructions: browser?.instructions, visualInstructions: visual?.instructions,
-          onEvent: visual?.onEvent ?? options.onEvent })
-        if (result.status === 'completed') visual?.collect?.()
-        return result
-      } catch {
-        if (cli) return { status: 'unknown', error: '执行器意外中断，请核实本轮操作。' }
-        return signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: '无法验证或启动本机执行器。' }
-      } finally {
-        browser?.close()
-        try { await cli?.close() } finally { visual?.close?.() }
-      }
+      return turns.run({ ...options, runtime: catalog.runtime(id),
+        customModel: info.models.some(m => m.id === options.model && m.custom),
+        onUsage(data) {
+          catalog.recordUsage(id, data)
+          options.onUsage?.(data)
+        },
+      })
     },
+    release: turns.release,
   }
 }

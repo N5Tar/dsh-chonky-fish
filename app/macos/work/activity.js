@@ -1,10 +1,14 @@
+import { createViewedImages } from './viewed-images.jsx'
+import { imagePath } from './algorithms/viewed-images.js'
 import { mountMessage } from './markdown/message.jsx'
 import { element, patch, workFileLink } from './elements.js'
-import { diffSummary, formatDuration, groupLabel } from './algorithms/activity.js'
+import { diffSummary, formatDuration, groupLabel, liveStepLabel, workingTime } from './algorithms/activity.js'
 
 // Local paths only. Tool names, output and file paths never become markup.
 const paths = {
+  compaction: 'M3 9h6V3M21 15h-6v6M9 9 3 3m12 12 6 6',
   command: 'M4 5.5 10.5 12 4 18.5M12 19h8',
+  eye: 'M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
   read: 'M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8Zm0 0v5h5M9 12h6m-6 4h5',
   list: 'M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18',
   search: 'M17.5 10.5a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM16 16l5 5',
@@ -51,7 +55,41 @@ export function turnFoldRow(id, toggleFold) {
   } }
 }
 
+export function compactionRow() {
+  const row = element('article', '', 'message compaction')
+  const label = element('span')
+  label.setAttribute('role', 'status')
+  const body = element('details'), summary = element('summary', '查看摘要'), text = element('div')
+  body.append(summary, text)
+  row.append(icon('compaction'), label, body)
+  return { row, update(item) {
+    row.dataset.status = item.status
+    label.textContent = item.status === 'running' ? '正在压缩上下文' : item.status === 'completed' ? '上下文已压缩'
+      : item.status === 'cancelled' ? '已停止压缩' : '上下文压缩失败'
+    if (item.kind === 'compaction' && item.status === 'completed' && item.summary) label.textContent += ' ' + item.summary
+    summary.textContent = item.status === 'failed' ? '查看详情' : '查看摘要'
+    body.hidden = !item.text
+    text.textContent = item.text || ''
+  } }
+}
+
 export function workingRow() {
+  const row = element('div', '', 'message work-timer')
+  row.setAttribute('role', 'timer')
+  let timer
+  const dispose = () => clearTimeout(timer)
+  return { row, dispose, update({ startedAt, text }) {
+    dispose()
+    function tick() {
+      const value = workingTime(startedAt, Date.now())
+      row.textContent = text || value.text
+      if (!text && value.next) timer = setTimeout(tick, value.next)
+    }
+    tick()
+  } }
+}
+
+export function thinkingRow() {
   const row = element('div', '', 'message activity work-line')
   const label = element('span')
   row.dataset.status = 'running'
@@ -111,15 +149,18 @@ function stepLabel(line, item, expandable, cwd) {
   const { kind = 'tool', title, summary, status, exitCode, durationMs } = item
   const live = status === 'running', failed = status === 'failed'
   line.dataset.status = status || ''
-  line.replaceChildren(icon(kind))
+  const image = kind === 'read' && imagePath(item)
+  line.replaceChildren(icon(image ? 'eye' : kind))
   const label = element('span', '', 'work-label')
-  const subject = summary && summary !== title ? summary : ''
-  if (kind !== 'reasoning' || !subject) label.append(element('span', title || '工具步骤', 'work-action'))
+  const subject = image || (summary && summary !== title ? summary : '')
+  const action = image && !failed ? (live ? '正在读取' : '已读取') : title
+  if (kind !== 'reasoning' || !subject) label.append(element('span', action || '工具步骤', 'work-action'))
   if (subject) {
     const text = element('span', subject, 'work-subject')
     if (['edit', 'read', 'list'].includes(kind)) {
       text.replaceChildren()
-      subject.split('、').forEach((path, i) => {
+      const files = image ? [image] : subject.split('、')
+      files.forEach((path, i) => {
         if (i) text.append('、')
         text.append(workFileLink(path, cwd))
       })
@@ -188,7 +229,7 @@ function createStep(item, position, expandable) {
     })
   }
   return { node, expandable, updateBody, dispose: () => prose?.dispose(), update(next, directory) {
-    if (current && cwd === directory && ['status', 'title', 'summary', 'text', 'kind', 'exitCode', 'durationMs'].every(k => current[k] === next[k])) return
+    if (current && cwd === directory && ['status', 'title', 'summary', 'viewedImagePath', 'text', 'kind', 'exitCode', 'durationMs'].every(k => current[k] === next[k])) return
     current = next
     cwd = directory
     node.dataset.kind = next.kind || 'tool'
@@ -208,6 +249,7 @@ export function createActivity(position) {
   toggle.append(previewLine, statusLine)
   const list = element('div', '', 'work-list')
   row.append(toggle, list)
+  const gallery = createViewedImages(row)
   const children = new Map()
   let groupKey
   function expand(open) {
@@ -220,28 +262,46 @@ export function createActivity(position) {
     expand(open)
     if (open) for (const entry of children.values()) entry.updateBody()
   })
-  return { row, dispose() { for (const child of children.values()) child.dispose() }, update({ id, steps, preview }, _streaming, cwd) {
+  return { row, dispose() {
+    gallery.dispose()
+    for (const child of children.values()) child.dispose()
+  }, update({ id, steps, preview, live: active }, _streaming, cwd) {
+    gallery.update(steps, cwd)
     groupKey = 'group:' + id
-    const grouped = steps.length > 1
+    const grouped = !!active || steps.length > 1
     toggle.hidden = !grouped
     row.classList.toggle('grouped', grouped)
     if (grouped) {
       previewLine.hidden = !preview
       if (previewText.textContent !== (preview || '')) previewText.textContent = preview || ''
-      const live = steps.findLast(item => item.status === 'running')
-      const label = live?.kind === 'reasoning' && preview ? '正在分析' :
-        live ? [live.title, live.summary].filter(Boolean).join('  ') :
-        groupLabel(steps)
-      const status = live ? 'running' : 'completed'
-      const count = steps.length + ' 步'
-      if (toggle.dataset.status !== status || toggle.querySelector('.work-subject')?.title !== label ||
-          toggle.querySelector('.work-time')?.textContent !== count) {
-        const subject = element('span', label, 'work-subject')
-        subject.title = label
-        toggle.dataset.status = status
-        statusLine.replaceChildren(icon(live ? live.kind : 'group'), subject)
-        if (live) statusLine.append(icon('active'))
-        statusLine.append(element('span', count, 'work-time'), icon('arrow'))
+      if (active) {
+        const image = active.kind === 'read' && imagePath(active)
+        const title = [active.title, image || active.summary].filter(Boolean).join(' ')
+        if (toggle.dataset.status !== 'live' || statusLine.title !== title || statusLine.dataset.kind !== active.kind || statusLine.dataset.state !== active.status) {
+          const { action, subject } = liveStepLabel(active)
+          toggle.dataset.status = 'live'
+          statusLine.dataset.kind = active.kind
+          statusLine.dataset.state = active.status
+          statusLine.title = title
+          statusLine.replaceChildren(icon(image ? 'eye' : active.kind), element('span', action, 'work-action'))
+          if (subject) statusLine.append(element('span', subject, 'work-subject'))
+        }
+      } else {
+        const live = steps.findLast(item => item.status === 'running')
+        statusLine.removeAttribute('title')
+        const label = live ? [live.title, live.summary].filter(Boolean).join('  ') :
+          groupLabel(steps)
+        const status = live ? 'running' : 'completed'
+        const count = steps.length + ' 步'
+        if (toggle.dataset.status !== status || toggle.querySelector('.work-subject')?.title !== label ||
+            toggle.querySelector('.work-time')?.textContent !== count) {
+          const subject = element('span', label, 'work-subject')
+          subject.title = label
+          toggle.dataset.status = status
+          statusLine.replaceChildren(icon(live ? live.kind : 'group'), subject)
+          if (live) statusLine.append(icon('active'))
+          statusLine.append(element('span', count, 'work-time'), icon('arrow'))
+        }
       }
       expand(position.open.get(groupKey) ?? steps.some(s => position.open.get('step:' + s.id)))
     } else list.hidden = false

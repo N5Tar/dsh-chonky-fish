@@ -1,7 +1,8 @@
+import { driverOf, providerId } from '../../desktop/work/algorithms/provider-settings.js'
 import { element, get, providerLabel } from './timeline.js'
 import { effortLabel, modelOptions, selectedOption } from './model-options.js'
 
-const providers = Object.keys(providerLabel)
+const labelOf = (state, id) => state.providers?.[id]?.name || providerLabel[id] || id
 const providerButton = id => get('modelGroups').querySelector('[data-cli="' + id + '"]')
 const cliDefault = { id: '', name: '跟随 CLI 设置' }
 
@@ -40,6 +41,26 @@ export function createModelPicker(workspace) {
   const button = get('modelPicker'), menu = get('modelMenu'), list = get('modelList')
   const search = get('modelSearch'), refresh = get('refreshModels'), groups = get('modelGroups')
   const efforts = get('effortList')
+  let providers = Object.keys(providerLabel), groupKey
+  const templates = new Map(providers.map(id => [id, providerButton(id)]))
+  function syncGroups(state) {
+    const ids = [...new Set([...templates.keys(), ...Object.keys(state.providers || {}).filter(providerId)])]
+      .filter(id => !state.providers?.[id]?.disabled)
+    const next = JSON.stringify(ids.map(id => [id, labelOf(state,id), state.providers?.[id]?.color]))
+    if (next === groupKey) return
+    groupKey = next
+    providers = ids
+    if (!ids.includes(group)) group = ids[0]
+    groups.replaceChildren(...ids.map(id => {
+      const tab = templates.get(driverOf(id)).cloneNode(true)
+      tab.dataset.cli = id
+      const label = element('span', labelOf(state, id), 'truncate')
+      tab.replaceChildren(tab.firstElementChild, label)
+      tab.style.color = state.providers?.[id]?.color || ''
+      tab.onclick = () => showGroup(id)
+      return tab
+    }))
+  }
   let current, group, active, signature
   let visible = [], navigated = false
 
@@ -85,7 +106,7 @@ export function createModelPicker(workspace) {
   function renderEfforts(state, thread, { choice, level, name }) {
     const focused = efforts.contains(document.activeElement)
     const title = get('effortModel')
-    title.textContent = thread.model ? name : providerLabel[thread.provider]
+    title.textContent = thread.model ? name : labelOf(state, thread.provider)
     title.title = title.textContent
     const levels = choice?.efforts || []
     const children = document.createDocumentFragment()
@@ -133,21 +154,21 @@ export function createModelPicker(workspace) {
     refresh.classList.toggle('loading', anyLoading)
     for (const provider of providers) {
       const tab = providerButton(provider)
-      tab.title = providerLabel[provider]
+      tab.title = labelOf(state, provider)
       tab.setAttribute('aria-pressed', String(group === provider))
       const info = state.providers?.[provider]
       const section = element('div', '', 'model-group')
       section.setAttribute('role', 'group')
-      section.setAttribute('aria-label', providerLabel[provider])
+      section.setAttribute('aria-label', labelOf(state, provider))
       section.hidden = !term && provider !== group
-      if (term) section.append(element('div', providerLabel[provider], 'cf-sidebar-label'))
-      const models = modelOptions(info?.models)
+      if (term) section.append(element('div', labelOf(state, provider), 'cf-sidebar-label'))
+      const models = modelOptions(info?.models?.filter(m => !m.hidden))
       let matches = 0
       for (const choice of [cliDefault, ...models]) {
         const { id, name, isDefault, variants } = choice
-        if (term && !(providerLabel[provider] + ' ' + name + ' ' + id).toLowerCase().includes(term)) continue
+        if (term && !(labelOf(state, provider) + ' ' + name + ' ' + id).toLowerCase().includes(term)) continue
         const selected = provider === thread.provider && id === (selection.choice?.id ?? thread.model ?? '')
-        const row = optionRow(name, selected, isDefault)
+        const row = optionRow((choice.favorite ? '★ ' : '') + name, selected, isDefault)
         row.classList.add('model-row')
         row.id = 'model-' + provider + '-' + matches++
         row.dataset.provider = provider
@@ -155,7 +176,7 @@ export function createModelPicker(workspace) {
         row.dataset.effort = selected && choice.efforts?.includes(thread.effort) ? thread.effort : choice.defaultEffort || ''
         row.setAttribute('role', 'option')
         row.setAttribute('aria-selected', String(selected))
-        row.title = providerLabel[provider] + ' · ' + (id || '使用执行器的默认模型')
+        row.title = labelOf(state, provider) + ' · ' + (id || '使用执行器的默认模型')
         section.append(row)
         if (!section.hidden) visible.push(row)
       }
@@ -184,7 +205,8 @@ export function createModelPicker(workspace) {
   }
 
   function sync({ state, thread, canChooseModel }) {
-    button.disabled = !canChooseModel
+    syncGroups(state)
+    button.disabled = !canChooseModel || !providers.length
     if (!canChooseModel || current !== thread?.id) close()
     current = thread?.id
     if (!thread) return
@@ -193,14 +215,14 @@ export function createModelPicker(workspace) {
     const { name, level } = selection
     if (button.dataset.provider !== provider) {
       button.dataset.provider = provider
-      get('modelIcon').replaceChildren(get('sidebar-' + provider).content.cloneNode(true))
+      get('modelIcon').replaceChildren(get('sidebar-' + driverOf(provider)).content.cloneNode(true))
     }
     button.dataset.model = model
     button.dataset.effort = level
-    const label = model ? name : providerLabel[provider] + ' · ' + cliDefault.name
+    const label = model ? name : labelOf(state, provider) + ' · ' + cliDefault.name
     if (get('modelLabel').textContent !== label) get('modelLabel').textContent = label
     renderScale(selection)
-    button.title = [canChooseModel && '选择模型和思考强度', providerLabel[provider], name, level && effortLabel(level)].filter(Boolean).join(' · ')
+    button.title = [canChooseModel && '选择模型和思考强度', labelOf(state, provider), name, level && effortLabel(level)].filter(Boolean).join(' · ')
     button.setAttribute('aria-label', button.title)
     if (menu.hidden) return
     if (menuState(state, thread) !== signature) populate()
@@ -210,12 +232,12 @@ export function createModelPicker(workspace) {
   function loadMissing(state) {
     if (providers.some(name => {
       const info = state.providers?.[name]
-      return info?.available && info.modelsStatus === 'idle' && !info.models?.length
+      return info?.available && info.modelsStatus === 'idle' && !info.models?.some(m => !m.custom)
     })) workspace.action('loadModels')
   }
 
   function showGroup(provider) {
-    if (providerButton(provider).disabled) return
+    if (!providerButton(provider) || providerButton(provider).disabled) return
     group = provider
     search.value = ''
     populate(true)
@@ -227,10 +249,9 @@ export function createModelPicker(workspace) {
     const { state, thread } = workspace.view()
     menu.hidden = false
     button.setAttribute('aria-expanded', 'true')
-    showGroup(thread.provider)
+    showGroup(providers.includes(thread.provider) ? thread.provider : providers[0])
     loadMissing(state)
   })
-  for (const name of providers) providerButton(name).addEventListener('click', () => showGroup(name))
   refresh.addEventListener('click', () => {
     search.focus({ preventScroll: true })
     workspace.action('refreshModels')
@@ -262,7 +283,7 @@ export function createModelPicker(workspace) {
       if (match) { event.preventDefault(); match.focus() }
     } else if (groups.contains(target)) {
       if (key === 'ArrowRight') { event.preventDefault(); showGroup(target.dataset.cli) }
-      if (delta) { event.preventDefault(); providerButton(providers.find(p => p !== target.dataset.cli)).focus() }
+      if (delta) { event.preventDefault(); providerButton(providers[(providers.indexOf(target.dataset.cli) + delta + providers.length) % providers.length])?.focus() }
     } else if (target === search) {
       if (key === 'Enter' || (key === 'ArrowRight' && !event.shiftKey && search.selectionStart === search.value.length)) {
         event.preventDefault()
@@ -273,7 +294,7 @@ export function createModelPicker(workspace) {
         if (visible.length) highlight(visible[(visible.indexOf(active) + visible.length + delta) % visible.length], true)
       } else if ((!search.value && key === 'ArrowLeft') || (!groups.hidden && key === 'Tab' && event.shiftKey)) {
         event.preventDefault()
-        providerButton(group).focus()
+        providerButton(group)?.focus()
       }
     }
   })

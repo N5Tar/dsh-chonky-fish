@@ -1,0 +1,86 @@
+[
+  {
+    "id": "dafeiyu-armor",
+    "name": "大肥鱼·白鲨装甲",
+    "appearance": "light",
+    "light": {
+      "canvas": "#f4f4f5",
+      "accent": "#1c1c1f",
+      "ink": "#1c1c1f",
+      "muted": "#6b6b70",
+      "surface": "#ffffff",
+      "sidebar": "#f7f8f7"
+    },
+    "dark": {
+      "canvas": "#0e1013",
+      "accent": "#f2f2f3",
+      "ink": "#f2f2f3",
+      "muted": "#a6a8ae",
+      "surface": "#14171b",
+      "sidebar": "#111417"
+    }
+  },
+  {
+    "id": "dafeiyu-mecha",
+    "name": "大肥鱼·白鲨轻甲",
+    "appearance": "light",
+    "light": {
+      "canvas": "#f4f4f5",
+      "accent": "#1c1c1f",
+      "ink": "#1c1c1f",
+      "muted": "#6b6b70",
+      "surface": "#ffffff",
+      "sidebar": "#f7f8f7"
+    },
+    "dark": {
+      "canvas": "#0e1013",
+      "accent": "#f2f2f3",
+      "ink": "#f2f2f3",
+      "muted": "#a6a8ae",
+      "surface": "#14171b",
+      "sidebar": "#111417"
+    }
+  },
+  {
+    "id": "doubao-teacher",
+    "name": "豆包学院教师",
+    "appearance": "light",
+    "light": {
+      "canvas": "#f7f3f4",
+      "accent": "#8f2c41",
+      "ink": "#242126",
+      "muted": "#766a71",
+      "surface": "#fffdfd",
+      "sidebar": "#fbf7f8"
+    },
+    "dark": {
+      "canvas": "#141014",
+      "accent": "#e08aa0",
+      "ink": "#f3eef0",
+      "muted": "#b0a2a8",
+      "surface": "#1c161b",
+      "sidebar": "#171216"
+    }
+  },
+  {
+    "id": "final-strike",
+    "name": "决战",
+    "appearance": "dark",
+    "light": {
+      "canvas": "#eef3f8",
+      "accent": "#1b64c9",
+      "ink": "#101a2b",
+      "muted": "#50617a",
+      "surface": "#ffffff",
+      "sidebar": "#e8eff7"
+    },
+    "dark": {
+      "canvas": "#070d18",
+      "accent": "#7fc4ff",
+      "ink": "#e9f1fb",
+      "muted": "#9fb2c9",
+      "surface": "#0b1424",
+      "sidebar": "#081120"
+    }
+  }
+]

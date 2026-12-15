@@ -4,15 +4,16 @@ import { createRoot } from 'react-dom/client'
 import { Copy, Laptop, Folder, FolderGit2, ChevronDown, Check, Plus, GitBranch, GitPullRequest, FileDiff,
   Pin, PinOff, ChevronRight, Globe, Square, Play, Hammer, Bug, Wrench, FlaskConical, ListChecks, Terminal, Pencil, Trash2,
   FileDown, Bot, Gauge, ChartPie, RefreshCw, ExternalLink } from 'lucide-react'
+import { contextMeter } from '../algorithms/context.js'
 import { cardLayout, gitOptions, keyChord } from '../algorithms/details.js'
 import { actions, Counts, DetailsDialog } from './dialogs.jsx'
 
 const get = id=>document.getElementById(id)
 const limits = __DETAILS__
 const scriptIcons = {play:Play,test:FlaskConical,build:Hammer,debug:Bug,configure:Wrench,lint:ListChecks}
-const options = {environment:'环境',openIn:'打开方式',scripts:'项目脚本',branch:'分支',gitActions:'Git 操作',
+const options = {environment:'环境',openIn:'打开方式',terminal:'终端',scripts:'项目脚本',branch:'分支',gitActions:'Git 操作',
   changes:'改动',servers:'服务器',agents:'子智能体',usage:'用量',context:'上下文'}
-const defaults = ['usage','context']
+const defaults = ['usage']
 const empty = {servers:[],jobs:[]}
 const ports = window.webkit?.messageHandlers
 const native = body=>ports.workDetails.postMessage(body)
@@ -96,7 +97,7 @@ function Repositories({items,canPin,go,request,execute,busy,open,fail}) {
   </section>
 }
 
-function ThreadDetails({view,workspace,branches,timeline,prefs,button}) {
+function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOnly}) {
   const {thread,project,state} = view
   const [settings,changeSettings] = useState(prefs.settings)
   const [layout,resize] = useState({inline:false})
@@ -113,18 +114,22 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button}) {
   const closed = settings[thread.id]
   const visible = layout.inline ? !closed : popup
   const hidden = settings.hidden || defaults
-  const has = key=>!hidden.includes(key)
+  const available = terminalOnly ? {terminal:options.terminal} : options
+  const has = key=>Object.hasOwn(available,key) && !hidden.includes(key)
   const {editors} = prefs
   const preferred = editors.find(e=>e.id===settings.preferred) || editors[0]
+  const terminal = editors.find(e=>e.id==='com.apple.Terminal')
+  const showEditor = has('openIn') && preferred
+  const showTerminal = has('terminal') && terminal && !(showEditor && preferred===terminal)
   const git = info?.git
   const scripts = info?.scripts || []
   const mainScript = scripts[0]
   const jobs = runtime.jobs
   const agents = (thread.messages || []).filter(m=>m.role==='agent')
-  const cwd = thread.worktreePath || project.path
+  const cwd = terminalOnly ? project.path : thread.worktreePath || project.path
   const base = thread.envMode==='worktree' && !thread.worktreePath
   const changes = git?.repo && has('changes')
-  const active = visible || !!modal
+  const active = !terminalOnly && (visible || !!modal)
   useEffect(()=>{
     const resume = ()=>{ if (!document.hidden && active) refresh(x=>x+1) }
     document.addEventListener('visibilitychange',resume)
@@ -160,10 +165,13 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button}) {
     if (e?.metaKey || e?.ctrlKey || e?.button===1 || !ports.workBrowser) native({action:'external',url}).catch(e=>fail(e.message))
     else { show(false); window.openWorkPreview?.(url) }
   }
+  function openDirectory(id) {
+    native({action:'openEditor',id,cwd}).catch(e=>fail(e.message))
+  }
   function editor(app) {
     if (!app) return
     if (app!==preferred) save('preferred',app.id)
-    native({action:'openEditor',id:app.id,cwd}).catch(e=>fail(e.message))
+    openDirectory(app.id)
   }
   async function execute(input,keep=false) {
     if (busy) return
@@ -202,6 +210,7 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button}) {
     }
   })
   useEffect(()=>{
+    if (terminalOnly) return
     let current = true, timer
     if (!active) {
       request({action:'shortcuts'}).then(data=>{ if (current) setInfo(previous=>({...previous,...data})) },()=>{})
@@ -218,7 +227,7 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button}) {
     }
     read()
     return ()=>{ current=false;clearTimeout(timer) }
-  },[revision,active,thread.status,view.git?.currentBranch])
+  },[revision,active,thread.status,view.git?.currentBranch,terminalOnly])
   useEffect(()=>{
     if (!active) return
     let current = true, timer, lastScan = 0
@@ -246,7 +255,7 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button}) {
       if (document.querySelector('dialog:modal') || e.isComposing || e.repeat || e.defaultPrevented) return
       const chord = keyChord(e)
       if (chord==='cmd+shift+b') toggle()
-      else if (chord==='cmd+o') editor(preferred)
+      else if (chord==='cmd+o' && !terminalOnly) editor(preferred)
       else if (e.key==='Escape' && (menu || popup) && get('branchMenu').hidden && get('workspaceMenu').hidden) {
         if (menu) { menu.anchor.focus();pop(null) }
         else show(false)
@@ -277,6 +286,7 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button}) {
   const choices = git ? gitOptions(git) : []
   const quick = actions[git?.quick]
   const usage = info?.usage
+  const meter = contextMeter(thread.contextUsage)
   const run = s=>execute({action:'run',id:s.id})
   const canBranch = git?.repo && !get('branchPicker').disabled && !get('branchToolbar').hidden
   const nested = info?.repositories?.length>0 && has('gitActions')
@@ -285,16 +295,20 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button}) {
   return <>
     {visible && <aside aria-label="会话详情" ref={root} onContextMenu={menuFor('custom')}
       className={'dt-card '+(layout.inline?'inline':'popover')}>
-      {(has('environment') || has('openIn') || has('scripts')) && <section>
+      {(has('environment') || showEditor || showTerminal || has('scripts')) && <section>
         {has('environment') && <div className="dt-environment" onContextMenu={menuFor('directory')}>
           <Row icon={Laptop} label={state.deviceName || '本机'} title={cwd}
             disabled={!thread.isDraft || get('workspacePicker').disabled || get('branchToolbar').hidden}
             onClick={e=>branches.openWorkspace(e.currentTarget)}
-            extra={<button title={'在访达中显示 '+cwd} onClick={()=>native({action:'openEditor',cwd,id:'com.apple.finder'}).catch(e=>fail(e.message))}>
+            extra={<button title={'在访达中显示 '+cwd} onClick={()=>openDirectory('com.apple.finder')}>
               {thread.worktreePath?<FolderGit2/>:<Folder/>}</button>}/>
         </div>}
-        {has('openIn') && preferred && <div className="dt-open"><Row label={'在 '+preferred.label+' 中打开'} editor={preferred}
-          title="打开工作目录（⌘O）" onClick={()=>editor(preferred)} extra={extra('editors','选择编辑器')}/></div>}
+        {showEditor && <div className="dt-open"><Row editor={preferred}
+          label={preferred===terminal?'在终端中打开':'在 '+preferred.label+' 中打开'}
+          title={preferred===terminal?cwd:'打开工作目录（⌘O）'}
+          onClick={()=>editor(preferred)} extra={extra('editors','选择编辑器')}/></div>}
+        {showTerminal && <Row icon={Terminal} label="在终端中打开" title={cwd}
+          hint={terminalOnly?'项目主目录':null} onClick={()=>openDirectory(terminal.id)}/>}
         {has('scripts') && (mainScript ?
           <Row icon={scriptIcons[mainScript.icon]} label={mainScript.name} title={mainScript.command} disabled={busy}
             onClick={()=>run(mainScript)} extra={extra('scripts','管理项目脚本')}/> :
@@ -325,21 +339,24 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button}) {
       {has('agents') && agents.length>0 && <section className="dt-agents"><h4>子智能体</h4>
         {agents.map(m=><Row icon={Bot} key={m.id} label={m.summary || m.title || '子智能体'}
           onClick={e=>{timeline.openAgent(e.currentTarget,m);show(false)}}/>)}</section>}
-      {usage && <section className="dt-stats">
-        {has('context') && usage.size>0 && <Row icon={ChartPie} label="上下文" disabled>{pending(usage.used+' / '+usage.size)}</Row>}
-        {has('usage') && usage.total!=null && <Row icon={Gauge} label="用量" disabled>{pending(usage.total.toLocaleString()+' tokens')}</Row>}
-        {has('usage') && usage.primary!=null && <Row icon={Gauge} label="已用配额" disabled>{pending([usage.primary,usage.secondary].filter(n=>n!=null).map(n=>n+'%').join(' · '))}</Row>}
+      {(usage || meter) && <section className="dt-stats">
+        {has('context') && meter && <div className="dt-context" title={meter.title} data-tone={meter.tone}>
+          <ChartPie size={16}/>上下文
+          {meter.percent != null ? <><span><i style={{width:meter.percent+'%'}}/></span>{meter.percent}%</> : meter.label}
+        </div>}
+        {has('usage') && usage?.total!=null && <Row icon={Gauge} label="用量" disabled>{pending(usage.total.toLocaleString()+' tokens')}</Row>}
+        {has('usage') && usage?.primary!=null && <Row icon={Gauge} label="已用配额" disabled>{pending([usage.primary,usage.secondary].filter(n=>n!=null).map(n=>n+'%').join(' · '))}</Row>}
       </section>}
-      {!info?.cwd && !error && <p className="dt-muted">正在读取项目…</p>}
+      {!terminalOnly && !info?.cwd && !error && <p className="dt-muted">正在读取项目…</p>}
       {info?.gitError && <button className="dt-error" title="重新读取 Git 状态" onClick={()=>refresh(x=>x+1)}><RefreshCw/>{info.gitError}</button>}
       {error && !modal && <button className="dt-error" onClick={()=>{fail('');refresh(x=>x+1)}}><RefreshCw/>{error}</button>}
-      {Object.keys(options).every(k=>!has(k)) && <button className="dt-more" onClick={menuFor('custom')}>自定义显示项</button>}
+      {Object.keys(available).every(k=>!has(k)) && <button className="dt-more" onClick={menuFor('custom')}>自定义显示项</button>}
     </aside>}
     {menu && <Menu menu={menu} dismiss={()=>pop(null)}>
       {menu.type==='directory' && <button onClick={()=>navigator.clipboard.writeText(cwd).catch(e=>fail(e.message))}>
         <Copy/>复制完整路径</button>}
       {menu.type==='custom' && <>
-        {Object.entries(options).map(([k,label])=><button role="menuitemcheckbox" aria-checked={has(k)} key={k}
+        {Object.entries(available).map(([k,label])=><button role="menuitemcheckbox" aria-checked={has(k)} key={k}
           onClick={()=>save('hidden',has(k)?[...hidden,k]:hidden.filter(x=>x!==k))}>
           {has(k)?<Check/>:<span className="dt-gap"/>}{label}</button>)}
         <hr/><button onClick={()=>{save('hidden',defaults);pop(null)}}>恢复默认显示项</button>
@@ -379,8 +396,7 @@ export function createThreadDetails(workspace,branches,timeline) {
   let prefs,loading,latest,signature
   function sync(view) {
     latest=view
-    button.hidden = !(view.ready && view.state.details && view.thread && !view.project?.unavailable &&
-      !view.thread.worktreeUnavailable && !view.thread.worktreeCleaned && !get('conversation').hidden)
+    button.hidden = !(view.ready && view.state.details && view.thread && view.project && !view.project.unavailable && !get('conversation').hidden)
     if (button.hidden) { signature=null;return root.render(null) }
     if (!prefs) {
       loading ||= native({action:'settings'}).then(value=>{prefs=value;sync(latest)},()=>{loading=null;button.hidden=true})
@@ -389,14 +405,17 @@ export function createThreadDetails(workspace,branches,timeline) {
     // Streaming message bodies do not affect the panel. Avoid measuring
     // its layout and replacing event listeners for every token.
     const t = view.thread
-    const next = JSON.stringify([view.project.id,t.id,t.workspaceId,t.worktreePath,t.status,t.turnId,t.isDraft,
+    // A removed checkout can retain its old path. Only Terminal falls back
+    // to the project root. Never redirect Git actions or scripts there.
+    const terminalOnly = !!(t.worktreeUnavailable || t.worktreeCleaned)
+    const next = JSON.stringify([view.project.id,view.project.path,t.id,t.workspaceId,terminalOnly,t.contextUsage,t.envMode,t.worktreePath,t.status,t.turnId,t.isDraft,
       view.persisted,view.state.deviceName,view.git?.currentBranch,get('branchLabel').textContent,
       get('branchToolbar').hidden,get('branchPicker').disabled,get('workspacePicker').disabled,
       t.messages?.filter(m=>m.role==='agent').map(m=>[m.id,m.title,m.summary,m.status,m.agentRevision])])
     if (signature===next) return
     signature=next
-    root.render(<ThreadDetails key={view.project.id+view.thread.id+view.thread.workspaceId}
-      {...{view,workspace,branches,timeline,prefs,button}}/>)
+    root.render(<ThreadDetails key={view.project.id+t.id+t.workspaceId+terminalOnly}
+      {...{view,workspace,branches,timeline,prefs,button,terminalOnly}}/>)
   }
   return {sync}
 }

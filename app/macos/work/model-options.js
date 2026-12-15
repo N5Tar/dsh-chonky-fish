@@ -15,6 +15,7 @@ export function modelOptions(models = []) {
       family = { id: item.familyId, name: item.familyName, variants: new Map(), initial: item.id }
       choices.set(item.familyId, family)
     }
+    if (item.favorite) family.favorite = true
     family.variants.set(item.effort, item.id)
   }
   for (const choice of choices.values()) {

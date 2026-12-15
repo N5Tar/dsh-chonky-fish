@@ -3,6 +3,10 @@ import { element } from './elements.js'
 export function createComposerMenu({ editor, menu, attachments, voice, workspace, add, notice, newSession }) {
   let generation = 0, timer, selected = 0, items = [], token
   const commands = [
+    ['compact', '压缩当前上下文', () => {
+      editor.setRangeText('/compact', 0, 0, 'end')
+      editor.dispatchEvent(new Event('input', { bubbles: true }))
+    }],
     ['new', '新建会话', () => newSession(workspace.view().project.id)],
     ['model', '选择模型和思考强度', () => document.getElementById('modelPicker').click()],
     ...(attachments ? [['attach', '添加文件或文件夹', () => document.getElementById('attach').click()]] : []),
@@ -67,7 +71,8 @@ export function createComposerMenu({ editor, menu, attachments, voice, workspace
     const [, trigger, query] = match
     token = { start: end - query.length - 1, end }
     if (trigger === '/') {
-      if (!token.start) show(commands.filter(([name]) => name.startsWith(query.toLowerCase()))
+      if (!token.start) show(commands.filter(([name]) => name.startsWith(query.toLowerCase()) &&
+        (name !== 'compact' || workspace.view().thread?.canCompact))
         .map(([label, hint, run]) => ({ label, hint, run })), trigger)
       return
     }

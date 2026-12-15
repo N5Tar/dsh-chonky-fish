@@ -1,5 +1,6 @@
 // Adapted from T3 Code's MermaidDiagram.tsx (MIT, see ../T3-LICENSE.txt).
 import React, { useEffect, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 
 const colors = {
   bg: 'surface-solid', fg: 'ink', muted: 'ink-secondary', line: 'ink-secondary',
@@ -67,17 +68,32 @@ async function diagramImage(source) {
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(image))
 }
 
-export function Preview({ src, close, alt = 'Mermaid 图表' }) {
+export function Preview({ src, close, alt = 'Mermaid 图表', index = 0, count = 1, change }) {
   const dialog = useRef(null)
   const [zoom, setZoom] = useState(false)
   useEffect(() => { dialog.current.showModal() }, [])
+  function move(direction) {
+    setZoom(false)
+    change((index + direction + count) % count)
+  }
   return (
     <dialog ref={dialog} className="diagram-preview" aria-label={alt + '预览'} onClose={close}
-      onKeyDown={event => event.stopPropagation()}
+      onKeyDown={event => {
+        event.stopPropagation()
+        if (count > 1 && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+          event.preventDefault()
+          move(event.key === 'ArrowLeft' ? -1 : 1)
+        }
+      }}
       onClick={event => { if (event.target === dialog.current) dialog.current.close() }}>
       <button type="button" className="tool-icon" aria-label="关闭预览" onClick={() => dialog.current.close()}>×</button>
-      <div>
-        <button type="button" aria-label={zoom ? '缩小图表' : '放大细节'} aria-pressed={zoom} onClick={() => setZoom(!zoom)}>
+      {count > 1 && <>
+        <span className="gallery-count" aria-live="polite">{index + 1} / {count}</span>
+        <button type="button" className="gallery-prev" aria-label="上一张" onClick={() => move(-1)}><ChevronLeft /></button>
+        <button type="button" className="gallery-next" aria-label="下一张" onClick={() => move(1)}><ChevronRight /></button>
+      </>}
+      <div key={src}>
+        <button type="button" aria-label={zoom ? (change ? '缩小图片' : '缩小图表') : '放大细节'} aria-pressed={zoom} onClick={() => setZoom(!zoom)}>
           <img src={src} alt={alt} />
         </button>
       </div>

@@ -114,7 +114,7 @@ function readSelection(file, entries) {
       upgradeLegacySelection(selection, entries)
       return { selection, revision: randomUUID(), save: true }
     }
-    if ([policy.preComposerSchema, policy.preDetailsSchema].includes(schema) && entries.length) {
+    if ([policy.preComposerSchema, policy.preDetailsSchema, policy.preAppearanceSchema, policy.preTerminalSchema].includes(schema) && entries.length) {
       // Only default newly introduced contributions under an intact owner.
       // Never recreate a lost grant, replace a stale fingerprint or undo an opt-out.
       for (const entry of entries) {

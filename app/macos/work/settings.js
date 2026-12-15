@@ -1,3 +1,5 @@
+import { createSettingsShell } from '../settings/shell.js'
+import { providerPanel } from './provider-panel.jsx'
 import { element, get } from './timeline.js'
 
 const labels = {
@@ -12,15 +14,38 @@ export function createWorkSettings(workspace, beforeOpen) {
   const all = get('selectWorktrees'), clean = get('cleanWorktrees')
   let pending = false, choices = [], limit = 0
 
+  const general = dialog.querySelector('[data-panel=general]')
+  const chat = dialog.querySelector('[data-panel=chat]')
+  const providers = providerPanel(dialog.querySelector('[data-panel=providers]'), workspace)
+  const trees = dialog.querySelector('[data-panel=worktrees]')
+  const shell = createSettingsShell({
+    entry, dialog, beforeOpen,
+    onSelect(id) {
+      providers.show(id === 'providers')
+      if (id === 'worktrees') scan()
+    },
+    afterClose() {
+      providers.show(false)
+      const target = entry.offsetWidth && !entry.disabled ? entry : get('menu').offsetWidth ? get('menu') : get('new')
+      target.focus({ preventScroll: true })
+    },
+  })
+  const notice = get('settingsNotice')
+  notice.append(...Array.from(get('notice').options, option => option.cloneNode(true)))
+  notice.addEventListener('change', () => workspace.action('setNotice', notice.value))
   const mode = get('followUpMode')
   mode.addEventListener('change', () => workspace.action('setFollowUpMode', mode.value))
   function sync({ ready, busy, state }) {
     get('followUpSetting').hidden = !state.followUpMode
     mode.disabled = !ready || busy
     mode.value = state.followUpMode || 'steer'
-    entry.hidden = !state.supportsWorktrees
-    entry.disabled = !ready || busy || pending
-    if (dialog.open && (!ready || entry.hidden)) dialog.close()
+    notice.value = state.noticeLevel || 'off'
+    notice.disabled = !ready || busy
+    general.dataset.available = String(!!state.noticeEnabled)
+    chat.dataset.available = String(!!state.followUpMode)
+    trees.dataset.available = String(!!state.supportsWorktrees && ready)
+    providers.sync(ready, state)
+    shell.sync()
   }
 
   function controls() {
@@ -150,22 +175,5 @@ export function createWorkSettings(workspace, beforeOpen) {
   })
   clean.addEventListener('click', () => remove(choices.filter(row => row.box.checked).map(row => row.tree)))
   refresh.addEventListener('click', () => scan())
-  entry.addEventListener('click', () => {
-    beforeOpen()
-    dialog.showModal()
-    scan()
-  })
-  function close() {
-    dialog.close()
-    const target = entry.offsetWidth && !entry.disabled ? entry : get('menu').offsetWidth ? get('menu') : get('new')
-    target.focus({ preventScroll: true })
-  }
-  get('closeSettings').addEventListener('click', close)
-  document.addEventListener('keydown', event => {
-    // Keep the workbench's layout and composer shortcuts behind the modal.
-    if (!dialog.open) return
-    event.stopImmediatePropagation()
-    if (event.key === 'Escape') { event.preventDefault(); close() }
-  }, true)
   return { sync }
 }

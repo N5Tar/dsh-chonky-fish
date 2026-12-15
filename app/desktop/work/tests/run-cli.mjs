@@ -170,6 +170,16 @@ test('both CLIs use local login locations across projects with no private copy, 
       }
     }
     assert.equal(calls.length, 4)
+    const runtime = { binaryPath: join(bin, 'codex'), homePath: join(root, 'named profile'),
+      args: ['--config', 'key="two words"'], env: { CUSTOM_VALUE: 'sentinel' } }
+    const custom = launchCli('codex', root, undefined, undefined, runtime)
+    const call = calls.at(-1)
+    assert.deepEqual(call.args, ['app-server', '--stdio', ...runtime.args])
+    assert.equal(call.env.CUSTOM_VALUE, 'sentinel')
+    assert.equal(call.env.CODEX_HOME, runtime.homePath)
+    assert.equal(call.env.HOME, root)
+    assert(!call.shell)
+    await custom.close()
     assert.equal(readdirSync(root).length, 5)
   } finally {
     process.env = old.env

@@ -31,7 +31,7 @@ static BOOL test(NSURL *page, NSString *testScript, NSSize size) {
     if ([testScript containsString:@"window.detailCalls"]) {
         bridge = [bridge stringByAppendingString:@";window.detailCalls=[];"
             "Object.defineProperty(window.webkit.messageHandlers,'workDetails',{value:{postMessage:async m=>{"
-            "window.detailCalls.push(m);return {settings:{},editors:[{id:'cursor',label:'Cursor'},{id:'terminal',label:'终端'}]}"
+            "window.detailCalls.push(m);return {settings:{},editors:[{id:'cursor',label:'Cursor'},{id:'com.apple.Terminal',label:'终端'}]}"
             "}}})"];
     }
     if ([testScript containsString:@"window.workSpeechEvent"]) {

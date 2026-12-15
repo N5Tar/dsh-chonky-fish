@@ -68,7 +68,7 @@ function accountFingerprint(account) {
 }
 
 export async function identifyCodex(rpc) {
-  await initializeCodex(rpc)
+  if (!rpc.options.transport?.session) await initializeCodex(rpc)
   const { account, userId, requiresOpenaiAuth } = await rpc.setup('account/read', { refreshToken: false })
   if (!isToken(account?.type) && requiresOpenaiAuth !== false) throw new ProtocolError(authError)
   const accountKey = accountFingerprint({ ...account, userId: userId || account?.userId })
@@ -79,6 +79,11 @@ export async function identifyCodex(rpc) {
 async function openThread(rpc) {
   const { sessionId, model } = rpc.options
   const { account, accountKey } = await identifyCodex(rpc)
+  if (rpc.options.transport?.session) {
+    const previous = rpc.options.transport.session
+    rpc.session(previous.sessionId, previous.model, account?.type ?? 'local', accountKey)
+    return
+  }
   const params = threadParams(rpc.options)
   const result = await rpc.setup(sessionId ? 'thread/resume' : 'thread/start', params)
   if ([result.cwd, result.thread?.cwd].some(path => path != null && path !== params.cwd)) {
@@ -86,6 +91,7 @@ async function openThread(rpc) {
   }
   if (!isToken(result.model) || (model && result.model !== model)) throw new ProtocolError('Codex 未确认指定模型。')
   rpc.session(result.thread?.id, result.model, account?.type ?? 'local', accountKey)
+  if (rpc.options.transport) rpc.options.transport.session = rpc.identity
 }
 
 export async function codex(rpc) {
@@ -99,9 +105,11 @@ export async function codex(rpc) {
   const context = {}
   if (rpc.options.visualInstructions) context.fish_visual = { kind: 'application', value: rpc.options.visualInstructions }
   if (rpc.options.browserInstructions) context.fish_browser = { kind: 'application', value: rpc.options.browserInstructions }
-  const id = rpc.start('turn/start', { threadId, input, ...(effort && { effort }),
+  const compact = text.trim() === '/compact'
+  const id = compact ? rpc.start('thread/compact/start', { threadId }) : rpc.start('turn/start', { threadId, input, ...(effort && { effort }),
     ...(Object.keys(context).length && { additionalContext: context }) })
   rpc.deadline(DESKTOP.work.setupTimeoutMs, 'Codex 未能确认开始本轮。')
+  let accepted = false, compactTurn, compacted = false
   let turnId, agents, steps, bufferedBytes = 0
   const buffered = [], streamed = new Map()
   const steers = new Set(), requests = new Map()
@@ -113,7 +121,17 @@ export async function codex(rpc) {
     requests.set(request, clientUserMessageId)
   }
   for (;;) {
-    const msg = turnId && buffered.length ? buffered.shift() : await rpc.next()
+    let msg = turnId && buffered.length ? buffered.shift() : await rpc.next()
+    // compact/start acknowledges with {}. The turn id arrives separately,
+    // and either notification may reach us first.
+    if (compact && !turnId) {
+      if (msg.method === 'turn/started' && msg.params?.threadId === threadId) compactTurn = msg.params.turn
+      if (!msg.method && msg.id === id && !msg.error) {
+        accepted = true
+        if (!compactTurn) continue
+      }
+      if (accepted && compactTurn) msg = { id, result: { turn: compactTurn } }
+    }
     if (!msg.method) {
       // An ACK can precede a Stop that drops the steer. Only a userMessage
       // recorded in this exact thread/turn proves delivery, even before ACK.
@@ -133,7 +151,7 @@ export async function codex(rpc) {
       if (rpc.signal.aborted) rpc.interrupt()
       else {
         rpc.deadline(0)
-        rpc.options.onSteerReady?.(steer)
+        if (!compact) rpc.options.onSteerReady?.(steer)
       }
       continue
     }
@@ -148,7 +166,7 @@ export async function codex(rpc) {
       buffered.push(msg)
       continue
     }
-    if (msg.method === 'thread/tokenUsage/updated' && p?.threadId === threadId && p.tokenUsage) {
+    if (msg.method === 'thread/tokenUsage/updated' && p?.threadId === threadId && (!p.turnId || p.turnId === turnId) && p.tokenUsage) {
       const {last,total,modelContextWindow} = p.tokenUsage
       rpc.options.onUsage?.({used:last?.totalTokens,size:modelContextWindow,total:total?.totalTokens})
     }
@@ -164,8 +182,20 @@ export async function codex(rpc) {
       if (steers.delete(p.item.clientId)) rpc.emit({ type: 'steered', id: p.item.clientId })
       continue
     }
+    if (msg.method === 'item/completed' && p.item?.type === 'contextCompaction') compacted = true
     if (msg.method === 'turn/completed' && p.turn?.id === turnId) {
       steps(msg)
+      // Codex drops developer messages on compaction and sends unchanged
+      // additionalContext only once. Injecting mid-turn would sample again.
+      if (compacted && Object.keys(context).length && !rpc.signal.aborted) {
+        const items = Object.entries(context).map(([key, entry]) => ({
+          type: 'message', role: 'developer',
+          content: [{ type: 'input_text', text: '<' + key + '>' + entry.value + '</' + key + '>' }],
+        }))
+        // Ordered before the next turn. A legacy server rejecting this request
+        // cannot change the outcome of an already completed turn.
+        try { rpc.send('thread/inject_items', { threadId, items }) } catch {}
+      }
       if (p.turn.status === 'completed') return { status: 'completed' }
       if (p.turn.status === 'interrupted') return { status: 'cancelled' }
       if (p.turn.status === 'failed') return failedTurn(p.turn.error)

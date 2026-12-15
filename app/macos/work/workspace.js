@@ -1,3 +1,4 @@
+import { driverOf, effective, providerId } from '../../desktop/work/algorithms/provider-settings.js'
 import { draftSummary } from '../../desktop/work/algorithms/composer.js'
 /** 每个窗口只有一个在途操作。步骤详情独立按请求标识读取，不阻塞发送和停止。 */
 const running = thread => ['starting', 'running', 'waiting', 'cancelling'].includes(thread?.status)
@@ -5,7 +6,13 @@ const active = item => !!item?.turnId && running(item) && item.status !== 'cance
 const submitting = task => task?.type === 'startTurn' || task?.type === 'followUp'
 const locked = thread => running(thread) || thread?.status === 'unknown'
 const validState = value => Array.isArray(value?.projects) && Array.isArray(value?.threads)
-const providers = ['codex', 'agy']
+
+function scopedState(state, projectId) {
+  if (!state.providerSettings) return state
+  const providers = Object.fromEntries(Object.entries(state.providers).map(([id, info]) =>
+    [id, effective(info, projectId) ? info : { ...info, available: false, disabled: true, reason: '已停用此提供方，请切换模型或前往设置启用。' }]))
+  return { ...state, providers }
+}
 const savingDraft = task => task?.type === 'saveDraft' || task?.type === 'saveSessionDraft'
 const changingCheckout = task => task?.type === 'setWorkspace' || task?.type === 'switchBranch'
 const newTree = item => item?.envMode === 'worktree' && !item.worktreePath
@@ -47,7 +54,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
   }
 
   function available(item) {
-    return item && !item.worktreeUnavailable && providers.includes(item.provider) && state.providers?.[item.provider]?.available === true &&
+    return item && !item.worktreeUnavailable && providerId(item.provider) && effective(state.providers?.[item.provider], item.projectId) && state.providers?.[item.provider]?.available === true &&
       !missingModel(state.providers[item.provider], item) &&
       state.projects.some(p => p.id === item.projectId && !p.unavailable) &&
       ['idle', 'completed', 'failed', 'cancelled'].includes(item.status) && !conflict(item)
@@ -175,8 +182,9 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
     }
     const prior = preferred || current || state.threads.find(t => t.projectId === nextProject)
     const last = prior?.provider
-    const installed = name => state.providers?.[name]?.available || state.providers?.[name]?.checking
-    const provider = (last && installed(last) && last) || providers.find(installed) || last || providers[0]
+    const providers = Object.keys(state.providers ?? {}).filter(id => providerId(id) && effective(state.providers[id], nextProject))
+    const installed = name => providers.includes(name) && (state.providers[name].available || state.providers[name].checking)
+    const provider = (last && installed(last) && last) || providers.find(installed) || (providers.includes(last) && last) || providers[0] || 'codex'
     const id = crypto.randomUUID()
     const model = provider === last && hasModel(state.providers?.[provider], prior?.model, prior?.effort) ? prior.model : ''
     const effort = model ? prior.effort || '' : ''
@@ -323,9 +331,9 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
     }
     if (type === 'setModel') {
       const { provider, model, effort = '' } = value || {}
-      if (!current || !providers.includes(provider) || typeof model !== 'string' || typeof effort !== 'string' || locked(current) ||
+      if (!current || !providerId(provider) || !effective(state.providers?.[provider], projectId) || (state.providerSettings && !state.providers[provider]) || typeof model !== 'string' || typeof effort !== 'string' || locked(current) ||
           project()?.unavailable ||
-          (effort && (!model || provider !== 'codex')) || (model && !hasModel(state.providers?.[provider], model, effort))) return
+          (effort && (!model || driverOf(provider) !== 'codex')) || (model && !hasModel(state.providers?.[provider], model, effort))) return
       preferred = { provider, model, effort }
       if (current.provider !== provider || (current.model || '') !== model || (current.effort || '') !== effort) {
         if (local.has(threadId) && !edits.has(threadId)) Object.assign(local.get(threadId), preferred)
@@ -402,6 +410,14 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
         completedTurns: { ...previous.completedTurns, ...item.completedTurns } }
     }) }
     for (const [id, item] of local) if (!state.projects.some(p => p.id === item.projectId)) local.delete(id)
+    if (state.providerSettings) {
+      if (preferred && !state.providers[preferred.provider]) preferred = null
+      for (const draft of [...local.values(), ...edits.values()]) {
+        if (draft.provider && !state.providers[draft.provider]) {
+          Object.assign(draft, { provider: driverOf(draft.provider), model: '', effort: '' })
+        }
+      }
+    }
     ready = true
     disconnected = false
     // 只在首次有效快照恢复定位，断线重连和手动刷新沿用当前选择。
@@ -424,6 +440,45 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
     } else if (thread()?.projectId !== projectId) projectId = thread().projectId
     for (const id of errors.keys()) if (!findThread(id)) errors.delete(id)
     if (refresh && repositories.get(projectId)?.isRepo) loadRefs(true)
+  }
+
+  function readPage(type, before) {
+    if (!ready || !threadId) return Promise.resolve(null)
+    return new Promise(resolve => {
+      const requestId = prefix + '-' + ++serial
+      reads.set(requestId, { resolve })
+      try { post({ requestId, type, threadId, before }) }
+      catch { reads.delete(requestId); resolve(null) }
+    })
+  }
+
+  // Use the history cursor without blocking the composer or redrawing every
+  // intermediate page. A later navigation invalidates an outstanding jump.
+  async function loadThrough(messageId, signal) {
+    const selected = selection
+    const pages = []
+    let before = stored(threadId)?.messages[0]?.id ?? 'latest'
+    const start = before
+    for (;;) {
+      const page = await readPage('history', before)
+      if (signal.aborted || selected !== selection || !ready) return false
+      const item = stored(threadId)
+      if (!item || (item.messages[0]?.id ?? 'latest') !== start) return false
+      if (!page?.ok || !page.messages?.length || page.messages[0].id === before) {
+        fail({ threadId }, page?.error || '无法定位原消息。')
+        changed()
+        return false
+      }
+      pages.push(page)
+      if (page.messages.some(row => row.id === messageId) || !page.historyTruncated) {
+        for (const part of pages) Object.assign(item.completedTurns ??= {}, part.completedTurns)
+        item.messages = pages.reverse().flatMap(part => part.messages).concat(item.messages)
+        item.historyTruncated = page.historyTruncated === true
+        changed()
+        return true
+      }
+      before = page.messages[0].id
+    }
   }
 
   function readDetail(type, messageId) {
@@ -552,6 +607,21 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
 
   return {
     select, action, editDraft, save, flush, receive, loadRefs,
+    async providers(input) {
+      if (!ready || !state.providerSettings) throw new Error('请重新连接工作台。')
+      const requestId = prefix + '-' + ++serial
+      const reply = await new Promise(resolve => {
+        reads.set(requestId, { resolve })
+        try { post({ type: 'providerSettings', input, requestId }) }
+        catch { reads.delete(requestId); resolve(null) }
+      })
+      if (!reply?.ok) throw new Error(reply?.error || '工作台连接已断开。')
+      if (validState(reply.state)) {
+        apply(reply.state)
+        changed()
+      }
+      return reply.data
+    },
     async details(input) {
       if (!ready || !state.details || !thread()) throw new Error('请重新连接工作台。')
       const requestId = prefix + '-' + ++serial
@@ -565,6 +635,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
     },
     listWorktrees: () => manageWorktrees('listWorktrees'),
     cleanWorktrees: worktreeIds => manageWorktrees('cleanWorktrees', { worktreeIds }),
+    history: { index: before => readPage('historyIndex', before), loadThrough },
     readStep: id => readDetail('stepOutput', id),
     readAgent: id => readDetail('agentThread', id),
     view() {
@@ -575,9 +646,9 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
       const editing = current?.followUps?.find(item => item.savedDraft != null)
       const draft = edit?.draft ?? sending?.body.draft ?? current?.draft ?? ''
       return {
-        state, project: project(), thread: current, ready, busy: busy(), disconnected,
+        state: scopedState(state, projectId), project: project(), thread: current, ready, busy: busy(), disconnected,
         git: { ...repositories.get(projectId), busy: changingCheckout(pending) || queue.some(changingCheckout) },
-        drafts: listedDrafts(), persisted: !!stored(threadId),
+        localDrafts: [...local.values()], drafts: listedDrafts(), persisted: !!stored(threadId),
         error: error || errors.get(threadId) || '', draft, dirty: Boolean(edit), saving, sending: Boolean(sending),
         modelUnavailable: missingModel(state.providers?.[current?.provider], current),
         canChooseModel: ready && !busy() && !!current && !locked(current) && !project()?.unavailable,

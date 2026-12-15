@@ -26,7 +26,7 @@ function FolderList({ path, open, expanded, filter = '' }) {
       const child = path + '/' + name
       const unfolded = directory && expanded.has(child)
       function click() {
-        if (!directory) return open(childHref(path, name))
+        if (!directory) return open(childHref(path, name), undefined, true)
         if (unfolded) expanded.delete(child)
         else expanded.add(child)
         repaint(n => n + 1)

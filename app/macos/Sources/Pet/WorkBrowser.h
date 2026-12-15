@@ -10,5 +10,6 @@
 - (void)handle:(NSDictionary *)body reply:(void (^)(id, NSString *))reply;
 - (void)automate:(NSDictionary *)request reply:(void (^)(NSDictionary *))reply;
 - (void)hide;
+- (void)beginReload;
 - (void)reset;
 @end

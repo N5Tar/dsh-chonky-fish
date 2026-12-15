@@ -10,15 +10,16 @@ export function projectMark(project) {
   return badge
 }
 
-function providerStack(item) {
+function providerStack(item, state) {
   const stack = element('span', '', 'thread-providers')
   const providers = new Set([...(item.usedProviders || []), item.lastProvider])
   providers.delete(item.provider)
   providers.add(item.provider)
   for (const id of providers) {
-    if (!Object.hasOwn(providerLabel, id)) continue
-    const icon = clone('sidebar-' + id)
-    icon.firstElementChild.title = providerLabel[id]
+    const driver = state.providers?.[id]?.driver || id
+    if (!Object.hasOwn(providerLabel, driver)) continue
+    const icon = clone('sidebar-' + driver)
+    icon.firstElementChild.title = state.providers?.[id]?.name || providerLabel[id] || id
     stack.append(icon)
   }
   return stack
@@ -67,7 +68,7 @@ export function threadItem(entry, view, open, settle) {
   if (selected) button.setAttribute('aria-current', 'page')
   const title = item.title || '新会话'
   const device = view.state.deviceName || '本机'
-  button.title = [title, project.path, item.branch, item.worktreePath, providerLabel[item.provider], statusLabel[item.status]].filter(Boolean).join(' · ')
+  button.title = [title, project.path, item.branch, item.worktreePath, view.state.providers?.[item.provider]?.name || providerLabel[item.provider] || item.provider, statusLabel[item.status]].filter(Boolean).join(' · ')
   const top = element('span', '', 'thread-meta')
   if (pending) {
     const pen = get('new').querySelector('svg').cloneNode(true)
@@ -92,7 +93,7 @@ export function threadItem(entry, view, open, settle) {
       tree.append(clone('worktree-icon'))
       bottom.append(tree)
     }
-    bottom.append(providerStack(item))
+    bottom.append(providerStack(item, view.state))
     button.append(bottom)
   }
   button.addEventListener('click', () => open(project.id, item.id))

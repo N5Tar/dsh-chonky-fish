@@ -1,4 +1,18 @@
 /* Activity stays on the conversation surface. Only expanded output gets a panel. */
+.message.compaction {
+  display: flex; gap: 7px; align-items: baseline; flex-wrap: wrap; color: var(--cf-ink-secondary);
+  font-size: 13px; line-height: 1.6; margin-block: 12px;
+}
+.compaction .work-glyph { transform: translateY(3px); }
+.compaction[data-status=running] .work-glyph { color: var(--cf-accent); }
+.compaction summary { cursor: pointer; }
+.compaction details div { white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 0; }
+.message.work-timer {
+  margin: 0 0 10px; padding: 4px 4px 8px; border-bottom: 1px solid var(--cf-ring);
+  color: var(--cf-ink-secondary); font-size: 14px; line-height: 24px; font-variant-numeric: tabular-nums;
+}
+.message .work-toggle[data-status="live"] { font-size: 14px; font-weight: 400; }
+.work-toggle[data-status="live"] .work-subject { color: var(--cf-ink); }
 .message.turn-fold { margin: 0 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--cf-ring); }
 .turn-fold-toggle {
   display: inline-flex; align-items: center; gap: 4px; padding: 4px 0; border: 0; background: none;
@@ -127,3 +141,26 @@ details:not([open]) > summary .work-exit { display: none; }
 @media (max-width: 1040px) {
   #agentPane { position: absolute; inset: 0 0 0 auto; width: min(90%, 440px); z-index: 1; box-shadow: -6px 0 22px #132f5210; }
 }
+
+/* ViewedImagesTimelineRow remains visible under the tool-group disclosure. */
+.viewed-images {
+  display: flex; align-items: flex-start; flex-wrap: wrap; gap: .5rem; padding: 4px 2px 0;
+}
+.viewed-frame, .viewed-pending {
+  position: relative; max-width: min(100%, 30rem); border-radius: 8px; overflow: hidden;
+  border: 1px solid var(--cf-ring); background: var(--cf-accent-soft);
+}
+.viewed-frame > .markdown-image {
+  display: block; max-width: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in;
+}
+.viewed-frame .markdown-image img { max-height: 10rem; height: auto; width: auto; }
+.viewed-pending { width: min(100%, 17.78rem); aspect-ratio: 16 / 9; }
+.viewed-open, .viewed-missing {
+  display: inline-flex; align-items: center; gap: 6px; border-radius: 6px;
+  background: var(--cf-surface-solid); color: var(--cf-ink-secondary); text-decoration: none; padding: 5px 8px;
+}
+.viewed-open { position: absolute; right: 5px; top: 5px; padding: 5px; opacity: 0; pointer-events: none; }
+.viewed-frame:is(:hover, :focus-within) .viewed-open { opacity: 1; pointer-events: auto; }
+.viewed-frame:focus-within { outline: 2px solid var(--cf-accent); }
+.viewed-missing { max-width: 100%; overflow-wrap: anywhere; font-size: 12px; }
+.viewed-missing:hover, .viewed-open:hover { color: var(--cf-accent); }

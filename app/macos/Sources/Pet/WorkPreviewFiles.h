@@ -1,7 +1,8 @@
 #import <Foundation/Foundation.h>
 
-// Automatic Markdown image loads use a verified checkout and bounded raster files.
+// Automatic Markdown image loads use a verified checkout and bounded image files.
 FOUNDATION_EXPORT NSURL *WorkLinkDestination(NSString *href, NSArray<NSString *> *roots, BOOL image);
+FOUNDATION_EXPORT NSData *WorkPreviewImageData(NSURL *file, NSString **mime);
 FOUNDATION_EXPORT NSData *WorkImageData(NSURL *file, NSString **mime);
 
 // Explicit workbench previews use the current account's filesystem access.
