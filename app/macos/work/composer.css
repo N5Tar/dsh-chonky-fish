@@ -1,0 +1,48 @@
+#draftBox { position: relative; }
+#draftBox.dragging { outline: 2px dashed var(--cf-accent); outline-offset: 5px; border-radius: var(--cf-radius-md); }
+.tools { justify-content: flex-end; gap: 6px; }
+#attach { margin-right: auto; }
+#voiceLevel { color: var(--cf-accent); min-width: 0; flex: 1; height: 24px; }
+#voiceLevel:not([hidden]) ~ #modelPicker { display: none; }
+#attach, #dictate { flex: none; width: 31px; height: 31px; border-radius: 50%; }
+#attach svg, #dictate svg { width: 18px; height: 18px; }
+#dictate[data-phase="recording"] { color: var(--cf-danger); background: var(--cf-danger-bg); }
+#dictate[aria-busy="true"] span { width: 15px; height: 15px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: transcribing 1s linear infinite; }
+@keyframes transcribing { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { #dictate[aria-busy="true"] span { animation: none; } }
+#composerNotice { margin: 0 4px 6px; font-size: 12px; color: var(--cf-accent); max-height: 8vh; overflow: auto; overflow-wrap: anywhere; user-select: text; }
+#composerNotice.problem { color: var(--cf-danger); }
+#modelIcon img { width: 16px; height: 16px; }
+#modelPicker { font-size: 14px; }
+#effortGlyph { color: var(--cf-ink-tertiary); }
+@container (min-width: 460px) {
+  #effortGlyph[data-label] i { display: none; }
+  #effortGlyph[data-label]::after { content: attr(data-label); }
+}
+#composerMenu {
+  position: absolute; z-index: 10; bottom: calc(100% + 18px); left: 0; display: grid; width: min(100%, 460px);
+  padding: 5px; border-radius: var(--cf-radius-md); max-height: min(26vh, 258px); overflow-y: auto;
+  overscroll-behavior: contain; box-shadow: var(--cf-shadow-floating); background: var(--cf-surface-solid);
+}
+#composerMenu button {
+  display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px;
+  border: none; padding: 7px 10px; text-align: left; background: transparent; border-radius: var(--cf-radius-xs); font-size: 13px;
+}
+#composerMenu small { flex: none; font-size: 12px; color: var(--cf-ink-secondary); }
+#composerMenu [aria-selected="true"] { background: var(--cf-accent-soft); color: var(--cf-accent); }
+#attachedFiles, .sent-files { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 3px 4px 8px; }
+#attachedFiles { max-height: 17vh; overflow: auto; overscroll-behavior: contain; }
+.attached {
+  display: flex; align-items: center; min-width: 0; position: relative; background: var(--cf-surface-subtle);
+  border-radius: var(--cf-radius-sm); box-shadow: 0 0 0 1px var(--cf-ring); overflow: hidden;
+}
+.attachment-link { display: flex; align-items: center; gap: 6px; padding: 6px 0 6px 8px; min-width: 0; border: none; background: transparent; font-size: 13px; }
+.attachment-link:enabled:hover { color: var(--cf-accent); }
+.attachment-link span { max-width: 20ch; }
+.attachment-link small { max-width: 8ch; color: var(--cf-accent); font-weight: 600; text-transform: uppercase; }
+.attached .tool-icon { width: 22px; height: 22px; margin: 0 3px; flex: none; font-size: 17px; padding: 0; }
+.attached.image .attachment-link { padding: 0; }
+.attached.image img { width: 74px; height: 62px; object-fit: cover; }
+.attached.image .tool-icon { position: absolute; right: 0; top: 3px; background: var(--cf-surface-solid); border-radius: 50%; width: 18px; height: 18px; }
+.sent-files { padding: 2px 0; gap: 6px 12px; font-size: 13px; overflow-wrap: anywhere; }
+.sent-files .markdown-image img { max-height: 120px; max-width: 180px; }

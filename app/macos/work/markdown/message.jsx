@@ -1,6 +1,8 @@
 import React, { Component, createContext, memo, useContext, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Info, Lightbulb, MessageSquareWarning, OctagonAlert, Star, TriangleAlert } from 'lucide-react'
+import { decodeDraft, fileName } from '../../../desktop/work/algorithms/composer.js'
+import { fileHref } from '../composer-files.js'
 import { copyText } from './actions.js'
 import { createPortal, flushSync } from 'react-dom'
 import { createMarkdownRenderer, preserveBreaks } from './algorithms/render.js'
@@ -51,8 +53,8 @@ function Image({ src, alt, node }) {
   const cwd = useContext(Directory)
   const [failed, setFailed] = useState(null)
   const [expanded, setExpanded] = useState(false)
-  const original = node.properties.dataLightSrc || src
-  const name = alt || node.properties.dataMarkdownTitle || '图片'
+  const original = node?.properties.dataLightSrc || src
+  const name = alt || node?.properties.dataMarkdownTitle || '图片'
   const inline = /^data:image\/(?:png|gif|webp|jpeg);base64,[a-z\d+/]+=*$/i.test(original)
   const target = inline ? null : destination(original, cwd)
   const sidebar = target?.path && window.webkit?.messageHandlers?.workFiles
@@ -125,6 +127,15 @@ const Reply = memo(function Reply({ text, streaming, user, lineBreaks, published
   const enabled = !user && !lineBreaks && window.webkit?.messageHandlers?.workVisual
   const parts = enabled && splitVisualBlocks(text, streaming)
   if (enabled && published) return <VisualFrame html={text} title={parts?.find(p => p.type === 'visual')?.title} />
+  if (user) {
+    const draft = decodeDraft(text)
+    if (draft.files.length) return <>
+      <div className="sent-files">{draft.files.map(file => file.kind === 'image'
+        ? <Image key={file.path} src={fileHref(file.path)} alt={fileName(file)} />
+        : <Link key={file.path} href={fileHref(file.path)}>{file.kind === 'skill' ? '$' : ''}{fileName(file)}</Link>)}</div>
+      {draft.text && <Markdown text={draft.text} user streaming={streaming} lineBreaks={lineBreaks} />}
+    </>
+  }
   if (!parts) return <Markdown text={text} user={user} streaming={streaming} lineBreaks={lineBreaks} />
   return parts.map((part, i) => part.type === 'visual'
     ? <VisualFrame key={i} {...part} />

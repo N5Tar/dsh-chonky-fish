@@ -1,3 +1,4 @@
+import { promptBlocks } from './attachments.js'
 // https://developers.openai.com/codex/app-server/ (v2).
 import { createHash } from 'node:crypto'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
@@ -94,7 +95,7 @@ export async function codex(rpc) {
   const threadId = rpc.identity.sessionId
   const input = []
   if (handoff) input.push({ type: 'text', text: handoff + '\n\n' })
-  input.push({ type: 'text', text })
+  input.push(...promptBlocks(text, 'codex', rpc.options))
   const context = {}
   if (rpc.options.visualInstructions) context.fish_visual = { kind: 'application', value: rpc.options.visualInstructions }
   if (rpc.options.browserInstructions) context.fish_browser = { kind: 'application', value: rpc.options.browserInstructions }
@@ -107,7 +108,7 @@ export async function codex(rpc) {
   function steer(clientUserMessageId, text) {
     steers.add(clientUserMessageId)
     const request = rpc.send('turn/steer', {
-      threadId, expectedTurnId: turnId, clientUserMessageId, input: [{ type: 'text', text }],
+      threadId, expectedTurnId: turnId, clientUserMessageId, input: promptBlocks(text, 'codex', rpc.options),
     })
     requests.set(request, clientUserMessageId)
   }

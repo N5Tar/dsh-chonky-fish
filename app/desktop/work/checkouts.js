@@ -1,3 +1,4 @@
+import { draftSummary } from './algorithms/composer.js'
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
@@ -115,7 +116,7 @@ export function checkouts({ db, transaction, directory, policy, available, push,
         beforeCreate(path) {
           try { checkDestinationPath(path, policy) } catch { reject('工作树存放目录不可用。') }
           if (first && task.provider === 'codex' && runner.branchName) {
-            proposed = runner.branchName({ cwd: base.path, text: task.text,
+            proposed = runner.branchName({ cwd: base.path, text: draftSummary(task.text),
               signal: AbortSignal.any([stop.signal, signal]) }).catch(() => null)
           }
         },

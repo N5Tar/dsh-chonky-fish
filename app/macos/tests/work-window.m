@@ -120,9 +120,17 @@ static BOOL imageLoads(WKWebView *web, NSURL *file) {
     return waitUntil(^BOOL {return loaded != nil;}, 3) && loaded.boolValue;
 }
 
+static id attachmentRequest(WKWebView *web, NSDictionary *request) {
+    __block id value;
+    [web callAsyncJavaScript:@"return window.webkit.messageHandlers.workAttachments.postMessage(request)"
+        arguments:@{@"request": request} inFrame:nil inContentWorld:WKContentWorld.pageWorld
+        completionHandler:^(id result, NSError *error) { value = result ?: NSNull.null; }];
+    return waitUntil(^BOOL {return value != nil;}, 4) ? value : nil;
+}
+
 static int checkWorkLinks(WKWebView *web, NSURL *project) {
     CHECK(CurrentWork.visuals && [script(web,@"!!window.webkit.messageHandlers.workVisual") boolValue]);
-    CHECK(CurrentWork.browser && [script(web,@"['workFiles','workBrowser','workAutomation'].every(k=>!!window.webkit.messageHandlers[k])") boolValue]);
+    CHECK(CurrentWork.browser && [script(web,@"['workFiles','workBrowser','workAutomation','workDictation','workAttachments'].every(k=>!!window.webkit.messageHandlers[k])") boolValue]);
     CHECK([script(web,@"!window.webkit.messageHandlers.workLink") boolValue]);
     CHECK([script(web,@"(()=>{const a=document.createElement('a');a.href='https://example.invalid';"
         "document.getElementById('messages').append(a);const ok=!a.dispatchEvent(new MouseEvent('click',"
@@ -147,6 +155,26 @@ static int checkWorkLinks(WKWebView *web, NSURL *project) {
     NSURL *wrong = [project URLByAppendingPathComponent:@"mismatch.gif"];
     CHECK([png writeToURL:inside atomically:YES] && [png writeToURL:outside atomically:YES] && [png writeToURL:wrong atomically:YES]);
     CHECK([NSFileManager.defaultManager createSymbolicLinkAtURL:link withDestinationURL:outside error:NULL]);
+    NSDictionary *request = @{@"action":@"import", @"name":@"粘贴 1.png", @"data":[png base64EncodedStringWithOptions:0]};
+    NSDictionary *imported = attachmentRequest(web, request);
+    CHECK([imported isKindOfClass:NSDictionary.class] && [imported[@"kind"] isEqual:@"image"]);
+    CHECK([imported[@"path"] hasPrefix:CurrentWork.attachments.directory]);
+    CHECK([attachmentRequest(web, request) isEqual:imported]);
+    NSURL *sourceImage = [NSURL fileURLWithPath:imported[@"path"]];
+    NSURLComponents *components = [NSURLComponents componentsWithURL:sourceImage resolvingAgainstBaseURL:YES];
+    components.scheme = @CHONKYFISH_WORK_IMAGE_SCHEME;
+    NSString *type;
+    CHECK(WorkLinkDestination(components.string, @[CurrentWork.attachments.directory], YES));
+    CHECK([WorkImageData(sourceImage, &type) isEqual:png]);
+    CHECK(imageLoads(web, sourceImage));
+    CHECK((attachmentRequest(web, @{@"action":@"import", @"name":@"../escape", @"data":@"YWJj"}) == NSNull.null));
+    NSDictionary *lookup = @{@"action":@"suggest", @"root":project.path, @"trigger":@"@", @"query":@"预览"};
+    NSArray *rows = attachmentRequest(web, lookup);
+    CHECK([rows isKindOfClass:NSArray.class] && [rows.firstObject[@"path"] isEqual:inside.path]);
+    CHECK((attachmentRequest(web, @{@"action":@"suggest", @"root":@"/", @"trigger":@"@", @"query":@""}) == NSNull.null));
+    testWindowKey = NO;
+    CHECK(attachmentRequest(web, request) == NSNull.null);
+    testWindowKey = YES;
     [CurrentWork activateWorkLink:@{@"href":outside.absoluteString,@"external":@YES,@"line":@0}];
     CHECK([revealedPath.path isEqual:outside.path]);
     [CurrentWork activateWorkLink:@{@"href":link.absoluteString,@"external":@YES,@"line":@0}];
@@ -285,7 +313,7 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK(worker.standardInput != pet.standardInput && worker.standardOutput != pet.standardOutput);
     CHECK(!worker.environment[@"COMPANION_TEST_ONLY"] && [worker.environment[@"PATH"] isEqual:@"/usr/bin:/bin"]);
     CHECK([worker.environment[@"CODEX_HOME"] isEqual:[worker.environment[@"HOME"] stringByAppendingPathComponent:@"custom-codex"]]);
-    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.attachments,work.dictation"]);
     CHECK([worker.environment[@"CHONKYFISH_WORK_BROWSER"] hasSuffix:@"/" CHONKYFISH_WORK_BROWSER_TOOL]);
     CHECK([worker.environment[@"CHONKYFISH_WORK_VISUAL"] hasSuffix:@"/" CHONKYFISH_WORK_VISUAL_TOOL]);
     CHECK(!worker.environment[@"CHONKYFISH_WORK_MUTE"] && !companion.isCompanionReadOnly);
@@ -585,7 +613,7 @@ static int runBridge(BOOL muted) {
     NSTask *worker = [CurrentWork.host valueForKey:@"task"];
     CHECK([worker.environment[@"CHONKYFISH_WORK_MUTE"] boolValue] == muted);
     CHECK(!worker.environment[@"FIXTURE_MODE"] && !worker.environment[@"COMPANION_TEST_ONLY"]);
-    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.codex,work.agy,work.notice"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.codex,work.agy,work.notice,work.attachments,work.dictation"]);
 
     __block NSUInteger count = 0;
     __block WorkNoticeKind received;
@@ -803,6 +831,8 @@ static int runPanelPlugins(BOOL files, BOOL browser) {
         [script(CurrentWork.web,@"!!document.querySelector('#choose:not(:disabled)')") boolValue];}, 7));
     CHECK((CurrentWork.files != nil) == files && (CurrentWork.browser != nil) == browser);
     CHECK(!CurrentWork.browser.automation && !CurrentWork.host.browserRequest);
+    CHECK([script(CurrentWork.web, @"!!window.webkit.messageHandlers.workAttachments && !document.getElementById('attach').hidden") boolValue] == (files || browser));
+    CHECK([script(CurrentWork.web, @"!!window.webkit.messageHandlers.workDictation && !document.getElementById('dictate').hidden") boolValue] == (files || browser));
     NSTask *worker = [CurrentWork.host valueForKey:@"task"];
     CHECK(worker.running && !worker.environment[@"CHONKYFISH_WORK_BROWSER"]);
     CHECK([script(CurrentWork.web, @"!!window.webkit.messageHandlers.workFiles") boolValue] == files);

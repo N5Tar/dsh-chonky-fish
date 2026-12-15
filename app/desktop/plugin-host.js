@@ -114,6 +114,17 @@ function readSelection(file, entries) {
       upgradeLegacySelection(selection, entries)
       return { selection, revision: randomUUID(), save: true }
     }
+    if (schema === policy.preComposerSchema && entries.length) {
+      // Only default newly introduced contributions under an intact owner.
+      // Never recreate a lost grant, replace a stale fingerprint or undo an opt-out.
+      for (const entry of entries) {
+        if (entry.introducedAfter !== schema || !entry.defaultWith || !entry.defaultEnabled ||
+            Object.hasOwn(selection, entry.id)) continue
+        const owner = entries.find(item => item.id === entry.defaultWith)
+        if (owner && granted(selection, owner, entries)) selection[entry.id] = grant(entry)
+      }
+      return { selection, revision: randomUUID(), save: true }
+    }
     if (schema !== policy.schema) throw new Error()
     return { selection, revision }
   } catch {

@@ -1,3 +1,4 @@
+import { draftSummary } from '../../desktop/work/algorithms/composer.js'
 /** 每个窗口只有一个在途操作。步骤详情独立按请求标识读取，不阻塞发送和停止。 */
 const running = thread => ['starting', 'running', 'waiting', 'cancelling'].includes(thread?.status)
 const active = item => !!item?.turnId && running(item) && item.status !== 'cancelling'
@@ -158,14 +159,14 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
     projectId = nextProject
     threadId = nextThread
     const item = findThread(threadId)
-    openedPreview = item?.isDraft ? textOf(item).trim() : ''
+    openedPreview = item?.isDraft ? draftSummary(textOf(item)) : ''
     error = ''
   }
 
   function blank(nextProject) {
     const target = state.projects.find(p => p.id === nextProject)
     if (!target || target.unavailable) return
-    const same = item => item?.projectId === nextProject && item.isDraft && !textOf(item).trim() && !waitingSend(item.id)
+    const same = item => item?.projectId === nextProject && item.isDraft && !draftSummary(textOf(item)) && !waitingSend(item.id)
     const current = thread()
     const previous = same(current) ? current : [...local.values(), ...state.threads].find(same)
     if (previous) {
@@ -415,10 +416,10 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
     }
     if (!project() || !findThread(threadId)) {
       // 定位失效时优先回到同一项目的最近会话或草稿。
-      const recent = state.threads.find(item => (!project() || item.projectId === projectId) && (!item.isDraft || textOf(item).trim()))
+      const recent = state.threads.find(item => (!project() || item.projectId === projectId) && (!item.isDraft || draftSummary(textOf(item))))
       projectId = recent?.projectId ?? project()?.id ?? state.projects[0]?.id ?? null
       threadId = recent?.id ?? null
-      openedPreview = recent?.isDraft ? textOf(recent).trim() : ''
+      openedPreview = recent?.isDraft ? draftSummary(textOf(recent)) : ''
       if (!recent && projectId) blank(projectId)
     } else if (thread()?.projectId !== projectId) projectId = thread().projectId
     for (const id of errors.keys()) if (!findThread(id)) errors.delete(id)
@@ -543,7 +544,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
     const drafts = []
     for (const item of [...local.values(), ...state.threads]) {
       if (!item.isDraft) continue
-      const preview = item.id === threadId ? openedPreview : textOf(item).trim()
+      const preview = item.id === threadId ? openedPreview : draftSummary(textOf(item))
       if (preview) drafts.push({ id: item.id, projectId: item.projectId, title: preview.split(/\r?\n/, 1)[0] })
     }
     return drafts

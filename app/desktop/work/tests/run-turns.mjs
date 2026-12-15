@@ -11,6 +11,7 @@ import { buildWorkFiles } from '../../../macos/build-work-files.mjs'
 import { petAvailable } from '../../page-server.js'
 import { openWorkspace } from '../store.js'
 import { projectTools } from '../files.js'
+import { encodeDraft, decodeDraft } from '../algorithms/composer.js'
 import { handoffText } from '../algorithms/handoff.js'
 
 function fixture(t) {
@@ -1338,4 +1339,27 @@ test('编辑排队消息不丢独立草稿，取消还原，轮到编辑中的�
   assert.equal(thread(threadId).followUps[0].state, 'held')
   change('discard')
   assert.equal(thread(threadId).draft, '我还在写')
+})
+
+test('纯附件草稿重启后可发，排队时保留文件，工作提醒不携带路径', async t => {
+  const { create, request, thread, calls, draft, close, open, notices } = fixture(t)
+  const threadId = create()
+  const files = [{ path: '/Users/example/仅工作台/输入文档.md', kind: 'file' }]
+  const only = draft(threadId, encodeDraft('', files))
+  await close()
+  open()
+  assert.deepEqual(decodeDraft(thread(threadId).draft), { text: '', files })
+  const { turnId } = request('startTurn', only)
+  await setImmediate()
+  assert.equal(thread(threadId).title, '输入文档.md')
+  assert.equal(calls[0].text, only.draft)
+  const queued = draft(threadId, encodeDraft('再次检查', files))
+  request('followUp', { ...queued, turnId, mode: 'queue' })
+  calls[0].finish()
+  await setImmediate()
+  await setImmediate()
+  assert.equal(calls[1].text, queued.draft)
+  calls[1].finish()
+  await setImmediate()
+  assert(!JSON.stringify(notices()).includes('仅工作台'))
 })

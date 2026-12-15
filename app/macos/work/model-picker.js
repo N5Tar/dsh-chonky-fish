@@ -25,11 +25,13 @@ function renderScale({ choice, level }) {
   if (glyph.dataset.scale === key) return
   glyph.dataset.scale = key
   glyph.replaceChildren()
+  delete glyph.dataset.label
   if (!level) return
   if (!levels.includes(level) || levels.length < 2 || levels.length > 7) {
     glyph.textContent = effortLabel(level)
     return
   }
+  glyph.dataset.label = effortLabel(level)
   const selected = levels.indexOf(level)
   levels.forEach((_, i) => glyph.append(element('i', '', i <= selected ? 'filled' : '')))
 }
@@ -191,7 +193,7 @@ export function createModelPicker(workspace) {
     const { name, level } = selection
     if (button.dataset.provider !== provider) {
       button.dataset.provider = provider
-      get('modelIcon').replaceChildren(providerButton(provider).querySelector('svg').cloneNode(true))
+      get('modelIcon').replaceChildren(get('sidebar-' + provider).content.cloneNode(true))
     }
     button.dataset.model = model
     button.dataset.effort = level

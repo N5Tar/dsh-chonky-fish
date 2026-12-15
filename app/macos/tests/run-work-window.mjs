@@ -40,10 +40,10 @@ function compile(config) {
   writeFileSync(join(temp, 'PetBuildConfig.h'), config)
   execFileSync('clang', [
     '-fobjc-arc', '-Wall', '-Werror', '-mmacosx-version-min=14.0', '-I', src, '-I', temp,
-    ...['Cocoa', 'WebKit', 'IOKit', 'Intents', 'QuartzCore', 'CoreGraphics', 'ImageIO', 'QuickLookUI'].flatMap(name => ['-framework', name]),
+    ...['Cocoa', 'WebKit', 'IOKit', 'Intents', 'QuartzCore', 'CoreGraphics', 'ImageIO', 'QuickLookUI', 'AVFoundation', 'Speech', 'Accelerate'].flatMap(name => ['-framework', name]),
     '-larchive', join(src, 'WorkPreviewOffice.m'),
     '-o', join(temp, 'work-test'), fileURLToPath(new URL('./work-window.m', import.meta.url)),
-    ...['PetPowerGuard', 'PetHostProcess', 'WorkHostProcess', 'WorkVisualStore', 'WorkBrowser', 'WorkMiniPlayer', 'WorkFilePanel', 'WorkPreviewFiles', 'PetChatClient', 'PetOverlayLayout',
+    ...['PetPowerGuard', 'PetHostProcess', 'WorkHostProcess', 'WorkVisualStore', 'WorkBrowser', 'WorkMiniPlayer', 'WorkComposer', 'WorkDictation', 'WorkFilePanel', 'WorkPreviewFiles', 'PetChatClient', 'PetOverlayLayout',
       'PetQuickInputView', 'PetSpeechBubbleView'].map(name => join(src, name + '.m')),
   ], { stdio: 'inherit' })
 }
@@ -87,7 +87,11 @@ try {
   await configure('work.browser', false)
   run('files')
   await configure('work.files', false)
+  await configure('work.attachments', false)
+  await configure('work.dictation', false)
   run('none')
+  await configure('work.attachments')
+  await configure('work.dictation')
   await configure('work.browser')
   await configure('work.browser.automation', false)
   run('manual')

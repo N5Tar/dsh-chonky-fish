@@ -1,5 +1,10 @@
 // Paired in-memory streams only. No binary, working tree, or account is opened.
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { encodeDraft, decodeDraft, draftSummary } from '../../algorithms/composer.js'
+import { promptBlocks } from '../attachments.js'
 import { EventEmitter, on } from 'node:events'
 import * as modules from 'node:module'
 import { PassThrough } from 'node:stream'
@@ -65,7 +70,7 @@ const permission = (id, kind = 'read') => acp('session/request_permission', {
   ],
 }, id)
 
-async function openCodex(t, options = {}, identity = codexAccount, result = codexThread) {
+async function openCodex(t, options = {}, identity = codexAccount, result = codexThread, input = [{ type: 'text', text: '测试' }]) {
   const f = fixture(t, 'codex', options)
   const hello = await f.take('initialize')
   assert.equal(hello.params.capabilities.experimentalApi, true)
@@ -82,7 +87,7 @@ async function openCodex(t, options = {}, identity = codexAccount, result = code
   f.reply(thread, result)
   const prompt = await f.take('turn/start')
   assert.deepEqual(prompt.params, {
-    threadId: sessionId, input: [{ type: 'text', text: '测试' }], ...(options.effort && { effort: options.effort }),
+    threadId: sessionId, input, ...(options.effort && { effort: options.effort }),
     ...((options.visualInstructions || options.browserInstructions) && { additionalContext: {
       ...(options.visualInstructions && { fish_visual: { kind: 'application', value: options.visualInstructions } }),
       ...(options.browserInstructions && { fish_browser: { kind: 'application', value: options.browserInstructions } }),
@@ -91,7 +96,7 @@ async function openCodex(t, options = {}, identity = codexAccount, result = code
   return { ...f, prompt, thread }
 }
 
-async function openAgy(t, options = {}, helloResult = acpHello) {
+async function openAgy(t, options = {}, helloResult = acpHello, expected) {
   const f = fixture(t, 'agy', options)
   const hello = await f.take('initialize')
   assert.deepEqual(hello.params.clientCapabilities, {})
@@ -100,7 +105,8 @@ async function openAgy(t, options = {}, helloResult = acpHello) {
   assert.deepEqual(req.params, { cwd, mcpServers: [] })
   f.reply(req, { sessionId })
   const prompt = await f.take('session/prompt')
-  assert.equal(prompt.params.prompt.at(-1).text, '测试')
+  if (expected) assert.deepEqual(prompt.params.prompt, expected)
+  else assert.equal(prompt.params.prompt.at(-1).text, '测试')
   return { ...f, prompt }
 }
 
@@ -926,4 +932,43 @@ test('agy rejects a follow-up without killing the original turn, older versions 
   assert.equal(steer, null)
   legacy.reply(legacy.prompt, { stopReason: 'end_turn' })
   assert.equal((await legacy.done).status, 'completed')
+})
+
+test('composer distinguishes typed paths from explicit references and carries them through start and steer', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-attachments-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, '截图 #1.png')
+  const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII='
+  writeFileSync(path, Buffer.from(data, 'base64'))
+  const files = [{ kind: 'image', path }, { kind: 'file', path: '/tmp/需求 1.md' }, { kind: 'skill', path: '/skills/review/SKILL.md' }]
+  const text = encodeDraft('比较', files)
+  assert.deepEqual(decodeDraft(text), { text: '比较', files })
+  assert.deepEqual(decodeDraft(encodeDraft(text, [])).files, [])
+  assert.equal(draftSummary(encodeDraft('', [files[0]])), '截图 #1.png')
+  assert.throws(() => promptBlocks(text, 'codex', { attachments: false }))
+  const plain = { type: 'text', text: '比较\n\n附件与引用（本机路径）\n' + path + '\n/tmp/需求 1.md\n使用技能 $review /skills/review/SKILL.md' }
+  assert.deepEqual(promptBlocks(text, 'agy'), [plain])
+  const codex = [plain, { type: 'localImage', path }, { type: 'skill', name: 'review', path: files[2].path }]
+  const ready = Promise.withResolvers()
+  const f = await openCodex(t, { text, onSteerReady: ready.resolve }, codexAccount, codexThread, codex)
+  f.reply(f.prompt, { turn: { id: turnId } })
+  const steer = await ready.promise
+  steer('extra', text)
+  const extra = await f.take('turn/steer')
+  assert.deepEqual(extra.params.input, codex)
+  f.reply(extra, { turnId })
+  f.send(codexEnd('completed'))
+  assert.equal((await f.done).status, 'completed')
+  const agy = [plain, { type: 'image', mimeType: 'image/png', data }]
+  let append
+  const g = await openAgy(t, { text, onSteerReady: fn => { append = fn } },
+    { ...modernAgy, agentCapabilities: { promptCapabilities: { image: true } } }, agy)
+  append('extra', text)
+  const more = await g.take('session/prompt')
+  assert.deepEqual(more.params.prompt, agy)
+  g.reply(more, { stopReason: 'end_turn' })
+  g.reply(g.prompt, { stopReason: 'end_turn' })
+  assert.equal((await g.done).status, 'completed')
+  writeFileSync(path, 'plain file, not an image')
+  assert.deepEqual(promptBlocks(text, 'agy', { images: true }), [plain])
 })

@@ -1,3 +1,5 @@
+import { DESKTOP } from '../../../core/contracts/spec.js'
+
 // 陪伴进程和原生入口只读取登记，不加载执行器或工作库。
 function entry(id, title, native, permissions, requires = [], activation = {}) {
   return Object.freeze({
@@ -20,6 +22,11 @@ export const providers = Object.freeze({
   codex: entry('work.codex', 'Codex 执行器', 'codex', execution, [workWindow.id]),
   agy: entry('work.agy', 'agy 执行器', 'agy', execution, [workWindow.id]),
 })
+const composer = { ...initial, introducedAfter: DESKTOP.plugins.preComposerSchema }
+export const workAttachments = entry('work.attachments', '附件与文件引用', 'workAttachments',
+  ['work.read', 'work.drafts'], [workWindow.id], composer)
+export const workDictation = entry('work.dictation', '工作台语音输入', 'workDictation',
+  ['microphone', 'network'], [workWindow.id], composer)
 export const workNotice = entry('work.notice', '鱼鱼工作提醒', 'workNotice', ['work.notify'], [workWindow.id, 'pet.avatar'])
 export const workPlugins = Object.freeze([workWindow, workVisual, workInspector, workFiles, workBrowser,
-  workAutomation, ...Object.values(providers), workNotice])
+  workAutomation, ...Object.values(providers), workNotice, workAttachments, workDictation])

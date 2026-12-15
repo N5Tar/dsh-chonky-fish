@@ -28,6 +28,17 @@ static BOOL test(NSURL *page, NSString *testScript, NSSize size) {
     NSString *bridge = @"window.calls = []; window.selections = []; window.initialWorkSelection = {projectId:'p', threadId:'a'};"
         "Object.defineProperty(window.webkit.messageHandlers, 'work', {value: {"
         "postMessage: m => (m.type === 'rememberSelection' ? window.selections : window.calls).push(m)}})";
+    if ([testScript containsString:@"window.workSpeechEvent"]) {
+        bridge = [bridge stringByAppendingString:@"; window.voice=[];window.imported=[];"
+            "Object.defineProperties(window.webkit.messageHandlers,{"
+            "workDictation:{value:{postMessage:async m=>voice.push(m)}},"
+            "workAttachments:{value:{postMessage:async m=>{"
+            "if(m.action==='pick')return [{path:'/tmp/file.pdf',kind:'file'}];"
+            "if(m.action==='import'){imported.push(m);return {path:'/tmp/'+m.name,kind:'file'}}"
+            "if(m.action==='suggest')return m.trigger==='$'?[{label:'review',kind:'skill',path:'/review/SKILL.md'}]"
+            ":[{label:'doc.md',kind:'file',path:m.root+'/doc.md'}];"
+            "}}}})"];
+    }
     [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:bridge
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
     WKWebView *web = [[WKWebView alloc] initWithFrame:(NSRect){NSZeroPoint, size} configuration:config];

@@ -134,11 +134,21 @@
           <div id="followUps" aria-label="待发消息" aria-live="polite" hidden></div>
           <div class="cf-card">
             <div id="draftBox" hidden>
-              <textarea id="draft" rows="1" aria-label="工作指令" placeholder="描述你想完成的任务…" maxlength="{{MAX}}" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+              <div id="composerMenu" role="listbox" aria-label="工作台输入建议" hidden></div>
+              <div id="attachedFiles" aria-label="待发送的附件" hidden></div>
+              <textarea id="draft" aria-controls="composerMenu" aria-autocomplete="list" rows="1" aria-label="工作指令" placeholder="描述你想完成的任务…" maxlength="{{MAX}}" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+              <div id="composerNotice" role="status" hidden></div>
               <div class="tools">
+                <button type="button" id="attach" class="tool-icon" aria-label="添加附件" title="添加文件或文件夹，也可以拖入或粘贴文件" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20 11-8.2 8.2a6 6 0 0 1-8.5-8.5l8.3-8.2a4 4 0 0 1 5.7 5.7l-8.4 8.3a2 2 0 0 1-2.8-2.8l7.6-7.6"/></svg>
+                </button>
+                <canvas id="voiceLevel" hidden aria-hidden="true"></canvas>
                 <button type="button" id="modelPicker" aria-label="选择模型和思考强度" aria-haspopup="dialog" aria-controls="modelMenu" aria-expanded="false">
                   <span id="modelIcon"></span><span id="modelLabel" class="truncate"></span>
                   <span id="effortGlyph" aria-hidden="true"></span>
+                </button>
+                <button type="button" id="dictate" class="tool-icon" aria-label="语音输入" title="语音输入" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 1 0 14 0v-2M12 19v3"/></svg>
                 </button>
                 <button class="cf-btn is-primary" id="send" aria-label="发送" aria-keyshortcuts="Enter Meta+Enter" title="发送（Enter），换行（Shift + Enter）" disabled>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>

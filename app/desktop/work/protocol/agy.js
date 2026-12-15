@@ -1,3 +1,4 @@
+import { promptBlocks } from './attachments.js'
 // https://antigravity.google/docs/ide/extensions/acp/ and ACP v1.
 import { isAbsolute, relative } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -90,7 +91,8 @@ async function openSession(rpc) {
   const current = await selectModel(rpc, result, id, model)
   rpc.session(id, current, 'agy')
   const version = /^v?(\d+)\.(\d+)\./.exec(hello.agentInfo?.version)
-  return !!version && (+version[1] > 1 || (+version[1] === 1 && +version[2] >= 5))
+  const supportsSteer = !!version && (+version[1] > 1 || (+version[1] === 1 && +version[2] >= 5))
+  return { supportsSteer, images: caps.promptCapabilities?.image === true }
 }
 
 // ACP tool calls are executed by agy. Diffs are reports, never write instructions.
@@ -212,7 +214,8 @@ export async function agy(rpc) {
   if (rpc.options.effort != null && rpc.options.effort !== '') {
     throw new ProtocolError('请使用 agy 模型对应的思考强度。')
   }
-  const supportsSteer = await openSession(rpc)
+  const { supportsSteer, images } = await openSession(rpc)
+  const input = text => promptBlocks(text, 'agy', { attachments: rpc.options.attachments, images })
   const { sessionId } = rpc.identity
   const prompt = []
   // ACP has no developer context field. Leave native slash commands first.
@@ -223,7 +226,7 @@ export async function agy(rpc) {
     prompt.push({ type: 'text', text: '<fish_browser>\n' + rpc.options.browserInstructions + '\n</fish_browser>\n\n' })
   }
   if (rpc.options.handoff) prompt.push({ type: 'text', text: rpc.options.handoff + '\n\n' })
-  prompt.push({ type: 'text', text: rpc.options.text })
+  prompt.push(...input(rpc.options.text))
   const tools = new Map()
   const agents = agyAgents(rpc)
   const stream = agyText(rpc)
@@ -240,7 +243,7 @@ export async function agy(rpc) {
     deferred.clear()
   }
   function steer(inputId, text) {
-    const request = rpc.send('session/prompt', { sessionId, prompt: [{ type: 'text', text }] })
+    const request = rpc.send('session/prompt', { sessionId, prompt: input(text) })
     prompts.set(request, inputId)
     deferred.add(inputId)
   }

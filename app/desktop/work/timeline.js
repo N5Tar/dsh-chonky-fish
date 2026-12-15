@@ -1,3 +1,4 @@
+import { draftSummary } from './algorithms/composer.js'
 import { randomUUID } from 'node:crypto'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { locked, now, reject, WorkError } from './database.js'
@@ -8,7 +9,7 @@ import { recordAgents } from './agent-threads.js'
 
 const limits = DESKTOP.work
 const terminal = new Set(['completed', 'cancelled', 'failed', 'unknown'])
-export const titleOf = draft => Array.from(draft.trim().split(/\r?\n/, 1)[0]).slice(0, limits.maxTitleChars).join('')
+export const titleOf = draft => Array.from(draftSummary(draft).split(/\r?\n/, 1)[0]).slice(0, limits.maxTitleChars).join('')
 
 function processGone(pid) {
   if (!pid) return true

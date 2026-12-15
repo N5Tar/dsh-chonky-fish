@@ -1,7 +1,7 @@
 // The menu has one row per model. agy still requires the exact invocation ID
 // returned by the CLI, even when only the thought level changes.
 const agyOrder = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
-export const effortLabel = id => id === 'xhigh' ? 'XHigh' : id.charAt(0).toUpperCase() + id.slice(1)
+export const effortLabel = id => id === 'xhigh' ? 'Extra High' : id.charAt(0).toUpperCase() + id.slice(1)
 
 export function modelOptions(models = []) {
   const choices = new Map()

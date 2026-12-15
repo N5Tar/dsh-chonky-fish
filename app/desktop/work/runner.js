@@ -1,4 +1,4 @@
-import { providers, workNotice, workVisual, workAutomation } from './manifest.js'
+import { providers, workAttachments, workNotice, workVisual, workAutomation } from './manifest.js'
 import { createInstallationMonitor, launchCli } from './cli.js'
 import { createModelCatalog } from './models.js'
 import { runTurn } from './protocol/index.js'
@@ -68,7 +68,7 @@ export function workRunner(directory, enabled, muted, broker) {
         if (!cli.child.pid) return { status: 'failed', error: '无法启动本机执行器。' }
         onProcess(cli.child.pid)
         const result = await runTurn({ ...options, child: cli.child, cwd: project.path,
-          browserInstructions: browser?.instructions, visualInstructions: visual?.instructions,
+          attachments: enabled(workAttachments), browserInstructions: browser?.instructions, visualInstructions: visual?.instructions,
           onEvent: visual?.onEvent ?? options.onEvent })
         if (result.status === 'completed') visual?.collect?.()
         return result

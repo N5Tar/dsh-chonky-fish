@@ -1,3 +1,4 @@
+import { draftSummary } from '../../desktop/work/algorithms/composer.js'
 import { requiresNewTurn } from '../../desktop/work/algorithms/follow-up.js'
 import { element } from './elements.js'
 
@@ -20,7 +21,7 @@ function mode({ state, thread, draft, running, editing }, alternate) {
   return (state.followUpMode === 'queue') !== alternate ? 'queue' : 'steer'
 }
 
-export function createFollowUpControls(workspace, composing) {
+export function createFollowUpControls(workspace, composing, refresh) {
   const editor = get('draft'), send = get('send'), panel = get('followUps')
   let modifier = false, previous = ''
 
@@ -57,8 +58,8 @@ export function createFollowUpControls(workspace, composing) {
     panel.replaceChildren(...items.map(item => {
       const row = element('div', '', 'follow-up')
       row.dataset.state = item.state
-      const text = element('span', item.text, 'truncate')
-      text.title = item.text
+      const text = element('span', draftSummary(item.text), 'truncate')
+      text.title = text.textContent
       row.append(element('small', item === editing ? '正在编辑' : labels[item.state]), text)
       function button(type, icon, title, disabled = false) {
         const node = element('button', '', 'tool-icon')
@@ -92,7 +93,7 @@ export function createFollowUpControls(workspace, composing) {
   function setModifier(next) {
     if (modifier === next) return
     modifier = next
-    if (workspace.view().running) render(workspace.view())
+    if (workspace.view().running) refresh(workspace.view())
   }
   window.addEventListener('keyup', event => setModifier(event.metaKey))
   window.addEventListener('blur', () => setModifier(false))

@@ -1,4 +1,6 @@
 #import "WorkWindow.h"
+#import "WorkComposer.h"
+#import "WorkDictation.h"
 #import "WorkHostProcess.h"
 #import "WorkVisualStore.h"
 #import "WorkBrowser.h"
@@ -161,6 +163,8 @@ static BOOL ConfirmWorktreeCleanup(NSArray<NSString *> *paths) {
 @property(nonatomic, strong) WorkVisualStore *visuals;
 @property(nonatomic, strong) WorkBrowser *browser;
 @property(nonatomic, strong) WorkFilePanel *files;
+@property(nonatomic, strong) WorkComposer *attachments;
+@property(nonatomic, strong) WorkDictation *dictation;
 @property(nonatomic) BOOL initialLoad;
 @property(nonatomic) BOOL quitting;
 @property(nonatomic) BOOL disconnected;
@@ -195,13 +199,22 @@ static void (^NoticeHandler)(WorkNoticeKind);
     }
     __weak WorkWindowController *weakSelf = self;
     PetHostProcess *plugins = PetHostProcess.shared;
+    if ([plugins isPluginActive:@CHONKYFISH_PLUGIN_WORK_ATTACHMENTS]) {
+        _attachments = [WorkComposer new];
+        [config.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"workAttachments"];
+    }
+    if ([plugins isPluginActive:@CHONKYFISH_PLUGIN_WORK_DICTATION]) {
+        _dictation = [WorkDictation new];
+        [config.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"workDictation"];
+    }
     BOOL inspector = [plugins isPluginActive:@CHONKYFISH_PLUGIN_WORK_INSPECTOR];
     if (inspector && [plugins isPluginActive:@CHONKYFISH_PLUGIN_WORK_FILES]) {
         _files = [[WorkFilePanel alloc] initWithConfiguration:config imageRoots:^NSArray *(WKWebView *webView) {
             WorkWindowController *work = weakSelf;
             if (!work || work != CurrentWork || work.quitting || work.disconnected || !WorkEnabled() ||
                 webView != work.web || ![webView.URL isEqual:work.document]) return nil;
-            return work.workLinkRoots;
+            NSArray *roots = work.workLinkRoots;
+            return work.attachments ? [roots arrayByAddingObject:work.attachments.directory] : roots;
         }];
         [config.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"workFiles"];
     }
@@ -239,6 +252,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
 }
 
 - (void)loadDocument {
+    [_dictation cancel];
     [_files reset];
     [_visuals reset];
     [_browser reset];
@@ -305,6 +319,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
 
 - (BOOL)windowShouldClose:(id)sender {
     if ([self hasLiveWork] && !ConfirmWorkAction(@"工作仍在进行", @"关闭窗口后会继续运行。可从菜单栏重新打开工作台，处理待确认的步骤。", @"在后台继续")) return NO;
+    [_dictation cancel];
     // The controller and its pipe outlive the hidden window, including any in-flight save.
     FlushWorkDrafts(^(BOOL saved) { });
     return YES;
@@ -315,10 +330,11 @@ static void (^NoticeHandler)(WorkNoticeKind);
 }
 
 - (void)invalidate {
+    [_dictation cancel];
     [_files reset];
     _window.delegate = nil;
     [_browser reset];
-    for (NSString *name in @[@"workFiles", @"workBrowser", @"workAutomation"])
+    for (NSString *name in @[@"workFiles", @"workBrowser", @"workAutomation", @"workAttachments", @"workDictation"])
         [_web.configuration.userContentController removeScriptMessageHandlerForName:name];
     [_visuals reset];
     [_web.configuration.userContentController removeScriptMessageHandlerForName:@"workVisual"];
@@ -376,6 +392,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
     if (reply[@"requestId"]) [_pendingStarts removeObject:reply[@"requestId"]];
     if ([reply[@"type"] isEqual:@"disconnected"]) {
         _disconnected = YES;
+        [_dictation cancel];
         [_files reset];
         [_browser reset];
         _worktreeScan = nil;
@@ -536,7 +553,11 @@ static void (^NoticeHandler)(WorkNoticeKind);
         reply(nil, @"工作台已断开。");
         return;
     }
-    if ([message.name isEqual:@"workFiles"] && _files) {
+    if ([message.name isEqual:@"workAttachments"] && _attachments && self.isForeground) {
+        [_attachments handle:body window:_window roots:self.workLinkRoots reply:reply];
+    } else if ([message.name isEqual:@"workDictation"] && _dictation && (self.isForeground || ![body[@"action"] isEqual:@"start"])) {
+        [_dictation handle:body web:_web reply:reply];
+    } else if ([message.name isEqual:@"workFiles"] && _files) {
         [_files handle:body inView:_web below:_browser.floatingView foreground:self.isForeground reply:reply];
     } else if (_browser && ([WorkBrowser requiresAutomation:body]
         ? _browser.automation && [message.name isEqual:@"workAutomation"]
@@ -568,7 +589,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
     }
     NSString *type = body[@"type"];
     if ([type isEqual:@"openCompanion"]) {
-        if (self.isForeground && !_quitting) PetBringCompanionForward();
+        if (self.isForeground && !_quitting) { [_dictation cancel]; PetBringCompanionForward(); }
         return;
     }
     BOOL scan = [type isEqual:@"listWorktrees"], clean = [type isEqual:@"cleanWorktrees"];

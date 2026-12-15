@@ -1,3 +1,4 @@
+import { createComposer } from './composer.js'
 import { createSidebar } from './sidebar.js'
 import { createModelPicker } from './model-picker.js'
 import { createBranchToolbar } from './branch-toolbar.js'
@@ -23,7 +24,10 @@ const workspace = createWorkspace({
   changed: render,
 })
 
-const followUps = createFollowUpControls(workspace, () => composing)
+const followUps = createFollowUpControls(workspace, () => composing, renderControls)
+const composer = createComposer(workspace, {
+  refresh: () => renderControls(workspace.view()), fit: fitDraft, submit: followUps.submit, newSession,
+})
 const modelPicker = createModelPicker(workspace)
 const branchToolbar = createBranchToolbar(workspace, modelPicker)
 const sidebar = createSidebar(workspace, { select, newSession, drawer })
@@ -187,6 +191,7 @@ function renderControls(view) {
   get('privacy').hidden = !!saveError
   get('projectPath').hidden = !!saveError
   followUps.render(view)
+  composer.render(view)
   get('cancel').hidden = !running || !get('send').hidden
   get('cancel').disabled = !ready || busy || thread?.status === 'cancelling'
   get('cancel').onclick = () => workspace.action('cancel', { threadId: thread?.id, turnId: thread?.turnId })
@@ -249,9 +254,10 @@ function render(reason) {
   get('composer').hidden = !thread
   get('draftBox').hidden = !thread
   const editor = get('draft')
-  if (lastThread !== thread?.id || (!composing && editor.value !== draft)) {
+  const text = composer.text(draft)
+  if (lastThread !== thread?.id || (!composing && editor.value !== text)) {
     lastThread = thread?.id
-    editor.value = draft
+    editor.value = text
     editor.scrollTop = 0
     fitDraft()
   }
@@ -305,7 +311,7 @@ new ResizeObserver(([entry]) => {
 }).observe(get('draftBox'))
 get('draft').addEventListener('input', event => {
   fitDraft()
-  workspace.editDraft(event.target.value)
+  composer.input(event)
 })
 get('draft').addEventListener('compositionstart', () => { composing = true; renderControls(workspace.view()) })
 get('draft').addEventListener('compositionend', () => { composing = false; renderControls(workspace.view()) })
@@ -313,6 +319,7 @@ get('draft').addEventListener('blur', event => {
   if (!event.relatedTarget) workspace.save()
 })
 get('draft').addEventListener('paste', event => {
+  if (event.defaultPrevented) return
   const input = event.currentTarget
   const text = event.clipboardData?.getData('text/plain') || ''
   if (input.value.length + text.length - (input.selectionEnd - input.selectionStart) <= input.maxLength) return
@@ -321,18 +328,18 @@ get('draft').addEventListener('paste', event => {
   get('error').textContent = '粘贴后会超出草稿长度上限（' + input.maxLength + '），请缩短内容后重试。'
 })
 get('draft').addEventListener('keydown', event => {
-  if (composing || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.shiftKey) return
+  if (event.defaultPrevented || composing || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.shiftKey) return
   if (event.metaKey && event.key.toLowerCase() === 's') {
     event.preventDefault()
     if (!event.repeat) workspace.save()
   } else if (event.key === 'Enter') {
     const view = workspace.view()
-    if (event.repeat || view.sending || view.canSend || view.editing) event.preventDefault()
-    if (!event.repeat) followUps.submit(event.metaKey)
+    if (event.repeat || view.sending || view.canSend || view.editing || event.currentTarget.readOnly) event.preventDefault()
+    if (!event.repeat) composer.submit(event.metaKey)
   }
 })
 get('save').addEventListener('click', () => workspace.save())
-get('send').addEventListener('click', event => followUps.submit(event.metaKey))
+get('send').addEventListener('click', event => composer.submit(event.metaKey))
 window.addEventListener('pagehide', event => {
   workspace.flush()
   if (!event.persisted) inspector.dispose()

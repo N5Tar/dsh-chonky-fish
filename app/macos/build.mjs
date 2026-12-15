@@ -73,6 +73,8 @@ writeFileSync(join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8
 <key>CFBundleName</key><string>大肥鱼</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSMicrophoneUsageDescription</key><string>工作台仅在你点击麦克风后录音，用于语音输入。</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>将语音转成工作台草稿。优先在本机识别，不支持时会使用 Apple 的语音识别服务。</string>
 <key>NSFocusStatusUsageDescription</key><string>允许大肥鱼在你开启专注模式时静默工作提醒。</string>
 </dict></plist>
 `)
@@ -91,11 +93,16 @@ const compiled = spawnSync('clang', [
   '-framework', 'QuickLookUI',
   '-larchive',
   '-framework', 'Intents',
+  '-framework', 'AVFoundation',
+  '-framework', 'Speech',
+  '-framework', 'Accelerate',
   '-I', join(here, '.build'),
   '-o', join(macos, 'ChonkyFishPet'),
   ...[
     'WorkHostProcess.m',
     'WorkWindow.m',
+    'WorkComposer.m',
+    'WorkDictation.m',
     'WorkPreviewFiles.m',
     'WorkPreviewOffice.m',
     'WorkBrowser.m',

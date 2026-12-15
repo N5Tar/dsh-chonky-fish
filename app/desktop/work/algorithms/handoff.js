@@ -1,3 +1,4 @@
+import { promptText } from './composer.js'
 // Newest messages take priority. Return a separate text block so that the
 // visible prompt, deduplication key and next handoff never contain a replay.
 export function handoffText(newestFirst, maxBytes) {
@@ -6,7 +7,8 @@ export function handoffText(newestFirst, maxBytes) {
   let remaining = maxBytes - Buffer.byteLength(heading + omitted)
   const rows = []
   let clipped = false
-  for (const row of newestFirst) {
+  for (const source of newestFirst) {
+    const row = source.role === 'user' ? { ...source, text: promptText(source.text) } : source
     const line = JSON.stringify(row)
     const bytes = Buffer.byteLength(line) + 1
     if (bytes > remaining) {
