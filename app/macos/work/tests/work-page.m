@@ -35,13 +35,26 @@ static BOOL test(NSURL *page, NSString *testScript, NSSize size) {
     [web loadFileURL:page allowingReadAccessToURL:page];
     if (!waitUntil(^BOOL { return !web.loading && web.URL != nil; })) return NO;
     __block BOOL done = NO, passed = NO;
+    __block NSString *expectedSelection;
     [web callAsyncJavaScript:[@"return " stringByAppendingString:testScript] arguments:@{}
         inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
         if (error) NSLog(@"WKWebView %@: %@", NSStringFromSize(size), error);
         done = YES;
-        passed = [result isEqual:@YES];
+        if ([result isKindOfClass:NSDictionary.class]) expectedSelection = result[@"expectedSelection"];
+        passed = [result isEqual:@YES] || expectedSelection.length > 0;
     }];
     if (!waitUntil(^BOOL { return done; }) || !passed) return NO;
+    if (expectedSelection) {
+        // Exercise WebKit's native text export without changing the user's clipboard.
+        NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+        id<NSServicesMenuRequestor> source = (id)web;
+        // WebKit's Services implementation uses the legacy type to request plain text.
+        BOOL copied = [source respondsToSelector:@selector(writeSelectionToPasteboard:types:)] &&
+            [source writeSelectionToPasteboard:board types:@[@"NSStringPboardType"]] &&
+            [[board stringForType:NSPasteboardTypeString] isEqual:expectedSelection];
+        [board releaseGlobally];
+        if (!copied) { NSLog(@"WKWebView did not copy the selected text"); return NO; }
+    }
     NSLog(@"PASS work page %@", NSStringFromSize(size));
     return YES;
 }

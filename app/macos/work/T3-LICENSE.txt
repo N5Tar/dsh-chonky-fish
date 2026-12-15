@@ -7,10 +7,15 @@ https://github.com/pingdotgg/t3code/blob/1b6f3fbea43a5a723a66c6b3a0f20e8dbaf5f46
 https://github.com/pingdotgg/t3code/blob/1b6f3fbea43a5a723a66c6b3a0f20e8dbaf5f468/packages/shared/src/turnFoldReplies.ts
 https://github.com/pingdotgg/t3code/blob/1b6f3fbea43a5a723a66c6b3a0f20e8dbaf5f468/packages/shared/src/orchestrationV2Timeline.ts
 https://github.com/pingdotgg/t3code/blob/1b6f3fbea43a5a723a66c6b3a0f20e8dbaf5f468/packages/shared/src/orchestrationTimingCopy.ts
+Shared link tooltips and pointer tracking
+https://github.com/pingdotgg/t3code/blob/1b6f3fbea43a5a723a66c6b3a0f20e8dbaf5f468/apps/web/src/components/ui/shared-tooltip.tsx
+https://github.com/pingdotgg/t3code/blob/1b6f3fbea43a5a723a66c6b3a0f20e8dbaf5f468/apps/web/src/components/ui/tooltip.tsx
+https://github.com/pingdotgg/t3code/blob/1b6f3fbea43a5a723a66c6b3a0f20e8dbaf5f468/apps/web/src/lib/safePolygon.ts
 
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.
+Copyright (c) 2021 Floating UI contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

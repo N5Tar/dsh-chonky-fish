@@ -31,9 +31,9 @@ function Link({ href, children, id, 'data-footnote-ref': ref, 'data-footnote-bac
   const ports = window.webkit?.messageHandlers
   if (!(target.path ? ports?.workFiles : ports?.workBrowser)) {
     const plugin = target.path ? '文件树与预览' : '内嵌浏览器'
-    return <span title={`${target.path || target.href} · 「${plugin}」未启用`}>{children}</span>
+    return <span data-link-tooltip={`${target.path || target.href} · 「${plugin}」未启用`}>{children}</span>
   }
-  return <a href={target.href} title={target.path || target.href} data-line={target.line}
+  return <a href={target.href} data-link-tooltip={target.path || target.href} data-line={target.line}
     className={target.path ? 'chat-markdown-file-link' : undefined}>{target.path && <FileIcon path={target.path} />}{children}</a>
 }
 

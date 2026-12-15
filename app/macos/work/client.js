@@ -5,9 +5,11 @@ import { createWorkSettings } from './settings.js'
 import { createFollowUpControls } from './follow-ups.js'
 import { createWorkspace } from './workspace.js'
 import { createInspector } from './inspector.jsx'
+import { installLinkTooltip } from './link-tooltip.js'
 import { createTimeline, element, get, patch, providerLabel, statusLabel } from './timeline.js'
 
 const bridge = window.webkit?.messageHandlers?.work
+installLinkTooltip()
 const inspector = createInspector()
 const timeline = createTimeline(render, id => workspace.readStep(id), id => workspace.readAgent(id), inspector.close)
 const tones = { starting: 'is-accent', running: 'is-accent', waiting: 'is-warn', completed: 'is-ok', failed: 'is-danger', unknown: 'is-warn' }

@@ -13,7 +13,8 @@ export function workFileLink(path, cwd) {
   if (!target?.path || path === '/dev/null') return document.createTextNode(path)
   const link = element('a', path, 'step-file')
   link.href = target.href
-  link.title = target.path
+  link.title = '' // Suppress the enclosing step's native title on the link.
+  link.dataset.linkTooltip = target.path
   if (target.line) link.dataset.line = target.line
   return link
 }
