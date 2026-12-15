@@ -35,7 +35,7 @@ export function recordAgents(db, insert, threadId, turnId) {
       save.run(child.id, message.id, body)
       child.sizes.set(message.id, body.length)
     }
-    return !prior
+    return { id: child.id, created: !prior }
   }
 }
 

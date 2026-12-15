@@ -20,6 +20,8 @@ export const workAutomation = entry('work.browser.automation', '网页自动化'
 const execution = ['work.execute', 'work.read', 'work.edit', 'network', 'process']
 export const workTerminal = entry('work.terminal', '内嵌终端', 'workTerminal', execution,
   [workInspector.id], { ...initial, introducedAfter: DESKTOP.plugins.preTerminalSchema })
+export const workBackground = entry('work.background', '后台任务与自动续跑', 'workBackground', execution, [workWindow.id],
+  { ...initial, introducedAfter: DESKTOP.plugins.preBackgroundSchema })
 export const workUsage = entry('work.usage', '智能体用量', 'workUsage', ['work.read', 'network'], [workWindow.id],
   { ...initial, introducedAfter: DESKTOP.plugins.preUsageSchema })
 const newProvider = { ...initial, introducedAfter: DESKTOP.plugins.preProvidersSchema }
@@ -40,4 +42,4 @@ export const workDetails = entry('work.details', '会话详情与项目操作', 
   { ...initial, introducedAfter: DESKTOP.plugins.preDetailsSchema })
 export const workNotice = entry('work.notice', '鱼鱼工作提醒', 'workNotice', ['work.notify'], [workWindow.id, 'pet.avatar'])
 export const workPlugins = Object.freeze([workWindow, workVisual, workInspector, workFiles, workBrowser,
-  workAutomation, workUsage, ...Object.values(providers), workNotice, workAttachments, workDictation, workDetails, workTerminal])
+  workAutomation, workBackground, workUsage, ...Object.values(providers), workNotice, workAttachments, workDictation, workDetails, workTerminal])

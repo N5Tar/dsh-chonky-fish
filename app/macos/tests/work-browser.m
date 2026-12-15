@@ -269,9 +269,12 @@ int main(int argc, const char **argv) {
         handler.browser = browser;
         for (NSString *name in @[@"workFiles", @"workBrowser", @"workAutomation"])
             [content addScriptMessageHandlerWithReply:handler contentWorld:WKContentWorld.pageWorld name:name];
+        // Keep the JS wrapper alive through reload. WebKit may otherwise
+        // collect its expando mock while parsing the workbench bundle.
         NSString *bootstrap = @"window.initialWorkSelection={projectId:'p',threadId:'a'};"
             "Object.defineProperty(document,'hidden',{value:false});"
-            "Object.defineProperty(window.webkit.messageHandlers,'work',{value:{postMessage:m=>{if(m.type==='snapshot')window.first=m}}})";
+            "window.workTestHandlers=window.webkit.messageHandlers;"
+            "Object.defineProperty(window.workTestHandlers,'work',{value:{postMessage:m=>{if(m.type==='snapshot')window.first=m}}})";
         [content addUserScript:[[WKUserScript alloc] initWithSource:bootstrap
             injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
         NSURL *page = [NSURL fileURLWithPath:[NSHomeDirectory() stringByAppendingPathComponent:@"work.html"]];

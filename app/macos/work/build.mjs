@@ -33,7 +33,7 @@ function workNotices(inputs) {
 export function buildWorkPage(outputFile) {
   const css = [read('../../desktop/ui/tokens.css'), read('../../desktop/ui/components.css'),
     read('work.css').replace('{{TOOLBAR_HEIGHT}}', String(DESKTOP.work.inspectorToolbarHeight)),
-    read('details/details.css'), read('composer.css'), read('activity.css'), read('timeline-minimap.css'), read('branch-toolbar.css'), read('../settings/shell.css'), read('settings.css'), read('provider-panel.css'), read('usage.css'), read('sidebar.css'),
+    read('details/details.css'), read('composer.css'), read('activity.css'), read('background.css'), read('timeline-minimap.css'), read('branch-toolbar.css'), read('../settings/shell.css'), read('settings.css'), read('provider-panel.css'), read('usage.css'), read('sidebar.css'),
     read('inspector.css'), read('preview-content.css'),
     ...['message', 'code-block', 'table', 'diagram', 'visual-frame'].map(name => read('markdown/' + name + '.css'))].join('\n')
   const bundle = buildSync({

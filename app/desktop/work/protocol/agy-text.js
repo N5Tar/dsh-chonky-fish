@@ -43,8 +43,8 @@ export function agyText(rpc) {
   }
   // Flush the end of a burst even if the CLI pauses before its next tool.
   // Keep writes in the turn loop so errors still abort the turn normally.
-  async function next() {
-    const frame = rpc.next()
+  async function next(timeout) {
+    const frame = rpc.next(timeout)
     if (!current?.pending) return frame
     let timer
     try {

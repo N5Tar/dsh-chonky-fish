@@ -51,13 +51,13 @@ export function sidebarSections(view, scope, query) {
     const project = projects.get(item.projectId)
     if (!project || (scope.size && !scope.has(project.id))) return
     if (!match([item.title, project.name, project.path, state.deviceName, item.branch, item.worktreePath, item.provider])) return
-    const time = section === 'running' ? item.startedAt : section === 'settled' ? item.settledAt : item.updatedAt
+    const time = section === 'running' ? (item.startedAt || item.updatedAt) : section === 'settled' ? item.settledAt : item.updatedAt
     sections[section].push({ item, project, time, section })
   }
   for (const draft of drafts) add(draft, 'drafts')
   for (const thread of state.threads) {
     if (thread.isDraft) continue
-    const working = ['starting', 'running', 'cancelling'].includes(thread.status)
+    const working = ['starting', 'running', 'cancelling'].includes(thread.status) || (thread.status !== 'waiting' && !!thread.backgroundWaiting)
     add(thread, working ? 'running' : thread.settledAt ? 'settled' : 'active')
   }
   for (const list of [sections.running, sections.settled]) {

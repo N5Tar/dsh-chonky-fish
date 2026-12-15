@@ -308,7 +308,7 @@ function spawnCli(provider, cwd, signal, tools, runtime, args) {
   const path = verifiedPath(provider, runtime?.binaryPath)
   signal?.throwIfAborted()
   const env = environment(provider, runtime)
-  for (const key of ['CHONKYFISH_VISUAL', 'CHONKYFISH_VISUAL_DIR', 'CHONKYFISH_BROWSER', 'CHONKYFISH_BROWSER_SOCKET', 'CHONKYFISH_WORK_THREAD']) {
+  for (const key of ['CHONKYFISH_VISUAL', 'CHONKYFISH_VISUAL_DIR', 'CHONKYFISH_BROWSER', 'CHONKYFISH_BROWSER_SOCKET', 'CHONKYFISH_WORK_THREAD', 'CHONKYFISH_WAIT', 'CHONKYFISH_WAIT_SOCKET']) {
     if (tools?.[key]) env[key] = tools[key]
   }
   const [binary, argv] = invocation(provider, path, provider === 'dsh' ? identities.dsh.args : args)

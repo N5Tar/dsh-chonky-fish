@@ -23,7 +23,7 @@ export function checkouts({ db, transaction, directory, policy, available, push,
   const project = db.prepare('SELECT * FROM project WHERE id=?')
   const thread = db.prepare('SELECT * FROM thread WHERE id=?')
   const checkout = db.prepare('SELECT * FROM checkout WHERE threadId=?')
-  const running = db.prepare(`SELECT DISTINCT h.projectId,h.id FROM thread h JOIN turn t ON h.id=t.threadId WHERE t.status IN ${locked}`)
+  const running = db.prepare(`SELECT DISTINCT h.projectId,h.id,t.status FROM thread h JOIN turn t ON h.id=t.threadId WHERE t.status IN ${locked}`)
   const busy = new Map(), reads = new Map()
   const manager = worktreeManager({ db, transaction, root, available, bind, checkFree, withProject, release: runner?.release })
   function resolve(id) {
@@ -93,11 +93,11 @@ export function checkouts({ db, transaction, directory, policy, available, push,
     const base = resolve(item.projectId)
     const row = checkout.get(item.id)
     if (expected !== undefined && expected !== row?.id) reject(changed)
-    if (running.all().some(t => t.id === item.id)) reject('此会话仍有工作在进行或待核实。')
+    if (running.all().some(t => t.id === item.id && t.status !== 'background')) reject('此会话仍有工作在进行或待核实。')
     const target = directoryOf(base, row)
     manager.assertOutsideRemoval(target.path)
     if (row?.path && !row.cleaned && !available(target)) reject(unavailable)
-    if (!pendingTree(row) && !row?.cleaned) checkFree(target)
+    if (!pendingTree(row) && !row?.cleaned) checkFree(target, item.id)
     return { base, target, row, first: !item.turnId }
   }
 

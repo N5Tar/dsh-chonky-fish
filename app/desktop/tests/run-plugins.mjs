@@ -133,6 +133,14 @@ async function verifyWorkGrants() {
     for (const provider of providers) assert.equal(active(host, provider.id), active(host, owner) && patch[provider.id] !== false)
     await host.close()
   }
+  const background = { ...byId('work.background'), start() {} }
+  for (const patch of [{}, { [background.id]: false }, { [owner]: false }]) {
+    writeFileSync(file, JSON.stringify({ schema: DESKTOP.plugins.preBackgroundSchema, revision: 'previous',
+      selection: { ...original.selection, ...patch } }))
+    host = await launch([...definitions, background])
+    assert.equal(active(host, background.id), active(host, owner) && patch[background.id] !== false)
+    await host.close()
+  }
   const usage = { ...byId('work.usage'), start() {} }
   for (const patch of [{}, { [usage.id]: false }, { [owner]: false }]) {
     writeFileSync(file, JSON.stringify({ schema: DESKTOP.plugins.preUsageSchema, revision: 'previous',

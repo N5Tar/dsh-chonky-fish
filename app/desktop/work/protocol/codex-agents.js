@@ -95,10 +95,10 @@ export function codexAgents(rpc, root, rootTurn) {
         run.prompt = initial?.text
         append(run, initial)
       }
-      link(run)
       if (state?.message && ![...run.messages.values()].some(m => m.role === 'assistant')) {
         append(run, project({ id: 'result', type: 'agentMessage', text: state.message }))
       }
+      link(run)
     }
   }
 
@@ -180,5 +180,5 @@ export function codexAgents(rpc, root, rootTurn) {
     return (method === 'mcpServer/elicitation/request' && p.turnId == null) || (p.turnId ?? p.turn?.id) === rootTurn
   }
 
-  return { matches, emit }
+  return { matches, emit, childTurn: id => children.get(id)?.turn }
 }

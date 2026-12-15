@@ -24,6 +24,7 @@ const paths = {
   check: 'M20 6 9 17l-5-5',
   error: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v6m0 3v.3',
   arrow: 'm9 6 6 6-6 6',
+  pending: 'M12 3h.1M16.5 4.2l1.9 1.4M20.5 9l.4 2.2M20.3 15.4 19 17.6M15.5 20.3l-2.2.6M9 20.5l-2-1.1M4.2 16.5 3.3 14M3.3 9.8l1-2.4M7.3 4.3l1.9-.9',
   active: 'M21 12a9 9 0 1 1-9-9',
 }
 export function icon(kind) {

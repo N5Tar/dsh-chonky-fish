@@ -193,6 +193,13 @@ export function codexSteps(rpc, agents) {
       if (!fields) return
       if (row.type && row.type !== item.type) return
       row.type = item.type
+      if (rpc.options.background && item.type === 'commandExecution') {
+        row.backgroundKind = 'command'
+        if (isToken(item.processId)) row.processId = item.processId
+      }
+      if (rpc.options.background && item.type === 'dynamicToolCall' && item.arguments?.persistent !== true) {
+        row.backgroundKind = 'background_task'
+      }
       row.started ??= item.startedAtMs ?? p.startedAtMs
       if (fields.summary || !row.summary) {
         row.kind = fields.kind
@@ -229,6 +236,7 @@ export function codexSteps(rpc, agents) {
       type: 'step', id, kind: row.kind, title: row.title,
       status: !done ? 'running' : failed ? 'failed' : 'completed',
       summary: row.summary ?? headline(row.output), detail,
+      ...(row.backgroundKind && { backgroundKind: row.backgroundKind, processId: row.processId }),
       ...(row.viewedImagePath && { viewedImagePath: row.viewedImagePath }),
       ...(Number.isInteger(item?.exitCode) && { exitCode: item.exitCode }),
       ...(Number.isFinite(durationMs) && durationMs >= 0 && { durationMs }),

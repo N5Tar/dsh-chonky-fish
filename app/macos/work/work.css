@@ -66,7 +66,7 @@ main { position: relative; }
 h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; font-weight: 670; }
 #hint { margin: 8px 0 18px; font-size: 14px; color: var(--cf-ink-secondary); line-height: 1.7; overflow-wrap: anywhere; }
 /* 以对话面板为基准居中，避免常显滚动条单独挤窄消息区。 */
-#messages, .composer {
+#messages, #threadNow, .composer {
   --column-width: min(var(--column-limit, 744px), 100cqi - var(--details-inset, 0px) - 2 * var(--gutter, 23px));
   width: var(--column-width);
   margin-inline-start: calc((100cqi - var(--details-inset, 0px) - var(--column-width)) / 2);
@@ -194,7 +194,7 @@ html[data-fish=dark] img:is([alt="Cursor"],[alt="Grok"],[alt="Codex"]) { filter:
 #readiness { font-size: 12px; color: var(--cf-warn); overflow-wrap: anywhere; margin-top: 6px; }
 #reason { max-height: 8vh; overflow-y: auto; }
 @container (max-width: 480px) {
-  #messages, .composer { --gutter: 16px; }
+  #messages, #threadNow, .composer { --gutter: 16px; }
   #saveStatus:not(.problem) { display: none; }
   .note { font-size: 11px; }
 }
@@ -207,7 +207,7 @@ html[data-fish=dark] img:is([alt="Cursor"],[alt="Grok"],[alt="Codex"]) { filter:
   #menu, body.show-nav #scrim { display: flex; }
   body.show-nav #scrim { position: absolute; inset: 0; background: rgba(16, 32, 57, .28); z-index: 1; border: none; }
   body.show-nav #sidebar { position: absolute; inset: 0 auto 0 0; display: flex; width: min(270px, 85vw); background: var(--cf-bg-canvas); }
-  #messages, .composer { --gutter: 16px; }
+  #messages, #threadNow, .composer { --gutter: 16px; }
   .composer { padding-block: 6px 12px; }
 }
 @container thread (max-width: 620px) {

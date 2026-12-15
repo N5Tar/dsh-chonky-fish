@@ -54,7 +54,7 @@ const commands = new Map([
   ['saveDraft', ['threadId', 'draft']], ['startTurn', ['threadId', 'inputId', 'draft']],
   ['setFollowUpMode', ['mode']], ['followUp', ['threadId', 'turnId', 'inputId', 'draft', 'mode']],
   ['manageFollowUp', ['threadId', 'turnId', 'inputId', 'action']],
-  ['cancel', ['threadId', 'turnId']], ['answer', ['threadId', 'turnId', 'approvalId', 'optionId']],
+  ['stopBackground', ['threadId', 'turnId']], ['cancel', ['threadId', 'turnId']], ['answer', ['threadId', 'turnId', 'approvalId', 'optionId']],
   ['resolveUnknown', ['threadId', 'turnId']], ['setNotice', ['level']],
 ])
 const identifier = value => typeof value === 'string' && value.length <= limits.maxRequestIdChars && /^[A-Za-z0-9_.:-]+$/.test(value)
@@ -217,7 +217,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     const projectThread = workspaces.projectThreads(projects)
     const nextSidebar = new Map()
     const threads = db.prepare(`SELECT t.id,t.projectId,coalesce(t.instanceId,t.provider) provider,t.draft,t.title,t.updatedAt,t.settledAt,t.model,t.effort,t.turnId,
-      (SELECT coalesce(instanceId,provider) FROM turn WHERE threadId=t.id AND status='completed' ORDER BY rowid DESC LIMIT 1) lastProvider,
+      (SELECT coalesce(instanceId,provider) FROM turn WHERE threadId=t.id AND status IN ('completed','background') ORDER BY rowid DESC LIMIT 1) lastProvider,
       coalesce(turn.status,'idle') status,coalesce(turn.error,'') error,turn.startedAt turnStart,
       u.used,u.size,p.sessionId!='' hasSession FROM thread t LEFT JOIN turn ON t.turnId=turn.id
       LEFT JOIN providerSession p ON p.threadId=t.id AND p.provider=coalesce(t.instanceId,t.provider)
@@ -230,7 +230,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       const usedProviders = cached?.usedProviders ?? (row.turnId
         ? providerHistory.all(row.id).map(r => r.provider).filter(id => Object.hasOwn(health, id)) : [])
       if (row.turnId) nextSidebar.set(row.turnId, { usedProviders })
-      return { ...row, ...(used != null && { contextUsage: { used, size } }), ...projectThread(row), approvals, followUps: followUps.all(row.id),
+      return { ...row, ...turns.background(row.id), ...(used != null && { contextUsage: { used, size } }), ...projectThread(row), approvals, followUps: followUps.all(row.id),
         canCompact: !!hasSession && row.lastProvider === row.provider && !startedAt,
         canSteer: turns.canSteer(row.turnId), startedAt, usedProviders, isDraft: row.turnId === null,
         title: row.title || titleOf(row.draft) || '新会话' }
@@ -376,6 +376,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       case 'followUp': return turns.followUp(request)
       case 'startTurn': return turns.start(request)
       case 'answer':
+      case 'stopBackground':
       case 'cancel':
       case 'resolveUnknown': return turns.control(request)
       case 'setNotice':
@@ -458,9 +459,10 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       }
       if (request.type === 'agentThread') return readAgent(request).catch(() => ({ requestId, ok: false }))
       if (request.type === 'stepOutput') {
+        const active = turns.background(request.threadId).background?.some(item => item.id === request.messageId)
         const row = db.prepare(`SELECT m.text FROM message m JOIN turn t ON t.id=m.turnId
           LEFT JOIN stepInfo s ON s.messageId=m.id WHERE m.threadId=? AND m.id=? AND m.role='step'
-          AND m.status!='running' AND NOT coalesce((${legacyAgent}),0)`).get(request.threadId, request.messageId)
+          AND (m.status!='running' OR ?) AND NOT coalesce((${legacyAgent}),0)`).get(request.threadId, request.messageId, active ? 1 : 0)
         if (!row) reject('未找到对应的步骤记录。')
         return { requestId, ok: true, text: row.text }
       }

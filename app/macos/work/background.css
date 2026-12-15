@@ -1,0 +1,42 @@
+#threadNow {
+  flex: none; display: flex; align-items: baseline; min-width: 0; gap: 10px; padding: 0 4px 8px;
+  font-size: 12px; line-height: 20px; color: var(--cf-ink-secondary);
+}
+#threadNow[hidden] { display: none; }
+#threadNow .now-icon { display: flex; align-self: center; margin-right: -4px; }
+:is(#threadNow, #backgroundDialog) svg {
+  width: 14px; height: 14px; flex: none; stroke: currentColor; stroke-linecap: round;
+  stroke-linejoin: round; stroke-width: 1.8; fill: none;
+}
+#backgroundTitle { flex: 0 1 auto; }
+#backgroundTitle code { font: 1em var(--cf-mono); }
+#backgroundTitle span { opacity: .72; margin-left: 3px; }
+#backgroundElapsed { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#threadNow button, #backgroundDialog header button {
+  flex: none; background: none; border: 0; font: inherit; color: inherit; padding: 0; cursor: pointer;
+}
+#threadNow button:enabled:hover { color: var(--cf-ink); text-decoration: underline; }
+#threadNow button:disabled { opacity: .48; cursor: default; }
+#backgroundDialog {
+  background: var(--cf-surface-solid); color: var(--cf-ink); padding: 0;
+  border: 1px solid var(--cf-ring); border-radius: var(--cf-radius-lg);
+  width: min(620px, 90vw); box-shadow: 0 12px 48px #0002;
+}
+#backgroundDialog::backdrop { background: #181b2633; backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+#backgroundDialog header, #backgroundDialog section > div { display: flex; gap: 8px; align-items: center; }
+#backgroundDialog header { padding: 12px 18px; justify-content: space-between; }
+#backgroundHeading { font-size: 15px; font-weight: 600; margin: 0; }
+#backgroundDialog header button { font-size: 19px; width: 24px; border-radius: 6px; color: var(--cf-ink-secondary); }
+#backgroundDialog header button:hover { background: var(--cf-surface-subtle); }
+#backgroundDialog .background-list { max-height: 65vh; overflow: auto; }
+#backgroundDialog section { border-top: 1px solid var(--cf-ring); padding: 14px 18px; }
+#backgroundDialog section strong { font-size: 13px; font-weight: 550; overflow-wrap: anywhere; }
+#backgroundDialog section span { margin-left: auto; white-space: nowrap; font-size: 12px; color: var(--cf-ink-secondary); }
+#backgroundDialog section button { margin-top: 10px; }
+#backgroundDialog pre {
+  background: var(--cf-surface-subtle); border-radius: var(--cf-radius-sm); max-height: 32vh;
+  overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--cf-mono);
+  padding: 10px 12px; margin: 10px 0 0; user-select: text; -webkit-user-select: text;
+}
+#backgroundDialog pre:empty { display: none; }
+#backgroundDialog pre.background-command { border: 1px solid var(--cf-ring); }

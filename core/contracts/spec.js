@@ -156,6 +156,7 @@ export const DESKTOP = Object.freeze({
     workNotices: 'Work-Licenses.txt',
     workVisual: 'FishVisual',
     workBrowser: 'FishBrowser',
+    workWait: 'FishWait', waitTempPrefix: 'fish-wait-', waitSocket: 'wait.sock',
     browserTempPrefix: 'fish-browser-',
     browserSocket: 'control.sock',
     visualTempPrefix: 'fish-visual-',
@@ -203,6 +204,9 @@ export const DESKTOP = Object.freeze({
     }),
     providerSettings: Object.freeze({ instances: 10, variables: 64, name: 64, variableChars: 8192, args: 4096,
       authMs: 180000, refreshMs: 60000, minCheckSeconds: 60, maxCheckSeconds: 86400, accent: '#5377de' }),
+    background: Object.freeze({ maxTasks: 20, previewChars: 160, tailChars: 4096, commandChars: 8192,
+      maxFrameBytes: 65536, maxContinuationChars: 16384, maxPages: 50, stopTimeoutMs: 10000,
+      acpCommandIdleMs: 1800000, acpReplyIdleMs: 120000, acpSettleMs: 3000 }),
     maxFollowUps: 32,
     details: Object.freeze({
       maxFiles: 3000, maxPatchBytes: 384 * 1024, maxStatBytes: 8 * 1024 * 1024, maxScripts: 50,
@@ -320,7 +324,8 @@ export const DESKTOP = Object.freeze({
     maxThemes: 32, nameLength: 48, maxBlur: 32, thumbEdge: 384,
   }),
   plugins: Object.freeze({
-    schema: 8,
+    schema: 9,
+    preBackgroundSchema: 8,
     preProvidersSchema: 7,
     preUsageSchema: 6,
     preTerminalSchema: 5,

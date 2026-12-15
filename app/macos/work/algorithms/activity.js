@@ -82,6 +82,7 @@ export function activityRows(messages, thread) {
       startedAt: thread.startedAt, text: thread.preparingWorktree ? '正在准备工作树…' : '' })
     // Match T3's live row. Only the uninterrupted tail of this response can
     // own it. Keep the last successful tool visible between short calls.
+    if (thread.backgroundHolding && thread.status === 'running') return rows
     if (thread.status === 'running' && current?.turnId === thread.turnId && current === tail) {
       current.live = current.steps.findLast(step => step.status === 'running') ?? current.steps.at(-1)
       const latest = current.steps.findLast(step => step.kind === 'reasoning' && (step.text || step.summary))

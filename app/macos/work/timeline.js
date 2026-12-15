@@ -13,7 +13,7 @@ export const get = id => document.getElementById(id)
 export const providerLabel = { codex: 'Codex', agy: 'agy', dsh: 'DSH', grok: 'Grok', cursor: 'Cursor' }
 export const statusLabel = {
   idle: '草稿', starting: '正在启动', running: '执行中', waiting: '待确认', cancelling: '停止中',
-  completed: '已完成', failed: '未完成', cancelled: '已停止', unknown: '结果待核实',
+  background: '后台运行中', completed: '已完成', failed: '未完成', cancelled: '已停止', unknown: '结果待核实',
 }
 
 function createRow(message, position, review) {
@@ -268,6 +268,7 @@ export function createTimeline(render, readStep, readAgent, closeInspector, hist
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
         event.target.matches('input, textarea, select, [contenteditable]') || document.body.classList.contains('show-nav')) return
+    if (document.querySelector('dialog[open]')) return
     if (/^[123]$/.test(event.key)) choose(buttons[Number(event.key) - 1].dataset.layout)
     if (event.key === 'Escape' && !get('agentPane').hidden) return agents.close()
     if (event.key === 'Escape' && !get('review').hidden) choose('inline')

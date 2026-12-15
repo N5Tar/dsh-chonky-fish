@@ -118,6 +118,12 @@
           </section>
           <button class="cf-btn is-ghost is-sm" id="earlier" hidden>加载更早记录</button>
           <div id="messages" hidden></div>
+          <div id="threadNow" hidden>
+            <span id="backgroundTitle" class="truncate" role="status"></span>
+            <time id="backgroundElapsed"></time>
+            <button id="backgroundDetails" type="button" aria-haspopup="dialog" aria-controls="backgroundDialog">详情</button>
+            <button id="stopBackground" type="button">停止</button>
+          </div>
         </div>
         <nav id="timelineMinimap" aria-label="对话索引" hidden>
           <div class="minimap-rail">
@@ -325,4 +331,8 @@
     <span>鱼鱼只接收你允许的状态提醒</span>
   </footer>
 </section>
+<dialog id="backgroundDialog" aria-labelledby="backgroundHeading">
+  <header><h2 id="backgroundHeading">后台任务</h2><button type="button" aria-label="关闭" autofocus>×</button></header>
+  <div class="background-list"></div>
+</dialog>
 <dialog id="workUsage" aria-label="用量"></dialog>

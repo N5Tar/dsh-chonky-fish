@@ -135,7 +135,7 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
         ValidDraft(body[@"draft"]) && [body[@"draft"] length] && [@[@"steer",@"queue"] containsObject:body[@"mode"]];
     if ([type isEqual:@"manageFollowUp"]) return body.count == 6 && ValidWorkUUID(body[@"inputId"]) &&
         [@[@"promote",@"remove",@"edit",@"update",@"discard"] containsObject:body[@"action"]];
-    if ([type isEqual:@"cancel"] || [type isEqual:@"resolveUnknown"]) return body.count == 4;
+    if ([type isEqual:@"cancel"] || [type isEqual:@"stopBackground"] || [type isEqual:@"resolveUnknown"]) return body.count == 4;
     if ([type isEqual:@"answer"]) return body.count == 6 && ValidIdentifier(body[@"approvalId"]) && ValidIdentifier(body[@"optionId"]);
     return NO;
 }
@@ -351,7 +351,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
 - (BOOL)hasLiveWork {
     if (_pendingStarts.count) return YES;
     for (NSDictionary *thread in _threads) {
-        if ([@[@"starting", @"running", @"waiting", @"cancelling"] containsObject:thread[@"status"]]) return YES;
+        if (thread[@"background"] || [@[@"starting", @"running", @"waiting", @"cancelling", @"background"] containsObject:thread[@"status"]]) return YES;
     }
     return NO;
 }

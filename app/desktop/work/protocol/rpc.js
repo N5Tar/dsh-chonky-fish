@@ -46,15 +46,54 @@ async function* frames(stdout, acp) {
 export class SessionTransport {
   sequence = 0
   #idleRead
+  background = new Set()
+  #requests = new Map()
+
+  // Provider notifications may arrive while parked, during the next
+  // handshake, or interleaved with a different foreground turn.
+  async read() {
+    for (;;) {
+      const frame = await this.readFrame()
+      const msg = frame.value
+      if (frame.done) return frame
+      if (!msg.method && this.#requests.has(msg.id)) {
+        this.#requests.get(msg.id)(msg.result)
+        continue
+      }
+      if (msg.id == null && [...this.background].some(group => group.receive?.(msg))) continue
+      return frame
+    }
+  }
+
+  request(method, params) {
+    const id = ++this.sequence
+    return new Promise(resolve => {
+      const finish = result => {
+        clearTimeout(timer)
+        this.#requests.delete(id)
+        resolve(result)
+      }
+      const timer = setTimeout(finish, limits.background.stopTimeoutMs).unref()
+      this.#requests.set(id, finish)
+      try { this.stdin.write(JSON.stringify({ id, method, params }) + '\n') }
+      catch { finish() }
+    })
+  }
+
+  disconnect() {
+    for (const finish of this.#requests.values()) finish()
+    for (const group of this.background) group.close(true)
+  }
 
   constructor(child, provider) {
+    this.stdin = child.stdin
     this.input = frames(child.stdout, provider !== 'codex')
     if (provider !== 'codex') this.compactCommands = new Map()
   }
 
   // ACP can advertise slash commands during session/load or between turns.
   // Remember the capability on this transport only, not across CLI restarts.
-  async read() {
+  async readFrame() {
     const frame = await this.input.next()
     const { method, params } = frame.value ?? {}
     if (this.compactCommands && method === 'session/update' && isReference(params?.sessionId) &&
@@ -66,20 +105,30 @@ export class SessionTransport {
     return frame
   }
 
-  next() {
-    const pending = this.#idleRead
+  async next(timeout) {
+    const pending = this.#idleRead ?? this.read()
     this.#idleRead = undefined
-    return pending ?? this.read()
+    if (!timeout) return pending
+    // A native ACP wake has no second prompt response. On quiet completion,
+    // hand the outstanding read to park() instead of dropping the next frame.
+    let timer
+    try {
+      const idle = new Promise(resolve => { timer = setTimeout(() => resolve(null), timeout) })
+      const frame = await Promise.race([pending, idle])
+      if (!frame) this.#idleRead = pending
+      return frame
+    } finally { clearTimeout(timer) }
   }
 
   park(retire) {
-    const pending = this.#idleRead = this.read()
+    const pending = this.#idleRead ??= this.read()
     const disconnect = () => {
       this.disconnected = true
       retire()
     }
     pending.then(({ done, value }) => {
       if (this.#idleRead !== pending) return
+      this.#idleRead = undefined
       const closed = value?.method === 'thread/closed' || value?.method === 'session/closed'
       const id = value?.params?.threadId ?? value?.params?.sessionId
       if (done || (value.method && value.id != null) || value.method === 'account/updated' ||
@@ -125,7 +174,7 @@ export class Connection {
     this.deadline(limits.cancelTimeoutMs, '执行器未能确认停止。')
     try {
       for (const [id, cancel] of this.#pending) this.#respond(id, cancel)
-      this.interrupt?.()
+      if (this.interrupt?.() === true) this.#lost.resolve({ status: 'cancelled' })
     } catch { this.#fail() }
   }
 
@@ -166,6 +215,7 @@ export class Connection {
 
   emit(event) {
     if (!this.#closed) this.options.onEvent(event)
+    else if (this.options.background?.accepts(event)) this.options.onEvent(event)
   }
 
   session(sessionId, model, account, accountKey) {
@@ -193,8 +243,10 @@ export class Connection {
     return id
   }
 
-  async next() {
-    const { done, value } = await this.transport.next()
+  async next(timeout) {
+    const frame = await this.transport.next(timeout)
+    if (!frame) return null
+    const { done, value } = frame
     if (done || this.#closed) throw new ProtocolError('执行器未返回完整结果就已断开。')
     return value
   }

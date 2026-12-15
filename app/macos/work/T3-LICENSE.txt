@@ -1,4 +1,4 @@
-Usage dashboard, Codex, Cursor, Grok and Antigravity usage readers and pricing algorithms
+ThreadNow, background task presentation and lifecycle, usage dashboard, Codex, Cursor, Grok and Antigravity usage readers and pricing algorithms
 https://github.com/pingdotgg/t3code/tree/bc0f04da94f64b5e487c598761a43b4cf06b2ac9
 T3 Code · provider icons, sidebar presentation, chat Markdown rendering, styles and streaming algorithms
 https://github.com/pingdotgg/t3code/tree/18890592b7090a6e89a36efdc97f11cc642090bb

@@ -9,6 +9,7 @@ import { buildWorkPage } from './work/build.mjs'
 import { buildWorkShell } from './build-work-shell.mjs'
 import { buildWorkFiles } from './build-work-files.mjs'
 import { buildWorkVisual } from './build-work-visual.mjs'
+import { buildWorkWait } from './build-work-wait.mjs'
 import { buildWorkBrowser } from './build-work-browser.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -65,6 +66,7 @@ buildWorkFiles(macos)
 buildWorkShell(macos)
 buildWorkVisual(macos)
 buildWorkBrowser(macos)
+buildWorkWait(macos)
 buildWorkPage(join(resources, 'work.html'))
 buildAppearance(resources)
 

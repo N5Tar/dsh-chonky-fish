@@ -103,6 +103,7 @@ export async function codex(rpc) {
   if (handoff) input.push({ type: 'text', text: handoff + '\n\n' })
   input.push(...promptBlocks(text, 'codex', rpc.options))
   const context = {}
+  if (rpc.options.waitInstructions) context.fish_wait = { kind: 'application', value: rpc.options.waitInstructions }
   if (rpc.options.visualInstructions) context.fish_visual = { kind: 'application', value: rpc.options.visualInstructions }
   if (rpc.options.browserInstructions) context.fish_browser = { kind: 'application', value: rpc.options.browserInstructions }
   const compact = text.trim() === '/compact'
@@ -196,10 +197,83 @@ export async function codex(rpc) {
         // cannot change the outcome of an already completed turn.
         try { rpc.send('thread/inject_items', { threadId, items }) } catch {}
       }
-      if (p.turn.status === 'completed') return { status: 'completed' }
+      if (p.turn.status === 'completed') {
+        if (rpc.options.background?.items.size) retainCodexWork(rpc, threadId, turnId, agents, steps)
+        return { status: 'completed' }
+      }
       if (p.turn.status === 'interrupted') return { status: 'cancelled' }
       if (p.turn.status === 'failed') return failedTurn(p.turn.error)
       throw new ProtocolError('Codex 未确认本轮结果。')
     } else update(rpc, msg, streamed, steps)
   }
+}
+
+// As in CodexAdapterV2, retain only the linked children and commands, never
+// another turn's text, approvals or tools. Late frames use the original parser.
+function retainCodexWork(rpc, threadId, turnId, agents, steps) {
+  const group = rpc.options.background
+  const transport = rpc.transport
+  const commands = () => [...group.items.values()].filter(t => t.native && t.kind === 'command')
+  group.receive = msg => {
+    const p = msg.params
+    if (!p) return false
+    if (p.threadId !== threadId) {
+      if (!group.items.has('agent:' + p.threadId)) return false
+      if ((p.rootTurnId ?? p.turn?.rootTurnId ?? turnId) !== turnId) return false
+      agents.matches(msg)
+      return true
+    }
+    if ((p.turnId ?? p.turn?.id) !== turnId) return false
+    if (!agents.matches(msg)) return true
+    if (p.item?.type === 'subAgentActivity' || p.item?.type === 'collabAgentToolCall' ||
+        group.items.has('step:' + (p.item?.id ?? p.itemId))) steps(msg)
+    return true
+  }
+  group.interrupt = () => {
+    for (const task of commands()) {
+      if (!task.processId) continue
+      void transport.request('thread/backgroundTerminals/terminate', { threadId, processId: task.processId })
+        .then(result => { if (result?.terminated) cancel(task) })
+        .catch(() => group.close(true))
+    }
+    for (const task of group.items.values()) {
+      if (task.kind !== 'subagent') continue
+      const childTurn = agents.childTurn(task.nativeId)
+      if (childTurn) void transport.request('turn/interrupt', { threadId: task.nativeId, turnId: childTurn })
+    }
+  }
+
+  function cancel(task) {
+    rpc.emit({ type: 'step', id: task.nativeId, kind: 'command', title: '执行命令',
+      summary: task.label, detail: task.output, status: 'cancelled', discard: true })
+  }
+
+  // A missing item/completed doesn't prove a process is alive. Query once,
+  // off the frame reader, only for outstanding commands, never on send.
+  if (!commands().length) return
+  async function reconcile() {
+    let cursor
+    const running = new Set()
+    for (let page = 0; page < DESKTOP.work.background.maxPages; page++) {
+      const result = await transport.request('thread/backgroundTerminals/list', { threadId, ...(cursor && { cursor }) })
+      if (!Array.isArray(result?.data) || !group.active || group.stopping) return
+      for (const terminal of result.data) {
+        if (!isToken(terminal?.processId)) return
+        running.add(terminal.processId)
+      }
+      cursor = result.nextCursor
+      if (cursor == null) break
+      if (!isToken(cursor) || page + 1 === DESKTOP.work.background.maxPages) return
+    }
+    const liveIds = new Set(running)
+    for (const pending of transport.background) {
+      for (const task of pending.items.values()) if (task.processId) running.delete(task.processId)
+    }
+    for (const task of commands()) {
+      if (!task.processId && running.size) continue
+      if (task.processId && liveIds.has(task.processId)) continue
+      cancel(task)
+    }
+  }
+  group.verify = () => reconcile().catch(() => group.close(true))
 }

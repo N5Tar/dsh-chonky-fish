@@ -1,4 +1,5 @@
 import '../../desktop/ui/components.js'
+import { createBackgroundView } from './background.js'
 import { createThreadDetails } from './details/panel.jsx'
 import { createComposer } from './composer.js'
 import { createSidebar } from './sidebar.js'
@@ -27,6 +28,7 @@ const workspace = createWorkspace({
 })
 const timeline = createTimeline(render, workspace.readStep, workspace.readAgent, inspector.close, workspace.history)
 
+const background = createBackgroundView(workspace, timeline)
 const followUps = createFollowUpControls(workspace, () => composing, renderControls)
 const composer = createComposer(workspace, {
   refresh: () => renderControls(workspace.view()), fit: fitDraft, submit: followUps.submit, newSession,
@@ -244,7 +246,9 @@ function render(reason) {
   const status = thread?.status
   get('status').hidden = !status || status === 'idle'
   get('status').className = 'cf-pill ' + (tones[status] || '')
-  const statusText = thread?.preparingWorktree ? '正在准备工作树' : statusLabel[status] || ''
+  const statusText = thread?.backgroundStopping ? '停止中' :
+    thread?.backgroundWaiting && (!view.running || thread.backgroundHolding && status === 'running') ? '等待中' :
+    thread?.preparingWorktree ? '正在准备工作树' : statusLabel[status] || ''
   get('status').title = statusText
   if (get('status').textContent !== statusText) get('status').textContent = statusText
   get('quickNew').hidden = !project
@@ -281,6 +285,7 @@ function render(reason) {
   }
   // Restore the thread's panel width before measuring wrapped messages.
   inspector.sync(view, cwd)
+  background.sync(view)
   timeline.show(thread, view.state.threads, cwd)
   details.sync(view)
   if (reason === 'focus' && thread && !get('conversation').hidden && !composing) editor.focus({ preventScroll: true })

@@ -113,6 +113,10 @@ static dispatch_group_t ClosingHosts(void) {
         if ([host isPluginActive:plugin]) [plugins addObject:plugin];
     }
     environment[@"CHONKYFISH_WORK_PLUGINS"] = [plugins componentsJoinedByString:@","];
+    if ([plugins containsObject:@CHONKYFISH_PLUGIN_WORK_BACKGROUND]) {
+        NSURL *tool = [NSBundle.mainBundle URLForAuxiliaryExecutable:@CHONKYFISH_WORK_WAIT_TOOL];
+        if (tool) environment[@"CHONKYFISH_WORK_WAIT"] = tool.path;
+    }
     if ([plugins containsObject:@CHONKYFISH_PLUGIN_WORK_AUTOMATION]) {
         NSURL *tool = [NSBundle.mainBundle URLForAuxiliaryExecutable:@CHONKYFISH_WORK_BROWSER_TOOL];
         if (tool) environment[@"CHONKYFISH_WORK_BROWSER"] = tool.path;

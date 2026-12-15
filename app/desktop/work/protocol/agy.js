@@ -245,6 +245,18 @@ function updateTool(rpc, event, tools, agents) {
   } else tools.set(id, { status })
   if (agents.observe(tool, event, status)) return
   const step = agyStep(rpc.options.cwd, tool, event, status)
+  if (rpc.options.provider === 'agy') {
+    if (event.rawInput?.IsDaemon === true) tool.daemon = true
+    if (tool.title === 'Run schedule' || tool.title === 'Running schedule') tool.schedule = true
+  }
+  if (step && rpc.options.background && (step.kind === 'command' || tool.schedule)) {
+    tool.background = true
+    step.backgroundKind = tool.schedule ? 'background_task' : 'command'
+    // AntigravityProtocol.antigravityToolOutlivesPrompt. agy sends its
+    // own continuation for finite commands and schedules, even after end_turn.
+    step.awaited = !!tool.schedule || (rpc.options.provider === 'agy' && tool.kind === 'execute' && !tool.daemon)
+    if (tool.daemon) step.discard = true
+  }
   if (step) rpc.emit(step)
   for (const text of reports) {
     // A final tool_call_update may repeat an already displayed edit.
@@ -291,6 +303,9 @@ export async function agy(rpc) {
   }
   const prompt = []
   // ACP has no developer context field. Leave native slash commands first.
+  if (rpc.options.waitInstructions && !rpc.options.text.trimStart().startsWith('/')) {
+    prompt.push({ type: 'text', text: '<fish_wait>\n' + rpc.options.waitInstructions + '\n</fish_wait>\n\n' })
+  }
   if (rpc.options.visualInstructions && !rpc.options.text.trimStart().startsWith('/')) {
     prompt.push({ type: 'text', text: '<fish_visual>\n' + rpc.options.visualInstructions + '\n</fish_visual>\n\n' })
   }
@@ -304,11 +319,23 @@ export async function agy(rpc) {
   const stream = agyText(rpc)
   let plan
   const id = rpc.start('session/prompt', { sessionId, prompt })
-  rpc.interrupt = () => rpc.notify('session/cancel', { sessionId, ...(rpc.options.provider === 'grok' && { _meta:{cancelTrigger:'ctrl_c'} }) })
   // agy >= 1.5 reads another prompt on the same ACP session as a steer.
   // Both prompts get responses, in either order. Never cancel to steer.
   const prompts = new Map([[id, null]])
+  rpc.interrupt = () => {
+    rpc.notify('session/cancel', { sessionId, ...(rpc.options.provider === 'grok' && { _meta:{cancelTrigger:'ctrl_c'} }) })
+    return !prompts.size
+  }
   const deferred = new Set()
+  const group = rpc.options.background
+  const nativeWaits = () => group && rpc.options.provider === 'agy'
+    ? [...group.items.values()].filter(task => task.native && task.awaited) : []
+  let settled = false, replyOpen = false
+  function holding(value) {
+    if (!group || !!group.holding === value) return
+    group.holding = value
+    rpc.options.onBackgroundChange?.()
+  }
   let boundary = false, last, failure
   function release() {
     for (const input of deferred) rpc.emit({ type: 'steered', id: input })
@@ -318,10 +345,27 @@ export async function agy(rpc) {
     const request = rpc.send('session/prompt', { sessionId, prompt: input(text) })
     prompts.set(request, inputId)
     deferred.add(inputId)
+    holding(false)
   }
   rpc.options.onSteerReady?.(supportsSteer && !compact ? steer : null)
   for (;;) {
-    const msg = await stream.next()
+    // The second reply has no matching JSON-RPC response. Mirror T3's
+    // post-settle quiet periods and keep permissions and steering live.
+    const waiting = settled && !prompts.size
+    const held = waiting ? nativeWaits() : []
+    const limits = DESKTOP.work.background
+    const timeout = !waiting || held.some(t => t.kind === 'background_task') ? 0 :
+      held.length ? limits.acpCommandIdleMs : replyOpen ? limits.acpReplyIdleMs : limits.acpSettleMs
+    const msg = await stream.next(timeout)
+    if (!msg) {
+      if (prompts.size) continue
+      for (const task of held) rpc.emit({ type: 'step', id: task.nativeId, kind: 'command',
+        title: '执行命令', summary: task.label, detail: task.output, status: 'unknown', discard: true })
+      holding(false)
+      stream.close()
+      if (plan?.status === 'running') rpc.emit({ ...plan, status: 'completed' })
+      return { status: 'completed' }
+    }
     if (!msg.method && prompts.has(msg.id)) {
       const input = prompts.get(msg.id)
       prompts.delete(msg.id)
@@ -335,7 +379,31 @@ export async function agy(rpc) {
       }
       if (prompts.size) continue
       stream.close()
-      const result = terminal(failure || last, [...tools.values()])
+      const remaining = [...tools.values()].filter(tool => !group || !(tool.background || tool.children))
+      const result = terminal(failure || last, remaining)
+      if (result.status === 'completed' && nativeWaits().length) {
+        release()
+        settled = replyOpen = true
+        holding(true)
+        continue
+      }
+      holding(false)
+      if (result.status === 'completed' && group?.items.size) {
+        group.receive = ({ method, params }) => {
+          if (method !== 'session/update') return false
+          const event = params?.update
+          if (params?.sessionId !== sessionId) {
+            if (!agents.owns(params?.sessionId)) return false
+            agents.receive(params.sessionId, event)
+            return true
+          }
+          if (event?.sessionUpdate !== 'tool_call_update') return false
+          const prior = tools.get(event.toolCallId)
+          if (!prior?.background && !prior?.children) return false
+          updateTool(rpc, event, tools, agents)
+          return true
+        }
+      }
       if (result.status === 'completed') release()
       if (plan?.status === 'running') rpc.emit({ ...plan, status: result.status === 'completed' ? 'completed' : 'failed' })
       return result
@@ -356,6 +424,7 @@ export async function agy(rpc) {
       const kind = event?.sessionUpdate
       const isText = ['agent_message_chunk', 'agent_message', 'agent_thought_chunk', 'agent_thought'].includes(kind)
       const newTool = ['tool_call', 'tool_call_update'].includes(kind) && !tools.has(event.toolCallId)
+      if (waiting && (isText || newTool)) replyOpen = true
       if (kind === 'compaction_update' || kind === 'compaction_summary_chunk') {
         if (!isToken(event.compactionId)) continue
         stream.close()
@@ -374,6 +443,7 @@ export async function agy(rpc) {
         continue
       }
       if (kind === 'usage_update') {
+        if (waiting && !held.length) replyOpen = false
         if (Number.isFinite(event.used)) rpc.options.onUsage?.({ used:event.used, size:event.size })
         stream.close()
         boundary = true
@@ -391,6 +461,7 @@ export async function agy(rpc) {
         plan = next
         rpc.emit(plan)
       } else updateTool(rpc, event, tools, agents)
+      if (waiting) holding(nativeWaits().length > 0)
     }
   }
 }

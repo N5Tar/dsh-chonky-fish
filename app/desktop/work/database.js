@@ -8,7 +8,7 @@ import { acquireDesktopLock } from '../plugin-host.js'
 
 export class WorkError extends Error {}
 export function reject(message) { throw new WorkError(message) }
-export const locked = "('starting','running','waiting','cancelling','unknown')"
+export const locked = "('starting','running','waiting','cancelling','background','unknown')"
 export const now = () => new Date().toISOString()
 
 export function openDatabase(directory) {
@@ -252,6 +252,7 @@ export function openDatabase(directory) {
       CREATE INDEX IF NOT EXISTS turn_thread ON turn(threadId);
       UPDATE turn SET status='unknown',error='连接已中断，请核实上次执行的结果。'
         WHERE status IN ('starting','running','waiting','cancelling');
+      UPDATE turn SET status='cancelled',error='执行器已断开，后台任务未恢复。' WHERE status='background';
       UPDATE message SET status='failed' WHERE status='running';
       DELETE FROM pending;
       UPDATE followUp SET state='unconfirmed' WHERE state='steering';

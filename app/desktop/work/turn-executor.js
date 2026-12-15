@@ -23,10 +23,16 @@ export function createTurnExecutor(enabled, broker, launch = launchCli) {
     return entry
   }
 
+  function closeEntry(entry) {
+    entry.transport.disconnect()
+    entry.wait?.close()
+    return entry.cli.close()
+  }
+
   function release(threadId) {
     const entry = take(threadId)
     if (!entry) return
-    const stop = entry.cli.close()
+    const stop = closeEntry(entry)
     stopping.add(stop)
     const done = () => stopping.delete(stop)
     stop.then(done, done)
@@ -39,11 +45,17 @@ export function createTurnExecutor(enabled, broker, launch = launchCli) {
   }
 
   function park(threadId, entry) {
-    while (idle.size >= DESKTOP.work.maxActive) release(idle.keys().next().value)
+    const evictable = [...idle].filter(([, state]) => !state.transport.background.size)
+    if (evictable.length >= DESKTOP.work.maxActive) release(evictable[0][0])
     const retire = () => { if (idle.get(threadId) === entry) release(threadId) }
     idle.set(threadId, entry)
     entry.retire = retire
-    entry.timer = setTimeout(retire, DESKTOP.work.cliIdleMs).unref()
+    entry.expire = () => {
+      if (idle.get(threadId) !== entry || entry.transport.background.size) return
+      clearTimeout(entry.timer)
+      entry.timer = setTimeout(retire, DESKTOP.work.cliIdleMs).unref()
+    }
+    entry.expire()
     entry.cli.child.stdin.once('error', retire)
     entry.transport.park(retire)
   }
@@ -54,12 +66,12 @@ export function createTurnExecutor(enabled, broker, launch = launchCli) {
     const cwd = project.path
     const identity = [provider, verifiedIdentity(provider, options.runtime?.binaryPath), options.instanceId, options.runtime?.generation, cwd, project.device, project.inode]
     let entry = take(threadId)
-    let visual, browser, reusable = false
+    let visual, browser, wait, reusable = false
     try {
       if (entry && (!sessionId || entry.transport.session.sessionId !== sessionId ||
           (entry.transport.session.model ?? '') !== (model ?? '') ||
           !isDeepStrictEqual(identity, entry.identity) || disconnected(entry))) {
-        await entry.cli.close()
+        await closeEntry(entry)
         entry = null
       }
       const previous = entry?.environment
@@ -72,36 +84,57 @@ export function createTurnExecutor(enabled, broker, launch = launchCli) {
         const socket = previous?.CHONKYFISH_BROWSER_SOCKET
         browser = await createBrowserSession(process.env.CHONKYFISH_WORK_BROWSER, broker, options, socket && dirname(socket))
       }
-      const environment = { ...visual?.environment, ...browser?.environment,
+      if (options.background && process.env.CHONKYFISH_WORK_WAIT) {
+        const { waitBridge } = await import('./wait-bridge.js')
+        wait = entry?.wait ?? await waitBridge(process.env.CHONKYFISH_WORK_WAIT).catch(() => undefined)
+      }
+      const environment = { ...visual?.environment, ...browser?.environment, ...wait?.environment,
         ...(enabled(workDetails) && { CHONKYFISH_WORK_THREAD: threadId }) }
       if (entry && (disconnected(entry) || !isDeepStrictEqual(environment, previous))) {
-        await entry.cli.close()
+        if (wait === entry.wait) entry.wait = null
+        await closeEntry(entry)
         entry = null
       }
       if (closed || signal.aborted) return { status: 'cancelled' }
       if (!entry) {
+        if (options.wake) return { status: 'failed', error: '后台任务已结束，原执行器连接已关闭，未自动续跑。' }
         const cli = launch(provider, cwd, signal, environment, options.runtime)
-        entry = { cli, identity, environment, transport: new SessionTransport(cli.child, provider) }
+        entry = { cli, identity, environment, wait, transport: new SessionTransport(cli.child, provider) }
       }
       const { cli, transport } = entry
       if (!cli.child.pid) return { status: 'failed', error: '无法启动本机执行器。' }
       onProcess(cli.child.pid)
-      const result = await runTurn({ ...options, child: cli.child, transport, cwd,
+      const emit = visual?.onEvent ?? options.onEvent
+      const result = await runTurn({ ...options, child: cli.child, transport, cwd, waitInstructions: wait?.instructions,
         attachments: enabled(workAttachments), browserInstructions: browser?.instructions, visualInstructions: visual?.instructions,
-        onEvent: visual?.onEvent ?? options.onEvent })
+        onEvent(event) {
+          emit(event)
+          if (event.type === 'session') wait?.bind(options, transport.background)
+        } })
       if (result.status === 'completed') {
         visual?.collect?.()
         reusable = !!threadId && !!transport.session
+        const group = options.background
+        if (group?.active && reusable && !signal.aborted) {
+          group.detach()
+          transport.background.add(group)
+          group.dispose = () => {
+            transport.background.delete(group)
+            entry.expire?.()
+          }
+        }
       }
       return result
     } catch {
       if (entry) return { status: 'unknown', error: '执行器意外中断，请核实本轮操作。' }
       return signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: '无法验证或启动本机执行器。' }
     } finally {
+      wait?.bind(null)
+      if (wait && entry?.wait !== wait) wait.close()
       browser?.close()
       visual?.close?.()
       if (reusable && !closed && !signal.aborted) park(threadId, entry)
-      else await entry?.cli.close()
+      else if (entry) await closeEntry(entry)
     }
   }
 

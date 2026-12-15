@@ -153,7 +153,7 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
       const { id, name } = project
       const row = element('div', '', 'scope-row')
       const locked = view.state.threads.some(t => t.projectId === id &&
-        ['starting', 'running', 'waiting', 'cancelling', 'unknown'].includes(t.status))
+        (!!t.background || ['starting', 'running', 'waiting', 'cancelling', 'unknown'].includes(t.status)))
       const disabled = !view.ready || view.busy
       row.append(projectOption(project, scope.has(id)),
         projectAction('project-new', '在「' + name + '」新建会话', 'new', disabled || !!project.unavailable, () => {
@@ -184,6 +184,7 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
     const key = JSON.stringify([ready, busy, thread?.id, view.failed, view.drafts, state.deviceName,
       state.supportsSettlement, state.projects, state.threads.filter(t => !t.isDraft).map(t => [
         t.id, t.projectId, t.title, t.provider, t.lastProvider, t.usedProviders, t.status, t.approvals?.length,
+        !!t.background, t.backgroundWaiting, t.backgroundHolding, t.backgroundStopping,
         t.worktreePath, t.branch, t.preparingWorktree, t.worktreeCleaned, t.updatedAt, t.startedAt, t.settledAt, !!t.draft?.trim(),
       ])])
     if (last === key) return

@@ -1,0 +1,329 @@
+// Exercise the real transport, workspace and worker executable with a local
+// JSONL peer. No model, login, network, or user's checkout is involved.
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { PassThrough } from 'node:stream'
+import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { promisify } from 'node:util'
+import { buildWorkWait } from '../../../macos/build-work-wait.mjs'
+import { createTurnExecutor } from '../turn-executor.js'
+import { openWorkspace } from '../store.js'
+
+async function until(test) {
+  for (let n = 0; n < 300; n++) {
+    if (test()) return
+    await delay(10)
+  }
+  assert.fail('Timed out: ' + test)
+}
+
+function fixture(t, provider = 'codex', enabled = true) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'fish-wait-test-')))
+  const path = join(root, 'tree'), directory = join(root, 'private')
+  mkdirSync(path)
+  mkdirSync(directory)
+  const tool = process.env.CHONKYFISH_WORK_WAIT = buildWorkWait(root)
+  const codex = provider === 'codex'
+  const prompts = [], children = [], requests = []
+  const session = 'provider-session'
+  let environment, child
+  function send(msg) {
+    child.stdout.write(JSON.stringify({ ...(!codex && { jsonrpc:'2.0' }), ...msg }) + '\n')
+  }
+  const event = (method, params = {}, turnId = 'turn1') =>
+    send({ method, params: { threadId: session, turnId, ...params } })
+  const command = { id: 'native-command', type: 'commandExecution', processId: 'cli-process', command: 'make check' }
+  function end(n = 1) {
+    const id = 'turn' + n
+    if (codex) event('turn/completed', { turn: { id, status: 'completed' } }, id)
+    else send({ id: prompts[n-1].id, result: { stopReason: 'end_turn' } })
+  }
+  const executor = createTurnExecutor(() => false, null, (_provider, _cwd, _signal, env) => {
+    environment = env
+    child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(),
+      stderr: new PassThrough(), pid: process.pid })
+    children.push(child)
+    const peer = child
+    createInterface({ input: peer.stdin }).on('line', line => {
+      const request = JSON.parse(line)
+      requests.push(request)
+      const { id, method } = request
+      const reply = result => send({ id, result })
+      if (method === 'initialize') reply(codex ? { userAgent: 'test' } : { protocolVersion: 1, agentCapabilities: {} })
+      else if (method === 'account/read') reply({ account: { type: 'chatgpt', userId: 'owner' } })
+      else if (method === 'thread/start') reply({ thread: { id: session }, model: 'm' })
+      else if (method === 'session/new') reply({ sessionId: session, models: { currentModelId: 'm' } })
+      else if (method === 'thread/backgroundTerminals/list') reply({ data: [{ processId: command.processId }] })
+      else if (method === 'thread/backgroundTerminals/terminate') {
+        reply({ terminated: true })
+        event('item/completed', { item: { ...command, status: 'failed' } })
+      } else if (method === 'turn/start' || method === 'session/prompt') {
+        prompts.push(request)
+        if (codex) reply({ turn: { id: 'turn' + prompts.length } })
+      } else if (method === 'turn/interrupt') {
+        const id = request.params.turnId
+        event('turn/completed', { turn: { id, status: 'interrupted' } }, id)
+      }
+    })
+    return { child: peer, async close() { peer.stdout.end(); peer.stdin.end() } }
+  })
+  const workspace = openWorkspace({ directory, protectedRoots: [], runner: {
+    ...executor, inspect: () => ({ available: true }), notices: () => true, background: () => enabled,
+  } })
+  const notices = []
+  workspace.subscribe(event => { if (event.kind) notices.push(event) })
+  t.after(async () => {
+    await workspace.close()
+    delete process.env.CHONKYFISH_WORK_WAIT
+    rmSync(root, { recursive: true, force: true })
+  })
+  const request = (type, body = {}, ok = true) => {
+    const response = workspace.handle({ requestId: randomUUID(), type, ...body })
+    assert.equal(response.ok, ok, type + ': ' + response.error)
+    return response
+  }
+  const { projectId } = request('openProject', { path })
+  const { threadId } = request('createThread', { projectId, provider })
+  const thread = () => request('snapshot').state.threads[0]
+  const save = draft => request('saveDraft', { threadId, draft })
+  const start = async draft => {
+    save(draft)
+    const n = prompts.length
+    const { turnId } = request('startTurn', { draft, threadId, inputId: randomUUID() })
+    await until(() => prompts.length === n + 1)
+    return turnId
+  }
+  const run = async (...args) => JSON.parse((await promisify(execFile)(tool, args, {
+    cwd: path, env: { ...environment, PATH: process.env.PATH }, timeout: 12000,
+  })).stdout)
+  return { readAgent: messageId => workspace.handle({ requestId: randomUUID(), type: 'agentThread', threadId, messageId }),
+    threadId, thread, start, save, event, send, end, request, run, command, requests, session,
+    prompts, children, notices, env: () => environment }
+}
+
+test('Codex 轮次结束后保留命令、继续输出、原会话自动续跑一次，不伪造主人消息或消费新草稿', async t => {
+  const f = fixture(t)
+  await f.start('编译')
+  f.event('item/started', { item: f.command })
+  f.end()
+  await until(() => f.thread().status === 'background')
+  f.save('下一条草稿')
+  const [task] = f.thread().background
+  assert.equal(task.kind, 'command')
+  assert.equal(f.thread().backgroundWaiting, false)
+  assert.ok(!JSON.stringify(task).includes('cli-process'))
+  f.event('item/commandExecution/outputDelta', { itemId: f.command.id, delta: 'progress' })
+  await until(() => f.thread().messages.at(-1).text === 'progress')
+  const done = { item: { ...f.command, aggregatedOutput: 'done token=private', exitCode: 0, status: 'completed' } }
+  f.event('item/completed', done, 'foreign-turn')
+  await delay(15)
+  assert.equal(f.prompts.length, 1)
+  f.event('item/completed', done)
+  f.event('item/completed', done)
+  await until(() => f.prompts.length === 2)
+  assert.match(f.prompts[1].params.input[0].text, /done token=•••/)
+  assert.equal(f.prompts[1].params.threadId, f.session)
+  assert.equal(f.children.length, 1)
+  f.event('item/completed', { item: { type: 'agentMessage', text: '验证通过', id: 'answer' } }, 'turn2')
+  f.end(2)
+  await until(() => f.thread().status === 'completed')
+  assert.equal(f.thread().draft, '下一条草稿')
+  assert.deepEqual(f.thread().messages.map(m => m.role), ['user', 'step', 'assistant'])
+  assert.equal(f.thread().messages.at(-1).text, '验证通过')
+  assert.equal(f.prompts.length, 2)
+})
+
+test('后台任务停止只接受当前会话，终止对应的 Codex 进程且不续跑', async t => {
+  const f = fixture(t)
+  const turnId = await f.start('开始')
+  f.event('item/started', { item: f.command })
+  f.end()
+  await until(() => f.thread().status === 'background')
+  f.request('stopBackground', { threadId: f.threadId, turnId: 'stale' }, false)
+  f.request('stopBackground', { threadId: f.threadId, turnId })
+  await until(() => f.thread().status === 'cancelled')
+  assert.deepEqual(f.requests.find(r => r.method.endsWith('/terminate')).params,
+    { threadId: f.session, processId: f.command.processId })
+  assert.equal(f.prompts.length, 1)
+  assert.equal(f.thread().background, undefined)
+})
+
+test('Codex 子会话在新一轮执行时返回，保留子对话，延迟唤醒且不重复执行', async t => {
+  const f = fixture(t)
+  await f.start('审阅')
+  const agent = { id: 'launch', type: 'subAgentActivity', kind: 'started', agentThreadId: 'child', agentPath: '/root/check' }
+  f.event('item/completed', { item: agent })
+  const child = { threadId: 'child', turnId: 'child-run' }
+  const turn = { id: child.turnId, rootTurnId: 'turn1' }
+  f.event('turn/started', { ...child, turn })
+  f.end()
+  await until(() => f.thread().backgroundWaiting)
+  const id = f.thread().background[0].id
+  await f.start('并行消息')
+  f.event('item/completed', { ...child, item: { type: 'agentMessage', id: 'msg', text: '子会话结果' } })
+  await until(() => f.thread().background[0].progress === '子会话结果')
+  f.event('turn/completed', { ...child, turn: { ...turn, status: 'completed' } })
+  await delay(40)
+  assert.equal(f.prompts.length, 2)
+  f.end(2)
+  await until(() => f.prompts.length === 3)
+  assert.match(f.prompts[2].params.input.at(-1).text, /子会话结果/)
+  f.end(3)
+  await until(() => f.thread().status === 'completed')
+  const view = await f.readAgent(id)
+  assert.equal(view.agents[0].messages.at(-1).text, '子会话结果')
+  assert.ok(f.thread().messages.some(m => m.id === id && m.status === 'completed'))
+  assert.equal(f.children.length, 1)
+})
+
+test('ACP 等待工具实际启动命令，退出结果只唤醒原会话，不增加 MCP', async t => {
+  const f = fixture(t, 'cursor')
+  await f.start('测试')
+  assert.ok(f.prompts[0].params.prompt[0].text.includes('CHONKYFISH_WAIT'))
+  assert.deepEqual(f.requests.find(r => r.method === 'session/new').params.mcpServers, [])
+  const { taskId } = await f.run('run', '/bin/sh', '-c', 'echo phase1; sleep 0.6; echo proof; exit 4')
+  assert.ok(taskId)
+  f.end()
+  await until(() => f.thread().backgroundWaiting)
+  assert.ok(f.thread().background[0].awaited)
+  await until(() => f.thread().messages.at(-1).text.includes('phase1'))
+  await until(() => f.prompts.length === 2)
+  assert.match(f.prompts[1].params.prompt.at(-1).text, /proof/)
+  assert.match(f.prompts[1].params.prompt.at(-1).text, /"exitCode":4/)
+  f.end(2)
+  await until(() => f.thread().status === 'completed')
+  assert.equal(f.children.length, 1)
+})
+
+test('关闭后台任务插件不注入工具，不截留未完成事件', async t => {
+  const f = fixture(t, 'codex', false)
+  await f.start('普通会话')
+  assert.equal(f.env().CHONKYFISH_WAIT, undefined)
+  assert.equal(f.prompts[0].params.additionalContext, undefined)
+  f.event('item/started', { item: f.command })
+  f.end()
+  await until(() => f.thread().status === 'completed')
+  assert.equal(f.thread().background, undefined)
+})
+
+test('agy 在 end_turn 之后自己唤醒，接收命令、回复和 usage，不追加 prompt 或丢失下一轮', async t => {
+  const f = fixture(t, 'agy')
+  const update = update => f.send({ method:'session/update', params:{ sessionId:f.session, update } })
+  await f.start('测试')
+  update({ sessionUpdate:'tool_call', toolCallId:'cmd', kind:'execute', status:'in_progress',
+    title:'make', rawInput:{ CommandLine:'make all', WaitMsBeforeAsync:10000 } })
+  f.end()
+  await until(() => f.thread().backgroundHolding)
+  assert.equal(f.thread().background[0].awaited, true)
+  update({ sessionUpdate:'tool_call_update', toolCallId:'cmd', status:'completed', rawOutput:{ output:'ok', exit_code:0 } })
+  update({ sessionUpdate:'agent_message_chunk', content:{ type:'text', text:'构建完成' } })
+  update({ sessionUpdate:'usage_update', used:100, size:10000 })
+  await until(() => f.thread().messages.at(-1).text === '构建完成')
+  assert.equal(f.thread().background, undefined)
+  await delay(3000)
+  await until(() => f.thread().status === 'completed')
+  assert.equal(f.prompts.length, 1)
+  await f.start('继续')
+  f.end(2)
+  await until(() => f.thread().status === 'completed')
+  assert.equal(f.children.length, 1)
+})
+
+test('agy 的原生定时任务可停止，不会等一个不存在的第二次提示响应', async t => {
+  const f = fixture(t, 'agy')
+  const turnId = await f.start('等待')
+  f.send({ method:'session/update', params:{ sessionId:f.session, update:{ sessionUpdate:'tool_call',
+    toolCallId:'alarm', kind:'other', title:'Running schedule', status:'in_progress' } } })
+  f.end()
+  await until(() => f.thread().backgroundHolding)
+  assert.equal(f.thread().background[0].kind, 'background_task')
+  f.request('cancel', { threadId:f.threadId, turnId })
+  await until(() => f.thread().status === 'cancelled')
+  assert.equal(f.requests.filter(r => r.method === 'session/cancel').length, 1)
+  assert.equal(f.prompts.length, 1)
+})
+
+test('非原生 ACP 命令只接收原会话的终态并续跑一次', async t => {
+  const f = fixture(t, 'cursor')
+  const update = (sessionId, event) => f.send({ method:'session/update', params:{ sessionId, update:{ toolCallId:'c', ...event } } })
+  await f.start('任务')
+  update(f.session, { sessionUpdate:'tool_call', kind:'execute', status:'in_progress', title:'make check' })
+  f.end()
+  await until(() => f.thread().status === 'background')
+  const done = { sessionUpdate:'tool_call_update', status:'completed', rawOutput:{ exitCode:0, output:'ok' } }
+  update('another', done)
+  await delay(30)
+  assert.equal(f.prompts.length, 1)
+  update(f.session, done)
+  await until(() => f.prompts.length === 2)
+  assert.match(f.prompts[1].params.prompt.at(-1).text, /ok/)
+  f.end(2)
+  await until(() => f.thread().status === 'completed')
+})
+
+test('解除等待保留命令输出，任务退出不再自动唤醒', async t => {
+  const f = fixture(t)
+  await f.start('保留')
+  const { taskId } = await f.run('run', '/bin/sh', '-c', 'sleep 1; echo retained')
+  assert.deepEqual(await f.run('release', taskId), { matched:[taskId], unmatched:[] })
+  f.end()
+  await until(() => f.thread().status === 'background')
+  assert.equal(f.thread().backgroundWaiting, false)
+  await until(() => f.thread().status === 'completed')
+  assert.equal(f.thread().messages.at(-1).text.trim(), 'retained')
+  assert.equal(f.prompts.length, 1)
+})
+
+test('停止实际的 FishWait 子进程，移除等待栏且不触发续跑', async t => {
+  const f = fixture(t)
+  const turnId = await f.start('取消')
+  await f.run('run', '/bin/sh', '-c', 'echo started; sleep 15')
+  f.end()
+  await until(() => f.thread().backgroundWaiting && f.thread().messages.at(-1).text.includes('started'))
+  f.request('stopBackground', { threadId:f.threadId, turnId })
+  await until(() => f.thread().status === 'cancelled')
+  assert.equal(f.thread().messages.at(-1).status, 'cancelled')
+  assert.equal(f.thread().background, undefined)
+  assert.equal(f.prompts.length, 1)
+})
+
+test('FishWait 批量标记已有的原生后台命令，未匹配 ID 不会创建任务', async t => {
+  const f = fixture(t)
+  await f.start('测试')
+  const second = { ...f.command, command:'make verify', id:'second-command', processId:'second-process' }
+  f.event('item/started', { item:f.command })
+  f.event('item/started', { item:second })
+  await until(() => f.thread().messages.length === 3)
+  assert.deepEqual(await f.run('wait', f.command.processId, second.id, 'unknown'), {
+    matched:[f.command.processId, second.id], unmatched:['unknown'],
+  })
+  assert.deepEqual(await f.run('release', second.id), { matched:[second.id], unmatched:[] })
+  f.end()
+  await until(() => f.thread().backgroundWaiting && f.thread().background.length === 1)
+  assert.equal(f.thread().background.length, 1)
+  assert.equal(f.thread().background[0].awaited, true)
+  f.event('item/completed', { item:{ ...f.command, aggregatedOutput:'done', status:'completed' } })
+  await until(() => f.prompts.length === 2)
+  f.end(2)
+  await until(() => f.thread().status === 'completed')
+})
+
+test('执行器在后台等待时断开，不重启 CLI 或重发初始提示', async t => {
+  const f = fixture(t)
+  await f.start('任务')
+  f.event('item/started', { item:f.command })
+  f.end()
+  await until(() => f.thread().status === 'background')
+  f.children[0].stdout.end()
+  await until(() => f.thread().status === 'failed')
+  assert.equal(f.thread().background, undefined)
+  assert.equal(f.children.length, 1)
+  assert.equal(f.prompts.length, 1)
+})

@@ -152,7 +152,9 @@ export function createAgentView(read, renderChild, providers, onOpen) {
   return { card, close, open, sync(thread) {
     if (owner !== thread?.id) { close(false); owner = thread?.id }
     if (!active) return
-    const next = thread.messages.find(item => item.role === 'agent' && item.id === active.item.id)
+    const pending = thread.background?.find(item => item.id === active.item.id)
+    const next = thread.messages.find(item => item.role === 'agent' && item.id === active.item.id) ??
+      (pending && { ...active.item, agentRevision: pending.updatedAt })
     if (!next) return close(false)
     if (!active.cached && (next.agentRevision !== active.item.agentRevision || next.status !== active.item.status)) {
       active.item = next

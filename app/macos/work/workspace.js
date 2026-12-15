@@ -4,7 +4,7 @@ import { draftSummary } from '../../desktop/work/algorithms/composer.js'
 const running = thread => ['starting', 'running', 'waiting', 'cancelling'].includes(thread?.status)
 const active = item => !!item?.turnId && running(item) && item.status !== 'cancelling'
 const submitting = task => task?.type === 'startTurn' || task?.type === 'followUp'
-const locked = thread => running(thread) || thread?.status === 'unknown'
+const locked = thread => !!thread?.background || running(thread) || thread?.status === 'unknown'
 const validState = value => Array.isArray(value?.projects) && Array.isArray(value?.threads)
 
 function scopedState(state, projectId) {
@@ -54,12 +54,14 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
   function available(item) {
     return item && !item.worktreeUnavailable && providerId(item.provider) && effective(state.providers?.[item.provider], item.projectId) && state.providers?.[item.provider]?.available === true &&
       state.projects.some(p => p.id === item.projectId && !p.unavailable) &&
-      ['idle', 'completed', 'failed', 'cancelled'].includes(item.status) && !conflict(item)
+      !item.backgroundStopping && ['idle', 'completed', 'failed', 'cancelled', 'background'].includes(item.status) && !conflict(item)
   }
 
   const canFollow = item => !!state.followUpMode && active(item)
   function validControl(type, body) {
     const current = stored(body.threadId)
+    if (type === 'stopBackground') return current?.turnId === body.turnId && !!current?.background?.length &&
+      !current.backgroundStopping && !running(current)
     if (type === 'startTurn') return available(current) && current.draft === body.draft
     if (type === 'followUp') return canFollow(current) && current.turnId === body.turnId && current.draft === body.draft
     if (type === 'manageFollowUp') return current?.turnId === body.turnId &&
@@ -362,7 +364,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
     } else if (type === 'setFollowUpMode') {
       if (!state.followUpMode || !['steer', 'queue'].includes(value)) return
       body.mode = value
-    } else if (['cancel', 'answer', 'resolveUnknown'].includes(type)) {
+    } else if (['cancel', 'answer', 'resolveUnknown', 'stopBackground'].includes(type)) {
       if (!current || value?.threadId !== threadId) return
       Object.assign(body, { threadId, turnId: value.turnId })
       if (type === 'answer') Object.assign(body, { approvalId: value.approvalId, optionId: value.optionId })
@@ -481,12 +483,14 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
   function readDetail(type, messageId) {
     const agent = type === 'agentThread'
     const message = stored(threadId)?.messages.find(m => m.id === messageId)
-    if (!ready || !message || (agent ? message.role !== 'agent' : message.role !== 'step' || message.text !== null)) {
+    const task = stored(threadId)?.background?.find(t => t.id === messageId)
+    const background = task && (task.kind === 'subagent') === agent
+    if (!ready || !background && (!message || (agent ? message.role !== 'agent' : message.role !== 'step' || message.text !== null))) {
       return Promise.resolve(null)
     }
     return new Promise(resolve => {
       const requestId = prefix + '-' + ++serial
-      reads.set(requestId, { threadId, messageId, role: message.role, resolve })
+      reads.set(requestId, { threadId, messageId, role: agent ? 'agent' : 'step', resolve })
       try { post({ requestId, type, threadId, messageId }) }
       catch { reads.delete(requestId); resolve(null) }
     })
@@ -517,7 +521,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
     if (read) {
       reads.delete(reply.requestId)
       if (!read.messageId) return read.resolve(reply)
-      const exists = stored(read.threadId)?.messages.some(m => m.id === read.messageId && m.role === read.role)
+      const exists = stored(read.threadId)?.background?.some(t => t.id === read.messageId) || stored(read.threadId)?.messages.some(m => m.id === read.messageId && m.role === read.role)
       const result = read.role === 'agent' ? (Array.isArray(reply.agents) ? reply.agents : null) :
         typeof reply.text === 'string' ? reply.text : null
       read.resolve(exists && reply.ok ? result : null)

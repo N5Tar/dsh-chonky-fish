@@ -183,7 +183,7 @@ export function providerSettings({ db, transaction, directory }, runner) {
       return read()
     }
     const active = wholeDriver => db.prepare(`SELECT 1 FROM turn WHERE
-      ${wholeDriver ? 'provider' : 'coalesce(instanceId,provider)'}=? AND status IN ('starting','running','waiting','cancelling')`)
+      ${wholeDriver ? 'provider' : 'coalesce(instanceId,provider)'}=? AND status IN ('starting','running','waiting','cancelling','background')`)
       .get(wholeDriver ? driverOf(id) : id)
     if (['login','logout','update','cancel'].includes(action)) {
       if (action !== 'cancel' && active(true)) reject('请等待此 CLI 的任务结束。')

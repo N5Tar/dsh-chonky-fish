@@ -1,5 +1,5 @@
 import { usageService } from './usage/service.js'
-import { providers, workNotice, workUsage } from './manifest.js'
+import { providers, workNotice, workUsage, workBackground } from './manifest.js'
 import { branchModel } from './algorithms/branch-name.js'
 import { launchCli } from './cli.js'
 import { providerRuntime } from './provider-runtime.js'
@@ -84,6 +84,7 @@ export function workRunner(directory, enabled, muted, broker) {
       const rows = await history.get(key)
       return allowed() ? rows : null
     },
+    background: () => enabled(workBackground),
     notices: () => !muted && enabled(workNotice),
     async generateText({ provider, model, prompt, signal }) {
       const runtime = catalog.runtime(provider)

@@ -115,5 +115,5 @@ export function agyAgents(rpc) {
     if (!launching.size) { early.clear(); buffered = 0 }
     return true
   }
-  return { receive, observe }
+  return { receive, observe, owns: id => sessions.has(id) }
 }

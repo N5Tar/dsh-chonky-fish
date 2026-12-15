@@ -37,6 +37,8 @@ function timestamp({ item, section, time }, failed) {
   let label = ''
   if (failed) label = '未保存'
   else if (item.preparingWorktree) label = '准备工作树'
+  else if (item.backgroundStopping) label = '停止中'
+  else if (item.backgroundWaiting && (!item.startedAt || item.backgroundHolding && item.status === 'running')) label = '等待中'
   else if (running) label = item.status === 'cancelling' ? '停止中' : '运行中'
   else if (waiting) label = item.approvals?.length > 1 ? item.approvals.length + ' 项待确认' : '待确认'
   else if (section === 'active' && ['failed', 'unknown', 'cancelled'].includes(item.status)) label = statusLabel[item.status]
@@ -98,7 +100,7 @@ export function threadItem(entry, view, open, settle) {
   }
   button.addEventListener('click', () => open(project.id, item.id))
   row.append(button)
-  if (view.state.supportsSettlement && !draft && ['completed','failed','cancelled'].includes(item.status)) {
+  if (view.state.supportsSettlement && !item.background && !draft && ['completed','failed','cancelled'].includes(item.status)) {
     const action = element('button', '', 'settle-thread tool-icon')
     action.title = settled ? '恢复会话' : '收尾'
     action.setAttribute('aria-label', action.title + '「' + title + '」')
