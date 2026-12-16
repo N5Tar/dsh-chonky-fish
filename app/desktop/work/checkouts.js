@@ -16,14 +16,14 @@ const directoryOf = (project, row) => row?.path
   : project
 const inside = (path, root) => path === root || path.startsWith(root + '/')
 
-// Project ownership stays fixed. The selected checkout, not the sidebar's
-// project id, determines both the CLI cwd and which other turns conflict.
+// Sessions can share a checkout. Only operations that replace or remove files need it idle.
 export function checkouts({ db, transaction, directory, policy, available, push, runner, generators }) {
   const root = join(dirname(realpathSync.native(directory)), DESKTOP.files.worktrees)
   const project = db.prepare('SELECT * FROM project WHERE id=?')
   const thread = db.prepare('SELECT * FROM thread WHERE id=?')
   const checkout = db.prepare('SELECT * FROM checkout WHERE threadId=?')
   const running = db.prepare(`SELECT DISTINCT h.projectId,h.id,t.status FROM thread h JOIN turn t ON h.id=t.threadId WHERE t.status IN ${locked}`)
+  const active = db.prepare(`SELECT 1 FROM turn WHERE threadId=? AND status IN ${locked} AND (status!='background' OR ?)`)
   const busy = new Map(), reads = new Map()
   const manager = worktreeManager({ db, transaction, root, available, bind, checkFree, withProject, release: runner?.release })
   function resolve(id) {
@@ -34,23 +34,21 @@ export function checkouts({ db, transaction, directory, policy, available, push,
   function bind(path) {
     try { return bindProject(path, policy) } catch { reject(unavailable) }
   }
-  function checkFree(target, except) {
-    for (const active of running.all()) {
-      if (active.id === except) continue
-      const row = checkout.get(active.id)
+  function checkFree(target) {
+    for (const task of running.all()) {
+      const row = checkout.get(task.id)
       if (pendingTree(row) || row?.cleaned) continue
-      const other = directoryOf(project.get(active.projectId), row)
-      if (!available(other) || projectsOverlap(target, other)) reject('此目录或关联目录仍有工作在进行或待核实。')
+      const other = directoryOf(project.get(task.projectId), row)
+      if (available(other) && projectsOverlap(target, other)) reject('此目录有任务在运行，暂时无法切换分支、拉取或删除工作树。')
     }
   }
 
   function save(id, plan, binding) {
     if (binding) manager.assertOutsideRemoval(binding.path)
     const previous = checkout.get(id)
-    if ((previous?.path ?? null) !== (binding?.path ?? null)) {
-      // Never resume a process pinned to a different cwd. Keep the account
-      // check and pass the visible conversation through the normal handoff.
-      db.prepare("UPDATE providerSession SET sessionId='',seenSeq=0 WHERE threadId=?").run(id)
+    if (plan.envMode === 'worktree' || (previous?.path ?? null) !== (binding?.path ?? null)) {
+      // A new cwd needs a fresh CLI session and the normal conversation handoff.
+      db.prepare("UPDATE providerSession SET sessionId='',seenSeq=0,appliedModel='' WHERE threadId=?").run(id)
       db.prepare('DELETE FROM contextUsage WHERE threadId=?').run(id)
     }
     db.prepare(`INSERT OR REPLACE INTO checkout(threadId,id,mode,branch,isRemote,startFromOrigin,path,device,inode)
@@ -84,20 +82,31 @@ export function checkouts({ db, transaction, directory, policy, available, push,
     }
   }
 
-  function assertReady(id) {
-    if (busy.has(id)) reject('项目正在更新工作区，请稍后重试。')
+  function assertReady(projectId, threadId, sending = false) {
+    for (const op of busy.keys()) {
+      if (sending && op.path && !op.exclusive) continue
+      if (op.projectId === projectId && (!threadId || op.threadId === threadId)) reject('正在更新工作区，请稍后重试。')
+    }
+  }
+
+  function checkDirectory(path, write = false) {
+    manager.assertOutsideRemoval(path)
+    for (const op of busy.keys()) {
+      if (op.path && (write || op.exclusive) && (inside(path, op.path) || inside(op.path, path))) {
+        reject('此工作目录正在更新，请稍后重试。')
+      }
+    }
   }
 
   function plan(item, expected) {
-    assertReady(item.projectId)
+    assertReady(item.projectId, item.id, true)
     const base = resolve(item.projectId)
     const row = checkout.get(item.id)
     if (expected !== undefined && expected !== row?.id) reject(changed)
-    if (running.all().some(t => t.id === item.id && t.status !== 'background')) reject('此会话仍有工作在进行或待核实。')
+    if (active.get(item.id, 0)) reject('此会话仍有工作在进行。')
     const target = directoryOf(base, row)
-    manager.assertOutsideRemoval(target.path)
     if (row?.path && !row.cleaned && !available(target)) reject(unavailable)
-    if (!pendingTree(row) && !row?.cleaned) checkFree(target, item.id)
+    if (!pendingTree(row) && !row?.cleaned) checkDirectory(target.path)
     return { base, target, row, first: !item.turnId }
   }
 
@@ -169,7 +178,7 @@ export function checkouts({ db, transaction, directory, policy, available, push,
     }
     signal.throwIfAborted()
     if (!available(base) || !available(task.project)) reject(unavailable)
-    checkFree(task.project, task.threadId)
+    checkDirectory(task.project.path)
   }
 
   async function refs(projectId) {
@@ -185,15 +194,14 @@ export function checkouts({ db, transaction, directory, policy, available, push,
     return { git }
   }
 
-  async function change(request) {
+  async function change(request, operation) {
     const { threadId: id, type, branch, projectId } = request
     const item = thread.get(id)
-    if (!item || item.projectId !== projectId || running.all().some(t => t.id === id)) reject(changed)
+    if (!item || item.projectId !== projectId || active.get(id, 1)) reject(changed)
     const base = resolve(projectId)
     const previous = checkout.get(id)
     let next, binding, source
     if (type === 'setWorkspace') {
-      if (item.turnId) reject('首条消息发送后，工作区选择已锁定。')
       if (request.envMode === 'worktree') {
         if (request.previousThreadId) reject(changed)
         const git = await gitWorktrees(base.path)
@@ -218,18 +226,21 @@ export function checkouts({ db, transaction, directory, policy, available, push,
       if (target.path !== base.path) binding = bind(target.path)
       next = { envMode: 'local', branch }
     } else {
-      if ((pendingTree(previous) && !item.turnId) || !branch) reject('请先选择工作树的起始分支。')
+      if (!branch) reject('请选择分支。')
       const actual = await switchBranch(base.path, previous?.path, {
         branch, create: request.create, isRemote: request.isRemote,
         beforeSwitch(path) {
-          manager.assertOutsideRemoval(path)
+          checkDirectory(path, true)
           if (!available(base) || (path !== base.path && (path !== previous?.path || !available(directoryOf(base, previous))))) reject(changed)
           checkFree(bind(path))
+          operation.path = path
+          operation.exclusive = true
         },
       })
       if (actual.path !== base.path) binding = bind(actual.path)
       next = { envMode: 'local', branch: actual.branch }
     }
+    if (!operation.path && next.envMode === 'local') checkDirectory(binding?.path || base.path)
     transaction(() => {
       if (!available(base) || (binding && !available(binding)) || thread.get(id)?.projectId !== projectId ||
           checkout.get(id)?.id !== previous?.id || (source && checkout.get(source.threadId)?.id !== source.id)) reject(changed)
@@ -262,22 +273,28 @@ export function checkouts({ db, transaction, directory, policy, available, push,
     return { warning }
   }
 
-  function withProject(id, run) {
-    if (!id) reject(changed)
-    assertReady(id)
-    const done = run().finally(() => busy.delete(id))
-    busy.set(id, done)
+  function withProject(projectId, run, { threadId, path, exclusive = false } = {}) {
+    if (!projectId) reject(changed)
+    if (threadId) assertReady(projectId, threadId)
+    if (path) checkDirectory(path, true)
+    const operation = { projectId, threadId, path, exclusive }
+    const done = run(operation).finally(() => busy.delete(operation))
+    busy.set(operation, done)
     return done
   }
 
   function update(request) {
-    const id = request.projectId ?? thread.get(request.threadId)?.projectId
-    return withProject(id, () => request.type === 'deleteThread' ? remove(request) : change(request))
+    const { threadId } = request
+    const id = request.projectId ?? thread.get(threadId)?.projectId
+    if (request.type === 'deleteThread') {
+      return withProject(id, () => remove(request), { threadId, path: checkout.get(threadId)?.path, exclusive: true })
+    }
+    return withProject(id, operation => change(request, operation), { threadId })
   }
 
   // Bind every details request to a host-owned directory. Unsaved drafts
   // have no database row and may only target their selected project root.
-  function detailsContext({ projectId, threadId, workspaceId }, write = false) {
+  function detailsContext({ projectId, threadId, workspaceId }, write = false, exclusive = false) {
     const base = resolve(projectId)
     const item = thread.get(threadId)
     const row = checkout.get(threadId)
@@ -286,9 +303,9 @@ export function checkouts({ db, transaction, directory, policy, available, push,
     if (!available(target)) reject(unavailable)
     manager.assertOutsideRemoval(target.path)
     if (write) {
-      assertReady(projectId)
+      assertReady(projectId, threadId)
       if (pendingTree(row)) reject('请先创建工作树，或在当前工作副本中操作。')
-      checkFree(target)
+      if (exclusive) checkFree(target)
     }
     return { projectId, threadId, base: base.path, cwd: target.path, tree: !!row?.path, item }
   }

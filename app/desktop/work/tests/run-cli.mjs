@@ -136,7 +136,7 @@ test('both CLIs use local login locations across projects with no private copy, 
     }
     childProcess.spawnSync = (path, args) => {
       assert.equal(path, '/usr/bin/codesign')
-      assert(providers.some(provider => args.at(-1) === join(bin, provider)))
+      assert([...providers, 'custom-name'].some(provider => args.at(-1) === join(bin, provider)))
       return { status: 0 }
     }
     childProcess.spawn = (path, args, options) => {
@@ -170,10 +170,12 @@ test('both CLIs use local login locations across projects with no private copy, 
       }
     }
     assert.equal(calls.length, 4)
-    const runtime = { binaryPath: join(bin, 'codex'), homePath: join(root, 'named profile'),
+    writeFileSync(join(bin, 'custom-name'), 'test', { mode: 0o700 })
+    const runtime = { binaryPath: join(bin, 'custom-name'), homePath: join(root, 'named profile'),
       args: ['--config', 'key="two words"'], env: { CUSTOM_VALUE: 'sentinel' } }
     const custom = launchCli('codex', root, undefined, undefined, runtime)
     const call = calls.at(-1)
+    assert.equal(call.path, runtime.binaryPath)
     assert.deepEqual(call.args, ['app-server', '--stdio', ...runtime.args])
     assert.equal(call.env.CUSTOM_VALUE, 'sentinel')
     assert.equal(call.env.CODEX_HOME, runtime.homePath)

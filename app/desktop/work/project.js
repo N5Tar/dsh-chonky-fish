@@ -103,6 +103,16 @@ export function validateProject(binding, options) {
   return true
 }
 
+export function sameDirectory(left, right) {
+  if (left === right) return true
+  if (typeof left !== 'string' || !isAbsolute(left) || typeof right !== 'string' || !isAbsolute(right)) return false
+  try {
+    const a = statSync(left, { bigint: true })
+    const b = statSync(right, { bigint: true })
+    return a.isDirectory() && identity(a) === identity(b)
+  } catch { return false }
+}
+
 // Ancestors and aliases conflict even on case-insensitive or mounted volumes.
 export function projectsOverlap(left, right) {
   return overlaps(inspect(left.path, false), inspect(right.path, false))

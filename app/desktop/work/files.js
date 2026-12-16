@@ -26,9 +26,10 @@ export function projectTools({ project, policy, approve, onEvent, executable = h
     validateProject(project, policy)
     const args = [operation, project.path, project.device, project.inode, path, String(limits.maxFileBytes), String(limits.maxEntries)]
     const result = spawnSync(executable, args, {
-      env: {}, cwd: '/', input, maxBuffer: limits.maxFrameBytes, timeout: limits.cancelTimeoutMs,
+      env: {}, cwd: '/', input, maxBuffer: limits.maxFrameBytes, timeout: limits.fileHelperTimeoutMs,
     })
     if (result.status === 2) throw Object.assign(new Error(), { code: 'ENOENT' })
+    if (result.error?.code === 'ETIMEDOUT') throw new Error('文件助手响应超时。')
     if (result.status !== 0) throw new Error()
     return decoder.decode(result.stdout)
   }

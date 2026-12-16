@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { readAgentHistory } from '../codex-history.js'
 
@@ -25,7 +24,6 @@ function fixture() {
   ]
   const options = {
     sessionId: root.id, cwd: root.cwd, completedAt: 101000,
-    accountKey: createHash('sha256').update('codex:user:test').digest('hex'),
     steps: items.map((item, index) => ({ id: 's' + index, title: ['联系子智能体', '等待子智能体', '子智能体完成'][index],
       summary: item.agentPath || '', startedAt: item.startedAtMs })),
   }
@@ -37,7 +35,6 @@ function fixture() {
     options, notify(method) { assert.equal(method, 'initialized') },
     async setup(method, p) {
       if (method === 'initialize') return { userAgent: 'test' }
-      if (method === 'account/read') return { account: { type: 'chatgpt' }, userId: 'test' }
       const data = threads.get(p.threadId)
       if (method === 'thread/read') return { thread: data.thread }
       assert.equal(p.sortDirection, 'asc')
@@ -101,9 +98,6 @@ test('没有明确的同轮子会话关联时，不从历史中拼接其他回�
     change(data)
     assert.deepEqual(await data.lookup(), [], String(change))
   }
-  const { lookup, options } = fixture()
-  options.accountKey = 'other'
-  await assert.rejects(lookup(), /账号/)
 })
 
 test('复用子会话仅加载有本机记录的已完成前序轮，排除后续、不明确和未关联的轮次', async () => {

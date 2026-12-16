@@ -1,3 +1,4 @@
+import { dismissOnBackdrop, showDialog } from '../dialog.js'
 import { element } from './elements.js'
 import { icon } from './activity.js'
 import { duration } from './algorithms/turn-fold.js'
@@ -76,7 +77,8 @@ export function createBackgroundView(workspace, timeline) {
       }
     })
   }
-  details.onclick = () => { dialog.showModal(); refresh() }
+  dismissOnBackdrop(dialog)
+  details.onclick = () => { showDialog(dialog, details); refresh() }
   dialog.querySelector('header button').onclick = () => dialog.close()
   dialog.addEventListener('close', () => { cards.clear(); list.replaceChildren() })
   stop.onclick = () => workspace.action(thread.backgroundHolding ? 'cancel' : 'stopBackground',

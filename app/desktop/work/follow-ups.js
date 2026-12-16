@@ -1,4 +1,3 @@
-import { DESKTOP } from '../../../core/contracts/spec.js'
 import { now, reject } from './database.js'
 import { requiresNewTurn } from './algorithms/follow-up.js'
 
@@ -12,6 +11,12 @@ export function followUps({ db, transaction, live, push }) {
   const saveDraft = db.prepare('UPDATE thread SET draft=?,updatedAt=? WHERE id=?')
   const waiting = db.prepare("SELECT * FROM followUp WHERE turnId=? AND state='steering' ORDER BY seq")
   const stale = () => reject('本轮或待发消息已变化，请核对后再操作。')
+
+  function canSteer(thread) {
+    const task = live.get(thread.turnId)
+    return !!task && task.steer !== null && task.instanceId === thread.provider &&
+      task.model === thread.model && task.effort === thread.effort
+  }
 
   function deliver(task, item) {
     if (task.steer === undefined || task.controller.signal.aborted || live.get(task.turnId) !== task) return
@@ -32,7 +37,7 @@ export function followUps({ db, transaction, live, push }) {
   }
 
   function request({ type, mode, threadId, turnId, inputId, draft, action }) {
-    const thread = db.prepare('SELECT draft,turnId FROM thread WHERE id=?').get(threadId)
+    const thread = db.prepare('SELECT draft,turnId,coalesce(instanceId,provider) provider,model,effort FROM thread WHERE id=?').get(threadId)
     if (!thread || thread.turnId !== turnId) stale()
     const prior = get.get(inputId)
     const task = live.get(turnId)
@@ -48,7 +53,7 @@ export function followUps({ db, transaction, live, push }) {
         return { threadId, turnId }
       }
       if (action === 'promote') {
-        if (!active || prior.turnId !== turnId || prior.state !== 'queued' || requiresNewTurn(prior.text) || task.steer === null) stale()
+        if (!active || prior.turnId !== turnId || prior.state !== 'queued' || requiresNewTurn(prior.text) || !canSteer(thread)) stale()
         state.run('steering', inputId)
         return { threadId, turnId, afterCommit: () => deliver(task, prior) }
       }
@@ -76,10 +81,7 @@ export function followUps({ db, transaction, live, push }) {
       return { threadId, turnId }
     }
     if (!active || editing.get(threadId) || !draft.trim() || draft !== thread.draft || db.prepare('SELECT 1 FROM turn WHERE inputId=?').get(inputId)) stale()
-    if (db.prepare('SELECT count(*) n FROM followUp WHERE threadId=?').get(threadId).n >= DESKTOP.work.maxFollowUps) {
-      reject('待发消息已满，请先处理已有消息。')
-    }
-    const steer = mode === 'steer' && task.steer !== null && !requiresNewTurn(draft)
+    const steer = mode === 'steer' && canSteer(thread) && !requiresNewTurn(draft)
     db.prepare('INSERT INTO followUp(id,threadId,turnId,text,state) VALUES(?,?,?,?,?)')
       .run(inputId, threadId, turnId, draft, steer ? 'steering' : 'queued')
     db.prepare("UPDATE thread SET draft='',updatedAt=? WHERE id=?").run(now(), threadId)
@@ -124,5 +126,5 @@ export function followUps({ db, transaction, live, push }) {
     result.afterCommit()
     return true
   }
-  return { request, ready, receipt, settle, advance, editing: id => !!editing.get(id) }
+  return { request, ready, receipt, settle, advance, canSteer, editing: id => !!editing.get(id) }
 }

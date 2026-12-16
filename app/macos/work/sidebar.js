@@ -153,7 +153,7 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
       const { id, name } = project
       const row = element('div', '', 'scope-row')
       const locked = view.state.threads.some(t => t.projectId === id &&
-        (!!t.background || ['starting', 'running', 'waiting', 'cancelling', 'unknown'].includes(t.status)))
+        (!!t.background || ['starting', 'running', 'waiting', 'cancelling'].includes(t.status)))
       const disabled = !view.ready || view.busy
       row.append(projectOption(project, scope.has(id)),
         projectAction('project-new', '在「' + name + '」新建会话', 'new', disabled || !!project.unavailable, () => {
@@ -179,7 +179,7 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
     if (selected !== thread?.id && scope.size && !scope.has(view.project?.id)) scope.clear()
     get('choose').classList.toggle('filtered', !!scope.size)
     get('choose').disabled = !ready || busy
-    get('new').disabled = !ready || busy || !!target(view)?.unavailable
+    get('new').disabled = !ready || !!target(view)?.unavailable
     // Streaming output changes messages constantly, but rarely changes a row.
     const key = JSON.stringify([ready, busy, thread?.id, view.failed, view.drafts, state.deviceName,
       state.supportsSettlement, state.projects, state.threads.filter(t => !t.isDraft).map(t => [

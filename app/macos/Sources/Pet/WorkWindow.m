@@ -69,8 +69,10 @@ static BOOL ValidBranch(id value) {
 
 // Only registered drivers may own named provider instances.
 static BOOL ValidProviderID(id value) {
-    return ValidIdentifier(value) && [value rangeOfString:@"\\A(codex|agy|dsh|grok|cursor)(?:\\.[a-zA-Z0-9_-]+)?\\z"
-        options:NSRegularExpressionSearch].location == 0;
+    if (!ValidIdentifier(value)) return NO;
+    NSString *driver = [value componentsSeparatedByString:@"."].firstObject;
+    return CHONKYFISH_WORK_EXECUTORS[driver] != nil &&
+        [value rangeOfString:@"\\A[a-z0-9_-]+(?:\\.[a-zA-Z0-9_-]+)?\\z" options:NSRegularExpressionSearch].location == 0;
 }
 
 // Project access still uses the native chooser. The host verifies CLI signatures.
@@ -115,6 +117,7 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
         ![body[@"targetProjectId"] isEqual:body[@"projectId"]];
     if ([type isEqual:@"history"] || [type isEqual:@"historyIndex"]) return body.count == 4 && [body[@"before"] isKindOfClass:NSString.class] &&
         ([body[@"before"] isEqual:@"latest"] || [[NSUUID alloc] initWithUUIDString:body[@"before"]]);
+    if ([type isEqual:@"forkThread"]) return body.count == 4 && ValidWorkUUID(body[@"threadId"]) && ValidWorkUUID(body[@"messageId"]);
     if ([type isEqual:@"stepOutput"] || [type isEqual:@"agentThread"]) return body.count == 4 && ValidWorkUUID(body[@"messageId"]);
     if ([type isEqual:@"saveSessionDraft"] || [type isEqual:@"saveDraft"]) {
         if (!ValidDraft(body[@"draft"]) || (body[@"model"] && !ValidModelID(body[@"model"]))) return NO;
@@ -135,8 +138,9 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
         ValidDraft(body[@"draft"]) && [body[@"draft"] length] && [@[@"steer",@"queue"] containsObject:body[@"mode"]];
     if ([type isEqual:@"manageFollowUp"]) return body.count == 6 && ValidWorkUUID(body[@"inputId"]) &&
         [@[@"promote",@"remove",@"edit",@"update",@"discard"] containsObject:body[@"action"]];
-    if ([type isEqual:@"cancel"] || [type isEqual:@"stopBackground"] || [type isEqual:@"resolveUnknown"]) return body.count == 4;
+    if ([type isEqual:@"cancel"] || [type isEqual:@"stopBackground"] || [type isEqual:@"retryTurn"]) return body.count == 4;
     if ([type isEqual:@"answer"]) return body.count == 6 && ValidIdentifier(body[@"approvalId"]) && ValidIdentifier(body[@"optionId"]);
+    if ([type isEqual:@"answerQuestions"]) return body.count == 6 && ValidIdentifier(body[@"approvalId"]) && [body[@"answers"] isKindOfClass:NSArray.class];
     return NO;
 }
 
@@ -357,7 +361,6 @@ static void (^NoticeHandler)(WorkNoticeKind);
 }
 
 - (BOOL)windowShouldClose:(id)sender {
-    if ([self hasLiveWork] && !ConfirmWorkAction(@"工作仍在进行", @"关闭窗口后会继续运行。可从菜单栏重新打开工作台，处理待确认的步骤。", @"在后台继续")) return NO;
     [_dictation cancel];
     // The controller and its pipe outlive the hidden window, including any in-flight save.
     FlushWorkDrafts(^(BOOL saved) { });
@@ -552,6 +555,10 @@ static void (^NoticeHandler)(WorkNoticeKind);
     if (![thread[@"status"] isEqual:@"waiting"] || ![thread[@"turnId"] isEqual:request[@"turnId"]]) return NO;
     for (NSDictionary *approval in thread[@"approvals"]) {
         if (![approval[@"id"] isEqual:request[@"approvalId"]]) continue;
+        if ([request[@"type"] isEqual:@"answerQuestions"]) {
+            NSArray *questions = approval[@"questions"], *answers = request[@"answers"];
+            return questions.count && (!answers.count || answers.count == questions.count);
+        }
         for (NSDictionary *option in approval[@"options"]) if ([option[@"id"] isEqual:request[@"optionId"]]) return YES;
     }
     return NO;
@@ -671,9 +678,12 @@ static void (^NoticeHandler)(WorkNoticeKind);
         readDetails = [@[@"info", @"patch", @"runtime", @"shortcuts"] containsObject:body[@"input"][@"action"]];
     }
     BOOL readProviders = [type isEqual:@"providerSettings"] && [@[@"read", @"usage"] containsObject:body[@"input"][@"action"]];
+    // A draft save may finish after the user switches windows.
+    BOOL starting = [type isEqual:@"startTurn"] || [type isEqual:@"retryTurn"];
+    BOOL delivery = starting || [@[@"followUp", @"cancel", @"stopBackground"] containsObject:type];
     BOOL passive = readProviders || readDetails || scan || [type isEqual:@"snapshot"] || [type isEqual:@"loadRefs"] || [type isEqual:@"loadModels"] || [type isEqual:@"refreshModels"] || [type isEqual:@"saveSessionDraft"] ||
         [type isEqual:@"saveDraft"] || [type isEqual:@"history"] || [type isEqual:@"stepOutput"] || [type isEqual:@"agentThread"];
-    if ((_disconnected && ![type isEqual:@"snapshot"]) || (!passive && (_quitting || !self.isForeground))) {
+    if ((_disconnected && ![type isEqual:@"snapshot"]) || (!passive && (_quitting || (!delivery && !self.isForeground)))) {
         [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":_disconnected ? @"请先重新连接工作台。" : @"请在工作台前台操作。"}];
         return;
     }
@@ -713,7 +723,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
     } else if ([type isEqual:@"setSettled"]) {
         NSDictionary *thread = [self thread:body[@"threadId"]];
         if (thread[@"isDraft"] != (__bridge id)kCFBooleanFalse || !ValidWorkUUID(thread[@"turnId"]) ||
-            ![@[@"idle", @"completed", @"failed", @"cancelled"] containsObject:thread[@"status"]]) {
+            ![@[@"idle", @"completed", @"failed", @"cancelled", @"unknown"] containsObject:thread[@"status"]]) {
             [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"只能收尾或恢复已发送且空闲的会话。"}];
             return;
         }
@@ -721,7 +731,6 @@ static void (^NoticeHandler)(WorkNoticeKind);
         NSDictionary *thread = [self thread:body[@"threadId"]];
         NSString *previous = body[@"previousThreadId"];
         if (![thread[@"projectId"] isEqual:body[@"projectId"]] ||
-            ([type isEqual:@"setWorkspace"] && ![thread[@"isDraft"] isEqual:@YES]) ||
             (previous.length && ![[self thread:previous][@"projectId"] isEqual:body[@"projectId"]])) {
             [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"工作区已变化，请重新选择。"}];
             return;
@@ -732,7 +741,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
             [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"草稿已变化，请重新选择。"}];
             return;
         }
-    } else if ([type isEqual:@"startTurn"]) {
+    } else if (starting) {
         NSDictionary *thread = [self thread:body[@"threadId"]];
         NSString *provider = thread[@"provider"];
         if (!ValidWorkUUID(thread[@"projectId"])) {
@@ -740,11 +749,8 @@ static void (^NoticeHandler)(WorkNoticeKind);
             return;
         }
         NSString *driver = [provider componentsSeparatedByString:@"."].firstObject;
-        if (!(([driver isEqual:@"codex"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_CODEX]) ||
-              ([driver isEqual:@"dsh"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_DSH]) ||
-              ([driver isEqual:@"cursor"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_CURSOR]) ||
-              ([driver isEqual:@"grok"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_GROK]) ||
-              ([driver isEqual:@"agy"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_AGY]))) {
+        NSString *plugin = CHONKYFISH_WORK_EXECUTORS[driver];
+        if (!plugin || ![PetHostProcess.shared isPluginActive:plugin]) {
             [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"该执行器未启用，请在插件管理中检查。"}];
             return;
         }
@@ -756,14 +762,9 @@ static void (^NoticeHandler)(WorkNoticeKind);
         turn[@"expectedEffort"] = thread[@"effort"] ?: @"";
         if (ValidWorkUUID(thread[@"workspaceId"])) turn[@"expectedWorkspaceId"] = thread[@"workspaceId"];
         body = turn;
-    } else if ([type isEqual:@"answer"] && ![self canAnswer:body]) {
+    } else if (([type isEqual:@"answer"] || [type isEqual:@"answerQuestions"]) && ![self canAnswer:body]) {
         [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"这项确认已失效，请刷新工作台。"}];
         return;
-    } else if ([type isEqual:@"resolveUnknown"]) {
-        NSDictionary *thread = [self thread:body[@"threadId"]];
-        allowed = [thread[@"status"] isEqual:@"unknown"] && [thread[@"turnId"] isEqual:body[@"turnId"]] &&
-            ConfirmWorkAction(@"已核实这轮工作停止了吗？",
-                @"请先确认原执行器已经停止，并检查项目文件。解除占用后可以再次发送，已发生的文件改动会保留。", @"已核实，解除占用");
     } else if ([type isEqual:@"setNotice"] && ![body[@"level"] isEqual:@"off"]) {
         if (PetHostProcess.shared.isCompanionReadOnly || ![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_NOTICE]) {
             [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"当前无法启用工作提醒。"}];
@@ -774,12 +775,12 @@ static void (^NoticeHandler)(WorkNoticeKind);
             [INFocusStatusCenter.defaultCenter requestAuthorizationWithCompletionHandler:nil];
         }
     }
-    if (!allowed || (!passive && (_quitting || _disconnected || !self.isForeground))) {
+    if (!allowed || (!passive && (_quitting || _disconnected || (!delivery && !self.isForeground)))) {
         [self respond:@{@"requestId":identifier, @"ok":@NO, @"cancelled":@YES, @"error":@"已取消操作"}];
         return;
     }
     if (self == CurrentWork && WorkEnabled() && [_web.URL isEqual:_document]) {
-        if ([type isEqual:@"startTurn"]) [_pendingStarts addObject:identifier];
+        if (starting) [_pendingStarts addObject:identifier];
         [_host send:body];
     }
 }
@@ -805,7 +806,7 @@ void CloseWorkWindow(void) {
 
 BOOL ConfirmWorkQuit(void) {
     if ([CurrentWork hasLiveWork] &&
-        !ConfirmWorkAction(@"还有工作正在进行", @"退出会请求停止所有工作并保存草稿。无法确认是否停止的任务，下次打开时需要核实结果。", @"停止工作并退出")) return NO;
+        !ConfirmWorkAction(@"还有工作正在进行", @"退出会请求停止所有工作并保存草稿。未确认停止的任务会显示为「结果未知」。", @"停止工作并退出")) return NO;
     CurrentWork.quitting = YES;
     return YES;
 }

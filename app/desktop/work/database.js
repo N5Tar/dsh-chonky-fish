@@ -8,7 +8,7 @@ import { acquireDesktopLock } from '../plugin-host.js'
 
 export class WorkError extends Error {}
 export function reject(message) { throw new WorkError(message) }
-export const locked = "('starting','running','waiting','cancelling','background','unknown')"
+export const locked = "('starting','running','waiting','cancelling','background')"
 export const now = () => new Date().toISOString()
 
 export function openDatabase(directory) {
@@ -49,7 +49,7 @@ export function openDatabase(directory) {
       ) STRICT;
       CREATE TABLE thread(
         id TEXT PRIMARY KEY, projectId TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
-        provider TEXT NOT NULL CHECK(provider IN ('codex', 'agy')),
+        provider TEXT NOT NULL,
         draft TEXT NOT NULL DEFAULT '', updatedAt TEXT NOT NULL
       ) STRICT;
     `)
@@ -105,11 +105,11 @@ export function openDatabase(directory) {
         CHECK(effort='' OR (provider='codex' AND model!=''));
     `)
     if (version < 6) db.exec(`
-      ALTER TABLE turn ADD COLUMN provider TEXT CHECK(provider IN ('codex','agy'));
+      ALTER TABLE turn ADD COLUMN provider TEXT;
       UPDATE turn SET provider=(SELECT provider FROM thread WHERE id=turn.threadId);
       CREATE TABLE providerSession(
         threadId TEXT NOT NULL REFERENCES thread(id) ON DELETE CASCADE,
-        provider TEXT NOT NULL CHECK(provider IN ('codex','agy')),
+        provider TEXT NOT NULL,
         sessionId TEXT NOT NULL, accountKey TEXT, seenSeq INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(threadId,provider)
       ) STRICT;
@@ -120,7 +120,7 @@ export function openDatabase(directory) {
       ALTER TABLE thread DROP COLUMN accountKey;
     `)
     // Pre-v7 CLI history contains the workbench's old tool restrictions. Start
-    // clean on the next explicit send, retaining account pins and local history.
+    // clean on the next explicit send, retaining local history.
     if (version < 7) db.exec("UPDATE providerSession SET sessionId='',seenSeq=0")
     // Pre-v8 steps may only have a title. Never infer historical tool output.
     if (version < 8) db.exec(`
@@ -209,7 +209,7 @@ export function openDatabase(directory) {
         provider TEXT NOT NULL, sessionId TEXT NOT NULL, accountKey TEXT, seenSeq INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(threadId,provider)
       ) STRICT;
-      INSERT INTO instanceSession SELECT * FROM providerSession;
+      INSERT INTO instanceSession SELECT threadId,provider,sessionId,accountKey,seenSeq FROM providerSession;
       DROP TABLE providerSession;
       ALTER TABLE instanceSession RENAME TO providerSession;
       CREATE TABLE IF NOT EXISTS workProvider(id TEXT PRIMARY KEY, config TEXT NOT NULL, secrets BLOB) STRICT;
@@ -229,14 +229,15 @@ export function openDatabase(directory) {
       ) STRICT;
       CREATE TABLE IF NOT EXISTS textTask(task TEXT PRIMARY KEY, provider TEXT NOT NULL, model TEXT NOT NULL) STRICT;
     `)
-    // SQLite cannot alter a CHECK in place. Preserve rowids (timeline order),
-    // child references and secondary indexes throughout the single transaction.
-    if (version < 19) {
-      db.exec('CREATE TABLE IF NOT EXISTS usagePreferences(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL) STRICT')
+    if (version < 19) db.exec('CREATE TABLE IF NOT EXISTS usagePreferences(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL) STRICT')
+    // The request boundary checks the current registry. A stored driver ID is history,
+    // including IDs of plugins that are no longer installed. Remove the old closed list
+    // while preserving rowids (timeline order), child references and secondary indexes.
+    if (version > 0 && version < 23) {
       for (const table of ['thread', 'turn']) {
         const { sql } = db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(table)
         const indices = db.prepare("SELECT sql FROM sqlite_schema WHERE type='index' AND tbl_name=? AND sql IS NOT NULL").all(table)
-        const expanded = sql.replace(/'codex',\s*'agy'(?:,\s*'dsh',\s*'grok')?\)/g, "'codex','agy','dsh','grok','cursor')")
+        const expanded = sql.replace(/\s+CHECK\s*\(\s*provider\s+IN\s*\([^)]+\)\s*\)/i, '')
         if (expanded === sql) continue
         db.exec(expanded.replace(/^CREATE TABLE [^(]+/, 'CREATE TABLE expanded'))
         const columns = db.prepare('PRAGMA table_info(' + table + ')').all().map(c => c.name).join(',')
@@ -246,11 +247,58 @@ export function openDatabase(directory) {
       }
       if (db.prepare('PRAGMA foreign_key_check').get()) reject('工作库迁移后引用异常。')
     }
+    if (version < 20) db.exec(`
+      CREATE TABLE IF NOT EXISTS threadFork(
+        threadId TEXT PRIMARY KEY REFERENCES thread(id) ON DELETE CASCADE,
+        sourceThreadId TEXT NOT NULL, rootThreadId TEXT NOT NULL, turnId TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS forkHistory(
+        threadId TEXT NOT NULL REFERENCES thread(id) ON DELETE CASCADE,
+        turnId TEXT NOT NULL REFERENCES turn(id) ON DELETE CASCADE,
+        PRIMARY KEY(threadId,turnId)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS inherited_turn ON forkHistory(turnId);
+      CREATE TABLE IF NOT EXISTS nativeTurn(
+        turnId TEXT PRIMARY KEY REFERENCES turn(id) ON DELETE CASCADE,
+        sessionId TEXT NOT NULL, nativeId TEXT NOT NULL, accountKey TEXT, cwd TEXT NOT NULL
+      ) STRICT;
+    `)
+    // Existing native sessions already have a model. Seed the local selection
+    // so the first resume after upgrading does not configure it again.
+    if (version < 21 && !db.prepare('PRAGMA table_info(providerSession)').all().some(c => c.name === 'appliedModel')) db.exec(`
+      ALTER TABLE providerSession ADD COLUMN appliedModel TEXT NOT NULL DEFAULT '';
+      UPDATE providerSession SET appliedModel=t.model FROM thread t
+      WHERE t.id=providerSession.threadId AND coalesce(t.instanceId,t.provider)=providerSession.provider
+        AND providerSession.sessionId<>'';
+    `)
+    // Only a live adapter can suggest retrying a completed turn. Never infer status from stored prose.
+    if (version < 23 && !db.prepare('PRAGMA table_info(turn)').all().some(c => c.name === 'retrySuggested')) {
+      db.exec('ALTER TABLE turn ADD COLUMN retrySuggested INTEGER NOT NULL DEFAULT 0')
+    }
+    if (version < 24) {
+      // A thread's current picker cannot tell us which model produced a past reply.
+      const columns = new Set(db.prepare('PRAGMA table_info(turn)').all().map(c => c.name))
+      if (!columns.has('selectedModel')) db.exec('ALTER TABLE turn ADD COLUMN selectedModel TEXT')
+      if (!columns.has('forkHandoffFrom')) db.exec('ALTER TABLE turn ADD COLUMN forkHandoffFrom TEXT')
+    }
+    db.exec(`
+      -- Transfer storage ownership before the existing cascading delete. Only
+      -- shared turns survive. No provider session, draft, or task changes hands.
+      CREATE TEMP TRIGGER retain_fork_history BEFORE DELETE ON thread
+      WHEN EXISTS(SELECT 1 FROM turn t JOIN forkHistory h ON h.turnId=t.id WHERE t.threadId=OLD.id)
+      BEGIN
+        UPDATE turn SET threadId=(SELECT threadId FROM forkHistory WHERE turnId=turn.id LIMIT 1)
+          WHERE threadId=OLD.id AND EXISTS(SELECT 1 FROM forkHistory WHERE turnId=turn.id);
+        UPDATE message SET threadId=(SELECT threadId FROM turn WHERE id=message.turnId)
+          WHERE threadId=OLD.id AND EXISTS(SELECT 1 FROM forkHistory WHERE turnId=message.turnId);
+        DELETE FROM forkHistory WHERE (threadId,turnId) IN (SELECT threadId,id FROM turn);
+      END;
+    `)
     if (version < DESKTOP.work.schema) db.exec(`PRAGMA user_version = ${DESKTOP.work.schema}`)
     // Crash recovery is a view-only transition. Replaying a prompt or old approval is unsafe.
     db.exec(`
       CREATE INDEX IF NOT EXISTS turn_thread ON turn(threadId);
-      UPDATE turn SET status='unknown',error='连接已中断，请核实上次执行的结果。'
+      UPDATE turn SET status='unknown',error='连接已中断，上次执行结果未知。'
         WHERE status IN ('starting','running','waiting','cancelling');
       UPDATE turn SET status='cancelled',error='执行器已断开，后台任务未恢复。' WHERE status='background';
       UPDATE message SET status='failed' WHERE status='running';

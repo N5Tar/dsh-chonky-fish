@@ -55,3 +55,5 @@ export function prepaid(result) {
   if (!balances.length) throw new Error()
   return { available: result.is_available === true, balances }
 }
+
+export function usedPercent(windows) { return windows?.map(item => 100 - item.remaining) }

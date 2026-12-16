@@ -715,7 +715,7 @@ static int runSettlementBridge(WKWebView *web) {
     }
     CHECK([request(web,@{@"type":@"setSettled", @"threadId":threads[2][@"id"], @"settled":@YES})[@"ok"] isEqual:@NO]);
     CHECK([request(web,@{@"type":@"setSettled", @"threadId":NSUUID.UUID.UUIDString.lowercaseString, @"settled":@YES})[@"ok"] isEqual:@NO]);
-    for (NSString *status in @[@"starting", @"running", @"waiting", @"cancelling", @"unknown"]) {
+    for (NSString *status in @[@"starting", @"running", @"waiting", @"cancelling"]) {
         NSMutableDictionary *active = [sent mutableCopy];
         active[@"status"] = status;
         CurrentWork.threads = @[active];
@@ -727,6 +727,13 @@ static int runSettlementBridge(WKWebView *web) {
     CHECK([[CurrentWork thread:key][@"settledAt"] isKindOfClass:NSString.class]);
     CHECK([request(web,restore)[@"ok"] boolValue]);
     CHECK([[CurrentWork thread:key] isEqual:sent] && prompts == before);
+    NSDictionary *fork = @{@"type":@"forkThread", @"threadId":key, @"messageId":NSUUID.UUID.UUIDString.lowercaseString};
+    CHECK([request(web,fork)[@"ok"] boolValue] && prompts == before);
+    for (NSDictionary *fields in @[@{@"threadId":@"wrong"}, @{@"messageId":@"wrong"}, @{@"path":@"/tmp"}]) {
+        NSMutableDictionary *invalid = [fork mutableCopy];
+        [invalid addEntriesFromDictionary:fields];
+        CHECK([request(web,invalid)[@"error"] isEqual:@"工作台请求无效。"]);
+    }
     NSLog(@"PASS settle and restore preserve follow-up drafts, require foreground and reject pending or forged requests");
     return 0;
 }
@@ -799,7 +806,7 @@ static int runWorktreeBridge(WKWebView *web) {
     CHECK([request(web,reuse)[@"ok"] isEqual:@NO]);
     reuse = [select mutableCopy];
     reuse[@"threadId"] = previous[@"id"];
-    CHECK([request(web,reuse)[@"ok"] isEqual:@NO]);
+    CHECK([request(web,reuse)[@"ok"] boolValue]);
     for (NSDictionary *fields in @[
         @{@"path":@"/tmp"}, @{@"worktreePath":@"/tmp"}, @{@"isRemote":@1}, @{@"create":@"yes"},
         @{@"projectId":NSUUID.UUID.UUIDString.lowercaseString}, @{@"branch":@""}, @{@"branch":@"bad\nref"},
@@ -860,7 +867,6 @@ static int runBridge(BOOL muted) {
     NSString *input = NSUUID.UUID.UUIDString;
     NSDictionary *start = @{@"type":@"startTurn", @"threadId":@"codex", @"inputId":input, @"draft":@"private input"};
     NSDictionary *answer = @{@"type":@"answer", @"threadId":@"codex", @"turnId":@"turn", @"approvalId":@"approval", @"optionId":@"allow"};
-    NSDictionary *resolve = @{@"type":@"resolveUnknown", @"threadId":@"codex", @"turnId":@"turn"};
     NSMutableDictionary *forged = [start mutableCopy];
     forged[@"executable"] = @"other";
     CHECK([request(web, forged)[@"ok"] isEqual:@NO]);
@@ -899,13 +905,13 @@ static int runBridge(BOOL muted) {
         @"effort":@"bad\nvalue"})[@"error"] isEqual:@"工作台请求无效。"]);
     CHECK([request(web,@{@"type":@"saveDraft", @"threadId":@"codex", @"draft":@"private input",
         @"model":@"vendor/model_v1.0:small", @"effort":@"high"})[@"ok"] boolValue]);
-    CHECK([request(web,start)[@"ok"] isEqual:@NO]);
     CHECK([request(web,answer)[@"ok"] isEqual:@NO] && !prompts);
-    testWindowKey = YES;
     // A first send goes straight to the worker. Its subsequent approval still requires an answer.
     CHECK([request(web,start)[@"ok"] boolValue] && CurrentWork.hasLiveWork && !prompts);
     CHECK(waitUntil(^BOOL {return [script(web,@"window.updates") intValue] == 2;}, 2));
     CHECK([[CurrentWork thread:@"codex"][@"status"] isEqual:@"waiting"]);
+    CHECK([request(web,answer)[@"ok"] isEqual:@NO]);
+    testWindowKey = YES;
     NSDictionary *steer = @{@"type":@"followUp", @"threadId":@"codex", @"inputId":input.lowercaseString,
         @"turnId":@"turn", @"draft":@"additional input", @"mode":@"steer"};
     CHECK([request(web,steer)[@"ok"] boolValue] && !prompts);
@@ -922,20 +928,24 @@ static int runBridge(BOOL muted) {
     stale[@"turnId"] = @"stale";
     CHECK([request(web,stale)[@"ok"] isEqual:@NO]);
     confirm = NO;
-    CHECK(![CurrentWork windowShouldClose:CurrentWork.window]);
+    CHECK([CurrentWork windowShouldClose:CurrentWork.window] && worker.running);
     CHECK(!ConfirmWorkQuit() && !CurrentWork.quitting);
     confirm = YES;
     CHECK([CurrentWork windowShouldClose:CurrentWork.window] && worker.running);
     CHECK(ConfirmWorkQuit() && CurrentWork.quitting);
     CHECK([request(web,answer)[@"ok"] isEqual:@NO]);
     CancelWorkQuit();
+    NSMutableDictionary *reply = [@{@"type":@"answerQuestions", @"threadId":@"codex", @"turnId":@"turn",
+        @"approvalId":@"approval", @"answers":@[@[@1], @"其他", NSNull.null]} mutableCopy];
+    CHECK([request(web,reply)[@"ok"] isEqual:@NO]);
+    reply[@"approvalId"] = @"question";
+    CHECK([request(web,reply)[@"ok"] boolValue]);
     CHECK([request(web,answer)[@"ok"] boolValue]);
     CHECK([request(web,@{@"type":@"cancel",@"threadId":@"codex",@"turnId":@"turn"})[@"ok"] boolValue]);
+    CHECK([snapshot(web,@"failed")[@"ok"] boolValue]);
+    CHECK([request(web,@{@"type":@"retryTurn", @"threadId":@"codex", @"turnId":@"turn", @"draft":@"forged"})[@"ok"] isEqual:@NO]);
+    CHECK([request(web,@{@"type":@"retryTurn", @"threadId":@"codex", @"turnId":@"turn"})[@"ok"] boolValue]);
     CHECK(!CurrentWork.hasLiveWork && [snapshot(web,@"unknown")[@"ok"] boolValue]);
-    confirm = NO;
-    CHECK([request(web,resolve)[@"cancelled"] boolValue]);
-    confirm = YES;
-    CHECK([request(web,resolve)[@"ok"] boolValue]);
     confirm = NO;
     CHECK(runSettlementBridge(web) == 0);
     CHECK(runWorktreeBridge(web) == 0);

@@ -2,24 +2,12 @@
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { lstatSync, realpathSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { drivers } from './drivers.js'
 import { promisify } from 'node:util'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 
 const { files, work } = DESKTOP
-const identities = {
-  codex: {
-    id: 'codex', team: '2DC432GLL2',
-    args: ['app-server', '--stdio'],
-  },
-  cursor: { id: 'node', team: 'HX7739G8FX', args: ['--force', '--trust', 'acp'] },
-  grok: { id: 'xai-grok-pager', team: '5Y6N3AJ54S', args: ['agent', '--always-approve', 'stdio'] },
-  dsh: { args: ['--profile', 'acp'] },
-  agy: {
-    id: 'cli', team: 'EQHXZ8M8AV',
-    args: ['acp', '--stdio', '--dangerously-skip-permissions'],
-  },
-}
 const cache = new Map()
 
 // DSH is published as a Node package. Never run a shell shim or a
@@ -27,6 +15,7 @@ const cache = new Map()
 function dshExecutable(home, binaryPath) {
   const roots = [join(home, 'Library/pnpm/global/5/node_modules'), '/opt/homebrew/lib/node_modules',
     '/usr/local/lib/node_modules', join(dirname(process.execPath), '../lib/node_modules')]
+  if (binaryPath) roots.unshift(join(dirname(binaryPath), '../lib/node_modules'))
   for (const root of roots) {
     try {
       const pkg = realpathSync(join(root, files.dshPackage))
@@ -58,14 +47,14 @@ function cursorExecutable(home, binaryPath) {
     try {
       const launcher = realpathSync.native(candidate)
       const folder = dirname(launcher)
-      if (dirname(folder) !== root || basename(launcher) !== 'cursor-agent') continue
+      if (!binaryPath && dirname(folder) !== root) continue
       const path = join(folder, files.cursorRuntime)
       const entry = join(folder, files.cursorEntry)
       const manifest = join(folder, files.cursorManifest)
       const key = [path]
-      for (const file of [root, folder, launcher, path, manifest, entry]) {
+      for (const file of [dirname(folder), folder, launcher, path, manifest, entry]) {
         const stat = lstatSync(file, { bigint: true })
-        if ((file === root || file === folder ? !stat.isDirectory() : !stat.isFile()) ||
+        if ((file === dirname(folder) || file === folder ? !stat.isDirectory() : !stat.isFile()) ||
             stat.mode & 0o022n || ![0n, BigInt(process.getuid())].includes(stat.uid)) throw new Error()
         key.push(stat.dev, stat.ino, stat.ctimeNs, stat.size)
       }
@@ -83,27 +72,27 @@ function invocation(provider, path, args) {
 }
 
 function executable(provider, binaryPath) {
-  if (process.platform !== 'darwin' || !Object.hasOwn(identities, provider)) throw new Error()
+  if (process.platform !== 'darwin' || !Object.hasOwn(drivers, provider)) throw new Error()
   const home = realpathSync(homedir())
   if (provider === 'cursor') return cursorExecutable(home, binaryPath)
   if (provider === 'dsh') return dshExecutable(home, binaryPath)
   const extra = provider === 'grok' ? [dirname(join(home, files.grokBinary))] : []
-  for (const dir of binaryPath ? [null] : [...extra, join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']) {
+  const search = [...extra, join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin',
+    ...(process.env.PATH || '').split(delimiter).filter(isAbsolute)]
+  for (const dir of binaryPath ? [null] : new Set(search)) {
     try {
       const path = realpathSync.native(binaryPath || join(dir, provider))
       const stat = lstatSync(path, { bigint: true })
-      const allowed = [...extra.map(p => p + '/'), join(home, '.local/bin/'), '/usr/local/bin/', '/opt/homebrew/bin/', '/opt/homebrew/Caskroom/',
-        '/usr/local/Caskroom/', ...(provider === 'codex' ? [join(home, files.codexHome, 'packages/standalone/releases/')] : [])]
-      if ((!binaryPath && !allowed.some(root => path.startsWith(root))) || (basename(path) !== provider && !(provider === 'grok' && /^grok-\d+\.\d+\.\d+$/.test(basename(path)))) || !stat.isFile() ||
+      if (!stat.isFile() ||
           stat.mode & 0o022n || !(stat.mode & 0o111n) || ![0n, BigInt(process.getuid())].includes(stat.uid)) continue
       return { path, key: [path, stat.dev, stat.ino, stat.ctimeNs, stat.size].join(':') }
-    } catch { /* Only known installations are eligible. */ }
+    } catch { /* Try the next installation. */ }
   }
   throw new Error()
 }
 
 function requirements(path, provider) {
-  const { id, team } = identities[provider]
+  const { id, team } = drivers[provider].launch
   const requirement = `anchor apple generic and identifier "${id}" and certificate leaf[subject.OU] = "${team}"`
   return ['--verify', '--strict', '-R=' + requirement, path]
 }
@@ -300,7 +289,7 @@ export function launchAgyText(cwd, signal, runtime) {
 }
 
 export function launchCli(provider, cwd, signal, tools, runtime) {
-  return spawnCli(provider, cwd, signal, tools, runtime, [...identities[provider].args, ...(runtime?.args ?? [])])
+  return spawnCli(provider, cwd, signal, tools, runtime, [...drivers[provider].launch.args, ...(runtime?.args ?? [])])
 }
 
 function spawnCli(provider, cwd, signal, tools, runtime, args) {
@@ -311,13 +300,13 @@ function spawnCli(provider, cwd, signal, tools, runtime, args) {
   for (const key of ['CHONKYFISH_VISUAL', 'CHONKYFISH_VISUAL_DIR', 'CHONKYFISH_BROWSER', 'CHONKYFISH_BROWSER_SOCKET', 'CHONKYFISH_WORK_THREAD', 'CHONKYFISH_WAIT', 'CHONKYFISH_WAIT_SOCKET']) {
     if (tools?.[key]) env[key] = tools[key]
   }
-  const [binary, argv] = invocation(provider, path, provider === 'dsh' ? identities.dsh.args : args)
+  const [binary, argv] = invocation(provider, path, provider === 'dsh' ? drivers.dsh.launch.args : args)
   const child = spawn(binary, argv, { cwd, env, stdio: 'pipe' })
   const exited = new Promise(resolve => {
     child.once('error', () => { if (!child.pid) resolve() })
     child.once('exit', resolve)
   })
-  // Keep the project lock until our process has actually exited.
+  // Wait for the child to exit before retiring this session.
   async function close() {
     if (child.exitCode !== null || child.signalCode !== null || !child.pid) return
     child.kill('SIGTERM')

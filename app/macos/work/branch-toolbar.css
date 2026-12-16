@@ -14,7 +14,6 @@
 #branchPicker { margin-left: auto; }
 #branchToolbar svg, #projects .worktree-indicator svg { width: 14px; height: 14px; }
 #branchToolbar .caret { width: 12px; height: 12px; }
-#workspacePicker.locked .caret { display: none; }
 #workspaceIcon, .worktree-indicator { display: inline-flex; align-items: center; flex: none; }
 .worktree-indicator { color: var(--cf-pond); }
 #workspaceMenu, #branchMenu { max-height: calc(100dvh - 16px); background: var(--cf-surface-solid); }
@@ -53,5 +52,5 @@
   #branchToolbar:not([hidden]) ~ #privacy { display: none; }
 }
 @container (max-width: 350px) {
-  #workspacePicker:not(.locked) #workspaceLabel { display: none; }
+  #workspacePicker #workspaceLabel { display: none; }
 }

@@ -119,7 +119,7 @@ test('工作页使用本机资源和严格 CSP，审阅与发送仅经专有桥�
     assert.ok(html.includes(`maxlength="${DESKTOP.work.maxDraftChars}"`))
     assert.match(html, /使用本机 CLI 登录状态/)
     assert.doesNotMatch(html, /暂时不能发送或执行|执行器尚未通过|隔离登录|写入需确认|npm run|navigator\.clipboard\??\.read/)
-    for (const id of ['send', 'cancel', 'notice', 'approvals', 'resolve', 'review', 'refresh']) assert.ok(html.includes('id="' + id + '"'))
+    for (const id of ['send', 'cancel', 'notice', 'approvals', 'review', 'refresh']) assert.ok(html.includes('id="' + id + '"'))
     for (const layout of ['inline', 'split', 'full']) assert.ok(html.includes('data-layout="' + layout + '"'))
     assert.match(html, /window\.flushWorkDrafts/)
     assert.match(html, /本机 CLI · 默认全权限/)
@@ -183,9 +183,9 @@ test('跨项目会话列表保留待审批和已完成项，运行按开始时�
   assert.deepEqual(ids(search(['q'])), [])
 })
 
-test('收尾和恢复以点击的会话为准，保留当前选择及输入，拒绝草稿、执行中和待核实的会话', () => {
+test('收尾和恢复以点击的会话为准，保留当前选择及输入，拒绝草稿和执行中的会话', () => {
   const b = { ...thread('b'), projectId: 'q', status: 'completed' }
-  const blocked = ['running', 'waiting', 'unknown'].map(status => ({ ...thread(status), status }))
+  const blocked = ['running', 'waiting'].map(status => ({ ...thread(status), status }))
   const { model, sent, reply, state } = fixture({ supportsSettlement: true, projects: [project, secondProject],
     threads: [thread('a'), b, { ...thread('d'), isDraft: true }, ...blocked] })
   for (const threadId of ['missing', 'd', ...blocked.map(row => row.id)]) model.action('setSettled', { threadId, settled: true })
@@ -372,7 +372,7 @@ test('模型和 CLI 一起保存，切换分组不能串用同名 ID，迟到回
     agy: { available: true, modelsStatus: 'ready', models: [{ id: 'pro' }, { id: 'fast' }] },
   } })
   model.action('setModel', { provider: 'codex', model: 'fast' })
-  assert.equal(model.view().thread.model, '')
+  assert.equal(model.view().thread.model, 'fast')
   model.action('setModel', { provider: 'codex', model: 'pro' })
   assert.equal(sent.length, 0)
   model.editDraft('处理文档')
@@ -415,8 +415,9 @@ test('快速调整强度时保留最新选择，旧回执不能覆盖或提前�
   const first = sent.shift()
   assert.equal(first.effort, 'low')
   pick('medium')
-  pick('high')
   pick('unsupported')
+  assert.equal(model.view().thread.effort, 'unsupported')
+  pick('high')
   model.action('startTurn')
   state.threads = [savedDraft(first)]
   reply(first)
@@ -522,8 +523,13 @@ test('首发取消保留原稿，重试沿用 ID，受理期间写下的后续�
   assert.equal(model.view().draft, '下一条')
   model.action('setModel', { provider: 'agy', model: '' })
   model.action('moveSessionDraft', 'q')
-  assert.equal(model.view().thread.provider, 'codex')
+  assert.equal(model.view().thread.provider, 'agy')
   assert.equal(sent.length, 0)
+  model.save()
+  const change = sent.shift()
+  assert.equal(change.provider, 'agy')
+  Object.assign(state.threads[0], { provider: 'agy', model: '' })
+  reply(change)
 })
 
 test('切换线程、连续修改、延迟或重复回执时保留本地新草稿与当前选中项', async () => {
@@ -537,6 +543,10 @@ test('切换线程、连续修改、延迟或重复回执时保留本地新草�
   model.select('p', 'a')
   assert.equal(model.view().draft, '第二版')
   const closing = model.flush()
+  const other = sent.shift()
+  assert.equal(other.threadId, 'b')
+  state.threads[1].draft = other.draft
+  reply(other, { threadId: 'b' })
   state.threads[0].draft = '第一版'
   reply(first, { threadId: 'a' })
   assert.equal(model.view().draft, '第二版')
@@ -547,10 +557,6 @@ test('切换线程、连续修改、延迟或重复回执时保留本地新草�
   reply(first, { state: { projects: [], threads: [] } })
   state.threads[0].draft = '第二版'
   reply(second)
-  const other = sent.shift()
-  assert.equal(other.threadId, 'b')
-  state.threads[1].draft = other.draft
-  reply(other, { threadId: 'b' })
   assert.equal(model.view().thread.id, 'a')
   assert.equal(model.view().draft, '第三版')
   const last = sent.shift()
@@ -617,6 +623,33 @@ function execution() {
   }
   return { ...context, current, other, push }
 }
+
+test('同目录发送独立受理，旧回执不能覆盖新状态，新会话继承未加载到的模型', () => {
+  const { model, state, sent, reply } = execution()
+  state.providers.agy.available = true
+  Object.assign(state.threads[0], { draft: '一', model: 'saved' })
+  Object.assign(state.threads[1], { draft: '二' })
+  model.receive({ type: 'update', state: structuredClone(state) })
+  model.action('startTurn')
+  const a = sent.shift()
+  model.action('newSession')
+  assert.equal(model.view().thread.model, 'saved')
+  model.select('p', 'b')
+  assert(model.view().canSend)
+  model.action('startTurn')
+  const b = sent.shift()
+  assert.equal(a.threadId, 'a')
+  assert.equal(b.threadId, 'b')
+  const earlier = structuredClone(state)
+  earlier.revision = 2
+  state.revision = 3
+  for (const row of state.threads) Object.assign(row, { status: 'running', draft: '', turnId: row.id + '-turn' })
+  reply(b)
+  reply(a, { state: earlier })
+  assert.equal(model.view().thread.id, 'b')
+  assert.equal(model.view().thread.status, 'running')
+  assert.equal(model.view().draft, '')
+})
 
 test('发送使用固定的已存草稿与唯一输入标识，推送不能清空下一条草稿或重复启动', async () => {
   const { model, current, reply, sent, push } = execution()
@@ -709,23 +742,17 @@ test('工作快照只按版本前进，响应与过期审批不能覆盖新一�
   assert.equal(model.view().running, true)
 })
 
-test('停止不确定时保留互斥，未就绪的线程可存草稿，提醒选择只发送级别', () => {
+test('结果未知时可直接重试，未就绪的线程可存草稿，提醒选择只发送级别', () => {
   const { model, sent, state, push, reply } = execution()
   push({ draft: '继续', status: 'unknown', turnId: 'turn-1' })
+  assert.equal(model.view().canRemove, true)
+  assert.equal(model.view().canSend, true)
   model.action('startTurn')
-  model.action('deleteThread')
-  model.select('p')
-  model.action('removeProject')
-  model.select('p', 'b')
-  assert.equal(model.view().conflict.id, 'a')
-  model.action('resolveUnknown', { threadId: 'a', turnId: 'turn-1' })
-  model.select('p', 'a')
-  assert.equal(sent.length, 0)
-  model.action('resolveUnknown', { threadId: 'a', turnId: 'turn-1' })
-  const resolve = sent.shift()
-  assert.deepEqual(resolve, { type: 'resolveUnknown', requestId: 'page-2', threadId: 'a', turnId: 'turn-1' })
-  push({ status: 'failed' })
-  reply(resolve)
+  const retry = sent.shift()
+  assert.equal(retry.type, 'startTurn')
+  assert.equal(retry.threadId, 'a')
+  push({ status: 'running', turnId: 'turn-2', draft: '' })
+  reply(retry)
   model.select('p', 'b')
   model.editDraft('保留')
   model.action('startTurn')

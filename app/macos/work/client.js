@@ -1,5 +1,6 @@
 import '../../desktop/ui/components.js'
 import { createBackgroundView } from './background.js'
+import { pruneQuestions, questionCard } from './questions.js'
 import { createThreadDetails } from './details/panel.jsx'
 import { createComposer } from './composer.js'
 import { createSidebar } from './sidebar.js'
@@ -15,6 +16,10 @@ import { createTimeline, element, get, patch, providerLabel, statusLabel } from 
 
 const bridge = window.webkit?.messageHandlers?.work
 installLinkTooltip()
+document.addEventListener('pointerdown', () => document.documentElement.classList.remove('tab-navigation'), true)
+document.addEventListener('keydown', event => {
+  if (event.key === 'Tab') document.documentElement.classList.add('tab-navigation')
+}, true)
 const inspector = createInspector()
 const tones = { starting: 'is-accent', running: 'is-accent', waiting: 'is-warn', completed: 'is-ok', failed: 'is-danger', unknown: 'is-warn' }
 let lastSelection = window.initialWorkSelection
@@ -26,12 +31,16 @@ const workspace = createWorkspace({
   maxDraftChars: get('draft').maxLength,
   changed: render,
 })
-const timeline = createTimeline(render, workspace.readStep, workspace.readAgent, inspector.close, workspace.history)
+const timeline = createTimeline(render, workspace.readStep, workspace.readAgent, inspector.close, workspace.history, {
+  fork: id => workspace.action('forkThread', id),
+  openThread: workspace.openRelatedThread,
+  reply: (message, body) => composer.reply(message, body),
+})
 
 const background = createBackgroundView(workspace, timeline)
 const followUps = createFollowUpControls(workspace, () => composing, renderControls)
 const composer = createComposer(workspace, {
-  refresh: () => renderControls(workspace.view()), fit: fitDraft, submit: followUps.submit, newSession,
+  refresh: () => renderControls(workspace.view()), fit: fitDraft, submit: followUps.submit, newSession, reveal: timeline.reveal,
 })
 const modelPicker = createModelPicker(workspace)
 const branchToolbar = createBranchToolbar(workspace, modelPicker)
@@ -116,7 +125,7 @@ function renderDraft(view) {
   select.value = project.id
 }
 
-function renderHealth({ state, ready, busy, thread, project, conflict, running }) {
+function renderHealth({ state, ready, busy, thread, project, running }) {
   const provider = thread?.provider || 'codex'
   const health = state.providers?.[provider]
   const displayName = health?.name || providerLabel[provider] || provider
@@ -147,16 +156,15 @@ function renderHealth({ state, ready, busy, thread, project, conflict, running }
   get('permission').title = ownPermissions ? '使用本机 DeepSeek Harness 的 ACP 配置和工具授权。'
     : '使用本机 CLI 登录状态。默认可执行命令、联网和读写项目外的文件，无需逐次确认。'
   let reason = ''
-  if (project?.unavailable) reason = '项目文件夹不可用。重新连接文件夹后才能继续执行。'
+  if (project?.unavailable) reason = '项目文件夹已变化。请重新选择文件夹以恢复会话。'
   else if (thread?.worktreeUnavailable) reason = '工作树不可用。请恢复原工作树，或选择其他已检出的分支。'
-  else if (conflict) reason = '工作目录正由「' + conflict.title + '」占用，请先结束或核实该轮工作。'
   else if (health?.checking) reason = '正在验证本机 ' + displayName + '，可以先写草稿。'
   else if (!available) reason = health?.reason || '请在「插件」中启用 ' + displayName + ' 执行器。'
   get('readiness').hidden = !reason || !ready
   get('reason').textContent = reason
-  get('retry').textContent = conflict ? '查看会话' : '重新检查'
   get('retry').disabled = busy
-  get('retry').hidden = !!health?.checking && !conflict && !project?.unavailable
+  get('retry').textContent = project?.unavailable ? '重新选择文件夹' : '重试'
+  get('retry').hidden = !!health?.checking && !project?.unavailable
   get('refresh').disabled = busy || !bridge
   get('reminder').hidden = !state.noticeEnabled
   get('notice').disabled = !ready || busy
@@ -165,16 +173,18 @@ function renderHealth({ state, ready, busy, thread, project, conflict, running }
   get('reminder').classList.toggle('muted', get('notice').value === 'off')
 }
 
-function renderAttention({ thread, project, ready, busy }) {
-  const unknown = thread?.status === 'unknown'
+function renderAttention({ state, thread, project, ready, busy, canRetry }) {
+  pruneQuestions(state.threads)
   const approvals = ready && thread?.status === 'waiting' ? thread.approvals || [] : []
   const identity = { threadId: thread?.id, turnId: thread?.turnId }
-  get('attention').hidden = !unknown && !approvals.length && !thread?.error
-  get('turnError').hidden = !thread?.error
-  get('turnError').textContent = thread?.error || ''
-  get('unknown').hidden = !unknown
-  get('resolve').disabled = !ready || busy
-  get('resolve').onclick = () => workspace.action('resolveUnknown', identity)
+  const error = thread?.error || (thread?.canRetry ? (thread.retrySuggested ? '如需再次发送上一条消息，可手动重试。' : '本轮未完成。') : '')
+  get('attention').hidden = !approvals.length && !error
+  get('turnFailure').hidden = !error
+  const retry = get('retryTurn')
+  retry.hidden = !thread?.canRetry
+  retry.disabled = !canRetry
+  retry.onclick = () => workspace.action('retryTurn', identity)
+  if (get('turnError').textContent !== error) get('turnError').textContent = error
   const cwd = thread?.worktreePath || project?.path
   const key = JSON.stringify([identity, approvals, cwd])
   const list = get('approvals')
@@ -182,6 +192,12 @@ function renderAttention({ thread, project, ready, busy }) {
     lastApprovals = key
     list.replaceChildren()
     for (const request of approvals) {
+      if (request.questions?.length) {
+        list.append(questionCard(request, get('draft').maxLength, answers => workspace.action('answerQuestions', {
+          ...identity, approvalId: request.id, answers,
+        })))
+        continue
+      }
       const card = element('section', '', 'approval')
       card.append(element('strong', request.title || '等待你的确认'))
       if (request.detail) card.append(request.detail.startsWith('--- ') ? patch(request.detail, cwd) : element('pre', request.detail))
@@ -197,7 +213,7 @@ function renderAttention({ thread, project, ready, busy }) {
       list.append(card)
     }
   }
-  for (const button of list.querySelectorAll('button')) button.disabled = busy
+  for (const control of list.querySelectorAll('button, input')) control.disabled = busy
 }
 
 function renderControls(view) {
@@ -256,7 +272,7 @@ function render(reason) {
   get('remove').hidden = !view.persisted
   get('remove').disabled = !view.canRemove
   const removal = thread?.isDraft ? '丢弃草稿' : '删除会话'
-  get('remove').title = view.canRemove ? removal : '请先结束或核实该项目的工作'
+  get('remove').title = view.canRemove ? removal : '请先结束正在运行的任务'
   get('remove').setAttribute('aria-label', removal)
   get('start').hidden = !!project || busy || !bridge || disconnected
   get('start').textContent = ready ? '选择项目文件夹' : '重新读取'
@@ -286,7 +302,7 @@ function render(reason) {
   // Restore the thread's panel width before measuring wrapped messages.
   inspector.sync(view, cwd)
   background.sync(view)
-  timeline.show(thread, view.state.threads, cwd)
+  timeline.show(thread, view.state, cwd, view.forking)
   details.sync(view)
   if (reason === 'focus' && thread && !get('conversation').hidden && !composing) editor.focus({ preventScroll: true })
 }
@@ -314,11 +330,7 @@ get('companion').addEventListener('click', () => workspace.action('openCompanion
 get('earlier').addEventListener('click', () => workspace.action('history'))
 get('notice').addEventListener('change', event => workspace.action('setNotice', event.currentTarget.value))
 for (const id of ['refresh', 'reconnect']) get(id).addEventListener('click', () => workspace.action('snapshot'))
-get('retry').addEventListener('click', () => {
-  const { conflict } = workspace.view()
-  if (conflict) select(conflict.projectId, conflict.id)
-  else workspace.action('snapshot')
-})
+get('retry').addEventListener('click', () => workspace.action(workspace.view().project?.unavailable ? 'chooseProject' : 'snapshot'))
 function fitDraft() {
   const editor = get('draft')
   if (!editor.offsetWidth) return

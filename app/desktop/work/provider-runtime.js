@@ -4,9 +4,8 @@ import { DESKTOP } from '../../../core/contracts/spec.js'
 import { createInstallationMonitor, launchCli, providerCommand } from './cli.js'
 import { createModelCatalog, grokModels, listModels, readCodexModels } from './models.js'
 import { Connection } from './protocol/rpc.js'
-import { initializeCodex } from './protocol/codex.js'
 import { authIssue, authMethods, defaults, driverOf, providerModels } from './algorithms/provider-settings.js'
-import { providers } from './manifest.js'
+import { providers, workUsage } from './manifest.js'
 import { reject } from './database.js'
 
 const work = DESKTOP.work
@@ -22,7 +21,7 @@ async function account(driver, runtime, config, signal) {
       models: grokModels(output), plan: 'Grok CLI' }
   }
   if (driver === 'dsh') {
-    const { hasDeepseekKey } = await import('./usage/limits.js')
+    const { hasDeepseekKey } = await import('./provider-credentials.js')
     return { authenticated: hasDeepseekKey(runtime), plan: 'DeepSeek 预充值' }
   }
   if (driver === 'agy') {
@@ -38,21 +37,16 @@ async function account(driver, runtime, config, signal) {
       throw error
     }
   }
+  const { initializeCodex } = await import('./protocol/codex.js')
   const cli = launchCli(driver, '/', signal, undefined, runtime)
   try {
     const result = await new Connection({ provider: driver, child: cli.child, signal }).run(async rpc => {
       await initializeCodex(rpc)
       const { account, requiresOpenaiAuth } = await rpc.setup('account/read', { refreshToken: false })
-      let quota
-      if (config.usageAccess && account?.type === 'chatgpt') {
-        const limits = await rpc.setup('account/rateLimits/read', {}).catch(() => null)
-        const { primary, secondary } = limits?.rateLimits ?? {}
-        quota = [primary, secondary].map(v => v?.usedPercent).filter(Number.isFinite)
-      }
       const plan = account?.planType
       const authenticated = !!account || requiresOpenaiAuth === false
       const models = authenticated ? await readCodexModels(rpc).catch(() => []) : undefined
-      return { auth: { quota, models, authenticated, email: email(account?.email),
+      return { auth: { models, authenticated, email: email(account?.email),
         plan: !account ? '本地配置' : account.type === 'apiKey' ? 'API 密钥' :
           'ChatGPT' + (/^[\w-]+$/.test(plan || '') ? ' ' + plan[0].toUpperCase() + plan.slice(1) : '') } }
     })
@@ -69,12 +63,10 @@ export function providerRuntime(directory, enabled) {
   let registry = { entries: new Map(Object.keys(providers).map(id => [id, defaults(id)])), runtime: () => ({}) }
   let changed, interval, closed = false
   const runtime = id => registry.runtime(id)
-  const permitted = id => registry.entries.has(id) && enabled(providers[driverOf(id)])
+  const permitted = id => registry.entries.has(id) && !registry.entries.get(id).invalid && enabled(providers[driverOf(id)])
   function health(id) {
     if (!permitted(id)) return { available: false, reason: '请在插件中启用工作台和对应执行器，然后重启应用。', model: '' }
     const c = registry.entries.get(id)
-    const issue = authIssue(c)
-    if (issue) return { available: false, reason: issue, model: '' }
     const path = c.binaryPath.startsWith('~/') ? join(homedir(), c.binaryPath.slice(2)) : c.binaryPath
     return monitor.inspect(c.driver, path)
   }
@@ -88,9 +80,9 @@ export function providerRuntime(directory, enabled) {
   function inspect(id) {
     if (!registry.entries.has(id)) return health(id)
     const info = catalog(id).inspect(id)
-    const busy = [...tasks.values()].some(t => t.driver === driverOf(id) && t.operation !== 'check')
+    const operation = tasks.get(id)?.operation
     return { ...info, models: providerModels(registry.entries.get(id), info.models),
-      ...(busy && { available: false, reason: '正在更新 CLI 或登录状态。' }) }
+      ...(operation && operation !== 'check' && { available: false, reason: '正在更新 CLI 或登录状态。' }) }
   }
   function refreshModels(notify, onlyMissing = false) {
     for (const [id, c] of registry.entries) {
@@ -99,12 +91,13 @@ export function providerRuntime(directory, enabled) {
   }
   function status(id) {
     const info = health(id)
-    const { quota, ...auth } = accountStatus.get(id) || {}
     const plugin = permitted(id)
-    const showUsage = plugin && registry.entries.get(id)?.usageAccess
-    return { ...(plugin && auth), ...(showUsage && { quota, usage: usage.get(id) }),
+    const issue = plugin && authIssue(registry.entries.get(id))
+    const usageEnabled = enabled(workUsage)
+    const showUsage = usageEnabled && plugin && registry.entries.get(id)?.usageAccess
+    return { ...(plugin && accountStatus.get(id)), usageEnabled, ...(showUsage && { usage: usage.get(id) }),
       operation: tasks.get(id)?.operation, plugin,
-      checking: info.checking, reason: info.reason, available: info.available }
+      checking: info.checking, reason: issue || info.reason, available: info.available }
   }
   function manageProvider(id, operation) {
     if (operation === 'cancel') return tasks.get(id)?.controller.abort()
@@ -115,11 +108,11 @@ export function providerRuntime(directory, enabled) {
       reject(issue)
     }
     const driver = driverOf(id)
-    if (tasks.has(id) || (operation !== 'check' && [...tasks.values()].some(task => task.driver === driver))) {
+    if (tasks.has(id)) {
       reject('请等待当前操作完成。')
     }
     const controller = new AbortController()
-    const task = { driver, controller, operation }
+    const task = { controller, operation }
     tasks.set(id, task)
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(operation === 'check' ? work.setupTimeoutMs : work.providerSettings.authMs)])
     task.done = (async () => {
@@ -136,7 +129,6 @@ export function providerRuntime(directory, enabled) {
           if (entry.driver !== driver) continue
           usage.delete(other)
           accountStatus.delete(other)
-          if (other !== id && permitted(other) && (entry.enabled || registry.inUse(other))) manageProvider(other, 'check')
         }
       }
       const raw = await providerCommand(driver, options, 'version', signal)
@@ -165,7 +157,6 @@ export function providerRuntime(directory, enabled) {
   function checkProviders() {
     monitor.retryHealth()
     for (const [id, c] of registry.entries) {
-      if ([...tasks.values()].some(t => t.driver === c.driver && t.operation !== 'check')) continue
       if (permitted(id) && !tasks.has(id) && (c.enabled || registry.inUse?.(id))) manageProvider(id, 'check')
     }
   }
@@ -179,14 +170,14 @@ export function providerRuntime(directory, enabled) {
     scheduleChecks,
     configure(value) { registry = value; scheduleChecks(value.refreshSeconds) },
     recordUsage(id, data) {
-      if (!registry.entries.get(id)?.usageAccess) return
+      if (!registry.entries.get(id)?.usageAccess || !enabled(workUsage)) return
       const last = usage.get(id) || {}
       for (const key of ['used','size','total','primary','secondary']) {
         if (Number.isFinite(data[key])) last[key] = data[key]
       }
       usage.set(id, last)
     },
-    reconfigure(id, restart, probe) {
+    reconfigure(id, restart) {
       if (restart || !registry.entries.get(id)?.usageAccess) usage.delete(id)
       if (restart) {
         tasks.get(id)?.controller.abort()
@@ -195,8 +186,6 @@ export function providerRuntime(directory, enabled) {
         catalogs.get(id)?.close()
         catalogs.delete(id)
       }
-      const c = registry.entries.get(id)
-      if (c && (c.enabled || registry.inUse(id)) && permitted(id) && (probe || restart || !accountStatus.has(id)) && !tasks.has(id)) manageProvider(id, 'check')
     },
     onHealthChange(callback) { changed = callback; monitor.onHealthChange(callback) },
     retryHealth: monitor.retryHealth,

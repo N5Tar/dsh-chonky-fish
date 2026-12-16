@@ -1,23 +1,25 @@
 import { decodeDraft, encodeDraft } from '../../desktop/work/algorithms/composer.js'
+import { responseReference, responseLabel } from './algorithms/response.js'
 import { createDictation } from './dictation.js'
 import { attachmentStrip, createIntake } from './composer-files.js'
 import { createComposerMenu } from './composer-menu.js'
 
 const get = id => document.getElementById(id)
 
-export function createComposer(workspace, { refresh, fit, submit, newSession }) {
+export function createComposer(workspace, { refresh, fit, submit, newSession, reveal }) {
   const editor = get('draft'), strip = get('attachedFiles'), send = get('send')
   const pick = get('attach'), button = get('dictate'), status = get('composerNotice')
   const { workAttachments: attachments, workDictation: voice } = window.webkit?.messageHandlers || {}
   const limit = editor.maxLength
-  let owner = '', files = [], key = ''
+  const banner = get('replyBanner')
+  let owner = '', files = [], replyTo, key = ''
   function notice(text, error = false) {
     status.hidden = !text
     status.classList.toggle('problem', error)
     status.textContent = text
   }
-  function change(text, next) {
-    const draft = encodeDraft(text, next)
+  function change(text, next, reply = replyTo) {
+    const draft = encodeDraft(text, next, reply)
     if (draft.length > limit) { notice('草稿过长，请精简文字或减少附件。', true); return false }
     if (editor.value !== text) {
       const cursor = editor.selectionStart
@@ -28,6 +30,16 @@ export function createComposer(workspace, { refresh, fit, submit, newSession }) 
     workspace.editDraft(draft)
     return true
   }
+  function setReply(reference) {
+    const view = workspace.view()
+    if (!view.ready || view.sending || view.thread?.approvals?.length && reference) {
+      return notice('请等到连接恢复或当前确认结束后再回复。', true)
+    }
+    notice('')
+    if (change(editor.value, files, reference)) editor.focus({ preventScroll: true })
+  }
+  get('cancelReply').onclick = () => setReply(null)
+  get('replySource').onclick = () => replyTo && reveal(replyTo)
   function add(incoming, start, end) {
     const merged = new Map(files.map(file => [file.path, file]))
     for (const file of incoming) merged.set(file.path, file)
@@ -62,11 +74,16 @@ export function createComposer(workspace, { refresh, fit, submit, newSession }) 
       if (speech.phase) speech.cancel()
     }
     const decoded = decodeDraft(view.draft)
-    const fingerprint = JSON.stringify(decoded.files)
+    const fingerprint = JSON.stringify([decoded.files, decoded.replyTo])
     if (key !== fingerprint) {
       key = fingerprint
       files = decoded.files
-      editor.maxLength = limit - encodeDraft('', files).length
+      replyTo = decoded.replyTo
+      editor.maxLength = limit - encodeDraft('', files, replyTo).length
+      banner.hidden = !replyTo
+      banner.querySelector('strong').textContent = replyTo?.agents.length ? '正在回复 ' + replyTo.agents.join('、') : '正在回复'
+      get('replySource').textContent = replyTo ? responseLabel(replyTo) : ''
+      get('replySource').dataset.linkTooltip = replyTo?.text || ''
       attachmentStrip(strip, files, remove)
     }
     if (attachments && !view.editing && !view.running) editor.placeholder = '想问什么都可以。@ 引用文件，$ 使用技能，/ 输入命令'
@@ -82,6 +99,10 @@ export function createComposer(workspace, { refresh, fit, submit, newSession }) 
   }
   return {
     render,
+    reply(message, root) {
+      const thread = workspace.view().thread
+      if (thread?.messages.some(item => item.id === message.id)) setReply(responseReference(root, message, thread.messages))
+    },
     text: draft => decodeDraft(draft).text,
     input(event) {
       if (!speech.phase && !intake.busy) notice('')

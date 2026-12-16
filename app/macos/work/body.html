@@ -147,15 +147,25 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>回到底部
           </button>
           <div id="attention" hidden>
-            <div id="turnError" role="status" hidden></div>
-            <div id="unknown" hidden>
-              <span>请先核实进程已经结束，并检查项目文件。</span>
-              <button class="cf-btn is-ghost is-sm" id="resolve">核实结果</button>
+            <div id="turnFailure" hidden>
+              <div id="turnError" role="status"></div>
+              <button id="retryTurn" class="cf-btn is-ghost is-sm" type="button" hidden
+                data-link-tooltip="用当前模型重新发送上一轮的原消息，保留草稿">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.7 7.5M3 4v7h7"/></svg>重试
+              </button>
             </div>
             <div id="approvals" aria-label="待处理请求"></div>
           </div>
           <div id="handoff" role="status" hidden></div>
           <div id="followUps" aria-label="待发消息" aria-live="polite" hidden></div>
+          <div id="replyBanner" role="group" aria-label="正在回复" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 17-5-5 5-5M4 12h10a6 6 0 0 1 6 6v1"/></svg>
+            <strong class="truncate"></strong>
+            <button type="button" id="replySource" class="truncate"></button>
+            <button type="button" class="tool-icon" id="cancelReply" aria-label="取消回复" data-link-tooltip="取消回复">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+            </button>
+          </div>
           <div class="cf-card">
             <div id="draftBox" hidden>
               <div id="composerMenu" role="listbox" aria-label="工作台输入建议" hidden></div>
@@ -335,4 +345,4 @@
   <header><h2 id="backgroundHeading">后台任务</h2><button type="button" aria-label="关闭" autofocus>×</button></header>
   <div class="background-list"></div>
 </dialog>
-<dialog id="workUsage" aria-label="用量"></dialog>
+<dialog class="fish-dashboard" id="workUsage" aria-label="用量"></dialog>

@@ -1,7 +1,10 @@
+import { drivers } from '../drivers.js'
+export { providerNames } from '../drivers.js'
+
 // The instance is a picker/session identity, never an executable name.
 export const driverOf = id => id?.split('.')[0]
-export const providerId = id => typeof id === 'string' && /^(codex|agy|dsh|grok|cursor)(?:\.[a-zA-Z0-9_-]+)?$/.test(id)
-export const providerNames = { codex: 'Codex', agy: 'Antigravity', dsh: 'DeepSeek Harness', grok: 'Grok', cursor: 'Cursor' }
+export const providerId = id => typeof id === 'string' && Object.hasOwn(drivers, driverOf(id)) &&
+  /^[a-z0-9_-]+(?:\.[a-zA-Z0-9_-]+)?$/.test(id)
 export const authMethods = {
   'oauth-personal': 'Google 账号', 'oauth-business': 'Gemini Enterprise',
   'gemini-api-key': 'Gemini API 密钥', 'agent-platform': 'Agent Platform (Vertex AI)',

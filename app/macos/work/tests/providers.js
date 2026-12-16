@@ -7,7 +7,7 @@
   const find = selector => document.querySelector(selector)
   const rows = ['codex','agy','dsh','grok','cursor'].map(driver => ({
     driver, id: driver, enabled: true, available: true, authenticated: true, email: 'test@example.org', plan: '账号',
-    name: '', color: '', version: '1.2.3', plugin: true, checkedAt: Date.now(), overrides: {},
+    name: '', color: '', version: '1.2.3', plugin: true, checkedAt: 0, overrides: {},
     environment: [], hidden: [], modelOrder: [], favorites: [], customModels: [], binaryPath: '', homePath: '', launchArgs: '', authMethod: 'oauth-personal',
   }))
   const state = { revision: 0, noticeEnabled: true, noticeLevel: 'off', followUpMode: 'steer', providerSettings: true, textGeneration:{cleanup:false}, deviceName: '我的 Mac',

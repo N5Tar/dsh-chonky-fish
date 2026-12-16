@@ -1,3 +1,4 @@
+import { dismissOnBackdrop, showDialog } from '../dialog.js'
 // One native-panel settings sheet. Each page contributes only the panes it can actually serve.
 // Navigation and keyboard behavior follow T3 Code's SettingsSidebarNav.
 const paths = {
@@ -100,7 +101,7 @@ export function createSettingsShell({ dialog, entry, beforeOpen, afterClose, onS
     if (!items.some(available) || document.querySelector('dialog:modal')) return
     beforeOpen?.()
     selected = null
-    dialog.showModal()
+    showDialog(dialog, entry)
     select(id)
     close.focus({ preventScroll: true })
   }
@@ -116,6 +117,7 @@ export function createSettingsShell({ dialog, entry, beforeOpen, afterClose, onS
     const menu = find('details[data-prefs-menu][open]')
     if (menu && !menu.contains(event.target)) menu.open = false
   }, true)
+  dismissOnBackdrop(dialog, dismiss)
   close.onclick = dismiss
   search.oninput = filter
   document.addEventListener('keydown', event => {

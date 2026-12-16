@@ -29,7 +29,7 @@ async function fixture(t) {
   const runner = {inspect:()=>({available:true}),notices:()=>false,run:async options=>{
     runs.push(options.project.path)
     options.onUsage({size:500,used:70})
-    options.onEvent({type:'session',sessionId:randomUUID(),accountKey:'a'.repeat(64)})
+    options.onEvent({type:'session',sessionId:randomUUID()})
     return {status:'completed'}
   }}
   let enabled = true
@@ -44,7 +44,7 @@ async function fixture(t) {
   const {threadId} = await send('createThread',{projectId,provider:'codex'})
   const ctx = {projectId,threadId,workspaceId:''}
   const panel = async(input,ok=true,params={})=>(await send('threadDetails',{...ctx,...params,input},ok)).data
-  return {root,repo,git,ctx,panel,send,runs,disable(){enabled=false}}
+  return {root,repo,git,ctx,panel,send,runs,runner,disable(){enabled=false}}
 }
 
 async function until(read,done) {
@@ -114,6 +114,36 @@ test('details: exact literal partial commit, local remote, patches and invalidat
   await panel({action:'info'},false)
 })
 
+test('details: sending and committing can overlap, switching the active checkout still waits',async t=>{
+  const {repo,git,ctx,panel,runner,send} = await fixture(t)
+  writeFileSync(join(repo,'file'),'base')
+  git('add','file')
+  git('commit','-qm','base')
+  git('branch','other')
+  writeFileSync(join(repo,'file'),'edited')
+  const {threadId,projectId} = ctx
+  const done = Promise.withResolvers()
+  runner.run = async options=>{
+    options.onEvent({type:'session',sessionId:randomUUID()})
+    options.signal.addEventListener('abort',()=>done.resolve({status:'cancelled'}))
+    return done.promise
+  }
+  const {git:state} = await panel({action:'info'})
+  const commit = panel({action:'git',op:'commit',files:['file'],message:'while running',version:state.version})
+  await send('saveDraft',{threadId,draft:'start'})
+  await send('startTurn',{threadId,draft:'start',inputId:randomUUID()})
+  await commit
+  assert.equal(git('log','-1','--format=%s'),'while running')
+  const other = await send('createThread',{projectId,provider:'agy'})
+  await send('switchBranch',{projectId,threadId:other.threadId,branch:'other',isRemote:false,create:false},false)
+  assert.equal(git('branch','--show-current'),'main')
+  writeFileSync(join(repo,'file'),'more')
+  const {git:next} = await panel({action:'info'})
+  await panel({action:'git',op:'commit',files:['file'],message:'second',version:next.version})
+  assert.equal(git('log','-1','--format=%s'),'second')
+  done.resolve({status:'completed'})
+})
+
 test('details: reviewed import, isolated script output, lifecycle and bound checkout cwd',async t=>{
   const {repo,git,ctx,panel,send,runs} = await fixture(t)
   const config = {scripts:[{name:'setup',command:'pwd > setup.txt',runOnWorktreeCreate:true,async:false}]}
@@ -123,6 +153,7 @@ test('details: reviewed import, isolated script output, lifecycle and bound chec
   const {scripts} = await panel({action:'imports'})
   assert.equal(existsSync(join(repo,'setup.txt')),false)
   const {id} = await panel({action:'saveScript',script:scripts[0]})
+  await panel({action:'saveScript',script:{name:'optional',command:'exit 1',runOnWorktreeCreate:true,async:false}})
   await panel({action:'saveScript',script:{name:'finish',command:'touch done',runOnSettle:true}})
   const {id:job} = await panel({action:'run',id})
   const runtime = await until(()=>panel({action:'runtime',id:job}),r=>r.jobs[0]?.finished)
@@ -137,6 +168,7 @@ test('details: reviewed import, isolated script output, lifecycle and bound chec
   const item = await until(async()=> (await send('snapshot')).state.threads[0],row=>['completed','failed'].includes(row.status))
   assert.equal(item.status,'completed',JSON.stringify(item.messages))
   ctx.workspaceId = item.workspaceId
+  assert(item.messages.some(m=>m.role==='notice' && m.text.includes('optional')))
   assert.equal(runs[0],item.worktreePath)
   assert.equal(readFileSync(join(item.worktreePath,'setup.txt'),'utf8').trim(),item.worktreePath)
   const info = await panel({action:'info'})

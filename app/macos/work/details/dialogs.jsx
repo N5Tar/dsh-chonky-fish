@@ -1,3 +1,4 @@
+import { dismissOnBackdrop } from '../../dialog.js'
 import { Dropdown } from '../dropdown.jsx'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -196,6 +197,9 @@ export function DetailsDialog(props) {
     dialog.showModal()
     return ()=>dialog.close()
   },[])
+  useLayoutEffect(() => dismissOnBackdrop(ref.current, () => {
+    if (!busy) dismiss()
+  }), [busy, dismiss])
   const {type,op,script,id,name} = modal
   const titles = {git:actions[op]?.[0],changes:'改动',script:script?.id?'编辑项目脚本':'添加项目脚本',
     delete:'删除项目脚本',terminal:name}

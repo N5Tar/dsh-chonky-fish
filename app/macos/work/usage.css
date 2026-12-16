@@ -3,9 +3,7 @@
   --muted: color-mix(in srgb, var(--cf-ink) 63%, var(--paper));
   --over: color-mix(in srgb, var(--cf-ink) 7%, transparent);
   --line: color-mix(in srgb, var(--cf-ink) 14%, transparent);
-  position: fixed; margin: auto; inset: var(--fish-top, 0px) 0 0;
-  width: 96vw; height: calc(var(--fish-height, 100dvh) - 32px); max-width: none; max-height: none;
-  padding: 0; border: 0; border-radius: 16px; overflow: hidden; color: var(--cf-ink); background: var(--paper);
+  color: var(--cf-ink); background: var(--paper);
   box-shadow: 0 0 0 1px var(--line), var(--cf-shadow-modal);
   font: 14px/1.5 var(--cf-font); font-variant-numeric: tabular-nums; text-align: left;
 }

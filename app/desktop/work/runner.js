@@ -1,4 +1,3 @@
-import { usageService } from './usage/service.js'
 import { providers, workNotice, workUsage, workBackground } from './manifest.js'
 import { branchModel } from './algorithms/branch-name.js'
 import { launchCli } from './cli.js'
@@ -8,7 +7,12 @@ import { Connection } from './protocol/rpc.js'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 
 export function workRunner(directory, enabled, muted, broker) {
-  const usage = enabled(workUsage) ? usageService(directory) : null
+  let usage
+  async function usagePlugin() {
+    const { usageService } = await import('./usage/service.js')
+    if (shutdown.signal.aborted || !enabled(workUsage)) throw new Error()
+    return usage ??= usageService(directory)
+  }
   const catalog = providerRuntime(directory, enabled)
   const turns = createTurnExecutor(enabled, broker)
   const history = new Map()
@@ -17,11 +21,12 @@ export function workRunner(directory, enabled, muted, broker) {
   // Like T3's provider snapshots, prepare opted-in limits as soon as the
   // work host is available. This never requests models or starts a turn.
   async function prime(config) {
-    if (!usage || !enabled(workUsage) || !config.usageAccess || !config.enabled) return
+    if (!config.usageAccess || !config.enabled || !enabled(workUsage)) return
+    const service = await usagePlugin()
     const { id } = config
     if (!await catalog.readyForUsage(id) || shutdown.signal.aborted ||
         registry.entries.get(id) !== config || !enabled(workUsage) || !enabled(providers[config.driver])) return
-    await usage.query({ mode:'limits', days:DESKTOP.work.usage.periods[0] },
+    await service.query({ mode:'limits', days:DESKTOP.work.usage.periods[0] },
       [{ ...config, available:true, plugin:true }], catalog.runtime)
   }
 
@@ -37,31 +42,39 @@ export function workRunner(directory, enabled, muted, broker) {
     } finally { await cli?.close() }
   }
 
+  async function queryUsage(input, configs) {
+    const service = await usagePlugin()
+    if (input.mode === 'limits') {
+      // A panel opened during startup joins verification and the in-flight
+      // quota read. Never leave a transient "checking" message as a result.
+      for (const c of configs) {
+        if (!c.plugin || !c.usageAccess || !c.checking || (input.instance && input.instance !== c.id)) continue
+        c.available = await catalog.readyForUsage(c.id)
+        if (!enabled(workUsage) || !registry.entries.get(c.id)?.usageAccess || !enabled(providers[c.driver])) throw new Error()
+        if (!c.available) c.reason = '未找到可用的本机 CLI。'
+      }
+    }
+    return service.query(input, configs, catalog.runtime)
+  }
+
   return {
     ...catalog,
-    usage: usage && (async (input, configs) => {
-      if (!enabled(workUsage)) throw new Error()
-      if (input.mode === 'limits') {
-        // A panel opened during startup joins verification and the in-flight
-        // quota read. Never leave a transient "checking" message as a result.
-        for (const c of configs) {
-          if (!c.plugin || !c.usageAccess || !c.checking || (input.instance && input.instance !== c.id)) continue
-          c.available = await catalog.readyForUsage(c.id)
-          if (!enabled(workUsage) || !registry.entries.get(c.id)?.usageAccess || !enabled(providers[c.driver])) throw new Error()
-          if (!c.available) c.reason = '未找到可用的本机 CLI。'
-        }
+    status(id) {
+      const status = catalog.status(id)
+      if (usage && status.usageEnabled && status.plugin && registry.entries.get(id)?.usageAccess) {
+        status.quota = usage.usedPercent(id)
       }
-      return usage.query(input, configs, catalog.runtime)
-    }),
+      return status
+    },
+    get usage() { return enabled(workUsage) ? queryUsage : null },
     configure(value) {
       registry = value
       catalog.configure(value)
       for (const config of value.entries.values()) prime(config).catch(() => {})
     },
-    reconfigure(id, restart, probe) {
-      const config = registry.entries.get(id)
-      if (restart || probe || !config?.usageAccess || !config.enabled) usage?.invalidate(id)
-      catalog.reconfigure(id, restart, probe)
+    reconfigure(id, restart) {
+      usage?.invalidate(id)
+      catalog.reconfigure(id, restart)
     },
     manageProvider(id, action) {
       catalog.manageProvider(id, action)
@@ -78,7 +91,7 @@ export function workRunner(directory, enabled, muted, broker) {
       if (!allowed()) return null
       const key = options.turnId
       if (!history.has(key)) {
-        if (history.size >= DESKTOP.work.maxActive) return null
+        if (history.size >= DESKTOP.work.maxParallelReads) return null
         history.set(key, recover(options).finally(() => history.delete(key)))
       }
       const rows = await history.get(key)
@@ -116,6 +129,6 @@ export function workRunner(directory, enabled, muted, broker) {
         },
       })
     },
-    release: turns.release,
+    release: turns.release, releaseInstance: turns.releaseInstance,
   }
 }

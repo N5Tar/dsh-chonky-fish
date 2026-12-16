@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { cleanGeneration, generationPrompt } from './algorithms/text-generation.js'
+import { drivers } from './drivers.js'
+import { isModelId } from './models.js'
 import { providerId } from './algorithms/provider-settings.js'
 import { formatBranchName } from './algorithms/branch-name.js'
 import { generatorApi, generatorEndpoint } from './text-api.js'
@@ -30,9 +32,9 @@ export function textGeneration({ db, directory, transaction, runner, inspect, pu
   function validate({ provider, model }) {
     if (!valid(provider, work.providerSettings.name) || !valid(model, limits.modelChars)) reject('请选择模型。')
     if (providerId(provider)) {
-      if (!['codex','agy'].includes(provider.split('.')[0])) reject('该 CLI 不支持独立文本生成。')
-      const info = inspect(provider)
-      if (!info.enabled || !info.models?.some(m => m.id === model)) reject('请先启用提供方并刷新模型。')
+      if (!drivers[provider.split('.')[0]].text) reject('该 CLI 不支持独立文本生成。')
+      if (!isModelId(model)) reject('请选择有效模型。')
+      if (!inspect(provider).enabled) reject('请先启用提供方。')
     } else {
       const row = find(provider)
       if (!row || !JSON.parse(row.models).includes(model)) reject('模型不可用，请重新连接生成器。')

@@ -1,9 +1,10 @@
 import { promptBlocks } from './attachments.js'
 // https://developers.openai.com/codex/app-server/ (v2).
-import { createHash } from 'node:crypto'
+import { sameDirectory } from '../project.js'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
-import { accountMismatch, authError, isRecord, isReference, isToken, ProtocolError } from './rpc.js'
+import { authError, isEffort, isRecord, isReference, isToken, ProtocolError } from './rpc.js'
 import { handleCodexApproval } from './codex-approval.js'
+import { handleCodexQuestion } from './questions.js'
 import { codexAgents } from './codex-agents.js'
 import { codexSteps } from './codex-steps.js'
 
@@ -38,69 +39,69 @@ function failedTurn(error) {
 }
 
 export async function initializeCodex(rpc) {
-  const hello = await rpc.setup('initialize', {
+  await rpc.setup('initialize', {
     clientInfo: { name: 'chonkyfish_work', title: '大肥鱼工作台', version: '1.0.0' },
     capabilities: { experimentalApi: true, requiredHumanApproval: true },
   })
-  if (!hello.userAgent) throw new ProtocolError('Codex 握手失败。')
   rpc.notify('initialized', {})
 }
 
-// Codex advertises effort IDs per model. New CLI releases can add more.
-export const isEffort = value => isReference(value) && /^[a-z][a-z0-9_-]*$/.test(value)
-
 // Apply workbench permissions to both fresh and resumed threads. Keep local
 // provider, tools, MCP servers, hooks and agent settings untouched.
-export function threadParams({ sessionId, model, cwd }) {
+export function threadParams({ sessionId, model, changeModel, cwd }) {
   return {
     cwd, sandbox: 'danger-full-access', approvalPolicy: 'never',
-    ...(model && { model }), ...(sessionId && { threadId: sessionId, excludeTurns: true }),
+    ...(model && (!sessionId || changeModel) && { model }), ...(sessionId && { threadId: sessionId, excludeTurns: true }),
   }
 }
 
-// Do not persist email, workspace labels or credentials. API-key login and
-// accounts without a stable identity cannot satisfy a previous identity pin.
-function accountFingerprint(account) {
-  const id = typeof account.userId === 'string' && account.userId.trim()
-  const email = typeof account.email === 'string' && account.email.trim().toLowerCase()
-  if (!id && !email) return
-  return createHash('sha256').update(id ? 'codex:user:' + id : 'codex:email:' + email).digest('hex')
-}
-
-export async function identifyCodex(rpc) {
-  if (!rpc.options.transport?.session) await initializeCodex(rpc)
-  const { account, userId, requiresOpenaiAuth } = await rpc.setup('account/read', { refreshToken: false })
-  if (!isToken(account?.type) && requiresOpenaiAuth !== false) throw new ProtocolError(authError)
-  const accountKey = accountFingerprint({ ...account, userId: userId || account?.userId })
-  if (rpc.options.accountKey && rpc.options.accountKey !== accountKey) throw new ProtocolError(accountMismatch)
-  return { account, accountKey }
+// Codex thread/fork includes the boundary turn. Check the new tip before
+// sending: older servers may silently ignore an unfamiliar lastTurnId.
+async function nativeFork(rpc, params) {
+  const source = rpc.options.fork
+  if (!source || rpc.options.sessionId) return
+  try {
+    const result = await rpc.setup('thread/fork', {
+      ...params, threadId: source.sessionId, lastTurnId: source.nativeId, excludeTurns: true,
+    })
+    const id = result.thread?.id
+    if (!isReference(id) || id === source.sessionId) return
+    const tip = await rpc.setup('thread/turns/list', {
+      threadId: id, sortDirection: 'desc', limit: 1, itemsView: 'notLoaded',
+    })
+    if (tip.data?.[0]?.id === source.nativeId) return result
+  } catch (error) {
+    if (rpc.signal.aborted || !(error instanceof ProtocolError)) throw error
+  }
 }
 
 async function openThread(rpc) {
   const { sessionId, model } = rpc.options
-  const { account, accountKey } = await identifyCodex(rpc)
   if (rpc.options.transport?.session) {
     const previous = rpc.options.transport.session
-    rpc.session(previous.sessionId, previous.model, account?.type ?? 'local', accountKey)
+    rpc.session(previous.sessionId, previous.model)
     return
   }
+  await initializeCodex(rpc)
   const params = threadParams(rpc.options)
-  const result = await rpc.setup(sessionId ? 'thread/resume' : 'thread/start', params)
-  if ([result.cwd, result.thread?.cwd].some(path => path != null && path !== params.cwd)) {
+  const fork = await nativeFork(rpc, params)
+  const result = fork ?? await rpc.setup(sessionId ? 'thread/resume' : 'thread/start', params)
+  if (rpc.options.fork && result.thread?.id === rpc.options.fork.sessionId) throw new ProtocolError('Codex 未创建独立会话。')
+  if ([result.cwd, result.thread?.cwd].some(path => path != null && !sameDirectory(path, params.cwd))) {
     throw new ProtocolError('Codex 返回的工作目录与所选项目不一致，未发送任务。')
   }
-  if (!isToken(result.model) || (model && result.model !== model)) throw new ProtocolError('Codex 未确认指定模型。')
-  rpc.session(result.thread?.id, result.model, account?.type ?? 'local', accountKey)
+  rpc.session(result.thread?.id, model)
   if (rpc.options.transport) rpc.options.transport.session = rpc.identity
+  return !!fork
 }
 
 export async function codex(rpc) {
   const { effort, text, handoff } = rpc.options
   if (effort != null && effort !== '' && !isEffort(effort)) throw new ProtocolError('Codex 思考强度无效。')
-  await openThread(rpc)
+  const forked = await openThread(rpc)
   const threadId = rpc.identity.sessionId
   const input = []
-  if (handoff) input.push({ type: 'text', text: handoff + '\n\n' })
+  if (handoff && !forked) input.push({ type: 'text', text: handoff + '\n\n' })
   input.push(...promptBlocks(text, 'codex', rpc.options))
   const context = {}
   if (rpc.options.waitInstructions) context.fish_wait = { kind: 'application', value: rpc.options.waitInstructions }
@@ -109,7 +110,8 @@ export async function codex(rpc) {
   const compact = text.trim() === '/compact'
   const id = compact ? rpc.start('thread/compact/start', { threadId }) : rpc.start('turn/start', { threadId, input, ...(effort && { effort }),
     ...(Object.keys(context).length && { additionalContext: context }) })
-  rpc.deadline(DESKTOP.work.setupTimeoutMs, 'Codex 未能确认开始本轮。')
+  if (!compact && handoff && !forked) rpc.options.onHandoff?.()
+  rpc.deadline(DESKTOP.work.cliStartTimeoutMs, 'Codex 未能确认开始本轮。')
   let accepted = false, compactTurn, compacted = false
   let turnId, agents, steps, bufferedBytes = 0
   const buffered = [], streamed = new Map()
@@ -146,6 +148,7 @@ export async function codex(rpc) {
       if (msg.error) return failedTurn(msg.error.data)
       turnId = msg.result?.turn?.id
       if (!isReference(turnId)) throw new ProtocolError('Codex 未返回有效轮次。')
+      rpc.options.onNativeTurn?.(turnId)
       agents = codexAgents(rpc, threadId, turnId)
       steps = codexSteps(rpc, agents)
       rpc.interrupt = () => rpc.send('turn/interrupt', { threadId, turnId })
@@ -176,6 +179,7 @@ export async function codex(rpc) {
       rpc.options.onUsage?.({primary:primary?.usedPercent,secondary:secondary?.usedPercent})
     }
     const matches = agents?.matches(msg)
+    if (handleCodexQuestion(rpc, msg, matches)) continue
     if (handleCodexApproval(rpc, msg, matches)) continue
     if (msg.id != null) { rpc.unsupported(msg); continue }
     if (!matches || p.threadId !== threadId) continue

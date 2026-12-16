@@ -298,7 +298,7 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
       {(has('environment') || showEditor || showTerminal || has('scripts')) && <section>
         {has('environment') && <div className="dt-environment" onContextMenu={menuFor('directory')}>
           <Row icon={Laptop} label={state.deviceName || '本机'} title={cwd}
-            disabled={!thread.isDraft || get('workspacePicker').disabled || get('branchToolbar').hidden}
+            disabled={get('workspacePicker').disabled || get('branchToolbar').hidden}
             onClick={e=>branches.openWorkspace(e.currentTarget)}
             extra={<button title={'在访达中显示 '+cwd} onClick={()=>openDirectory('com.apple.finder')}>
               {thread.worktreePath?<FolderGit2/>:<Folder/>}</button>}/>

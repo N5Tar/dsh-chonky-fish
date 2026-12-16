@@ -108,7 +108,7 @@ export function worktreeManager({ db, transaction, root, available, bind, checkF
     for (const [index, entry] of selected.entries()) {
       if (closing) break
       try {
-        await withProject(entry.project.id, () => cleanOne(entry))
+        await withProject(entry.project.id, () => cleanOne(entry), { path: entry.tree.path, exclusive: true })
         removed++
       } catch (error) {
         failures.push({ id: ids[index], error: error instanceof WorkError ? error.message : '未能清理工作树，请检查 Git 状态。' })

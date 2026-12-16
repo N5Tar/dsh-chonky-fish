@@ -57,7 +57,6 @@ function fixture(t, provider = 'codex', enabled = true) {
       const { id, method } = request
       const reply = result => send({ id, result })
       if (method === 'initialize') reply(codex ? { userAgent: 'test' } : { protocolVersion: 1, agentCapabilities: {} })
-      else if (method === 'account/read') reply({ account: { type: 'chatgpt', userId: 'owner' } })
       else if (method === 'thread/start') reply({ thread: { id: session }, model: 'm' })
       else if (method === 'session/new') reply({ sessionId: session, models: { currentModelId: 'm' } })
       else if (method === 'thread/backgroundTerminals/list') reply({ data: [{ processId: command.processId }] })
@@ -114,7 +113,7 @@ test('Codex 轮次结束后保留命令、继续输出、原会话自动续跑�
   f.event('item/started', { item: f.command })
   f.end()
   await until(() => f.thread().status === 'background')
-  f.save('下一条草稿')
+  f.request('saveDraft', { threadId: f.threadId, draft: '下一条草稿', model: 'next-model' })
   const [task] = f.thread().background
   assert.equal(task.kind, 'command')
   assert.equal(f.thread().backgroundWaiting, false)
@@ -135,6 +134,7 @@ test('Codex 轮次结束后保留命令、继续输出、原会话自动续跑�
   f.end(2)
   await until(() => f.thread().status === 'completed')
   assert.equal(f.thread().draft, '下一条草稿')
+  assert.equal(f.thread().model, 'next-model')
   assert.deepEqual(f.thread().messages.map(m => m.role), ['user', 'step', 'assistant'])
   assert.equal(f.thread().messages.at(-1).text, '验证通过')
   assert.equal(f.prompts.length, 2)

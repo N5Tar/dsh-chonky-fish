@@ -19,7 +19,8 @@ export function createDetails({db,workspaces,enabled}) {
   async function handle(request) {
     check()
     const {input,threadId,projectId} = request
-    const ctx = workspaces.detailsContext(request,input.action==='git')
+    const exclusive = input.op === 'pull' || !!input.branch
+    const ctx = workspaces.detailsContext(request, input.action === 'git', exclusive)
     const {cwd} = ctx
     const generators = workspaces.generators
     const writeText = (name,text)=>{
@@ -65,7 +66,7 @@ export function createDetails({db,workspaces,enabled}) {
             if (suggestion) return git.act(path,{...input,message:suggestion.text},writer)
           }
           return git.act(path,input,writer)
-        })
+        }, { threadId, path: cwd, exclusive })
       case 'runtime': return {
         jobs:jobs().map(({id,name,spec,finished,code,log})=>({id,name,finished,code,
           preview:spec.autoOpenPreview ? spec.previewUrl : '',log:id===input.id ? log : undefined})),

@@ -106,7 +106,7 @@ test('DSH and Grok models are bound to their own ACP session ids and provider co
   assert.deepEqual(grokModels('Available models:\n * grok-4.6 (default)\n - grok-4.5').map(m=>m.id),['grok-4.6','grok-4.5'])
 })
 
-for (const version of [17,18]) test('new driver identities and cascading deletes survive an upgrade from v'+version, t=>{
+for (const version of [17,18,22]) test('new driver identities and cascading deletes survive an upgrade from v'+version, t=>{
   const dir = temp(t)
   let work = openDatabase(dir)
   work.db.exec("INSERT INTO project(id,name,path,device,inode) VALUES('p','project','/tmp','1','1')")
@@ -114,13 +114,17 @@ for (const version of [17,18]) test('new driver identities and cascading deletes
   insert('codex')
   work.db.exec("INSERT INTO turn(id,threadId,inputId,status,updatedAt,provider) VALUES('a','codex','b','completed','today','codex')")
   // Reconstruct previous constraints without using the production migration.
-  work.db.exec('PRAGMA foreign_keys=OFF')
+  work.db.exec('PRAGMA foreign_keys=OFF; ALTER TABLE turn DROP COLUMN retrySuggested')
   for(const table of ['thread','turn']) {
     const schema=work.db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(table).sql
-    work.db.exec(schema.replace(/^CREATE TABLE [^(]+/, 'CREATE TABLE legacy').replace(version===17 ? ",'dsh','grok','cursor'" : ",'cursor'",""))
+    const allowed = version === 17 ? "'codex','agy'" : version === 18 ? "'codex','agy','dsh','grok'" : "'codex','agy','dsh','grok','cursor'"
+    work.db.exec(schema.replace(/^CREATE TABLE [^(]+/, 'CREATE TABLE legacy')
+      .replace(/\bprovider TEXT(?: NOT NULL)?/, "$& CHECK(provider IN (" + allowed + "))"))
     work.db.exec('INSERT INTO legacy SELECT * FROM '+table+'; DROP TABLE '+table+'; ALTER TABLE legacy RENAME TO '+table)
   }
-  assert.throws(()=>insert('cursor'))
+  if (version < 19) assert.throws(()=>insert('cursor'))
+  assert.throws(()=>insert('unregistered'))
+  work.db.exec('CREATE INDEX legacy_chronology ON turn(threadId,updatedAt)')
   if (version===17) work.db.exec('DROP TABLE usagePreferences')
   else work.db.exec("INSERT INTO usagePreferences VALUES(1,'{}')")
   work.db.exec('PRAGMA user_version='+version)
@@ -130,8 +134,11 @@ for (const version of [17,18]) test('new driver identities and cascading deletes
   insert('dsh')
   insert('grok')
   insert('cursor')
-  if (version===18) assert.equal(work.db.prepare('SELECT value FROM usagePreferences').get().value,'{}')
-  assert.throws(()=>insert('unregistered'))
+  if (version>=18) assert.equal(work.db.prepare('SELECT value FROM usagePreferences').get().value,'{}')
+  assert.ok(work.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='legacy_chronology'").get())
+  insert('unregistered')
+  work.db.exec("UPDATE turn SET provider='unregistered' WHERE id='a'")
+  assert.equal(work.db.prepare('SELECT retrySuggested FROM turn').get().retrySuggested,0)
   assert.equal(work.db.prepare('SELECT count(*) n FROM turn').get().n,1)
   work.db.exec('DELETE FROM project')
   assert.equal(work.db.prepare('SELECT count(*) n FROM turn').get().n,0)

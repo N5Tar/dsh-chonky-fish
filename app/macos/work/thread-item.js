@@ -100,7 +100,7 @@ export function threadItem(entry, view, open, settle) {
   }
   button.addEventListener('click', () => open(project.id, item.id))
   row.append(button)
-  if (view.state.supportsSettlement && !item.background && !draft && ['completed','failed','cancelled'].includes(item.status)) {
+  if (view.state.supportsSettlement && !item.background && !draft && ['completed','failed','cancelled','unknown'].includes(item.status)) {
     const action = element('button', '', 'settle-thread tool-icon')
     action.title = settled ? '恢复会话' : '收尾'
     action.setAttribute('aria-label', action.title + '「' + title + '」')

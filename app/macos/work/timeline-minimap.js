@@ -169,6 +169,10 @@ export function createTimelineMinimap(root, feed, messages, history) {
     }
     const row = messages.children[indices[index]]
     if (!row) return
+    revealRow(row)
+  }
+  function revealRow(row) {
+    cancelJump()
     stopGlide(feed)
     const top = minimapTarget(feed.scrollTop, row.getBoundingClientRect().top, feed.getBoundingClientRect().top)
     navigating = true
@@ -223,5 +227,5 @@ export function createTimelineMinimap(root, feed, messages, history) {
   const observer = new ResizeObserver(schedule)
   observer.observe(feed)
   observer.observe(messages)
-  return { update, navigating: () => navigating }
+  return { update, revealRow, navigating: () => navigating }
 }

@@ -5,10 +5,8 @@ import { stripVTControlCharacters } from 'node:util'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { dshModels } from './protocol/agy.js'
 import { agyModelOutput, launchCli, providerCommand } from './cli.js'
-import { initializeCodex, isEffort } from './protocol/codex.js'
-import { Connection, isToken } from './protocol/rpc.js'
+import { Connection, isEffort, isToken } from './protocol/rpc.js'
 
 export { isEffort }
 
@@ -39,6 +37,7 @@ function codexEfforts(model, levels, defaultEffort) {
 }
 
 export async function codexModels(rpc) {
+  const { initializeCodex } = await import('./protocol/codex.js')
   await initializeCodex(rpc)
   return readCodexModels(rpc)
 }
@@ -116,13 +115,14 @@ export function grokModels(output) {
 // ACP exposes the DSH menu on session/new. Discovery must not create
 // stray sessions in the user's harness or invoke project configuration.
 async function discoverDsh(signal, runtime) {
+  const { dshModels } = await import('./protocol/agy.js')
   const cwd = await mkdtemp(join(tmpdir(), 'fish-dsh-'))
   let cli
   try {
     cli = launchCli('dsh', cwd, signal, undefined, { binaryPath: runtime?.binaryPath, env: { DSH_HOME: cwd } })
     const result = await new Connection({ provider: 'dsh', cwd, child: cli.child, signal }).run(async rpc => {
       const hello = await rpc.setup('initialize', { protocolVersion: 1, clientCapabilities: {} })
-      if (hello.agentInfo?.name !== 'deepseek-harness-acp') throw new Error()
+      if (hello.protocolVersion !== 1) throw new Error()
       const session = await rpc.setup('session/new', { cwd, mcpServers: [] })
       const models = new Map()
       for (const row of dshModels(session)) add(models, row.id, row.name, row.isDefault)
@@ -183,7 +183,8 @@ export function createModelCatalog(health, { directory, load = listModels, names
 
   function inspect(name) {
     const info = health(name)
-    const entry = (info.available || info.checking) && !lifetime.signal.aborted && entryFor(name)
+    // CLI availability controls refresh, not visibility of the last good list.
+    const entry = !lifetime.signal.aborted && entryFor(name)
     return { ...info, models: entry?.models ?? [], modelsStatus: entry?.modelsStatus ?? 'idle',
       ...(entry?.modelError && { modelError: entry.modelError }) }
   }
@@ -198,14 +199,15 @@ export function createModelCatalog(health, { directory, load = listModels, names
       if (onlyMissing && entry.modelsStatus !== 'idle') continue
       const previous = entry.models
       cache.set(name, { models: previous, modelsStatus: 'loading' })
-      const request = discover(name, lifetime.signal).then(rows => {
+      const request = (async () => {
+        const rows = await discover(name, lifetime.signal)
         if (lifetime.signal.aborted) return
-        if (!health(name).available) { cache.set(name, entry); return }
+        if (!health(name).available) throw new Error()
         const models = catalogRows(driver(name), rows)
         if (!models) throw new Error()
         writeModelCache(directory, name, models, generation(name))
         cache.set(name, { models, modelsStatus: 'ready' })
-      }).catch(() => {
+      })().catch(() => {
         // Never pass through diagnostics, URLs, or partial CLI output.
         cache.set(name, { models: previous, modelsStatus: 'error', modelError: previous.length
           ? '刷新失败，仍使用上次的模型列表。' : '无法读取模型，请检查登录和网络后重试。' })

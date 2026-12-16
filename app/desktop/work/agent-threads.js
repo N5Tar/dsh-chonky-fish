@@ -59,25 +59,26 @@ function visibleAgent(agent, budget) {
 }
 
 export function agentReader(db, runner, active) {
-  const find = db.prepare(`SELECT m.title,m.status,m.turnId,t.provider,t.status turnStatus,
-    a.nativeTurnId,a.childId,t.instanceId FROM message m JOIN turn t ON t.id=m.turnId
+  const find = db.prepare(`SELECT m.threadId,m.title,m.status,m.turnId,t.provider,t.status turnStatus,
+    a.nativeTurnId,a.childId,t.instanceId FROM visibleMessage m JOIN turn t ON t.id=m.turnId
     LEFT JOIN stepInfo s ON s.messageId=m.id LEFT JOIN agentThread a ON a.messageId=m.id
-    WHERE m.threadId=? AND m.id=? AND (m.role='agent' OR (${legacyAgent}))`)
-  const binding = db.prepare(`SELECT p.sessionId,p.accountKey,t.updatedAt,t.instanceId,coalesce(c.path,j.path) cwd
+    WHERE m.viewId=? AND m.id=? AND (m.role='agent' OR (${legacyAgent}))`)
+  const binding = db.prepare(`SELECT p.sessionId,t.updatedAt,t.instanceId,coalesce(c.path,j.path) cwd
     FROM turn t JOIN thread h ON h.id=t.threadId JOIN project j ON j.id=h.projectId
     LEFT JOIN checkout c ON c.threadId=t.threadId
     JOIN providerSession p ON p.threadId=t.threadId AND p.provider=coalesce(t.instanceId,t.provider)
-    WHERE t.id=? AND t.provider='codex' AND t.status='completed' AND p.sessionId<>'' AND p.accountKey IS NOT NULL`)
+    WHERE t.id=? AND NOT EXISTS(SELECT 1 FROM threadFork f JOIN turn b ON b.id=f.turnId
+        WHERE f.threadId=t.threadId AND b.rowid>=t.rowid) AND t.provider='codex' AND t.status='completed' AND p.sessionId<>''`)
   // A follow-up can reuse the same native conversation. Keep its prior
   // messages in the pane, stopping at the parent entry that was opened.
   const items = db.prepare(`SELECT i.body,i.messageId FROM agentItem i JOIN agentThread a ON i.messageId=a.messageId
-    JOIN message m ON m.id=a.messageId JOIN turn t ON t.id=m.turnId
-    WHERE m.threadId=? AND coalesce(t.instanceId,t.provider)=? AND a.childId=? AND (m.id=? OR
+    JOIN visibleMessage m ON m.id=a.messageId JOIN turn t ON t.id=m.turnId
+    WHERE m.viewId=? AND coalesce(t.instanceId,t.provider)=? AND a.childId=? AND (m.id=? OR
       (a.nativeTurnId IS NOT NULL AND m.seq<(SELECT seq FROM message WHERE id=?)))
     ORDER BY i.seq DESC LIMIT ?`)
-  const legacy = db.prepare(`SELECT 1 FROM message m JOIN turn t ON t.id=m.turnId
+  const legacy = db.prepare(`SELECT 1 FROM visibleMessage m JOIN turn t ON t.id=m.turnId
     LEFT JOIN stepInfo s ON s.messageId=m.id
-    WHERE m.threadId=? AND t.provider='codex' AND t.status='completed'
+    WHERE m.viewId=? AND t.provider='codex' AND t.status='completed'
     AND m.seq<(SELECT seq FROM message WHERE id=?) AND (${legacyAgent})
     AND (s.summary=? OR s.kind IS NULL) LIMIT 1`)
   return async ({ threadId, messageId, requestId }) => {
@@ -102,13 +103,12 @@ export function agentReader(db, runner, active) {
       FROM turn t JOIN message m ON m.turnId=t.id LEFT JOIN agentThread a ON a.messageId=m.id
       WHERE t.threadId=? AND t.status='completed' AND t.provider='codex'
         AND t.instanceId IS ? AND t.rowid<(SELECT rowid FROM turn WHERE id=?)
-      GROUP BY t.id ORDER BY t.rowid DESC LIMIT ?`).all(threadId, row.instanceId, row.turnId, limits.historyRows)
+      GROUP BY t.id ORDER BY t.rowid DESC LIMIT ?`).all(row.threadId, row.instanceId, row.turnId, limits.historyRows)
       .map(turn => ({ completedAt: Date.parse(turn.updatedAt), nativeTurnId: turn.nativeTurnId }))
     const agents = await runner.agentThreads({ ...original, turnId: row.turnId, nativeTurnId: row.nativeTurnId, earlierTurns,
       completedAt: Date.parse(original.updatedAt), steps }).catch(() => null)
     const current = active() && binding.get(row.turnId)
-    if (!current || current.sessionId !== original.sessionId ||
-        current.accountKey !== original.accountKey || current.cwd !== original.cwd) return unavailable
+    if (!current || current.sessionId !== original.sessionId || current.cwd !== original.cwd) return unavailable
     if (!local) return agents ? reply(agents) : unavailable
     const linked = agents?.find(a => a.id === row.childId)
     return linked && linked.messages.length > local.agents[0].messages.length ? reply([linked]) : local

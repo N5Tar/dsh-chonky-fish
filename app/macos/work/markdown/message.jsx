@@ -1,7 +1,8 @@
 import React, { Component, createContext, memo, useContext, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Info, Lightbulb, MessageSquareWarning, OctagonAlert, Star, TriangleAlert } from 'lucide-react'
+import { GitFork, Reply as ReplyIcon, Info, Lightbulb, MessageSquareWarning, OctagonAlert, Star, TriangleAlert } from 'lucide-react'
 import { decodeDraft, fileName } from '../../../desktop/work/algorithms/composer.js'
+import { responseLabel, responseTime } from '../algorithms/response.js'
 import { fileHref } from '../composer-files.js'
 import { copyText } from './actions.js'
 import { createPortal, flushSync } from 'react-dom'
@@ -128,17 +129,23 @@ function Markdown({ text, user = false, streaming = false, nested = false, lineB
     nested={nested} streaming={streaming && i === blocks.length - 1} />)
 }
 
-const Reply = memo(function Reply({ text, streaming, user, lineBreaks, published }) {
+const Reply = memo(function Reply({ text, streaming, user, lineBreaks, published, reveal }) {
   // Parse a document before Words can strip its head or turn indented CSS into code.
   const enabled = !user && !lineBreaks && window.webkit?.messageHandlers?.workVisual
   const parts = enabled && splitVisualBlocks(text, streaming)
   if (enabled && published) return <VisualFrame html={text} title={parts?.find(p => p.type === 'visual')?.title} />
   if (user) {
     const draft = decodeDraft(text)
-    if (draft.files.length) return <>
-      <div className="sent-files">{draft.files.map(file => file.kind === 'image'
+    const reply = draft.replyTo
+    if (draft.files.length || reply) return <>
+      {reply && <button type="button" className="response-card" dir="auto"
+        aria-label={'跳转到回复的回答 · ' + responseLabel(reply)} onClick={() => reveal?.(reply)}>
+        {!!reply.agents.length && <strong className="truncate">{reply.agents.join('、')}</strong>}
+        <span>{reply.text}</span>
+      </button>}
+      {!!draft.files.length && <div className="sent-files">{draft.files.map(file => file.kind === 'image'
         ? <Image key={file.path} src={fileHref(file.path)} alt={fileName(file)} />
-        : <Link key={file.path} href={fileHref(file.path)}>{file.kind === 'skill' ? '$' : ''}{fileName(file)}</Link>)}</div>
+        : <Link key={file.path} href={fileHref(file.path)}>{file.kind === 'skill' ? '$' : ''}{fileName(file)}</Link>)}</div>}
       {draft.text && <Markdown text={draft.text} user streaming={streaming} lineBreaks={lineBreaks} />}
     </>
   }
@@ -158,11 +165,29 @@ function CopyReply({ text }) {
     timer.current = setTimeout(() => setStatus(''), 1200)
   }
   const label = status || '复制回复'
-  return <button className="tool-icon copy-reply" type="button" aria-label={label} title={label} onClick={copy}>
+  return <button className="tool-icon copy-reply" type="button" aria-label={label} data-link-tooltip={label} onClick={copy}>
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d={status === '已复制' ? 'M4 12l5 5L20 6' : status ? 'M5 5l14 14M5 19L19 5' : 'M9 9h12v12H9zM15 6V3H3v12h3'}/>
     </svg>
   </button>
+}
+
+function ResponseActions({ message, actions, body }) {
+  const time = responseTime(message.completedAt)
+  return <div className="response-actions">
+    <CopyReply text={message.text} />
+    {actions && message.forkable &&
+      <button className="tool-icon" type="button" aria-label="从这条回复分叉" data-link-tooltip="从这条回复分叉"
+        disabled={message.forking} aria-busy={message.forking} onClick={() => actions.fork(message.id)}>
+        <GitFork aria-hidden="true" />
+      </button>}
+    {actions && message.status !== 'continuation' &&
+      <button className="tool-icon" type="button" aria-label="回复这条回答" data-link-tooltip="回复这条回答"
+        onClick={() => actions.reply(message, body)}>
+        <ReplyIcon aria-hidden="true" />
+      </button>}
+    {time && <time dateTime={message.completedAt} data-link-tooltip={time.title} aria-label={time.title} data-time={time.text} />}
+  </div>
 }
 
 class MessageBoundary extends Component {
@@ -180,17 +205,19 @@ export function FileMarkdown({ text, cwd }) {
 }
 
 // The native timeline measures scroll anchors immediately after reconciling each reply.
-export function mountMessage(body, user, lineBreaks = false) {
+export function mountMessage(body, user, lineBreaks = false, actions) {
   const root = createRoot(body)
   body.classList.add('chat-markdown')
   if (user) body.classList.add('user-message-markdown')
   return {
-    update({ text, role }, streaming, cwd) {
+    update(message, streaming, cwd) {
+      const { text, role } = message
       body.toggleAttribute('data-streaming', streaming)
       flushSync(() => root.render(
         <MessageBoundary text={text}>
-          <Directory.Provider value={cwd}><Reply text={text} user={user} streaming={streaming} lineBreaks={lineBreaks} published={role === 'visual'} /></Directory.Provider>
-          {!user && !streaming && !lineBreaks && role !== 'visual' && text.trim() && createPortal(<CopyReply text={text} />, body.parentElement)}
+          <Directory.Provider value={cwd}><Reply text={text} user={user} streaming={streaming} lineBreaks={lineBreaks} published={role === 'visual'} reveal={actions?.reveal} /></Directory.Provider>
+          {!user && !streaming && !lineBreaks && !message.hideMeta && role === 'assistant' && text.trim() &&
+            createPortal(<ResponseActions message={message} actions={actions} body={body} />, body.parentElement)}
         </MessageBoundary>
       ))
     },

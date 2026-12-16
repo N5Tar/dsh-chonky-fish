@@ -10,6 +10,7 @@ import { ProviderModels, Switch, Tool } from './provider-models.jsx'
 const label = c => c.name || providerNames[c.driver]
 const operationLabels = { check: '正在检查…', login: '请在浏览器完成登录', logout: '正在退出…', update: '正在更新…' }
 function status(c) {
+  if (c.invalid) return c.reason
   if (!c.plugin) return '执行器插件未启用'
   if (c.operation) return operationLabels[c.operation]
   if (c.error || c.reason) return c.error || c.reason
@@ -185,7 +186,7 @@ function Editor({ entry: c, health, send, scoped }) {
           if (name !== c.name && !await patch({ name })) input.value = c.name
         }} />
     </Row>
-    <Usage entry={c} patch={patch} />
+    {c.usageEnabled && <Usage entry={c} patch={patch} />}
     <section>
       <h3>运行环境</h3>
       {c.driver === 'agy' && <Row title="登录方式" hint="使用 API 密钥或 Vertex AI 可能产生按量费用。">
@@ -246,15 +247,12 @@ function Panel({ state, workspace }) {
     return ref.queue
   }
   useEffect(() => {
-    let open = true
-    send({ action: 'read' }).then(() => {
-      if (open && ref.rows.some(v => (v.enabled || Object.values(v.overrides).includes(true)) && v.plugin && !v.operation && Date.now() - (v.checkedAt || 0) >= __PROVIDER_REFRESH_MS__)) send({ action: 'refresh' })
-    })
+    send({ action: 'read' })
     const timer = setInterval(() => {
       tick(Date.now())
       if (ref.background) send({ action: 'read' })
     }, __PROVIDER_REFRESH_MS__)
-    return () => { open = false; clearInterval(timer) }
+    return () => clearInterval(timer)
   }, [])
   useEffect(() => {
     if (!checking) return

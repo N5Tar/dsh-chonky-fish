@@ -20,7 +20,7 @@ function context({ thread, project, state, git }) {
   const mode = base ? 'worktree' : current
   const remote = thread.startFromOrigin !== false
   const selected = refs.find(ref => ref.name === branch)
-  const previous = thread.isDraft && state.threads.find(item => item.projectId === project.id &&
+  const previous = state.threads.find(item => item.projectId === project.id &&
     !item.isDraft && item.worktreePath && item.worktreePath !== path && !item.worktreeUnavailable && !item.worktreeCleaned)
   return { base, current, refs, branch, checkout, mode, remote, previous,
     workspaceLabel: thread.isDraft || base ? labels[mode] : path ? tail(path) : '本地工作副本',
@@ -59,25 +59,25 @@ export function createBranchToolbar(workspace, modelPicker) {
     const { thread, project, git, state } = workspace.view()
     const { previous, base } = context({ thread, project, git, state })
     if (value === 'previous' && !previous) return
-    if ((value === 'worktree' && base) || (value === 'local' && !base)) return close(true)
+    if ((value === 'worktree' && base) || (value === 'local' && !base && !thread.worktreePath)) return close(true)
     close()
     if (value === 'previous') workspace.action('setWorkspace', {
       envMode: 'local', branch: previous.branch || '', worktreePath: previous.worktreePath,
     })
     else if (value === 'worktree') workspace.action('setWorkspace', { envMode: 'worktree', startFromOrigin: true })
-    else workspace.action('setWorkspace', { envMode: 'local', worktreePath: thread.worktreePath || '' })
+    else workspace.action('setWorkspace', { envMode: 'local' })
     get('draft').focus({ preventScroll: true })
   }
 
   function populateModes(view, ctx) {
     for (const button of modes.querySelectorAll('[role="menuitemradio"]')) {
-      const mode = button.dataset.mode === 'local' ? ctx.current : 'worktree'
+      const mode = button.dataset.mode === 'local' ? 'local' : 'worktree'
       const selected = mode === ctx.mode
       button.disabled = mode === 'worktree' && !ctx.refs.length
       button.setAttribute('aria-checked', String(selected))
       button.classList.toggle('is-selected', selected)
       button.replaceChildren(icon(mode), element('span', labels[mode], 'truncate'), get('check-icon').content.cloneNode(true))
-      button.title = mode === 'worktree' ? labels.worktree : view.thread.worktreePath || view.project.path
+      button.title = mode === 'worktree' ? labels.worktree : view.project.path
     }
     previous.hidden = !ctx.previous
     previous.title = ctx.previous ? ctx.previous.worktreePath + ' · ⌘⇧L' : ''
@@ -131,7 +131,7 @@ export function createBranchToolbar(workspace, modelPicker) {
     const note = get('branchNotice')
     note.textContent = git.error || (git.loading ? '正在加载引用…' : rows.length ? '' : '未找到引用。')
     note.hidden = !note.textContent
-    get('originOption').hidden = !base || !view.thread.isDraft
+    get('originOption').hidden = !base
     origin.checked = remote
     if (git.busy && document.activeElement === origin) search.focus({ preventScroll: true })
     origin.disabled = !!git.busy
@@ -148,8 +148,8 @@ export function createBranchToolbar(workspace, modelPicker) {
     const create = !!row.dataset.create
     if (!ref && !create) return
     close()
-    if (ctx.base && workspace.view().thread.isDraft) workspace.action('setWorkspace', { envMode: 'worktree', branch: name, startFromOrigin: ctx.remote, isRemote: !!ref?.isRemote })
-    else if (ctx.base || name !== ctx.checkout || ref?.isRemote) workspace.action('switchBranch', { branch: name, create, isRemote: !!ref?.isRemote })
+    if (ctx.base) workspace.action('setWorkspace', { envMode: 'worktree', branch: name, startFromOrigin: ctx.remote, isRemote: !!ref?.isRemote })
+    else if (name !== ctx.checkout || ref?.isRemote) workspace.action('switchBranch', { branch: name, create, isRemote: !!ref?.isRemote })
     get('draft').focus({ preventScroll: true })
   }
 
@@ -187,17 +187,16 @@ export function createBranchToolbar(workspace, modelPicker) {
     strip.hidden = !owner || !(git.isRepo || thread.worktreePath || thread.envMode === 'worktree')
     if (strip.hidden) return close()
     const ctx = context(view)
-    const locked = !ready || running || thread.status === 'unknown' || !!thread.preparingWorktree
-    scope.disabled = !thread.isDraft || locked || view.busy || !!git.busy
+    const locked = !ready || running || !!thread.background || !!thread.preparingWorktree
+    scope.disabled = locked || view.busy || !!git.busy
     branch.disabled = locked || view.busy || !!git.busy || !git.isRepo
-    scope.classList.toggle('locked', !thread.isDraft)
     if (scope.dataset.mode !== ctx.mode) {
       scope.dataset.mode = ctx.mode
       get('workspaceIcon').replaceChildren(icon(ctx.mode))
     }
     get('workspaceLabel').textContent = ctx.workspaceLabel
     get('branchLabel').textContent = ctx.branchLabel
-    scope.title = [ctx.workspaceLabel, !ctx.base && (thread.worktreePath || project.path), thread.isDraft && '⌘⇧X'].filter(Boolean).join(' · ')
+    scope.title = [ctx.workspaceLabel, !ctx.base && (thread.worktreePath || project.path), '⌘⇧X'].filter(Boolean).join(' · ')
     scope.setAttribute('aria-label', '工作区 ' + ctx.workspaceLabel)
     branch.title = [ctx.branchLabel, thread.worktreeUnavailable ? '工作树不可用' :
       locked ? '停止当前轮次后才能切换工作树。' : '⌘⇧G'].join(' · ')

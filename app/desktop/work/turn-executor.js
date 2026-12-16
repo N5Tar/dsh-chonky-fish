@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { dirname } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { DESKTOP } from '../../../core/contracts/spec.js'
@@ -46,7 +47,7 @@ export function createTurnExecutor(enabled, broker, launch = launchCli) {
 
   function park(threadId, entry) {
     const evictable = [...idle].filter(([, state]) => !state.transport.background.size)
-    if (evictable.length >= DESKTOP.work.maxActive) release(evictable[0][0])
+    if (evictable.length >= DESKTOP.work.maxIdleProcesses) release(evictable[0][0])
     const retire = () => { if (idle.get(threadId) === entry) release(threadId) }
     idle.set(threadId, entry)
     entry.retire = retire
@@ -61,7 +62,26 @@ export function createTurnExecutor(enabled, broker, launch = launchCli) {
   }
 
   async function run(options) {
-    const { provider, project, threadId, signal, onProcess, sessionId, model } = options
+    const delays = DESKTOP.work.cliStartRetryDelaysMs
+    const setupUntil = performance.now() + DESKTOP.work.cliStartTimeoutMs
+    options = { ...options, setupUntil }
+    for (let attempt = 0; ; attempt++) {
+      const result = await runOnce(options)
+      if (!result.retrySetup || options.wake || attempt === delays.length ||
+          performance.now() + delays[attempt] >= setupUntil) return result
+      if (result.resumeSetup) options = { ...options, sessionId: result.resumeSetup, changeModel: true }
+      if (closed || options.signal.aborted) return { status: 'cancelled' }
+      options.onRetry?.(attempt + 1, delays.length)
+      try { await delay(delays[attempt], undefined, { signal: options.signal }) }
+      catch (error) {
+        if (options.signal.aborted) return { status: 'cancelled' }
+        throw error
+      }
+    }
+  }
+
+  async function runOnce(options) {
+    const { provider, project, threadId, signal, onProcess, sessionId, changeModel } = options
     if (closed || signal.aborted) return { status: 'cancelled' }
     const cwd = project.path
     const identity = [provider, verifiedIdentity(provider, options.runtime?.binaryPath), options.instanceId, options.runtime?.generation, cwd, project.device, project.inode]
@@ -69,7 +89,7 @@ export function createTurnExecutor(enabled, broker, launch = launchCli) {
     let visual, browser, wait, reusable = false
     try {
       if (entry && (!sessionId || entry.transport.session.sessionId !== sessionId ||
-          (entry.transport.session.model ?? '') !== (model ?? '') ||
+          changeModel ||
           !isDeepStrictEqual(identity, entry.identity) || disconnected(entry))) {
         await closeEntry(entry)
         entry = null
@@ -99,7 +119,7 @@ export function createTurnExecutor(enabled, broker, launch = launchCli) {
       if (!entry) {
         if (options.wake) return { status: 'failed', error: '后台任务已结束，原执行器连接已关闭，未自动续跑。' }
         const cli = launch(provider, cwd, signal, environment, options.runtime)
-        entry = { cli, identity, environment, wait, transport: new SessionTransport(cli.child, provider) }
+        entry = { cli, identity, instanceId: options.instanceId ?? provider, environment, wait, transport: new SessionTransport(cli.child, provider) }
       }
       const { cli, transport } = entry
       if (!cli.child.pid) return { status: 'failed', error: '无法启动本机执行器。' }
@@ -126,7 +146,7 @@ export function createTurnExecutor(enabled, broker, launch = launchCli) {
       }
       return result
     } catch {
-      if (entry) return { status: 'unknown', error: '执行器意外中断，请核实本轮操作。' }
+      if (entry) return { status: 'unknown', error: '执行器意外中断，本轮结果未知。' }
       return signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: '无法验证或启动本机执行器。' }
     } finally {
       wait?.bind(null)
@@ -138,7 +158,13 @@ export function createTurnExecutor(enabled, broker, launch = launchCli) {
     }
   }
 
-  return { run, release, async close() {
+  function releaseInstance(instanceId) {
+    for (const [threadId, entry] of idle) {
+      if (entry.instanceId === instanceId) release(threadId)
+    }
+  }
+
+  return { run, release, releaseInstance, async close() {
     closed = true
     for (const id of idle.keys()) release(id)
     await Promise.allSettled(stopping)

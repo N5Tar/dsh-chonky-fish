@@ -1,7 +1,8 @@
 // Read a child conversation up to the selected turn. Never resume a thread.
+import { sameDirectory } from '../project.js'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { stepContent } from '../algorithms/step.js'
-import { identifyCodex } from './codex.js'
+import { initializeCodex } from './codex.js'
 import { publicChildItem } from './codex-steps.js'
 import { isReference, isToken } from './rpc.js'
 
@@ -66,12 +67,12 @@ function legacyMatch(steps, activities) {
 }
 
 export async function readAgentHistory(rpc) {
-  const { sessionId, accountKey, cwd, steps = [], nativeTurnId, earlierTurns = [] } = rpc.options
+  const { sessionId, cwd, steps = [], nativeTurnId, earlierTurns = [] } = rpc.options
   const result = { status: 'completed', agents: [] }
-  if (!isReference(sessionId) || !accountKey || !(nativeTurnId || steps.length)) return result
-  await identifyCodex(rpc)
+  if (!isReference(sessionId) || !(nativeTurnId || steps.length)) return result
+  await initializeCodex(rpc)
   const root = await read(rpc, sessionId)
-  if (root?.id !== sessionId || root.cwd !== cwd) return result
+  if (root?.id !== sessionId || !sameDirectory(root.cwd, cwd)) return result
   const parents = !nativeTurnId || earlierTurns.length ? await turns(rpc, sessionId) : []
   const turnId = parentId(parents, rpc.options)
   if (!isReference(turnId)) return result
@@ -100,7 +101,7 @@ export async function readAgentHistory(rpc) {
   if (children.size > limits.maxHistoryAgents) return result
   for (const [id, events] of children) {
     const child = await read(rpc, id)
-    if (child?.id !== id || child.parentThreadId !== sessionId || child.cwd !== cwd) continue
+    if (child?.id !== id || child.parentThreadId !== sessionId || !sameDirectory(child.cwd, cwd)) continue
     const finished = events.filter(e => e.kind === 'completed')
     const conversation = await turns(rpc, id)
     const linked = conversation.filter(t => t.rootTurnId === turnId && isReference(t.id) &&

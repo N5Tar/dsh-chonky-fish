@@ -23,7 +23,7 @@
   function checkRange() {
     check(selection.toString().replace(/\s/g, '') === '检查分支分析1次、执行1条命令2步当前分支是main。已完成检查。', 'wrong cross-row text')
     if (supported) {
-      check(messages.classList.contains('timeline-selection') && CSS.highlights.get('work-text')?.has(selection.getRangeAt(0)),
+      check(document.documentElement.classList.contains('timeline-selection') && CSS.highlights.get('work-text')?.has(selection.getRangeAt(0)),
         'highlight does not follow the native range')
     }
   }
@@ -36,5 +36,24 @@
   check(!document.querySelector('.timeline-selection') && !CSS.highlights?.has('work-text'), 'stale selection')
   await select(last, last.length, first, 0)
   checkRange()
+  await select()
+  thread.messages = thread.messages.slice(0, 1)
+  thread.status = 'failed'
+  thread.error = '执行器拒绝初始化，请核对登录状态、版本与模型。'
+  window.receiveWork({ type: 'update', state: structuredClone({ ...state, revision: ++state.revision }) })
+  const error = document.getElementById('turnError').firstChild
+  const text = messages.querySelector('.user p').firstChild
+  for (const points of [[text, 0, error, error.length], [error, error.length, text, 0]]) {
+    await select(...points)
+    check(selection.toString().includes('检查分支') && selection.toString().includes('执行器拒绝初始化'), 'cross-panel copy')
+    if (supported) {
+      check(document.getElementById('feed').closest('.timeline-selection')?.contains(error) &&
+        CSS.highlights.get('work-text')?.has(selection.getRangeAt(0)), 'composer gap is outside the selection override')
+    }
+    await select()
+  }
+  await select(error, error.length, text, 0)
+  window.receiveWork({ type: 'update', state: structuredClone({ ...state, revision: ++state.revision }) })
+  check(selection.toString().includes('执行器拒绝初始化'), 'refresh dropped error selection')
   return { expectedSelection: selection.toString() }
 })()

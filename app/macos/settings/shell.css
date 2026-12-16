@@ -1,13 +1,15 @@
+dialog.fish-preferences, dialog.fish-dashboard {
+  position: fixed; margin: auto; inset: var(--fish-top, 0px) 0 0;
+  padding: 0; border: 0; border-radius: 17px; box-sizing: border-box;
+  width: min(1280px, 96vw); height: min(880px, var(--fish-height, 100dvh) - 34px);
+  max-height: none; max-width: none; overflow: hidden;
+}
 dialog.fish-preferences {
   --pane-bg: color-mix(in srgb, var(--cf-bg-canvas) 88%, var(--cf-surface-solid));
   --prefs-side: color-mix(in srgb, var(--cf-ink) 6%, var(--pane-bg));
   --prefs-hover: color-mix(in srgb, var(--cf-ink) 6%, transparent);
   --prefs-selection: color-mix(in srgb, var(--cf-ink) 11%, transparent);
   --prefs-muted: color-mix(in srgb, var(--cf-ink) 62%, var(--pane-bg));
-  position: fixed; margin: auto; inset: var(--fish-top, 0px) 0 0;
-  padding: 0; border: 0; border-radius: 17px; box-sizing: border-box;
-  width: min(1280px, 96vw); height: min(880px, var(--fish-height, 100dvh) - 34px);
-  max-height: none; max-width: none; overflow: hidden;
   font: 14px/1.45 var(--cf-font); color: var(--cf-ink); text-align: left;
   background: var(--pane-bg); box-shadow: 0 0 0 1px var(--cf-ring-strong), var(--cf-shadow-modal);
 }

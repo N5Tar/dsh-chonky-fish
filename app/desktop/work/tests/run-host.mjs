@@ -118,7 +118,7 @@ try {
     await request('createThread', { projectId, provider: 'codex', command: 'extra' }, false)
     threadId = randomUUID()
     const local = { projectId, threadId, provider: 'codex', draft }
-    await request('saveSessionDraft', { ...local, model: 'private-model' }, false)
+    assert.equal((await request('saveSessionDraft', { ...local, model: 'private-model' })).state.threads[0].model, 'private-model')
     const codex = await request('saveSessionDraft', { ...local, model: '' })
     assert.equal(codex.threadId, threadId)
     assert.equal(codex.state.threads[0].isDraft, true)
@@ -134,7 +134,7 @@ try {
     await request('setNotice', { level: 'all' }, false)
     await request('saveDraft', { threadId, draft: 'x'.repeat(DESKTOP.work.maxDraftChars + 1) }, false)
     await request('saveDraft', { threadId, draft, provider: 'agy' }, false)
-    await request('saveDraft', { threadId, draft, model: 'private-model' }, false)
+    await request('saveDraft', { threadId, draft, model: 'private-model' })
     for (const type of ['startTurn', 'answer', 'cancel', 'exec', 'plugins.set', 'send', 'chooseProject']) {
       await request(type, { threadId }, false)
     }
@@ -185,8 +185,11 @@ try {
     mkdirSync(folder)
     assert.ok((await request('snapshot')).state.projects[0].unavailable)
     await request('createThread', { projectId, provider: 'codex' }, false)
-    await request('openProject', { path: folder }, false)
     await request('saveSessionDraft', { threadId, projectId, provider: 'agy', draft }, false)
+    const rebound = await request('openProject', { path: folder })
+    assert.equal(rebound.projectId, projectId)
+    assert.equal(rebound.state.threads[0].draft, draft)
+    assert(!rebound.state.projects[0].unavailable)
     await request('saveSessionDraft', { threadId, projectId, provider: 'codex', draft: '离线草稿' })
     await request('saveDraft', { threadId, draft: '本机仍可修改' })
     const cleared = await request('removeProject', { projectId })

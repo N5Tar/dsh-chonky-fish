@@ -4,9 +4,12 @@ import { existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { providerNames } from '../algorithms/provider-settings.js'
+import { validPrices } from '../algorithms/usage-settings.js'
 import { usageStart } from './algorithms/history.js'
 import { cursorHistory, hasCursorAccess } from './cursor.js'
-import { readLimits, home } from './limits.js'
+import { readLimits } from './limits.js'
+import { home } from '../provider-credentials.js'
+import { usedPercent } from './algorithms/limits.js'
 
 const { files, work } = DESKTOP
 const config = work.usage
@@ -26,13 +29,6 @@ function directories(driver, runtime) {
   }
   const dir = driver === 'dsh' ? home(runtime,'DSH_HOME',files.dshHome) : home(runtime,'GROK_HOME',files.grokHome)
   return [join(dir,paths.sessions)]
-}
-
-export function validPrices(prices) {
-  if (!prices || typeof prices !== 'object' || Array.isArray(prices)) return false
-  const fields = ['inputCostPerMillionTokens','outputCostPerMillionTokens','cacheReadCostPerMillionTokens','cacheWriteCostPerMillionTokens']
-  return Object.entries(prices).every(([key,v]) => key.length <= work.maxModelNameChars && v &&
-    fields.every(k => Number.isFinite(v[k]) && v[k] >= 0 && v[k] <= 1e9))
 }
 
 export function usageService(directory, { readQuota = readLimits, clock = Date.now } = {}) {
@@ -85,7 +81,7 @@ export function usageService(directory, { readQuota = readLimits, clock = Date.n
   }
 
   async function query({ mode, days, prices = {}, refresh, instance, provisional }, configs, runtime) {
-    if (closed || !['index','limits','history'].includes(mode) || !config.periods.includes(days) || !validPrices(prices)) throw new Error()
+    if (closed || !['index','limits','history'].includes(mode) || !config.periods.includes(days) || !validPrices(prices, work.maxModelNameChars)) throw new Error()
     const now = clock(), entries = [], providers = [], remote = []
     for (const c of configs) {
       const { id, driver } = c
@@ -158,6 +154,7 @@ export function usageService(directory, { readQuota = readLimits, clock = Date.n
   }
   return {
     query,
+    usedPercent: id => usedPercent(cached.get(id)?.value?.windows),
     invalidate(id) {
       epoch++
       summaries.clear()

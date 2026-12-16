@@ -60,14 +60,14 @@ function normalize(id, input, previous, stored) {
   if (executableNames.includes(config.binaryPath)) config.binaryPath = ''
   if ([config.binaryPath, config.homePath].some(p => p && !expand(p).startsWith('/'))) reject('请输入绝对路径或以 ~/ 开头的路径。')
   if (config.driver === 'dsh' && config.launchArgs) reject('DSH 使用固定的 ACP 启动参数。')
-  if (config.binaryPath && !executableNames.some(name => config.binaryPath.endsWith('/' + name))) reject('请选择对应官方 CLI 的可执行文件。')
   if (!codex && config.homePath) reject('此提供方不支持 CODEX_HOME。')
   try { argumentsOf(config.launchArgs) } catch (error) { reject(error.message) }
   if (config.driver === 'agy') {
     if (typeof input.authMethod !== 'string' || !Object.hasOwn(authMethods, input.authMethod)) reject('请选择登录方式。')
     config.authMethod = input.authMethod
     if (['gemini-api-key','agent-platform'].includes(config.authMethod)) {
-      const value = input.apiKey ?? stored.apiKey
+      const value = input.apiKey ?? stored?.apiKey
+      if (!stored && input.hasKey) config.hasKey = true
       if (value) {
         if (!string(value, limits.variableChars)) reject('API 密钥格式无效。')
         secrets.apiKey = value
@@ -84,6 +84,10 @@ function normalize(id, input, previous, stored) {
     }
     names.add(name)
     const sensitive = !!v.sensitive || /(?:API_?KEY|PASSWORD|TOKEN|SECRET|CREDENTIAL)/i.test(name)
+    if (sensitive && !stored) {
+      config.environment.push({ name, sensitive: true })
+      continue
+    }
     const value = v.value ?? (sensitive ? stored[name] : undefined)
     if (!string(value, limits.variableChars) || (sensitive && !value)) reject('请填写有效的环境变量值。')
     if (sensitive) secrets[name] = value
@@ -108,6 +112,8 @@ function normalize(id, input, previous, stored) {
       config.customModels.push(model)
     }
   }
+  // Loading display settings never decrypts credentials or changes the cache generation.
+  if (!stored) return { config: { ...config, generation: input.generation } }
   const runtime = (c, s) => JSON.stringify([c.binaryPath,c.homePath,c.launchArgs,c.authMethod,runtimeEnvironment(c,s)])
   const changed = runtime(config, secrets) !== runtime(previous, stored)
   config.generation = changed ? randomUUID() : previous.generation
@@ -118,8 +124,15 @@ function normalize(id, input, previous, stored) {
 export function providerSettings({ db, transaction, directory }, runner) {
   const entries = new Map(Object.keys(providers).map(id => [id, defaults(id)]))
   for (const row of db.prepare('SELECT id,config FROM workProvider ORDER BY rowid').all()) {
-    if (!providerId(row.id)) reject('提供方记录无效。')
-    entries.set(row.id, { ...defaults(row.id), ...JSON.parse(row.config) })
+    if (!providerId(row.id)) continue // Keep records owned by unavailable drivers intact.
+    try {
+      const saved = JSON.parse(row.config)
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error()
+      const { config } = normalize(row.id, { ...defaults(row.id), ...saved })
+      entries.set(row.id, config)
+    } catch {
+      entries.set(row.id, { ...defaults(row.id), enabled: false, invalid: true })
+    }
   }
   const overrides = () => {
     const result = new Map()
@@ -135,6 +148,7 @@ export function providerSettings({ db, transaction, directory }, runner) {
     inUse: id => !!db.prepare('SELECT 1 FROM providerOverride WHERE provider=? AND enabled=1').get(id),
     runtime(id) {
       const config = entries.get(id)
+      if (config.invalid) reject('提供方配置损坏，请重置此实例。')
       return { binaryPath: expand(config.binaryPath), homePath: expand(config.homePath),
         args: argumentsOf(config.launchArgs), env: runtimeEnvironment(config, readSecrets(id)), generation: config.generation }
     },
@@ -142,6 +156,7 @@ export function providerSettings({ db, transaction, directory }, runner) {
   function inspect(id, projectId, scope = overrides()) {
     const config = entries.get(id)
     if (!config) return { available: false, enabled: false, reason: '提供方已移除，请重新选择。' }
+    if (config.invalid) return { available: false, enabled: false, models: [], reason: '提供方配置损坏，请重置此实例。' }
     const info = runner.inspect(id)
     const projects = scope.get(id) ?? {}
     if (projectId && !(projects[projectId] ?? config.enabled)) return { ...info, available: false, reason: '此项目已停用该提供方。' }
@@ -149,7 +164,9 @@ export function providerSettings({ db, transaction, directory }, runner) {
   }
   function read() {
     const scope = overrides()
-    return [...entries].map(([id, c]) => ({ ...c, overrides: scope.get(id) ?? {}, ...runner.status(id) }))
+    return [...entries].map(([id, c]) => ({ ...c, overrides: scope.get(id) ?? {}, ...(c.invalid
+      ? { plugin: false, available: false, reason: '提供方配置损坏，请重置此实例。' }
+      : runner.status(id)) }))
   }
   function handle(input) {
     const { action, id } = input
@@ -166,11 +183,12 @@ export function providerSettings({ db, transaction, directory }, runner) {
     if (action === 'refresh') { runner.checkProviders(); return read() }
     if (!providerId(id) || id.length > limits.name || /claude/i.test(id)) reject('实例 ID 只能使用字母、数字、短横线和下划线。')
     const current = entries.get(id)
+    if (current?.invalid && !['reset', 'delete'].includes(action)) reject('提供方配置损坏，请重置此实例。')
     if (action === 'add') {
       if (current || entries.size >= limits.instances) reject('实例 ID 已存在或实例数达到上限。')
     } else if (!current) reject('提供方不存在。')
     if (action === 'scope') {
-      if (!Array.isArray(input.projects) || !input.projects.length || input.projects.length > work.maxProjects ||
+      if (!Array.isArray(input.projects) || !input.projects.length ||
           ![null,true,false].includes(input.enabled)) reject('项目设置无效。')
       transaction(() => {
         for (const project of input.projects) {
@@ -179,17 +197,13 @@ export function providerSettings({ db, transaction, directory }, runner) {
           else db.prepare('INSERT OR REPLACE INTO providerOverride VALUES(?,?,?)').run(project, id, +input.enabled)
         }
       })
-      if (input.enabled !== false) runner.reconfigure(id, false)
       return read()
     }
-    const active = wholeDriver => db.prepare(`SELECT 1 FROM turn WHERE
-      ${wholeDriver ? 'provider' : 'coalesce(instanceId,provider)'}=? AND status IN ('starting','running','waiting','cancelling','background')`)
-      .get(wholeDriver ? driverOf(id) : id)
+    const active = () => db.prepare(`SELECT 1 FROM turn WHERE coalesce(instanceId,provider)=?
+      AND status IN ('starting','running','waiting','cancelling','background')`).get(id)
     if (['login','logout','update','cancel'].includes(action)) {
-      if (action !== 'cancel' && active(true)) reject('请等待此 CLI 的任务结束。')
-      if (action !== 'cancel') {
-        for (const row of db.prepare('SELECT id FROM thread WHERE provider=?').all(driverOf(id))) runner.release?.(row.id)
-      }
+      if (action !== 'cancel' && active()) reject('请等待此 CLI 的任务结束。')
+      if (action !== 'cancel') runner.releaseInstance?.(id)
       runner.manageProvider(id, action)
       return read()
     }
@@ -200,7 +214,6 @@ export function providerSettings({ db, transaction, directory }, runner) {
       reset ? {} : readSecrets(id))
     if (action === 'add') config.generation = randomUUID()
     const restart = changed || reset
-    const retire = restart ? db.prepare('SELECT id FROM thread WHERE coalesce(instanceId,provider)=?').all(id) : []
     const operation = current && runner.status(id).operation
     if (restart && (active() || (operation && operation !== 'check'))) reject('请等待此 CLI 的任务或账号操作结束。')
     transaction(() => {
@@ -218,10 +231,12 @@ export function providerSettings({ db, transaction, directory }, runner) {
           SET config=excluded.config,secrets=excluded.secrets`).run(id, JSON.stringify(config), encrypt(directory,id,secrets))
       }
     })
-    for (const row of retire) runner.release?.(row.id)
+    if (restart) runner.releaseInstance?.(id)
     if (action === 'delete') entries.delete(id)
     else entries.set(id, config)
-    runner.reconfigure(id, restart, config.usageAccess && !current?.usageAccess)
+    if (restart || config.usageAccess !== current?.usageAccess || config.enabled !== current?.enabled) {
+      runner.reconfigure(id, restart)
+    }
     return read()
   }
   return { handle, inspect, has: id => entries.has(id), health() {

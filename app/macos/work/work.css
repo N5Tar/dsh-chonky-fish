@@ -26,6 +26,8 @@ span.cf-seg-btn { cursor: default; }
 .truncate, .title > * { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .truncate { flex: 1; }
 #projects p { margin: 4px 7px; color: var(--cf-ink-secondary); font-size: 12px; }
+/* A pointer click can focus the entire scrolling pane in WKWebView. */
+:root:not(.tab-navigation) :is(#feed, #changes, #agentFeed):focus { outline: none; }
 main, #conversation, #review { display: flex; flex: 1; min-width: 0; min-height: 0; }
 main { position: relative; }
 #conversation, #review { flex-direction: column; }
@@ -72,7 +74,8 @@ h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; font-weight: 670; }
   margin-inline-start: calc((100cqi - var(--details-inset, 0px) - var(--column-width)) / 2);
 }
 #earlier { flex: none; margin: 0 auto 18px; }
-.timeline-selection ::selection { background-color: transparent; }
+.timeline-selection::selection,
+.timeline-selection :not(input, textarea, [contenteditable])::selection { background-color: transparent; }
 .timeline-selection ::highlight(work-text) { background-color: Highlight; }
 .message { margin: 0 0 22px; }
 .message.user { width: fit-content; max-width: 90%; margin-left: auto; padding: 7px 14px; border-radius: 15px 15px 4px 15px; background: #deedff; color: #143660; }
@@ -91,13 +94,22 @@ h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; font-weight: 670; }
 #handoff { color: var(--cf-pond); font-size: 12px; margin: 0 4px 9px; }
 #latest { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); border-radius: 18px; box-shadow: var(--cf-shadow-floating); }
 #attention { max-height: 27vh; overflow: auto; overscroll-behavior: contain; margin: 0 0 10px; padding: 10px 14px; border-radius: var(--cf-radius-md); background: var(--cf-warn-bg); color: var(--cf-warn); font-size: 13px; overflow-wrap: anywhere; }
-#turnError { white-space: pre-wrap; }
-#unknown, .options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-#unknown { justify-content: space-between; }
+#turnFailure { display: flex; align-items: center; gap: 12px; }
+#turnError { flex: 1; min-width: 0; white-space: pre-wrap; }
+#retryTurn { flex: none; color: inherit; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); }
+#retryTurn svg { width: 14px; height: 14px; }
+.options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .approval + .approval { padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--cf-ring-strong); }
 .approval pre { white-space: pre-wrap; margin: 8px 0; color: var(--cf-ink); font: 12px/1.65 var(--cf-mono); }
 .approval .patch { border-radius: var(--cf-radius-xs); background: var(--cf-surface); white-space: pre; overflow-x: auto; }
 .options { margin-top: 6px; }
+.work-questions fieldset { border: 0; padding: 0; margin: 0 0 10px; min-width: 0; color: var(--cf-ink); }
+.work-questions legend { padding: 0; font-weight: 600; margin-bottom: 4px; white-space: pre-wrap; }
+.work-questions label { display: flex; align-items: baseline; gap: 6px; padding: 4px 0; cursor: pointer; }
+.work-questions small { display: block; font-size: 12px; opacity: .75; }
+.question-answer { width: 100%; padding: 6px 8px; font: inherit; color: inherit; background: var(--cf-surface); border: 1px solid var(--cf-ring-strong); border-radius: var(--cf-radius-xs); }
+.work-questions .options { justify-content: flex-end; }
+.work-questions [role=status] { margin-right: auto; }
 .options button { white-space: normal; min-height: 30px; height: auto; max-width: 100%; text-align: left; padding-block: 5px; }
 .composer .cf-card { padding: 13px 12px 10px; border-radius: var(--cf-radius-lg); }
 .composer .cf-card:focus-within { box-shadow: 0 0 0 1px var(--cf-focus-ring), var(--cf-shadow-card-hover); }

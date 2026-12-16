@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, sym
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test } from 'node:test'
-import { bindProject, validateProject } from '../project.js'
+import { bindProject, validateProject, sameDirectory } from '../project.js'
 
 function fixture(t) {
   const base = mkdtempSync(join(tmpdir(), 'fish-project-'))
@@ -67,6 +67,8 @@ test('解析系统和自定义目录别名，保护符号链接两侧以及尚�
   const alias = join(base, '系统别名')
   symlinkSync(realpathSync.native(base), alias)
   const aliasedProject = join(alias, basename(docs))
+  assert(sameDirectory(aliasedProject, docs))
+  assert(!sameDirectory(aliasedProject, data))
   assert.deepEqual(bindProject(aliasedProject, options), bindProject(realpathSync.native(docs), options))
   refused(() => bindProject(join(alias, basename(data), '日记'), options), 'WORK_PROJECT_PROTECTED')
   const outside = join(base, '外部链接')

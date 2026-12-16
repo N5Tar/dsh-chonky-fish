@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Pencil, Plus, Trash2, RefreshCw, Check, X } from 'lucide-react'
 import { Dropdown } from './dropdown.jsx'
 import { Switch, Tool } from './provider-models.jsx'
+import { drivers } from '../../desktop/work/drivers.js'
 import { providerNames } from '../../desktop/work/algorithms/provider-settings.js'
 
 const presets = { openai: 'OpenAI', anthropic: 'Anthropic', compatible: '兼容 OpenAI 的 API' }
@@ -50,7 +51,9 @@ function ModelRow({ task:[name,label,hint], data, choices, run, busy }) {
   const value = selected ? JSON.stringify([selected.provider, selected.model]) : ''
   const effective = selected || data.selections.title
   const [tested, setTested] = useState('')
-  const valid = !selected || choices.some(c=>c.id === selected.provider && c.models.includes(selected.model))
+  const current = choices.find(c => c.id === selected?.provider)
+  const listed = !selected || current?.models.includes(selected.model)
+  const valid = listed || current?.cli
   return <div className="pr-line">
     <div className="pr-grow"><strong>{label}</strong><small>{hint}</small></div>
     <div className="pr-value">
@@ -60,7 +63,7 @@ function ModelRow({ task:[name,label,hint], data, choices, run, busy }) {
         run({ op:'select', name, provider, model })
       }}>
         <option value="">{name === 'title' ? '自动 · 当前 CLI' : '跟随文本生成'}</option>
-        {!valid && <option value={value} disabled>不可用 · {selected.model}</option>}
+        {!listed && <option value={value} disabled={!valid}>{valid ? current.name : '不可用'} · {selected.model}</option>}
         {choices.map(c=><optgroup key={c.id} label={c.name}>{c.models.map(model=>
           <option key={model} value={JSON.stringify([c.id,model])}>{c.name} · {model}</option>)}</optgroup>)}
       </Dropdown>
@@ -92,8 +95,8 @@ export function TextGenerators({ workspace, providers }) {
   useEffect(()=>{ run({ op:'read' }) }, [])
   const choices = [
     ...(data?.generators || []),
-    ...Object.entries(providers || {}).filter(([,p])=>['codex','agy'].includes(p.driver) && p.enabled && p.models?.length).map(([id,p])=>({
-      id, name:p.name || providerNames[p.driver] || id, models:p.models.filter(m=>!m.hidden).map(m=>m.id),
+    ...Object.entries(providers || {}).filter(([,p])=>drivers[p.driver]?.text && p.enabled).map(([id,p])=>({
+      id, cli:true, name:p.name || providerNames[p.driver] || id, models:(p.models || []).filter(m=>!m.hidden).map(m=>m.id),
     })),
   ]
   function open(entry) { setRecent(''); setRemove(null); setEdit(entry); fail('') }

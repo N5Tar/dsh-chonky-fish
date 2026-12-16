@@ -90,7 +90,8 @@ if (process.env.CHONKYFISH_DESKTOP_PARENT) {
     }
     if (type === 'answer') thread.status = 'running'
     if (type === 'cancel') thread.status = 'cancelled'
-    if (type === 'resolveUnknown') thread.status = 'idle'
+    if (requestId === 'failed') threads[0].status = 'failed'
+    if (type === 'retryTurn') thread.status = 'completed'
     if (requestId === 'unknown') threads[0].status = 'unknown'
     if (requestId === 'reject') {
       output({ v: 1, kind: 'completed', private: 'must-never-reach-pet' })
@@ -106,7 +107,8 @@ if (process.env.CHONKYFISH_DESKTOP_PARENT) {
     if (type === 'startTurn') {
       state.revision++
       thread.status = 'waiting'
-      thread.approvals = [{ id: 'approval', title: 'secret', options: [{ id: 'allow', label: '准许' }] }]
+      thread.approvals = [{ id: 'approval', title: 'secret', options: [{ id: 'allow', label: '准许' }] },
+        { id: 'question', questions: [{ type:'choice' }, { type:'text' }, { type:'text' }], options: [] }]
       output({ type: 'update', state })
       output({ type: 'update', state: { revision: 0, threads: [], noticeLevel: 'off', noticeEnabled: false } })
     }

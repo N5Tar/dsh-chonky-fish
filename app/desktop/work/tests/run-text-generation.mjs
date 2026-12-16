@@ -69,7 +69,6 @@ test('title runs once, compaction remains one item, window follows the thread an
   await f.send('描述任务')
   assert.equal(f.thread().title,'测试标题')
   assert.equal(f.generated[0].provider,'codex')
-  assert.equal(f.thread().canCompact,true)
   assert.deepEqual(f.thread().contextUsage,{used:1234,size:16000})
   const steps = f.thread().messages.filter(item=>item.kind==='compaction')
   assert.equal(steps.length,1)
@@ -79,6 +78,7 @@ test('title runs once, compaction remains one item, window follows the thread an
   await f.restart()
   assert.deepEqual(f.thread().contextUsage,{used:1234,size:16000})
   await f.send('/compact')
+  assert.equal(f.turns.at(-1).sessionId,'s-codex')
   assert.equal(f.thread().contextUsage,undefined)
   await f.send('继续对话')
   assert.equal(f.thread().contextUsage.used,1234)
@@ -91,6 +91,17 @@ test('title runs once, compaction remains one item, window follows the thread an
   assert.equal(contextMeter({used:8,size:10}).tone,'warning')
   assert.equal(contextMeter({used:9,size:10}).tone,'high')
   assert.equal(contextMeter({used:90,size:null}).percent,undefined)
+})
+
+test('辅助生成器可以保存和测试未出现在缓存中的 CLI 模型', async t => {
+  const f = fixture(t)
+  const chosen = { provider: 'agy', model: 'saved-model' }
+  f.runner.inspect = () => ({ available: true, modelsStatus: 'error', models: [] })
+  const data = await f.generator('select', { name: 'title', ...chosen })
+  assert.deepEqual({ ...data.selections.title }, chosen)
+  await f.generator('test', chosen)
+  assert.equal(f.generated.at(-1).model, chosen.model)
+  await f.generator('select', { name: 'title', ...chosen, model: '' }, false)
 })
 
 test('API model discovery and test, encrypted credentials, per-purpose routing, opt-in dictation and safe fallback',async t=>{

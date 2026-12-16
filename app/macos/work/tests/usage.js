@@ -60,5 +60,19 @@
   check(document.querySelectorAll('.u-break tbody tr').length===1,'hour buckets')
   await click('#workUsage [aria-label="关闭"]')
   check(!find('#workUsage').open && prefs.metric==='tokens' && prefs.days===1,'close and remember')
+  function closeOutside(dialog) {
+    const point = {clientX: 1, clientY: 2, bubbles: true}
+    dialog.dispatchEvent(new PointerEvent('pointerdown', point))
+    dialog.dispatchEvent(new MouseEvent('click', point))
+    check(!dialog.open, 'backdrop did not dismiss ' + dialog.id)
+  }
+  await click('#settings')
+  const rect = find('#workSettings').getBoundingClientRect()
+  check(rect.width > 0 && rect.width <= 1280, 'settings size')
+  closeOutside(find('#workSettings'))
+  await click('#showUsage')
+  const usage = find('#workUsage').getBoundingClientRect()
+  check(['top','left','width','height'].every(k=>Math.abs(usage[k]-rect[k]) < 1), 'usage and settings geometry')
+  closeOutside(find('#workUsage'))
   return true
 })()

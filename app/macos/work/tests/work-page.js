@@ -69,7 +69,7 @@
   push({ draft: '', turnId: 't', status: 'running', messages: [user, replyText] })
   reply(start)
   check(!draft.value && !get('cancel').hidden && get('remove').disabled, 'send acknowledgement')
-  check(get('modelPicker').disabled, 'changed model while running')
+  check(!get('modelPicker').disabled, 'cannot select the next model while running')
   for (const mode of ['steer', 'queue']) {
     draft.value = '补充 ' + mode
     draft.dispatchEvent(new Event('input'))
@@ -391,11 +391,11 @@
   get('cancel').click()
   const cancel = next('cancel')
   check(cancel.turnId === 't', 'missed cancellation')
-  push({ status: 'unknown' })
+  push({ status: 'unknown', draft: '继续' })
   reply(cancel)
-  check(!get('unknown').hidden && get('remove').disabled && get('send').disabled, 'unknown result lock')
+  check(!get('remove').disabled && !get('send').disabled, 'unknown result lock')
   window.receiveWork({ type: 'disconnected' })
-  check(!get('reconnect').hidden && get('resolve').disabled, 'disconnected controls')
+  check(!get('reconnect').hidden && get('send').disabled, 'disconnected controls')
   check(document.documentElement.scrollWidth === innerWidth, 'page overflow')
 
   // Reconnect to an empty store, then exercise a first project as a user would.
@@ -669,12 +669,28 @@
   const work = next('startTurn')
   check(work.threadId === saved.id && !window.calls.length, 'saved draft required extra preparation or changed threads')
   Object.assign(saved, { isDraft: false, status: 'failed', draft: '', turnId: 'expired',
-    error: '请在本机 agy 中重新登录。', messages: [{ id: 'prompt', role: 'user', text: work.draft }] })
+    canRetry: true, error: '请在本机 agy 中重新登录。', messages: [{ id: 'prompt', role: 'user', text: work.draft }] })
   state.revision++
   reply(work)
   check(!get('attention').hidden && get('turnError').textContent === saved.error, 'missing CLI authentication error')
   type('重新发送')
   check(!get('send').disabled && !window.calls.length && get('readiness').hidden, 'stale session login gate or automatic retry')
+
+  const retryTurn = get('retryTurn')
+  check(!retryTurn.hidden && !retryTurn.disabled && retryTurn.offsetWidth > 0, 'retry available on failed turn')
+  retryTurn.click()
+  retryTurn.click()
+  const keep = next('saveDraft')
+  saved.draft = keep.draft
+  state.revision++
+  reply(keep)
+  const retried = next('retryTurn')
+  check(retried.threadId === saved.id && retried.turnId === 'expired' && !('draft' in retried) && !window.calls.length,
+    'only the failed turn is retried once')
+  Object.assign(saved, { status: 'completed', canRetry: false, error: '', turnId: 'retried' })
+  state.revision++
+  reply(retried)
+  check(draft.value === '重新发送' && retryTurn.hidden && get('attention').hidden, 'retry preserved next draft')
 
   // A Git-enabled host reports refs separately from work snapshots. The
   // branch popup has a different meaning for an unsent new worktree.
@@ -716,10 +732,13 @@
   push()
   await Promise.resolve()
   refsReply()
-  check(workspacePicker.disabled && !branchPicker.disabled && branchPicker.textContent.includes('develop'), 'wrong started checkout controls')
+  check(!workspacePicker.disabled && !branchPicker.disabled && branchPicker.textContent.includes('develop'), 'wrong started checkout controls')
   check(query('.worktree-indicator')?.title.includes('topic/review'), 'sidebar lost worktree indicator')
   key(draft, 'n', { metaKey: true })
-  reply(next('saveDraft'))
+  const clearAfterRetry = next('saveDraft')
+  saved.draft = clearAfterRetry.draft
+  state.revision++
+  reply(clearAfterRetry)
   await Promise.resolve()
   drainRefs()
   check(!workspacePicker.disabled && workspacePicker.textContent.includes('当前工作副本'), 'missing workspace choice')

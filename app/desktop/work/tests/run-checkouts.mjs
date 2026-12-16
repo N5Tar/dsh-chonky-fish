@@ -31,7 +31,7 @@ async function fixture(t, protectTrees = false) {
       const call = { ...options, finish(status = 'completed') { response.resolve({ status }) } }
       calls.push(call)
       options.signal.addEventListener('abort', () => call.finish('cancelled'))
-      options.onEvent({ type: 'session', sessionId: options.sessionId || randomUUID(), accountKey: 'a'.repeat(64) })
+      options.onEvent({ type: 'session', sessionId: options.sessionId || randomUUID() })
       return response.promise
     },
   }
@@ -121,10 +121,15 @@ test('首发才检出，主目录与两棵树并行，跨 CLI 和重启沿用各
     assert.equal(!!resumed.sessionId, provider === 'codex')
     await f.finish(resumed)
   }
-  await f.scope(a, {}, false)
+  await f.scope(a, { envMode: 'local', branch: '' })
+  await f.start(a)
+  const back = await f.launched(a)
+  assert.equal(back.project.path, f.repo)
+  assert(!back.sessionId)
+  await f.finish(back)
 })
 
-test('前一个工作树和已检出分支复用目录，跨目录换分支重新绑定 CLI，同目录互斥、共享禁止删除', async t => {
+test('前一个工作树和已检出分支复用目录，跨目录换分支重新绑定 CLI，同目录并行、共享禁止删除', async t => {
   const f = await fixture(t)
   const a = await f.create(), b = await f.create(), c = await f.create()
   await f.scope(a)
@@ -132,7 +137,10 @@ test('前一个工作树和已检出分支复用目录，跨目录换分支重�
   const initial = await f.launched(a)
   const { worktreePath, branch } = await f.get(a)
   await f.scope(b, { envMode: 'local', branch: '', previousThreadId: a })
-  await f.start(b, false)
+  await f.start(b)
+  const parallel = await f.launched(b)
+  assert.equal(parallel.project.path, worktreePath)
+  await f.finish(parallel)
   await f.select(c, branch)
   assert.equal((await f.get(c)).worktreePath, worktreePath)
   await f.finish(initial)
@@ -411,4 +419,29 @@ test('清理前分支被外部切换时复核失败，清理后分支消失也�
   assert.equal(recovered.project.path, f.repo)
   assert(!recovered.sessionId)
   await f.finish(recovered)
+})
+
+test('分叉沿用实际工作树，删除原会话不会删除共享目录', async t => {
+  const f = await fixture(t)
+  const source = await f.create()
+  await f.scope(source)
+  await f.start(source)
+  const first = await f.launched(source)
+  first.onEvent({ type: 'delta', text: '已就绪' })
+  await f.finish(first)
+  const original = await f.get(source)
+  const { threadId } = await f.request('forkThread', { threadId: source, messageId: original.messages.at(-1).id })
+  const fork = await f.get(threadId)
+  assert.equal(fork.worktreePath, original.worktreePath)
+  assert.equal(fork.branch, original.branch)
+  assert.notEqual(fork.workspaceId, original.workspaceId)
+  assert.equal((await f.get(source)).canDeleteWorktree, false)
+  await f.remove(source, false)
+  await f.request('deleteThread', { threadId: source })
+  await f.start(threadId)
+  const next = await f.launched(threadId)
+  assert.equal(next.project.path, original.worktreePath)
+  assert.match(next.handoff, /已就绪/)
+  assert(!next.sessionId)
+  await f.finish(next)
 })

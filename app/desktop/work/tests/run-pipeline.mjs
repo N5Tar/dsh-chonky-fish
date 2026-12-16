@@ -2,7 +2,6 @@
 // Replace only the remote CLI child with a deterministic JSONL peer.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,7 +26,6 @@ const catalogs = {
 }
 
 const nativeSession = provider => 'native-session-' + provider
-const accountKey = createHash('sha256').update('codex:user:private-id').digest('hex')
 
 function drive(options, trace) {
   const cwd = options.project.path
@@ -47,12 +45,11 @@ function drive(options, trace) {
     if (method === 'initialize') reply(agy
       ? { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } }
       : { userAgent: 'codex-test' })
-    else if (method === 'account/read') reply({ userId: 'private-id', account: { type: 'chatgpt' } })
     else if (method === 'thread/start' || method === 'thread/resume') {
       if (trace) Object.assign(trace, { method, resumed: params.threadId })
       assert.equal(params.cwd, cwd)
       assert.deepEqual(params, {
-        cwd, model: models.codex, sandbox: 'danger-full-access', approvalPolicy: 'never',
+        cwd, ...(method === 'thread/start' && { model: models.codex }), sandbox: 'danger-full-access', approvalPolicy: 'never',
         ...(method === 'thread/resume' && { threadId: session, excludeTurns: true }),
       })
       // The peer still asks for a decision, as a managed installation may.
@@ -63,6 +60,10 @@ function drive(options, trace) {
     } else if (method === 'session/new' || method === 'session/resume') {
       if (trace) Object.assign(trace, { method, resumed: params.sessionId })
       assert.equal(params.cwd, cwd)
+      if (method === 'session/resume') {
+        activeModel = models.agy
+        return reply({ sessionId: session })
+      }
       activeModel = 'agy-default'
       reply({ sessionId: session, configOptions: [{
         id: 'model', currentValue: activeModel, options: [{ value: activeModel }, { value: models.agy }],
@@ -168,7 +169,7 @@ async function pipeline(t, run = drive) {
     changed: () => changed.emit('update'),
     post: request => {
       commands.push(request)
-      if (request.type === 'startTurn') Object.assign(request, {
+      if (request.type === 'startTurn' || request.type === 'retryTurn') Object.assign(request, {
         expectedProjectId: ui.view().project.id, expectedProvider: ui.view().thread.provider, expectedModel: ui.view().thread.model,
         expectedEffort: ui.view().thread.effort,
       })
@@ -177,16 +178,16 @@ async function pipeline(t, run = drive) {
     },
   })
   createInterface({ input: output }).on('line', line => {
-    assert(!line.includes('private-id') && !line.includes('native-session') && !line.includes(accountKey))
+    assert(!line.includes('accountKey') && !line.includes('native-session'))
     const frame = JSON.parse(line)
     if (frame.kind) notices.push(frame)
     else ui.receive(frame)
   })
-  function until(check) {
+  function until(check, allowTurnError = false) {
     return new Promise((resolve, reject) => {
       function observe() {
         const view = ui.view()
-        const reason = view.error || view.saveError || view.thread?.error
+        const reason = view.error || view.saveError || (!allowTurnError && view.thread?.error)
         if (!reason && !check(view)) return
         changed.off('update', observe)
         if (reason) return reject(new Error(reason))
@@ -206,6 +207,40 @@ async function pipeline(t, run = drive) {
 }
 
 const mac = { skip: process.platform !== 'darwin', timeout: 10000 }
+
+test('agy 只返回执行器警告却报告 end_turn 时保留原文和完成状态，手动重试恢复同一会话且只发一次', mac, async t => {
+  const warning = '\n⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found\n'
+  const calls = []
+  const { ui, until, notices } = await pipeline(t, options => {
+    const trace = { response: calls.length ? '已完成' : warning }
+    calls.push(trace)
+    return drive(options, trace)
+  })
+  ui.editDraft('继续上次的工作')
+  ui.action('setModel', { provider: 'agy', model: models.agy, effort: '' })
+  ui.action('startTurn')
+  await until(view => view.canRetry, true)
+  const reply = ui.view().thread
+  assert.equal(reply.status, 'completed')
+  assert.equal(reply.error, '')
+  assert.equal(reply.messages.at(-1).role, 'assistant')
+  assert.equal(reply.messages.at(-1).text, warning)
+  assert.equal(calls.length, 1)
+  ui.editDraft('留给下一轮的草稿')
+  const original = { threadId: reply.id, turnId: reply.turnId }
+  ui.action('retryTurn', original)
+  ui.action('retryTurn', original)
+  await until(view => view.thread.turnId !== original.turnId && view.thread.status === 'completed', true)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].method, 'session/resume')
+  assert.equal(calls[1].resumed, nativeSession('agy'))
+  assert.equal(calls[1].blocks.at(-1).text, '继续上次的工作')
+  assert.equal(ui.view().draft, '留给下一轮的草稿')
+  assert.equal(ui.view().thread.model, models.agy)
+  assert(!ui.view().canRetry)
+  assert.deepEqual(notices.map(n => n.kind), ['completed', 'completed'])
+})
+
 for (const provider of ['codex', 'agy']) test(provider + ' 工作树从草稿经管道传到 CLI，文件只写入新目录', mac, async t => {
   const { ui, until, project, file, invoked, commands } = await pipeline(t)
   const git = (...args) => execFileSync('/usr/bin/git', ['-c', 'core.hooksPath=/dev/null',
@@ -323,7 +358,7 @@ for (const [first, second] of [['codex', 'agy'], ['agy', 'codex']]) {
   test(first + ' → ' + second + ' 再切回，复用各自原生会话，只交接对方未见的对话', mac, async t => {
     const calls = []
     const { ui, until, commands, notices } = await pipeline(t, options => {
-      const trace = { session: options.sessionId, account: options.accountKey, handoff: options.handoff,
+      const trace = { session: options.sessionId, handoff: options.handoff,
         response: '答复-' + (calls.length + 1) }
       calls.push(trace)
       return drive(options, trace)
@@ -371,7 +406,6 @@ for (const [first, second] of [['codex', 'agy'], ['agy', 'codex']]) {
       assert.equal(call.method, provider === 'codex'
         ? (resume ? 'thread/resume' : 'thread/start')
         : (resume ? 'session/resume' : 'session/new'))
-      assert.equal(call.account ?? null, resume && provider === 'codex' ? accountKey : null)
 
       const missed = history.slice(seen.get(provider) ?? 0)
       const context = call.handoff || ''
@@ -381,7 +415,7 @@ for (const [first, second] of [['codex', 'agy'], ['agy', 'codex']]) {
         assert.match(header, /context only/)
         assert.deepEqual(rows.map(line => JSON.parse(line)), missed)
       }
-      assert(!context.includes('private-id') && !context.includes('native-session') && !context.includes(accountKey))
+      assert(!context.includes('accountKey') && !context.includes('native-session'))
       const expected = [{ type: 'text', text: prompt }]
       if (missed.length) expected.unshift({ type: 'text', text: context + '\n\n' })
       assert.deepEqual(call.blocks, expected)

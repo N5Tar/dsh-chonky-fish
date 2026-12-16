@@ -2,13 +2,36 @@ import { DESKTOP } from '../../../../core/contracts/spec.js'
 
 const limits = DESKTOP.work
 
-// Only fixed, local diagnostic messages may cross the adapter boundary.
+// Keep provider error bodies out of the UI. Method names come from the adapter.
+const setupActions = {
+  initialize: '执行器握手',
+  'thread/start': '新建会话',
+  'session/new': '新建会话',
+  'thread/resume': '恢复会话',
+  'session/resume': '恢复会话',
+  'session/load': '加载会话',
+  'session/set_model': '设置模型',
+  'session/set_config_option': '设置会话选项',
+  authenticate: '执行器认证',
+}
+
 export class ProtocolError extends Error {}
-export const authError = '本机 CLI 尚未登录或登录已失效，请在终端登录当前执行器后重试。'
-export const accountMismatch = '无法确认当前 Codex 账号与原线程一致，请使用原账号重新登录。'
+class ConnectionError extends ProtocolError {}
+
+function temporaryFailure(error) {
+  const status = error?.data?.httpStatusCode ?? error?.data?.httpStatus ?? error?.code
+  if ([408, 502, 503, 504].includes(status)) return true
+  return (error?.code === -32603 || error?.code === -32000) &&
+    /\b(?:EOF|ECONNRESET|ETIMEDOUT|EAI_AGAIN|connection reset by peer|i\/o timeout|temporarily unavailable)\b/i.test(error.message)
+}
+
+export const authError = '执行器认证失败，请检查网络和本机 CLI 登录状态后重试。'
 export const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 export const isReference = value => typeof value === 'string' && value.length <= limits.maxRequestIdChars &&
   /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value)
+// Codex advertises effort IDs per model. New CLI releases can add more.
+export const isEffort = value => isReference(value) && /^[a-z][a-z0-9_-]*$/.test(value)
+
 export const isToken = value => typeof value === 'string' && value.length <= limits.maxRequestIdChars &&
   /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+$/u.test(value)
 
@@ -53,7 +76,7 @@ export class SessionTransport {
   // handshake, or interleaved with a different foreground turn.
   async read() {
     for (;;) {
-      const frame = await this.readFrame()
+      const frame = await this.input.next()
       const msg = frame.value
       if (frame.done) return frame
       if (!msg.method && this.#requests.has(msg.id)) {
@@ -88,24 +111,9 @@ export class SessionTransport {
   constructor(child, provider) {
     this.stdin = child.stdin
     this.input = frames(child.stdout, provider !== 'codex')
-    if (provider !== 'codex') this.compactCommands = new Map()
   }
 
-  // ACP can advertise slash commands during session/load or between turns.
-  // Remember the capability on this transport only, not across CLI restarts.
-  async readFrame() {
-    const frame = await this.input.next()
-    const { method, params } = frame.value ?? {}
-    if (this.compactCommands && method === 'session/update' && isReference(params?.sessionId) &&
-        params.update?.sessionUpdate === 'available_commands_update') {
-      const commands = params.update.availableCommands
-      if (this.compactCommands.size >= limits.maxTurnEvents) this.compactCommands.clear()
-      this.compactCommands.set(params.sessionId, Array.isArray(commands) && commands.some(c => typeof c?.name === 'string' && c.name.trim().toLowerCase() === 'compact'))
-    }
-    return frame
-  }
-
-  async next(timeout) {
+  async next(timeout, resume) {
     const pending = this.#idleRead ?? this.read()
     this.#idleRead = undefined
     if (!timeout) return pending
@@ -113,7 +121,7 @@ export class SessionTransport {
     // hand the outstanding read to park() instead of dropping the next frame.
     let timer
     try {
-      const idle = new Promise(resolve => { timer = setTimeout(() => resolve(null), timeout) })
+      const idle = resume ?? new Promise(resolve => { timer = setTimeout(() => resolve(null), timeout) })
       const frame = await Promise.race([pending, idle])
       if (!frame) this.#idleRead = pending
       return frame
@@ -144,6 +152,7 @@ export class SessionTransport {
 // chunk from overtaking one another. File and approval requests run concurrently.
 export class Connection {
   #pending = new Map()
+  #resume
   #seen = new Set()
   #timer
   #abort = new AbortController()
@@ -151,6 +160,7 @@ export class Connection {
   #closed = false
   submitted = false
   identity = {}
+  createdSession = null
 
   constructor(options) {
     this.options = options
@@ -159,7 +169,7 @@ export class Connection {
     this.transport = options.transport ?? new SessionTransport(options.child, options.provider)
   }
 
-  #fail = () => this.#lost.reject(new ProtocolError('执行器连接中断。'))
+  #fail = () => this.#lost.reject(new ConnectionError('执行器连接中断。'))
 
   assertIdle() {
     if (this.#pending.size) throw new ProtocolError('执行器结束时仍有请求未处理。')
@@ -171,7 +181,7 @@ export class Connection {
       this.#lost.resolve({ status: 'cancelled' })
       return
     }
-    this.deadline(limits.cancelTimeoutMs, '执行器未能确认停止。')
+    this.deadline(limits.cliStopTimeoutMs, '执行器未能确认停止。')
     try {
       for (const [id, cancel] of this.#pending) this.#respond(id, cancel)
       if (this.interrupt?.() === true) this.#lost.resolve({ status: 'cancelled' })
@@ -180,7 +190,13 @@ export class Connection {
 
   deadline(ms, message) {
     clearTimeout(this.#timer)
-    if (ms) this.#timer = setTimeout(() => this.#lost.reject(new ProtocolError(message)), ms)
+    if (ms) this.#timer = setTimeout(() => this.#lost.reject(new ConnectionError(message)), ms)
+  }
+
+  setupDeadline(message) {
+    const remaining = this.options.setupUntil == null ? limits.cliStartTimeoutMs : this.options.setupUntil - performance.now()
+    if (remaining <= 0) throw new ProtocolError(message)
+    this.deadline(remaining, message)
   }
 
   async run(driver) {
@@ -190,14 +206,18 @@ export class Connection {
     child.stdin.on('error', this.#fail)
     child.stderr?.resume()
     signal?.addEventListener('abort', this.#cancel, { once: true })
-    this.deadline(limits.setupTimeoutMs, '执行器启动或握手超时。')
     try {
+      this.setupDeadline('执行器启动或握手超时。')
       const outcome = await Promise.race([driver(this), this.#lost.promise])
       this.assertIdle()
       return { ...this.identity, ...outcome }
     } catch (error) {
       const message = error instanceof ProtocolError ? error.message : '工作执行器通信失败。'
-      return { ...this.identity, status: this.submitted ? 'unknown' : 'failed', error: message }
+      // Once start() writes a prompt the CLI may already have acted on it.
+      const retrySetup = !this.submitted && !this.identity.sessionId && error instanceof ConnectionError &&
+        (!this.createdSession || this.createdSession.resumable)
+      return { ...this.identity, status: this.submitted ? 'unknown' : 'failed', error: message,
+        ...(retrySetup && { retrySetup: true, ...(this.createdSession && { resumeSetup: this.createdSession.id }) }) }
     } finally {
       this.#closed = true
       this.#abort.abort()
@@ -218,12 +238,12 @@ export class Connection {
     else if (this.options.background?.accepts(event)) this.options.onEvent(event)
   }
 
-  session(sessionId, model, account, accountKey) {
+  session(sessionId, model) {
     if (!isReference(sessionId) || (this.options.sessionId && this.options.sessionId !== sessionId)) {
       throw new ProtocolError('执行器返回的会话与当前线程不匹配。')
     }
     this.identity = { sessionId, ...(isToken(model) && { model }) }
-    this.emit({ type: 'session', ...this.identity, account, ...(accountKey && { accountKey }) })
+    this.emit({ type: 'session', ...this.identity })
   }
 
   #write(message) {
@@ -243,17 +263,29 @@ export class Connection {
     return id
   }
 
+  get waitingForInput() { return this.#pending.size > 0 }
+
   async next(timeout) {
-    const frame = await this.transport.next(timeout)
+    // Suspend post-settle idle detection only. Keep reading updates, EOF
+    // and cancellation while the owner is away, then restart the full timer.
+    const paused = timeout && this.waitingForInput
+    if (paused) this.#resume = Promise.withResolvers()
+    const frame = await this.transport.next(timeout, this.#resume?.promise)
+    this.#resume = undefined
+    if (!frame && paused) {
+      this.signal.throwIfAborted()
+      return this.next(timeout)
+    }
     if (!frame) return null
     const { done, value } = frame
-    if (done || this.#closed) throw new ProtocolError('执行器未返回完整结果就已断开。')
+    if (done || this.#closed) throw new ConnectionError('执行器未返回完整结果就已断开。')
     return value
   }
 
   // Never handle replayed server requests during initialization or session/load.
   async setup(method, params) {
     this.signal.throwIfAborted()
+    this.setupDeadline((setupActions[method] || '执行器请求') + '超时（' + method + '）。')
     const id = this.send(method, params)
     for (;;) {
       const msg = await this.next()
@@ -262,12 +294,14 @@ export class Connection {
         continue
       }
       if (msg.id !== id) continue
-      if (msg.error?.code === -32000 && this.acp) throw new ProtocolError(authError)
       if (msg.error || !isRecord(msg.result)) {
-        if (this.options.sessionId && ['thread/resume', 'session/resume', 'session/load'].includes(method)) {
-          throw new ProtocolError('无法继续原会话，请核对执行器账号和历史记录。')
-        }
-        throw new ProtocolError('执行器拒绝初始化，请核对登录状态、版本与模型。')
+        const code = Number.isSafeInteger(msg.error?.code) ? '，错误码 ' + msg.error.code : ''
+        const action = setupActions[method] || '执行器请求'
+        const reason = action + (msg.error ? '失败' : '返回的结果格式无效')
+        const message = reason + '（' + method + code + '）。'
+        if (temporaryFailure(msg.error)) throw new ConnectionError(message)
+        if (msg.error?.code === -32000 && this.acp) throw new ProtocolError(authError)
+        throw new ProtocolError(message)
       }
       return msg.result
     }
@@ -282,6 +316,7 @@ export class Connection {
 
   #respond(id, response) {
     if (this.#pending.delete(id)) this.#write({ id, ...response })
+    if (!this.waitingForInput) this.#resume?.resolve(null)
   }
 
   unsupported(msg) {

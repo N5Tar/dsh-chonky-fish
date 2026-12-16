@@ -1,4 +1,23 @@
 /* Activity stays on the conversation surface. Only expanded output gets a panel. */
+.message.timeline-divider {
+  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 0; margin: 0 0 8px;
+  font-size: 11px; line-height: 16px; font-weight: 500; color: var(--cf-ink-secondary);
+}
+.timeline-divider::before, .timeline-divider::after {
+  content: ''; height: 1px; flex: 1; background: var(--cf-ring); opacity: .7;
+}
+.timeline-divider :is(button, span) { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.timeline-divider button {
+  padding: 4px 10px; border-radius: 999px; font: inherit; white-space: nowrap;
+  border: 1px solid var(--cf-ring); background: var(--cf-surface-solid); transition: background-color .15s, color .15s;
+}
+.timeline-divider button:hover { background: var(--cf-accent-soft); color: var(--cf-ink); }
+.timeline-divider svg { flex: none; width: 12px; height: 12px; }
+.timeline-divider .handoff-content { flex-wrap: wrap; justify-content: center; padding: 4px 8px; }
+.timeline-divider .handoff-path { opacity: .7; }
+.timeline-divider .handoff-model { color: var(--cf-pond); }
+.timeline-divider .handoff-model .truncate { display: block; }
+html[data-fish=dark] .handoff-model[data-driver=codex] img { filter: invert(1); }
 .message.compaction {
   display: flex; gap: 7px; align-items: baseline; flex-wrap: wrap; color: var(--cf-ink-secondary);
   font-size: 13px; line-height: 1.6; margin-block: 12px;

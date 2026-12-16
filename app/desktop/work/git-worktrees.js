@@ -154,7 +154,7 @@ export async function managedWorktrees(projectPath, root) {
       } catch { /* A missing or unreadable worktree is never eligible for cleanup. */ }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(trees.length, limits.maxActive) }, probe))
+  await Promise.all(Array.from({ length: Math.min(trees.length, limits.maxParallelReads) }, probe))
   return trees.map(({ path, branch, locked, dirty, unavailable }) => ({ path, branch, locked, dirty, unavailable }))
 }
 

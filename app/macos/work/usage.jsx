@@ -1,3 +1,4 @@
+import { dismissOnBackdrop, showDialog } from '../dialog.js'
 // T3 UsagePage, UsageProviderChart, UsageLimits and UsageModelDialog adapted
 // to the local work window. Only normalized counters cross the native bridge.
 import React, { useEffect, useRef, useState } from 'react'
@@ -383,14 +384,11 @@ export function createUsage(workspace, beforeOpen) {
   entry.onclick = ()=>{
     if (document.querySelector('dialog:modal')) return
     beforeOpen()
-    dialog.showModal()
+    showDialog(dialog, entry)
     root.render(<Page workspace={workspace} dialog={dialog}/>)
   }
   dialog.addEventListener('close',()=>{root.render(null); entry.focus({preventScroll:true})})
-  dialog.addEventListener('pointerdown',e=>{
-    const rect = dialog.getBoundingClientRect()
-    if(e.target===dialog && (e.clientX<rect.left || e.clientY<rect.top || e.clientX>rect.right || e.clientY>rect.bottom)) dialog.close()
-  })
+  dismissOnBackdrop(dialog)
   return {sync({ state, ready }) {
     entry.hidden = !state.usage
     entry.disabled = !ready

@@ -1,3 +1,4 @@
+import { drivers } from './drivers.js'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 
 // 陪伴进程和原生入口只读取登记，不加载执行器或工作库。
@@ -25,13 +26,10 @@ export const workBackground = entry('work.background', '后台任务与自动续
 export const workUsage = entry('work.usage', '智能体用量', 'workUsage', ['work.read', 'network'], [workWindow.id],
   { ...initial, introducedAfter: DESKTOP.plugins.preUsageSchema })
 const newProvider = { ...initial, introducedAfter: DESKTOP.plugins.preProvidersSchema }
-export const providers = Object.freeze({
-  codex: entry('work.codex', 'Codex 执行器', 'codex', execution, [workWindow.id], initial),
-  agy: entry('work.agy', 'agy 执行器', 'agy', execution, [workWindow.id], initial),
-  dsh: entry('work.dsh', 'DeepSeek Harness 执行器', 'dsh', execution, [workWindow.id], newProvider),
-  grok: entry('work.grok', 'Grok 执行器', 'grok', execution, [workWindow.id], newProvider),
-  cursor: entry('work.cursor', 'Cursor 执行器', 'cursor', execution, [workWindow.id], newProvider),
-})
+export const providers = Object.freeze(Object.fromEntries(Object.entries(drivers).map(([id, driver]) => [
+  id, entry('work.' + id, (id === 'agy' ? driver.label : driver.name) + ' 执行器', id, execution,
+    [workWindow.id], driver.initial ? initial : newProvider),
+])))
 const composer = { ...initial, introducedAfter: DESKTOP.plugins.preComposerSchema }
 export const workAttachments = entry('work.attachments', '附件与文件引用', 'workAttachments',
   ['work.read', 'work.drafts'], [workWindow.id], composer)

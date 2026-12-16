@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { providerId } from './algorithms/provider-settings.js'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 
 const { files, work } = DESKTOP
@@ -12,8 +13,8 @@ function cachePath(directory, provider) {
   const stat = lstatSync(parent)
   if (!stat.isDirectory() || stat.uid !== process.getuid() || stat.mode & 0o077) throw new Error()
   const [driver, instance] = provider.split('.')
-  if (!/^(codex|agy|dsh|grok|cursor)(?:\.[a-zA-Z0-9_-]+)?$/.test(provider)) throw new Error()
-  return join(parent, files.workModelCaches[driver] + (instance ? '.' + Buffer.from(instance).toString('hex') : ''))
+  if (!providerId(provider)) throw new Error()
+  return join(parent, driver + files.workModelCacheSuffix + (instance ? '.' + Buffer.from(instance).toString('hex') : ''))
 }
 
 export function readModelCache(directory, provider, generation) {

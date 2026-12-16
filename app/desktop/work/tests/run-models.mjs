@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
+import { drivers } from '../drivers.js'
 import { agyModels, codexModels, createModelCatalog, isModelId, listModels } from '../models.js'
 
 const { maxModelsPerProvider, maxModelNameChars, maxRequestIdChars } = DESKTOP.work
@@ -145,7 +146,7 @@ test('only enabled providers load on demand, concurrently, once per in-flight qu
   assert.equal(state('agy').modelsStatus, 'error')
   assert.deepEqual(state('agy').models, [one])
   enabled.delete('agy')
-  assert.deepEqual(state('agy').models, [])
+  assert.deepEqual(state('agy').models, [one])
   refresh()
   assert.equal(requests.length, 5)
   assert.equal(requests.at(-1).name, 'codex')
@@ -160,7 +161,7 @@ function diskFixture(t) {
   t.after(() => rmSync(directory, { force: true, recursive: true }))
   const work = join(directory, DESKTOP.files.workDirectory)
   mkdirSync(work, { mode: 0o700 })
-  const file = id => join(work, DESKTOP.files.workModelCaches[id])
+  const file = id => join(work, id + DESKTOP.files.workModelCacheSuffix)
   return { directory, work, file }
 }
 
@@ -181,7 +182,7 @@ test('reopening reuses cached effort choices, fills only missing groups and resp
   await setImmediate()
   assert.deepEqual(calls, ['codex'])
   assert.deepEqual(first.inspect('codex').models, [codex])
-  assert.deepEqual(readdirSync(work), [DESKTOP.files.workModelCaches.codex])
+  assert.deepEqual(readdirSync(work), ['codex-models.json'])
   assert.equal(lstatSync(file('codex')).mode & 0o777, 0o600)
   assert.deepEqual(JSON.parse(readFileSync(file('codex'), 'utf8')), { provider: 'codex', models: [codex] })
   await first.close()
@@ -205,11 +206,48 @@ test('reopening reuses cached effort choices, fills only missing groups and resp
   third.refreshModels(null, true)
   assert.deepEqual(calls, ['codex', 'agy'])
   status.agy = { available: false }
-  assert.deepEqual(third.inspect('agy').models, [])
+  assert.deepEqual(third.inspect('agy').models, agy)
   third.refreshModels()
   await setImmediate()
   assert.deepEqual(calls, ['codex', 'agy', 'codex'])
   await third.close()
+})
+
+test('all CLI catalogs keep the last good list across failures, loss of availability and restart', async t => {
+  const { directory, file } = diskFixture(t)
+  const names = Object.keys(drivers)
+  let available = true
+  const open = () => createModelCatalog(() => ({ available }), { directory, names })
+  const catalog = open()
+  const refresh = async load => {
+    catalog.refreshModels(null, false, names, load)
+    await setImmediate()
+  }
+  await refresh(async () => [one])
+  for (const load of [
+    () => { throw new Error('launch failed') },
+    async () => { throw new DOMException('expired', 'TimeoutError') },
+    async () => [],
+    async () => [two, null],
+    async () => ({ error: 'failed' }),
+  ]) {
+    await refresh(load)
+    for (const id of names) {
+      assert.equal(catalog.inspect(id).modelsStatus, 'error')
+      assert.deepEqual(catalog.inspect(id).models, [one])
+    }
+  }
+  const pending = refresh(async () => [two])
+  available = false
+  await pending
+  for (const id of names) {
+    assert.deepEqual(catalog.inspect(id).models, [one])
+    assert.deepEqual(JSON.parse(readFileSync(file(id), 'utf8')).models, [one])
+  }
+  await catalog.close()
+  const reopened = open()
+  for (const id of names) assert.deepEqual(reopened.inspect(id).models, [one])
+  await reopened.close()
 })
 
 test('a failed or cancelled refresh keeps the last valid list on disk until a successful explicit refresh', async t => {

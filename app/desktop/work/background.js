@@ -123,7 +123,6 @@ export function backgroundQueue({ db, transaction, live, runner, start, push, no
         }
         if (busy(id)) continue
         const results = tasks.flatMap(t => t.background.results)
-        if (results.length && live.size >= DESKTOP.work.maxActive) continue
         const source = tasks[0]
         for (const task of tasks) {
           task.background.results.length = 0
@@ -133,8 +132,7 @@ export function backgroundQueue({ db, transaction, live, runner, start, push, no
           try {
             if (!runner.background?.()) throw new Error()
             const next = transaction(() => start({
-              threadId: id, expectedProjectId: source.projectId, expectedProvider: source.instanceId,
-              expectedWorkspaceId: source.plan.row?.id, expectedModel: source.identity.model,
+              threadId: id, expectedProjectId: source.projectId, expectedWorkspaceId: source.plan.row?.id,
               inputId: randomUUID(), draft: continuation(results, limits),
             }, true, source.identity))
             next.afterCommit()
@@ -156,7 +154,8 @@ export function backgroundQueue({ db, transaction, live, runner, start, push, no
     const group = task.background
     if (!group?.active) { group?.close(); return false }
     group.detach()
-    task.identity = { sessionId: result.sessionId, model: result.model || task.model }
+    task.identity = { sessionId: result.sessionId, provider: task.provider, instanceId: task.instanceId,
+      model: task.model, effort: task.effort }
     waiting.set(task.turnId, task)
     group.verify?.()
     return true
@@ -174,7 +173,7 @@ export function backgroundQueue({ db, transaction, live, runner, start, push, no
           if (!waiting.has(task.turnId)) return
           runner.release?.(threadId)
           task.background.close(true)
-        }, DESKTOP.work.cancelTimeoutMs).unref()
+        }, DESKTOP.work.cliStopTimeoutMs).unref()
       }
       schedule()
       push()
@@ -201,6 +200,5 @@ export function backgroundQueue({ db, transaction, live, runner, start, push, no
     }
   }
   return { retain, schedule, stop, discard, snapshot, shutdown, has: id => waiting.has(id),
-    count: () => new Set([...waiting.values(), ...live.values()].map(t => t.threadId)).size,
     thread: forThread }
 }

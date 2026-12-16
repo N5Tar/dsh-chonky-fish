@@ -23,12 +23,12 @@ function inlineImage(path, budget) {
   finally { if (fd !== undefined) closeSync(fd) }
 }
 
-export function promptBlocks(draft, provider, { attachments = true, images = false } = {}) {
+export function promptBlocks(draft, provider, { attachments = true, images = false, readReply } = {}) {
   const { files } = decodeDraft(draft)
   if (files.length && (!attachments || files.length > DESKTOP.work.composer.maxFiles)) {
     throw new ProtocolError('请检查工作台附件插件和附件数量。')
   }
-  const blocks = [{ type: 'text', text: promptText(draft) }]
+  const blocks = [{ type: 'text', text: promptText(draft, readReply) }]
   let budget = DESKTOP.work.composer.maxInlineImageBytes
   for (const file of files) {
     const { path, kind } = file

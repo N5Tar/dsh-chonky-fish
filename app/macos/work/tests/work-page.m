@@ -81,7 +81,7 @@ int main(int argc, const char **argv) {
         [NSApplication sharedApplication];
         NSURL *page = [NSURL fileURLWithPath:@(argv[1])];
         NSString *tests = [NSString stringWithContentsOfFile:@(argv[2]) encoding:NSUTF8StringEncoding error:nil];
-        if ([tests containsString:@"window.detailCalls"] && !test(page, tests, NSMakeSize(1500,920))) return 1;
+        if (([tests containsString:@"window.detailCalls"] || [tests containsString:@"#workUsage"]) && !test(page, tests, NSMakeSize(1500,920))) return 1;
         return (test(page, tests, NSMakeSize(1140, 780)) && test(page, tests, NSMakeSize(1041, 600)) &&
             test(page, tests, NSMakeSize(720, 490))) ? 0 : 1;
     }

@@ -71,8 +71,7 @@ export function createComposerMenu({ editor, menu, attachments, voice, workspace
     const [, trigger, query] = match
     token = { start: end - query.length - 1, end }
     if (trigger === '/') {
-      if (!token.start) show(commands.filter(([name]) => name.startsWith(query.toLowerCase()) &&
-        (name !== 'compact' || workspace.view().thread?.canCompact))
+      if (!token.start) show(commands.filter(([name]) => name.startsWith(query.toLowerCase()))
         .map(([label, hint, run]) => ({ label, hint, run })), trigger)
       return
     }

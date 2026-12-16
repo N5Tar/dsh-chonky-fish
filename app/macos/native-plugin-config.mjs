@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { DESKTOP } from '../../core/contracts/spec.js'
+import { drivers } from '../desktop/work/drivers.js'
 import { desktopPlugins } from '../desktop/modules/index.js'
 import { activationRequirements } from '../desktop/plugin-host.js'
 import { MENUS } from '../desktop/nav.js'
@@ -26,8 +27,8 @@ const factories = {
   workBrowser: 'WORK_BROWSER',
   workAutomation: 'WORK_AUTOMATION',
   workNotice: 'WORK_NOTICE',
-  codex: 'WORK_CODEX',
-  agy: 'WORK_AGY', dsh: 'WORK_DSH', grok: 'WORK_GROK', cursor: 'WORK_CURSOR', workUsage: 'WORK_USAGE',
+  workUsage: 'WORK_USAGE',
+  ...Object.fromEntries(Object.keys(drivers).map(id => [id, 'WORK_' + id.toUpperCase()])),
 }
 
 export function nativePluginConfig(plugins) {
@@ -52,6 +53,8 @@ export function nativePluginConfig(plugins) {
     versions.push(`@${name}: @[@"${key}", @${JSON.stringify(plugin.version)}, @[${dependencies.join(', ')}]]`)
   }
   defines.push('#define CHONKYFISH_NATIVE_FACTORIES @{' + versions.join(', ') + '}')
+  const executors = Object.keys(drivers).map(id => '@' + JSON.stringify(id) + ': @CHONKYFISH_PLUGIN_' + factories[id])
+  defines.push('#define CHONKYFISH_WORK_EXECUTORS @{' + executors.join(', ') + '}')
   const work = plugins.filter(p => p.group === 'work' && p.native)
   defines.push('#define CHONKYFISH_WORK_FACTORIES @[' +
     work.map(p => '@CHONKYFISH_PLUGIN_' + factories[p.native]).join(', ') + ']')

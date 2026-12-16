@@ -28,7 +28,7 @@ function fixture(t) {
       const call = { ...options, finish(status = 'completed') { response.resolve({ status }) } }
       calls.push(call)
       options.signal.addEventListener('abort', () => call.finish('cancelled'))
-      options.onEvent({ type: 'session', sessionId: 'cli-' + options.threadId, model: options.model || 'internal-model', accountKey: 'a'.repeat(64) })
+      options.onEvent({ type: 'session', sessionId: 'cli-' + options.threadId, model: options.model || 'internal-model' })
       return response.promise
     },
   }
@@ -165,7 +165,7 @@ test('会话列表只列已受理过的执行器，按首次使用排序，运�
   assert.deepEqual(thread(id).completedTurns[accepted.turnId], timing)
 })
 
-test('会话收尾独立于轮次完成，保留草稿，拒绝忙碌和待核实状态，只有新受理的发送自动恢复', async t => {
+test('会话收尾独立于轮次完成，保留草稿，仅拒绝正在执行的会话，只有新受理的发送自动恢复', async t => {
   const { create, request, thread, calls, draft, close, open } = fixture(t)
   const id = create()
   const settle = (settled, ok = true) => request('setSettled', { threadId: id, settled }, ok)
@@ -212,7 +212,8 @@ test('会话收尾独立于轮次完成，保留草稿，拒绝忙碌和待核�
   await setImmediate()
   calls[1].finish('unknown')
   await setImmediate()
-  settle(true, false)
+  settle(true)
+  assert(thread(id).settledAt)
 })
 
 test('v11 升级后旧会话保持未收尾，重复升级保留显式选择和后续草稿', async t => {
@@ -311,12 +312,33 @@ test('交接按 UTF-8 字节限制，截断标注后仍能解析原文，并优�
   assert.deepEqual(JSON.parse(handoffText([recent, row], limit).split('\n').at(-1)), recent)
 })
 
+test('运行中改选模型，旧回执不覆盖新选择，追加消息排入下一轮', async t => {
+  const { request, create, calls, thread, draft } = fixture(t)
+  const threadId = create()
+  const { turnId } = request('startTurn', draft(threadId))
+  request('saveDraft', { threadId, model: 'other-model', draft: '继续' })
+  await setImmediate()
+  assert.equal(thread(threadId).model, 'other-model')
+  assert.equal(thread(threadId).canSteer, false)
+  calls[0].onSteerReady(() => assert.fail('不应交给上一轮'))
+  const inputId = randomUUID()
+  request('followUp', { threadId, turnId, draft: '继续', inputId, mode: 'steer' })
+  assert.equal(thread(threadId).followUps[0].state, 'queued')
+  calls[0].finish()
+  await setImmediate()
+  await setImmediate()
+  assert.equal(calls[1].model, 'other-model')
+  assert.equal(calls[1].text, '继续')
+  calls[1].finish()
+})
+
 test('切换只在发送时交接当前线程成功的对话，失败重试不丢历史，重开后恢复各自的会话', async t => {
   const { create, request, draft, calls, thread, close, open } = fixture(t)
   const id = create()
   request('startTurn', draft(id, '上一轮问题'))
   await setImmediate()
-  request('saveDraft', { threadId: id, provider: 'agy', draft: '运行期间', model: '' }, false)
+  request('saveDraft', { threadId: id, provider: 'agy', draft: '运行期间', model: '' })
+  assert.equal(thread(id).provider, 'agy')
   calls[0].onEvent({ type: 'step', id: 'tool', title: '工具步骤', detail: '不应交接的工具数据' })
   calls[0].onEvent({ type: 'diff', text: '不应交接的差异' })
   calls[0].onEvent({ type: 'delta', text: '上一轮回答' })
@@ -335,7 +357,6 @@ test('切换只在发送时交接当前线程成功的对话，失败重试不�
   request('startTurn', { ...command, expectedProvider: 'agy' })
   await setImmediate()
   assert.equal(calls[2].sessionId, null)
-  assert.equal(calls[2].accountKey, null)
   assert.match(calls[2].handoff, /上一轮问题/)
   assert.match(calls[2].handoff, /上一轮回答/)
   assert.doesNotMatch(calls[2].handoff, /不应交接|下一轮|别的线程/)
@@ -356,7 +377,7 @@ test('切换只在发送时交接当前线程成功的对话，失败重试不�
   assert.doesNotMatch(calls[4].handoff, /上一轮|下一轮/)
 })
 
-test('草稿只接受对应 CLI 列出的模型，离线保存与重启保留选择，切换 CLI 时不串用', async t => {
+test('草稿可指定列表外的模型，离线保存与重启保留选择，切换 CLI 时不串用', async t => {
   const { request, runner, project, thread, close, open } = fixture(t)
   const projectId = request('openProject', { path: project }).projectId
   const threadId = randomUUID(), model = 'codex/test-v1'
@@ -366,20 +387,20 @@ test('草稿只接受对应 CLI 列出的模型，离线保存与重启保留选
     agy: { available: true, modelsStatus: 'ready', models: [{ id: 'agy-fast', name: '测试模型' }] },
   }
   runner.inspect = name => registry[name]
-  for (const invalid of ['agy-fast', '测试模型', 'other', null, {}, 1, '--opt', 'bad\nmodel', 'm'.repeat(DESKTOP.work.maxRequestIdChars + 1)]) {
+  for (const invalid of ['测试模型', null, {}, 1, '--opt', 'bad\nmodel', 'm'.repeat(DESKTOP.work.maxRequestIdChars + 1)]) {
     request('saveSessionDraft', { ...local, model: invalid }, false)
   }
   assert.equal(thread(threadId), undefined)
+  request('saveSessionDraft', { ...local, model: 'other' })
+  assert.equal(thread(threadId).model, 'other')
   request('saveSessionDraft', local)
-  request('saveSessionDraft', { ...local, provider: 'agy', draft: '未受理' }, false)
-  assert.equal(thread(threadId).draft, '文档')
-  assert.equal(thread(threadId).model, model)
   await close()
   open()
   registry.codex.available = false
   registry.agy.available = false
+  request('saveSessionDraft', { ...local, provider: 'agy', model: 'agy-fast' })
+  assert.equal(thread(threadId).model, 'agy-fast')
   request('saveSessionDraft', { ...local, draft: '离线保存' })
-  request('saveSessionDraft', { ...local, provider: 'agy', model: 'agy-fast' }, false)
   request('saveDraft', { threadId, draft: '继续写作' })
   assert.equal(thread(threadId).model, model)
   assert.equal(thread(threadId).draft, '继续写作')
@@ -402,8 +423,8 @@ test('只有明确选择的 Codex 模型接受对应思考强度，离线编辑�
   ] }
   runner.inspect = () => info
   for (const patch of [
-    { model: '' }, { model: 'fast' }, { model: 'basic' }, { provider: 'agy' },
-    { effort: 'medium' }, { effort: ['high'] }, { effort: null }, { effort: 'high\n' },
+    { model: '' }, { provider: 'agy' },
+    { effort: ['high'] }, { effort: null }, { effort: 'high\n' },
   ]) request('saveSessionDraft', { ...local, ...patch }, false)
   assert.equal(thread(threadId), undefined)
   request('saveSessionDraft', local)
@@ -413,9 +434,9 @@ test('只有明确选择的 Codex 模型接受对应思考强度，离线编辑�
   info.available = false
   request('saveSessionDraft', { ...local, draft: '离线编辑' })
   request('saveDraft', { threadId, draft: '继续写作' })
-  request('saveDraft', { threadId, draft: '不接受', effort: 'low' }, false)
+  request('saveDraft', { threadId, draft: '继续写作', effort: 'medium' })
   assert.equal(thread(threadId).draft, '继续写作')
-  assert.equal(thread(threadId).effort, 'high')
+  assert.equal(thread(threadId).effort, 'medium')
   info.available = true
   request('saveDraft', { threadId, draft: '', model: 'fast' })
   assert.equal(thread(threadId).effort, '')
@@ -425,7 +446,7 @@ test('只有明确选择的 Codex 模型接受对应思考强度，离线编辑�
   assert.equal(thread(threadId).effort, '')
 })
 
-test('受理时核对思考强度，运行中锁定选择，同一会话可调整并回到默认值', async t => {
+test('受理时核对思考强度，运行中可改下轮选择，同一会话可调整并回到默认值', async t => {
   const { request, create, thread, runner, calls } = fixture(t)
   const entry = { id: 'pro', efforts: ['medium', 'xhigh'] }
   runner.inspect = () => ({ available: true, modelsStatus: 'ready', models: [entry] })
@@ -438,10 +459,11 @@ test('受理时核对思考强度，运行中锁定选择，同一会话可调�
   entry.efforts.pop() // Cached choices cannot veto an already saved effort.
   request('startTurn', first)
   const next = { threadId, draft: '继续' }
-  request('saveDraft', { ...next, effort: 'medium' }, false)
+  request('saveDraft', { ...next, effort: 'medium' })
   await setImmediate()
   assert.equal(calls[0].effort, 'xhigh')
-  request('saveDraft', { ...next, effort: '' }, false)
+  assert.equal(thread(threadId).effort, 'medium')
+  request('saveDraft', { ...next, effort: '' })
   request('saveDraft', { ...next, effort: 'xhigh' })
   calls[0].finish()
   await setImmediate()
@@ -468,11 +490,10 @@ test('受理时核对模型，运行中允许写后续草稿，空闲后同一 C
   assert.equal(thread(threadId).draft, first.draft)
   request('startTurn', first)
   const next = { threadId, draft: '继续' }
-  request('saveDraft', { ...next, model: 'pro' }, false)
+  request('saveDraft', { ...next, model: 'pro' })
   await setImmediate()
   assert.equal(calls[0].model, 'fast')
-  request('saveDraft', { ...next, model: '' }, false)
-  request('saveDraft', { ...next, model: 'fast' })
+  assert.equal(thread(threadId).model, 'pro')
   assert.equal(thread(threadId).draft, next.draft)
   calls[0].finish()
   await setImmediate()
@@ -487,6 +508,7 @@ test('受理时核对模型，运行中允许写后续草稿，空闲后同一 C
   request('startTurn', input)
   await setImmediate()
   assert.equal(calls[1].model, 'pro')
+  assert.equal(calls[1].changeModel, true)
   assert.equal(calls[1].sessionId, 'cli-' + threadId)
   calls[1].finish()
   await setImmediate()
@@ -556,7 +578,7 @@ test('草稿按稳定标识保存，明确切换项目或执行器，首次受�
   assert.equal(thread(threadId).messages[0].text, draft)
 })
 
-test('草稿校验生成标识、目录身份与数量上限，失败时不分配线程', async t => {
+test('草稿校验标识和目录身份，超过旧上限仍可创建，重选目录可恢复', async t => {
   const { request, project, root, directory, close, open } = fixture(t)
   const projectId = request('openProject', { path: project }).projectId
   const threadId = randomUUID()
@@ -573,11 +595,11 @@ test('草稿校验生成标识、目录身份与数量上限，失败时不分�
   const db = new DatabaseSync(file)
   db.exec('BEGIN')
   const insert = db.prepare("INSERT INTO thread (id,projectId,provider,updatedAt) VALUES(?,?,'codex','')")
-  for (let n = 1; n < DESKTOP.work.maxThreads; n++) insert.run(randomUUID(), projectId)
+  for (let n = 1; n < 512; n++) insert.run(randomUUID(), projectId)
   db.exec('COMMIT')
   db.close()
   open()
-  request('saveSessionDraft', { ...body, threadId: randomUUID() }, false)
+  assert.equal(request('saveSessionDraft', { ...body, threadId: randomUUID() }).state.threads.length, 513)
   request('saveSessionDraft', { ...body, draft: '可继续更新' })
   const second = join(root, 'second')
   mkdirSync(second)
@@ -587,6 +609,8 @@ test('草稿校验生成标识、目录身份与数量上限，失败时不分�
   request('saveSessionDraft', { ...body, provider: 'agy' }, false)
   request('moveSessionDraft', { threadId, projectId, targetProjectId: secondId })
   request('moveSessionDraft', { threadId, projectId: secondId, targetProjectId: projectId }, false)
+  assert.equal(request('openProject', { path: project }).projectId, projectId)
+  request('moveSessionDraft', { threadId, projectId: secondId, targetProjectId: projectId })
 })
 
 // Recreate the single-session layout before exercising older migrations.
@@ -645,7 +669,6 @@ for (const version of [2, 3]) test('升级 v' + version + ' 保留本地记录�
   request('startTurn', input)
   await setImmediate()
   assert.equal(calls[1].sessionId, null)
-  assert.equal(calls[1].accountKey, null)
   assert.equal(calls[1].text, input.draft)
   assert.equal(calls[1].project.path, project)
   calls[1].finish()
@@ -662,9 +685,162 @@ for (const version of [2, 3]) test('升级 v' + version + ' 保留本地记录�
   request('startTurn', draft(id, '继续本机对话'))
   await setImmediate()
   assert.equal(calls[2].sessionId, 'cli-' + id)
-  assert.equal(calls[2].accountKey, 'a'.repeat(64))
   calls[2].finish()
   await setImmediate()
+})
+
+test('新执行器直接收到压缩命令，下一轮仍会交接尚未看到的历史', async t => {
+  const { request, calls, create, draft } = fixture(t)
+  const threadId = create()
+  request('startTurn', draft(threadId, '已完成的原始任务'))
+  await setImmediate()
+  calls[0].finish()
+  await setImmediate()
+  request('saveDraft', { threadId, provider: 'agy', model: '', draft: '/compact' })
+  request('startTurn', draft(threadId, '/compact'))
+  await setImmediate()
+  assert.equal(calls[1].text, '/compact')
+  assert.equal(calls[1].handoff, '')
+  calls[1].finish()
+  await setImmediate()
+  request('startTurn', draft(threadId, '接着聊'))
+  await setImmediate()
+  assert.match(calls[2].handoff, /已完成的原始任务/)
+  calls[2].finish()
+})
+
+test('只允许手动重试当前失败轮次，沿用原输入，保留草稿和当前模型，重复点击不会重复发送', async t => {
+  const { request, create, thread, calls, close, open } = fixture(t)
+  const threadId = create(undefined, 'agy')
+  const original = encodeDraft('原来的问题', [{ path: '/tmp/example.js', kind: 'file' }])
+  request('saveDraft', { threadId, draft: original, model: 'first' })
+  const { turnId } = request('startTurn', { threadId, draft: original, inputId: randomUUID() })
+  await setImmediate()
+  const retry = { threadId, turnId }
+  request('retryTurn', retry, false)
+  calls[0].finish('failed')
+  await setImmediate()
+  request('saveDraft', { threadId, draft: '另外的草稿', model: 'second' })
+  await close()
+  open()
+  assert.equal(thread(threadId).canRetry, true)
+  request('retryTurn', { ...retry, turnId: randomUUID() }, false)
+  request('retryTurn', { ...retry, draft: '替换原文' }, false)
+  const next = request('retryTurn', retry)
+  request('retryTurn', retry, false)
+  assert.notEqual(next.turnId, turnId)
+  await setImmediate()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].text, original)
+  assert.equal(calls[1].sessionId, 'cli-' + threadId)
+  assert.equal(calls[1].model, 'second')
+  assert.equal(thread(threadId).draft, '另外的草稿')
+  calls[1].finish('unknown')
+  await setImmediate()
+  request('retryTurn', { threadId, turnId: next.turnId }, false)
+  assert(!thread(threadId).canRetry)
+})
+
+test('v21 升级保留历史回复原文、角色与状态，即使全文是模型错误提示', async t => {
+  const { request, directory, create, draft, close, open, calls, thread } = fixture(t)
+  const warning = '\n⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found\n'
+  const ids = []
+  for (const [provider, response] of [['agy', warning], ['agy', '日志片段' + warning], ['codex', warning]]) {
+    const id = create(undefined, provider)
+    ids.push(id)
+    request('startTurn', draft(id, '继续任务'))
+    await setImmediate()
+    calls.at(-1).onEvent({ type: 'delta', text: response })
+    calls.at(-1).finish()
+    await setImmediate()
+    assert.equal(thread(id).status, 'completed')
+  }
+  await close()
+  const db = new DatabaseSync(join(directory, DESKTOP.files.workDirectory, DESKTOP.files.workStore))
+  db.exec('PRAGMA user_version=21')
+  db.close()
+  open()
+  assert.equal(calls.length, 3)
+  for (const id of ids) {
+    const item = thread(id)
+    assert.equal(item.status, 'completed')
+    assert(!item.canRetry)
+    assert.equal(item.messages.at(-1).role, 'assistant')
+  }
+  assert.equal(thread(ids[0]).messages.at(-1).text, warning)
+  request('retryTurn', { threadId: ids[0], turnId: thread(ids[0]).turnId }, false)
+})
+
+test('新建会话后模型设置失败，重启后手动重试复用原会话并重新设置模型', async t => {
+  const { request, create, thread, runner, close, open } = fixture(t)
+  const threadId = create(undefined, 'agy')
+  request('saveDraft', { threadId, draft: '继续任务', model: 'chosen' })
+  const runs = []
+  runner.run = async options => {
+    runs.push(options)
+    if (runs.length === 1) {
+      options.onSessionCreated('existing')
+      return { status: 'failed', error: '设置失败' }
+    }
+    options.onEvent({ type: 'session', sessionId: 'existing', model: 'chosen' })
+    return { status: 'completed' }
+  }
+  request('startTurn', { threadId, inputId: randomUUID(), draft: '继续任务' })
+  await setImmediate()
+  await close()
+  open()
+  request('retryTurn', { threadId, turnId: thread(threadId).turnId })
+  await setImmediate()
+  assert.equal(runs[1].sessionId, 'existing')
+  assert.equal(runs[1].changeModel, true)
+  assert.equal(thread(threadId).status, 'completed')
+})
+
+test('v20 已有会话恢复时沿用原模型，显式切换成功后才更新记录', async t => {
+  const { request, directory, thread, calls, runner, create, draft, close, open } = fixture(t)
+  const threadId = create(undefined, 'agy')
+  const send = async () => {
+    request('startTurn', draft(threadId))
+    await setImmediate()
+  }
+  const complete = async () => {
+    calls.at(-1).finish()
+    await setImmediate()
+  }
+  request('saveDraft', { threadId, draft: '', model: 'saved-high' })
+  await send()
+  await complete()
+  await close()
+  const db = new DatabaseSync(join(directory, DESKTOP.files.workDirectory, DESKTOP.files.workStore))
+  db.exec('ALTER TABLE providerSession DROP COLUMN appliedModel; PRAGMA user_version=20')
+  db.close()
+  open()
+  await send()
+  assert.equal(calls.at(-1).sessionId, 'cli-' + threadId)
+  assert.equal(calls.at(-1).changeModel, false)
+  await complete()
+
+  request('saveDraft', { threadId, draft: '', model: 'new-low' })
+  const run = runner.run
+  let attempt
+  runner.run = async options => {
+    attempt = options
+    return { status: 'failed', error: '设置模型失败（session/set_model，错误码 -32602）。' }
+  }
+  await send()
+  assert.equal(attempt.changeModel, true)
+  assert.equal(thread(threadId).status, 'failed')
+  assert.equal(thread(threadId).model, 'new-low')
+  runner.run = run
+  await close()
+  open()
+  await send()
+  assert.equal(calls.at(-1).changeModel, true)
+  assert.equal(calls.at(-1).model, 'new-low')
+  await complete()
+  await send()
+  assert.equal(calls.at(-1).changeModel, false)
+  await complete()
 })
 
 test('升级 v4 保留模型、草稿与历史，首次发送用新 CLI 上下文，思考强度默认跟随 CLI', async t => {
@@ -682,19 +858,17 @@ test('升级 v4 保留模型、草稿与历史，首次发送用新 CLI 上下�
   db.exec('ALTER TABLE thread DROP COLUMN effort; PRAGMA user_version = 4')
   db.close()
   open()
-  assert.equal(before.canCompact, true)
-  assert.deepEqual(thread(id), { ...before, canCompact: false }) // migration clears the native session
+  assert.deepEqual(thread(id), before)
   assert.equal(thread(id).effort, '')
   request('startTurn', { ...next, expectedEffort: '' })
   await setImmediate()
   assert.equal(calls[1].sessionId, null)
   assert.match(calls[1].handoff, /原有工作/)
-  assert.equal(calls[1].accountKey, 'a'.repeat(64))
   assert.equal(calls[1].model, before.model)
   assert.equal(calls[1].effort, '')
 })
 
-for (const provider of ['codex', 'agy']) test('v6 ' + provider + ' 清除旧限制、保持账号校验，首次成功后恢复原生会话', async t => {
+for (const provider of ['codex', 'agy']) test('v6 ' + provider + ' 清除旧限制、忽略旧账号指纹，首次成功后恢复原生会话', async t => {
   const { request, directory, project, thread, calls, create, draft, close, open } = fixture(t)
   const id = create(project, provider)
   request('startTurn', draft(id, '原有提问'))
@@ -705,18 +879,17 @@ for (const provider of ['codex', 'agy']) test('v6 ' + provider + ' 清除旧限�
   const before = thread(id)
   await close()
   const db = new DatabaseSync(join(directory, DESKTOP.files.workDirectory, DESKTOP.files.workStore))
-  db.exec("UPDATE providerSession SET sessionId='restricted'; PRAGMA user_version=6")
+  db.exec("UPDATE providerSession SET sessionId='restricted',accountKey='legacy'; PRAGMA user_version=6")
   db.close()
   open()
-  assert.equal(before.canCompact, true)
-  assert.deepEqual(thread(id), { ...before, canCompact: false })
+  assert.deepEqual(thread(id), before)
   assert.equal(calls.length, 1)
   for (const status of ['failed', 'completed']) {
     request('startTurn', draft(id, '继续'))
     await setImmediate()
     const call = calls.at(-1)
     assert.equal(call.sessionId, status === 'failed' ? null : 'cli-' + id)
-    assert.equal(call.accountKey, 'a'.repeat(64))
+    assert.ok(!Object.hasOwn(call, 'accountKey'))
     assert.match(call.handoff, /原有提问/)
     assert.match(call.handoff, /旧答复/)
     assert.doesNotMatch(call.handoff, /继续/)
@@ -743,7 +916,30 @@ test('受理后启动前再次检查项目身份，目录被替换时不启动�
   assert.match(thread(id).error, /项目目录已变化/)
 })
 
-test('发送事务锁定目录与不可变输入，嵌套项目互斥，不同项目可并行，切换线程不串流', async t => {
+test('一个运行中项目的目录丢失不阻塞其他项目，重选替换目录后保留对话并新建 CLI 会话', async t => {
+  const { root, project, request, thread, create, calls, draft } = fixture(t)
+  const other = join(root, 'independent')
+  mkdirSync(other)
+  const original = create(), second = create(other)
+  request('startTurn', draft(original, '先前的提问'))
+  await setImmediate()
+  renameSync(project, join(root, 'retired'))
+  mkdirSync(project)
+  request('startTurn', draft(second))
+  await setImmediate()
+  assert.equal(calls[1].project.path, other)
+  calls[0].finish()
+  await setImmediate()
+  assert.equal(request('openProject', { path: project }).projectId, thread(original).projectId)
+  request('startTurn', draft(original, '继续'))
+  await setImmediate()
+  assert.equal(calls[2].sessionId, null)
+  assert.match(calls[2].handoff, /先前的提问/)
+  calls[1].finish()
+  calls[2].finish()
+})
+
+test('同目录、嵌套和不同项目可同时运行六轮，输入去重且消息不串流', async t => {
   const { request, create, calls, thread, project, root, draft, frames, notices } = fixture(t)
   const sub = join(project, 'sub'), other = join(root, 'second')
   mkdirSync(sub)
@@ -754,16 +950,18 @@ test('发送事务锁定目录与不可变输入，嵌套项目互斥，不同�
   assert.equal(first.turnId, request('startTurn', input).turnId)
   request('startTurn', { ...input, draft: '换内容' }, false)
   request('startTurn', { ...input, threadId: child }, false)
-  request('startTurn', draft(child), false)
   request('deleteThread', { threadId: id }, false)
   request('removeProject', { projectId: thread(id).projectId }, false)
-  assert.equal(thread(child).draft, '工作内容')
+  request('startTurn', draft(child))
   assert.equal(thread(id).draft, '')
   assert.equal(thread(id).status, 'starting')
   request('startTurn', draft(b))
+  for (let i = 0; i < 3; i++) request('startTurn', draft(create()))
   await setImmediate()
-  assert.equal(calls.length, 2)
-  const [a, agy] = calls
+  assert.equal(calls.length, 6)
+  const [a, nested, agy] = calls
+  assert.equal(nested.project.path, sub)
+  for (const call of calls.slice(3)) assert.equal(call.project.path, project)
   assert.equal(agy.provider, 'agy')
   assert.equal(a.project.path, project)
   assert.equal(agy.project.path, other)
@@ -784,8 +982,8 @@ test('发送事务锁定目录与不可变输入，嵌套项目互斥，不同�
   assert.equal(thread(id).draft, '下次再发')
   assert(!JSON.stringify(frames).includes('cli-' + id))
   assert(!JSON.stringify(frames).includes('a'.repeat(64)))
-  request('startTurn', draft(child))
-  request('startTurn', draft(id), false)
+  request('startTurn', draft(child), false)
+  request('startTurn', draft(id))
 })
 
 test('多项审批绑定本轮、单次消费，通知只有闭合集合，停止不通报也不接受迟到结果', async t => {
@@ -814,8 +1012,9 @@ test('多项审批绑定本轮、单次消费，通知只有闭合集合，停�
   const next = request('startTurn', draft(id))
   await setImmediate()
   assert.equal(calls[1].sessionId, 'cli-' + id)
-  assert.equal(calls[1].model, 'internal-model')
-  assert.equal(calls[1].accountKey, 'a'.repeat(64))
+  assert.equal(thread(id).model, '')
+  assert.equal(calls[1].model, '')
+  assert.equal(calls[1].changeModel, false)
   const waiting = calls[1].approve(question)
   request('cancel', { threadId: id, turnId }, false)
   request('cancel', { threadId: id, turnId: next.turnId })
@@ -839,7 +1038,7 @@ test('多项审批绑定本轮、单次消费，通知只有闭合集合，停�
   assert.deepEqual(notices().at(-1), { v: 1, kind: 'failed' })
 })
 
-test('拒绝不可用执行器和草稿不匹配，停止与完成竞速服从终态，异常断开保留锁', async t => {
+test('拒绝不可用执行器和草稿不匹配，停止与完成竞速服从终态，异常断开可直接重试', async t => {
   const { request, create, calls, thread, draft, runner, close, open } = fixture(t)
   const id = create(), input = draft(id)
   request('startTurn', { ...input, draft: '旧草稿' }, false)
@@ -858,9 +1057,6 @@ test('拒绝不可用执行器和草稿不匹配，停止与完成竞速服从�
   assert.equal(request('startTurn', input).turnId, turnId)
   assert.equal(calls.length, 1)
   const fresh = draft(id)
-  request('startTurn', fresh, false)
-  request('resolveUnknown', { threadId: id, turnId: 'stale' }, false)
-  request('resolveUnknown', { threadId: id, turnId })
   const next = request('startTurn', fresh)
   await setImmediate()
   calls[1].finish()
@@ -869,7 +1065,7 @@ test('拒绝不可用执行器和草稿不匹配，停止与完成竞速服从�
   assert.equal(thread(id).status, 'completed')
 })
 
-test('版本一草稿原样保留，崩溃残留的审批与任务不会再次执行或通知，进程尚存时拒绝解锁', async t => {
+test('版本一草稿原样保留，崩溃残留的审批与任务不会再次执行或通知，旧进程号仍存在时可以发新消息', async t => {
   const { request, directory, create, calls, thread, draft, close, open, notices } = fixture(t)
   const threadId = create()
   draft(threadId, '尚未发送')
@@ -896,9 +1092,11 @@ test('版本一草稿原样保留，崩溃残留的审批与任务不会再次�
   open()
   assert.equal(thread(threadId).status, 'unknown')
   assert.deepEqual(thread(threadId).approvals, [])
-  request('resolveUnknown', { threadId, turnId }, false)
   assert.deepEqual(notices(), [])
   assert.equal(calls.length, 1)
+  request('startTurn', draft(threadId, '重新开始'))
+  await setImmediate()
+  assert.equal(calls[1].text, '重新开始')
 })
 
 test('大回复和历史记录分批读取，重开不重复任何工作或审批', async t => {
@@ -1293,6 +1491,21 @@ test('插话在启动期间等待，回执分开前后消息，重复请求与�
   call.finish()
 })
 
+test('超过 32 条的待发队列保持顺序，断开后仍可查看', async t => {
+  const { create, request, thread, calls, draft, close, open } = fixture(t)
+  const threadId = create()
+  const { turnId } = request('startTurn', draft(threadId))
+  await setImmediate()
+  const messages = Array.from({ length: 33 }, (_, n) => '第' + n + '条')
+  for (const text of messages) request('followUp', { ...draft(threadId, text), mode: 'queue', turnId })
+  calls[0].finish('unknown')
+  await setImmediate()
+  await close()
+  open()
+  assert.deepEqual(thread(threadId).followUps.map(item => item.text), messages)
+  assert.equal(calls.length, 1)
+})
+
 test('排队、提前插话、移除，正常结束后按顺序执行且不清空新草稿', async t => {
   const { create, request, thread, calls, draft } = fixture(t)
   const threadId = create()
@@ -1402,4 +1615,211 @@ test('纯附件草稿重启后可发，排队时保留文件，工作提醒不�
   calls[1].finish()
   await setImmediate()
   assert(!JSON.stringify(notices()).includes('仅工作台'))
+})
+
+test('按指定回答分叉，分叉之间共享历史，独立续聊和删除，原生标识仅留在工作宿主', async t => {
+  const { request, thread, calls, draft, create, close, open, handle } = fixture(t)
+  const source = create()
+  const fork = (threadId, messageId, ok = true) => request('forkThread', { threadId, messageId }, ok).threadId
+  request('startTurn', draft(source, '第一问'))
+  await setImmediate()
+  calls[0].onNativeTurn('private-native-turn')
+  calls[0].onEvent({ type: 'step', kind: 'command', id: 'cmd', title: '命令', status: 'completed', detail: '详情'.repeat(2600) })
+  calls[0].onEvent({ type: 'agent', agentId: 'private-agent', name: '助手', status: 'completed',
+    message: { id: 'one', role: 'assistant', text: '子智能体答复' } })
+  calls[0].onEvent({ type: 'delta', text: '第一答' })
+  const [user, step, agent, answer] = thread(source).messages
+  fork(source, answer.id, false)
+  calls[0].finish()
+  await setImmediate()
+  const first = thread(source)
+  fork(source, user.id, false)
+  fork(create(), answer.id, false)
+  request('startTurn', draft(source, '后续问题'))
+  await setImmediate()
+  calls[1].onEvent({ type: 'delta', text: '后续答复' })
+  calls[1].finish()
+  await setImmediate()
+  draft(source, '原有草稿')
+  request('setSettled', { threadId: source, settled: true })
+  const id = fork(source, answer.id)
+  const child = thread(id)
+  assert.deepEqual(child.forkedFrom, { threadId: source, turnId: answer.turnId })
+  assert.equal(thread(source).forkedFrom, undefined)
+  assert.deepEqual(child.messages, first.messages)
+  assert.deepEqual(child.completedTurns, first.completedTurns)
+  assert.equal(child.title, '第一问 fork')
+  assert.equal(child.draft, '')
+  assert.equal(child.settledAt, null)
+  assert.equal(child.model, first.model)
+  assert.equal(child.isDraft, false)
+  assert.equal(thread(source).draft, '原有草稿')
+  assert.equal(calls.length, 2)
+  assert.doesNotMatch(JSON.stringify(child), /private-native-turn|private-agent|cli-|后续/)
+  const grandchild = fork(id, answer.id)
+  assert.deepEqual(thread(grandchild).forkedFrom, { threadId: id, turnId: answer.turnId })
+  request('deleteThread', { threadId: source })
+  request('deleteThread', { threadId: id })
+  await close()
+  open()
+  assert.deepEqual(thread(grandchild).messages, first.messages)
+  assert.deepEqual(thread(grandchild).forkedFrom, { threadId: id, turnId: answer.turnId })
+  assert.equal(request('stepOutput', { threadId: grandchild, messageId: step.id }).text, '详情'.repeat(2600))
+  const childRead = await handle({ type: 'agentThread', threadId: grandchild, messageId: agent.id })
+  assert.equal(childRead.agents[0].messages[0].text, '子智能体答复')
+  assert.equal(request('history', { threadId: grandchild, before: agent.id }).messages.length, 2)
+  assert.deepEqual(request('historyIndex', { threadId: grandchild, before: 'latest' }).items.map(m => m.user), ['第一问'])
+  request('startTurn', draft(grandchild, '分叉继续'))
+  await setImmediate()
+  const next = calls[2]
+  assert.equal(next.sessionId, null)
+  assert.equal(next.fork.sessionId, 'cli-' + source)
+  assert.equal(next.fork.nativeId, 'private-native-turn')
+  assert.match(next.handoff, /第一答/)
+  assert.doesNotMatch(next.handoff, /后续|详情|子智能体答复/)
+  next.finish()
+  await setImmediate()
+  request('startTurn', draft(grandchild, '再问'))
+  await setImmediate()
+  assert.equal(calls[3].sessionId, 'cli-' + grandchild)
+  assert(!calls[3].fork && !calls[3].handoff)
+  assert(!thread(grandchild).messages.some(m => m.forkHandoff))
+})
+
+test('旧分叉显示来源。交接使用各轮选定的模型，不回填旧模型或随选择器变化', async t => {
+  const { request, thread, calls, draft, create, close, open, directory } = fixture(t)
+  const source = create()
+  const { turnId } = request('startTurn', draft(source, '初始问题'))
+  await setImmediate()
+  calls[0].onEvent({ type: 'delta', text: '历史回答' })
+  calls[0].finish()
+  await setImmediate()
+  const messageId = thread(source).messages.at(-1).id
+  const { threadId } = request('forkThread', { threadId: source, messageId })
+  await close()
+  const db = new DatabaseSync(join(directory, DESKTOP.files.workDirectory, DESKTOP.files.workStore))
+  db.exec('ALTER TABLE turn DROP COLUMN selectedModel; ALTER TABLE turn DROP COLUMN forkHandoffFrom; PRAGMA user_version=23')
+  db.close()
+  open()
+  assert.deepEqual(thread(threadId).forkedFrom, { threadId: source, turnId })
+  assert.deepEqual(thread(threadId).messages, thread(source).messages)
+  request('saveDraft', { threadId, draft: '继续', model: 'selected' })
+  request('startTurn', { threadId, inputId: randomUUID(), draft: '继续' })
+  await setImmediate()
+  calls[1].onHandoff()
+  calls[1].finish()
+  await setImmediate()
+  request('saveDraft', { threadId, draft: '', model: 'later' })
+  const last = thread(threadId).messages.at(-1)
+  assert.deepEqual(last.forkHandoff, { from: { provider: 'codex', model: null }, to: { provider: 'codex', model: 'selected' } })
+  assert.equal(last.text, '继续')
+})
+
+test('跨 CLI 分叉与回复保留引用，隔离其他会话，允许只发引用和插话', async t => {
+  const { request, thread, calls, draft, create, close, open } = fixture(t)
+  const source = create()
+  request('startTurn', draft(source, '原问题'))
+  await setImmediate()
+  calls[0].onNativeTurn('parent')
+  calls[0].onEvent({ type: 'agent', name: '子任务', agentId: 'native-child', status: 'completed' })
+  calls[0].onEvent({ type: 'delta', text: '回答正文' + '长'.repeat(500) + '末尾' })
+  calls[0].finish()
+  await setImmediate()
+  const messageId = thread(source).messages.at(-1).id
+  const reply = { messageId, text: '回答正文', agents: ['子任务'] }
+  const quote = encodeDraft('', [], reply)
+  request('saveDraft', { threadId: create(), draft: quote }, false)
+  const { threadId } = request('forkThread', { threadId: source, messageId })
+  request('saveDraft', { threadId, draft: quote, provider: 'agy', model: '' })
+  await close()
+  open()
+  assert.deepEqual(decodeDraft(thread(threadId).draft).replyTo, reply)
+  const { turnId } = request('startTurn', { threadId, draft: quote, inputId: randomUUID() })
+  await setImmediate()
+  const call = calls[1]
+  assert(!call.fork && !call.sessionId)
+  assert.match(call.handoff, /原问题/)
+  assert(!thread(threadId).messages.some(m => m.forkHandoff))
+  call.onHandoff()
+  const transfer = { from: { provider: 'codex', model: 'internal-model' }, to: { provider: 'agy', model: 'internal-model' } }
+  assert.deepEqual(thread(threadId).messages.at(-1).forkHandoff, transfer)
+  assert.match(call.readReply(messageId).text, /末尾$/)
+  assert.equal(call.readReply(messageId).agents[0].title, '子任务')
+  assert.throws(() => call.readReply(thread(source).messages[0].id))
+  const followed = encodeDraft('核对', [{ path: '/tmp/a.png', kind: 'image' }], reply)
+  call.onSteerReady((id, text) => {
+    assert.equal(text, followed)
+    call.onEvent({ type: 'steered', id })
+  })
+  request('followUp', { ...draft(threadId, followed), mode: 'steer', turnId })
+  assert.deepEqual(thread(threadId).messages.slice(-2).map(m => m.text), [quote, followed])
+  assert(!thread(threadId).messages.at(-1).forkHandoff)
+  call.finish()
+  await setImmediate()
+  await close()
+  open()
+  assert.deepEqual(thread(threadId).messages.filter(m => m.forkHandoff).map(m => m.forkHandoff), [transfer])
+  assert(!thread(source).messages.some(m => m.forkHandoff))
+})
+
+test('排队回复在原会话删除后仍引用完整回答，移除项目清理嵌套分叉', async t => {
+  const { request, thread, calls, draft, create, close, open } = fixture(t)
+  const source = create()
+  request('startTurn', draft(source, '第一轮'))
+  await setImmediate()
+  const first = calls[0]
+  const body = '多'.repeat(DESKTOP.work.maxMessageChars) + '完整末尾'
+  first.onEvent({ type: 'delta', text: body })
+  first.finish()
+  await setImmediate()
+  const { projectId, messages } = thread(source)
+  const messageId = messages[1].id
+  const quote = encodeDraft('', [], { messageId, text: '多', agents: [] })
+  const fork = threadId => request('forkThread', { threadId, messageId }).threadId
+  const child = fork(source)
+  fork(child)
+  request('deleteThread', { threadId: source })
+  const { turnId } = request('startTurn', draft(child, '第二轮'))
+  await setImmediate()
+  request('followUp', { ...draft(child, quote), mode: 'queue', turnId })
+  calls[1].finish()
+  await setImmediate()
+  await setImmediate()
+  assert.equal(calls[2].text, quote)
+  assert.equal(calls[2].readReply(messageId).text, body)
+  calls[2].finish()
+  await setImmediate()
+  assert.equal(request('historyIndex', { threadId: child, before: 'latest' }).items.at(-1).user, '多')
+  fork(child)
+  request('removeProject', { projectId })
+  await close()
+  open()
+  assert.deepEqual(request('snapshot').state.threads, [])
+})
+
+test('提问按本轮绑定，拒绝错误答案和重复提交，私密回答不进入会话记录', async t => {
+  const { request, create, calls, thread, draft } = fixture(t)
+  const threadId = create()
+  const { turnId } = request('startTurn', draft(threadId))
+  await setImmediate()
+  const [call] = calls
+  const first = call.ask([{ title:'选一项', type:'choice', required:true, options:[{ label:'甲' }] },
+    { title:'填写', type:'text', required:true, secret:true, options:[] }])
+  const [item] = thread(threadId).approvals
+  const body = { threadId, turnId, approvalId:item.id, answers:[[0], 'private-answer'] }
+  for (const patch of [{ turnId:'stale' }, { answers:[[9], '123'] }, { answers:[null, '123'] }, { answers:[[0]] }]) {
+    request('answerQuestions', { ...body, ...patch }, false)
+  }
+  assert.equal(thread(threadId).status, 'waiting')
+  request('answerQuestions', body)
+  request('answerQuestions', body, false)
+  assert.deepEqual(await first, body.answers)
+  assert.equal(thread(threadId).status, 'running')
+  assert(!JSON.stringify(thread(threadId)).includes('private-answer'))
+  const second = call.ask(item.questions)
+  request('answerQuestions', { ...body, approvalId:thread(threadId).approvals[0].id, answers:[] })
+  assert.deepEqual(await second, [])
+  call.finish()
+  await setImmediate()
+  assert.equal(thread(threadId).status, 'completed')
 })

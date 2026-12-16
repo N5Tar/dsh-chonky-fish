@@ -8,6 +8,8 @@ import { setImmediate } from 'node:timers/promises'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { argumentsOf, authIssue, defaults, providerModels } from '../algorithms/provider-settings.js'
 import { providerRuntime } from '../provider-runtime.js'
+import { openDatabase } from '../database.js'
+import { workRunner } from '../runner.js'
 import { openWorkspace } from '../store.js'
 
 test('模型排序、思考强度、云端账号配置与启动参数', () => {
@@ -59,9 +61,10 @@ test('实例存储、工作区覆盖、密钥保护与同一 CLI 不同实例的
     launchArgs: '--config "example=hello world"', environment: [{ name: 'API_KEY', value: secret }],
     customModels: [{ id: 'lab', name: '实验模型', efforts: ['high'], defaultEffort: 'high' }] }
   settings('add', { id: 'claude', config }, false)
-  settings('add', { config: { ...config, binaryPath: '/tmp/untrusted' } }, false)
+  settings('add', { config: { ...config, binaryPath: 'relative/binary' } }, false)
   settings('add', { config: { ...config, environment: [{ name: 'HOME', value: '/tmp' }] } }, false)
-  const added = settings('add', { config })
+  const added = settings('add', { config: { ...config, binaryPath: '/opt/custom/my-launcher' } })
+  assert.equal(runner.runtime(id).binaryPath, '/opt/custom/my-launcher')
   assert.equal(added.state.providers[id].models[0].custom, true)
   const entry = added.data.find(c => c.id === id)
   assert.deepEqual(entry.environment, [{ name: 'API_KEY', sensitive: true }])
@@ -86,6 +89,11 @@ test('实例存储、工作区覆盖、密钥保护与同一 CLI 不同实例的
   start(false)
   settings('scope', { projects: [projectId], enabled: true })
   start()
+  const managed = []
+  runner.manageProvider = (key, action) => managed.push([key, action])
+  settings('login', {}, false)
+  settings('login', { id: 'codex' })
+  assert.deepEqual(managed, [['codex', 'login']])
   await setImmediate()
   assert.equal(calls[0].provider, 'codex')
   assert.equal(calls[0].instanceId, id)
@@ -122,4 +130,57 @@ test('实例存储、工作区覆盖、密钥保护与同一 CLI 不同实例的
   assert.equal(removed.state.providers[id], undefined)
   settings('delete', { id: 'codex' }, false)
   request('createThread', { projectId, provider: id }, false)
+  request('createThread', { projectId, provider: 'unregistered' }, false)
+})
+
+test('未知或损坏记录保留原文，只隔离对应实例，重置后可用', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'cf-invalid-provider-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const { db, close } = openDatabase(directory)
+  const insert = db.prepare('INSERT INTO workProvider(id,config) VALUES(?,?)')
+  db.exec(`
+    INSERT INTO project(id,name,path,device,inode) VALUES('p','project','/tmp','1','1');
+    INSERT INTO thread(id,projectId,provider,instanceId,draft,updatedAt) VALUES('t','p','other','other.plugin','旧草稿','today');
+  `)
+  insert.run('other.plugin', '{}')
+  insert.run('agy', '{')
+  insert.run('codex.lab', '{"customModels":null}')
+  close()
+  const runner = workRunner(directory, () => false, false)
+  const ws = openWorkspace({ directory, protectedRoots: [], runner })
+  try {
+    const call = (type, input) => ws.handle({ type, requestId: randomUUID(), ...(input && { input }) })
+    const { state } = call('snapshot')
+    assert.equal(state.providers.codex.enabled, true)
+    assert.equal(state.providers['other.plugin'], undefined)
+    assert.equal(state.threads[0].provider, 'other.plugin')
+    assert.equal(state.threads[0].draft, '旧草稿')
+    assert.equal(state.providers.agy.enabled, false)
+    assert.equal(state.providers['codex.lab'].enabled, false)
+    assert.equal(call('providerSettings', { action:'reset', id:'codex.lab' }).state.providers['codex.lab'].enabled, true)
+  } finally { await ws.close() }
+  const reopened = openDatabase(directory)
+  try {
+    const row = reopened.db.prepare('SELECT config FROM workProvider WHERE id=?')
+    assert.equal(row.get('agy').config, '{')
+    assert.equal(row.get('other.plugin').config, '{}')
+  } finally { reopened.close() }
+})
+
+test('保存显示设置不触发检查，停用用量插件后不暴露额度', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'cf-provider-edit-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const runner = workRunner(directory, p => p.id === 'work.codex' || p.id === 'work.workspace', false)
+  const ws = openWorkspace({ directory, protectedRoots: [], runner })
+  try {
+    assert(!runner.usage)
+    for (const [usageAccess, color] of [[true,'#123456'], [true,'#654321'], [false,'#654321']]) {
+      const input = { action:'save', id:'codex', config:{ ...defaults('codex'), usageAccess, color } }
+      const result = ws.handle({ requestId:randomUUID(), type:'providerSettings', input })
+      const codex = result.data.find(row => row.id === 'codex')
+      assert.equal(codex.operation, undefined)
+      assert.equal(codex.usageEnabled, false)
+      assert.equal(codex.quota, undefined)
+    }
+  } finally { await ws.close() }
 })

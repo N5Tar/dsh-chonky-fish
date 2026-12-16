@@ -1,5 +1,6 @@
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { isToken } from './rpc.js'
+import { isAgyModelWarning } from '../algorithms/agy-outcome.js'
 
 // ACP sends two independent client-facing text streams. A chunk appends,
 // a full message replaces the current segment, and tools separate segments.
@@ -9,6 +10,7 @@ const text = block => block?.type === 'text' && typeof block.text === 'string' ?
 
 export function agyText(rpc) {
   let current, sequence = 0
+  let answerId, candidate = ''
   function publish(status) {
     const { id, detail } = current
     if (!detail.trim()) return
@@ -32,6 +34,14 @@ export function agyText(rpc) {
     if (!current) current = { reasoning, source, id: ++sequence, detail: '' }
     current.source ??= source
     if (!reasoning) {
+      if (rpc.options.provider === 'agy') {
+        answerId ??= current.id
+        if (current.id !== answerId) candidate = null
+        else if (!chunk || candidate !== null) {
+          const next = chunk ? candidate + value : value
+          candidate = next.length <= DESKTOP.work.maxStepSummaryChars ? next : null
+        }
+      }
       rpc.emit({ type: 'delta', id: current.id, text: value, ...(!chunk && { replace: true }) })
       return
     }
@@ -55,5 +65,5 @@ export function agyText(rpc) {
     } finally { clearTimeout(timer) }
     return frame
   }
-  return { receive, close, next }
+  return { receive, close, next, suggestRetry: () => candidate && isAgyModelWarning(candidate) && !rpc.options.text.includes(candidate.trim()) }
 }
