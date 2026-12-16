@@ -72,6 +72,8 @@ h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; font-weight: 670; }
   margin-inline-start: calc((100cqi - var(--details-inset, 0px) - var(--column-width)) / 2);
 }
 #earlier { flex: none; margin: 0 auto 18px; }
+.timeline-selection ::selection { background-color: transparent; }
+.timeline-selection ::highlight(work-text) { background-color: Highlight; }
 .message { margin: 0 0 22px; }
 .message.user { width: fit-content; max-width: 90%; margin-left: auto; padding: 7px 14px; border-radius: 15px 15px 4px 15px; background: #deedff; color: #143660; }
 .message.system { color: var(--cf-ink-secondary); font-size: 13px; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; }

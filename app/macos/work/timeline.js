@@ -95,8 +95,26 @@ function reconcile(container, entries, thread, messages, position, review, cwd) 
   }
 }
 
+// WKWebView 的原生选区会填满跨行的块间空白。只替换绘制，拖选和复制仍使用原生 Range。
+function trackTimelineSelection(views) {
+  if (!window.Highlight || !CSS.highlights || !CSS.supports('selector(::highlight(work-text))')) return
+  document.addEventListener('selectionchange', () => {
+    const selection = document.getSelection()
+    const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null
+    let active = false
+    for (const view of views) {
+      const selected = !!range && range.intersectsNode(view)
+      view.classList.toggle('timeline-selection', selected)
+      active ||= selected
+    }
+    if (active) CSS.highlights.set('work-text', new Highlight(range))
+    else CSS.highlights.delete('work-text')
+  })
+}
+
 export function createTimeline(render, readStep, readAgent, closeInspector, history) {
   const feed = get('feed'), messages = get('messages'), changes = get('changes')
+  trackTimelineSelection([messages, get('agentFeed'), changes])
   const minimap = createTimelineMinimap(get('timelineMinimap'), feed, messages, history)
   const rows = new Map(), reviewRows = new Map(), positions = new Map()
   const narrow = window.matchMedia('(max-width: 1040px)')

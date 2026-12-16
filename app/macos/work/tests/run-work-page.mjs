@@ -29,6 +29,7 @@ try {
   execFileSync(binary, [page, local('usage.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('minimap.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('timeline-scroll.js')], { timeout: 25000, stdio: 'inherit' })
+  execFileSync(binary, [page, local('timeline-selection.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('details.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('composer.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('rich-text.js')], { timeout: 25000, stdio: 'inherit' })
