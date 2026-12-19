@@ -17,6 +17,7 @@ import { activityRows, liveStepLabel, workingTime } from '../algorithms/activity
 import { resolveTimelineMinimapCurrentIndex, isTimelineMinimapTurnVisible,
   resolveTimelineMinimapIndexFromPointer, resolveTimelineMinimapHitStrip } from '../algorithms/timeline-minimap.ts'
 import { isWebTab, nextTerminalNumber, tabRange, moveTabs, groupSorting, afterClosing, scrollStep, wheelDistance } from '../algorithms/inspector-tabs.js'
+import { extractIssueHeadings, summarizeIssueNote } from '../algorithms/issue-digest.js'
 import { foldTurns } from '../algorithms/turn-fold.js'
 
 test('读取图片按组去重，失败不展示，运行中不加载，摘要仅兼容读取步骤', () => {
@@ -954,4 +955,33 @@ test('索引跨页跳转只拼接一次，切换会话会丢弃延迟返回的�
   receive('a', false)
   assert.equal(await jump, true)
   assert.deepEqual(model.view().thread.messages.map(m => m.id), ['a', 'b', 'c'])
+})
+
+test('议题摘要卡片提取可读标题与要点，章节速览跳过代码块内的伪标题', () => {
+  const excerpt = summarizeIssueNote({ kind: 'selection', text: '  只保留关键结论  \n第二行  ' }, 300)
+  assert.deepEqual(excerpt, { isExcerpt: true, headline: '', summary: '只保留关键结论  \n第二行' })
+
+  const report = [
+    '三模型总计 636 轮评测已完成。',
+    '---',
+    '### 一、**核心实测对比** (`636` 轮)',
+    '| 指标 | `gpt-6`<br/>对照 → 实验 |',
+    '| --- | ---: |',
+    '| **正确率** | 90.9% → 97.5% |',
+    '```bash',
+    '# 代码注释不应被识别为章节标题',
+    '```',
+    '## 二、[失败与翻盘](src/eval.js)',
+  ].join('\n')
+  const digest = summarizeIssueNote({ kind: 'answer', text: report }, 300)
+  assert.equal(digest.isExcerpt, false)
+  assert.equal(digest.headline, '一、核心实测对比 (636 轮)')
+  assert.match(digest.summary, /三模型总计 636 轮评测已完成/)
+  assert.match(digest.summary, /正确率 90\.9% → 97\.5%/)
+
+  const headings = extractIssueHeadings(report, 8)
+  assert.deepEqual(headings, [
+    { index: 0, level: 3, title: '一、核心实测对比 (636 轮)' },
+    { index: 1, level: 2, title: '二、失败与翻盘' },
+  ])
 })

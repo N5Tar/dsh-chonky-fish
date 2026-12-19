@@ -449,7 +449,7 @@ export function createFishRuntime({
     ].join('\n')
   }
 
-  async function runTurn(signal) {
+  async function runTurn(signal, source) {
     if (sendTurn) {
       const last = [...session.entries].reverse().find(entry => entry.role === 'user')
       const result = await sendTurn(textOf(last?.content), { signal })
@@ -473,8 +473,8 @@ export function createFishRuntime({
       apiKey: provider.apiKey,
       model: provider.model,
       messages: modelMessages(),
-      tools: tools.definitions(),
-      executeTool: call => tools.execute(call.name, call.arguments, { callId: call.id, signal }),
+      tools: tools.definitions(), refreshTools: tools.definitions,
+      executeTool: call => tools.execute(call.name, call.arguments, { callId: call.id, signal, source }),
       maxSteps: limits.maxToolSteps,
       fetchImpl,
       signal,
@@ -515,7 +515,7 @@ export function createFishRuntime({
     changed()
     let error = null
     try {
-      await runTurn(controller.signal)
+      await runTurn(controller.signal, job.source)
     } catch (caught) {
       error = caught
       if (caught?.name !== 'AbortError') {

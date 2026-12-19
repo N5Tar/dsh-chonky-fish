@@ -178,7 +178,7 @@ export function createBranchToolbar(workspace, modelPicker) {
 
   function sync(view) {
     const { project, thread, state, ready, running, git = {} } = view
-    const owner = ready && state.supportsWorktrees && thread && !project.unavailable ? project.id + '/' + thread.id : null
+    const owner = ready && state.supportsWorktrees && thread && !project.scratch && !project.unavailable ? project.id + '/' + thread.id : null
     if (current !== owner) {
       close()
       current = owner

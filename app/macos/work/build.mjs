@@ -33,8 +33,8 @@ function workNotices(inputs) {
 export function buildWorkPage(outputFile) {
   const css = [read('../../desktop/ui/tokens.css'), read('../../desktop/ui/components.css'),
     read('work.css').replace('{{TOOLBAR_HEIGHT}}', String(DESKTOP.work.inspectorToolbarHeight)),
-    read('details/details.css'), read('composer.css'), read('activity.css'), read('background.css'), read('timeline-minimap.css'), read('branch-toolbar.css'), read('../settings/shell.css'), read('settings.css'), read('provider-panel.css'), read('usage.css'), read('sidebar.css'),
-    read('inspector.css'), read('preview-content.css'),
+    read('details/details.css'), read('composer.css'), read('activity.css'), read('background.css'), read('timeline-minimap.css'), read('branch-toolbar.css'), read('../settings/shell.css'), read('settings.css'), read('provider-panel.css'), read('../../desktop/ui/mcp-panel.css'), read('../../desktop/ui/cua-panel.css'), read('usage.css'), read('sidebar.css'), read('new-thread.css'),
+    read('inspector.css'), read('preview-content.css'), read('issues.css'),
     ...['message', 'code-block', 'table', 'diagram', 'visual-frame'].map(name => read('markdown/' + name + '.css'))].join('\n')
   const bundle = buildSync({
     metafile: true,
@@ -48,6 +48,7 @@ export function buildWorkPage(outputFile) {
       'process.env.NODE_ENV': '"production"',
       __MARKDOWN_CACHE_CHARS__: String(DESKTOP.work.markdownCacheChars),
       __MINIMAP_PREVIEW_CHARS__: String(DESKTOP.work.minimapPreviewChars),
+      __WORK_APP_ICONS__: String(DESKTOP.work.maxAppIcons),
       __THOUGHT_PREVIEW_CHARS__: String(DESKTOP.work.thoughtPreviewSourceChars),
       __MARKDOWN_ENTRY_OVERHEAD__: String(DESKTOP.work.markdownEntryOverheadChars),
       __TABLE_IMAGE_LIMIT__: String(DESKTOP.work.tableImageLimit),
@@ -55,6 +56,7 @@ export function buildWorkPage(outputFile) {
       __DETAILS__: JSON.stringify(DESKTOP.work.details),
       __USAGE_PERIODS__: JSON.stringify(DESKTOP.work.usage.periods),
       __WORK_COMPOSER__: JSON.stringify(DESKTOP.work.composer),
+      __WORK_TITLE_CHARS__: String(DESKTOP.work.maxTitleChars),
       __PROVIDER_ID_LENGTH__: String(DESKTOP.work.providerSettings.name),
       __PROVIDER_COLOR__: JSON.stringify(DESKTOP.work.providerSettings.accent),
       __PROVIDER_REFRESH_MS__: String(DESKTOP.work.providerSettings.refreshMs),

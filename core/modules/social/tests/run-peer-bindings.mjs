@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, stat, writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { createPeerBindings } from '../peer-bindings.js'
+import { createPeerBindings } from '../../../../app/shared/storage/social/index.js'
 import { platform } from '../../../../app/shared/platform/index.js'
 
 const binding = { connectionId: 'ding', identityRevision: 'revision-1' }

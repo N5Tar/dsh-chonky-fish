@@ -81,6 +81,7 @@
   color: var(--cf-ink-secondary);
 }
 .response-actions .tool-icon { width: 24px; height: 24px; padding: 0; border-radius: 8px; }
+.response-actions .retry-reply { width: auto; gap: 4px; padding: 0 7px; font-size: 12px; color: var(--cf-ink); background: var(--cf-ring); }
 .response-actions .tool-icon svg { width: 12px; height: 12px; stroke-width: 2; }
 .response-actions .tool-icon:enabled:hover { color: var(--cf-ink); background: var(--cf-ring); }
 .response-actions time { font: 12px/16px var(--cf-font); font-variant-numeric: tabular-nums; }

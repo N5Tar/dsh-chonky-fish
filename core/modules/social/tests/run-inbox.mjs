@@ -3,7 +3,8 @@ import { mkdtemp, readFile, writeFile, stat, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { createInboxStore, createSessionKey } from '../inbox-store.js';
+import { createInboxStore } from '../../../../app/shared/storage/social/index.js';
+import { createSessionKey } from '../inbox-store.js';
 
 // Fixtures remain in this clearly identified temporary root for failure diagnosis.
 const root = await mkdtemp(join(tmpdir(), 'social-inbox-test-'));

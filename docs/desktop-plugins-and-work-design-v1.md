@@ -101,8 +101,8 @@ flowchart LR
   "version": "1.0.0",
   "hostApi": "^1",
   "platforms": ["macos"],
-  "requires": ["companion.chat"],
-  "optional": [],
+  "requires": [],
+  "optional": ["companion.chat", "companion.proactive"],
   "activation": "startup",
   "permissions": ["schedule.read", "schedule.write", "companion.deliver", "timer"],
   "contributes": {
@@ -135,7 +135,7 @@ flowchart LR
 | MOD-17、原生偏好 | `pet.avatar`、`pet.quick-chat`、`desktop.preferences` | 立绘、播放、拖动、隐藏、菜单动作、气泡、快捷输入、阻止休眠与偏好同步。停用释放订阅和电源断言 |
 | 桌面特有 | `desktop.home`、`desktop.ui-kit`、`desktop.plugins` | 主页、导航、组件示例和插件管理。首页、快捷导航、独立页与深链共用一份有效贡献列表 |
 
-**依赖方向**　箭头以“需要”为义。人格需要状态，聊天需要人格，快捷对话需要聊天和桌宠，MCP 工具需要连接与聊天。模型、记忆和工具作为可选服务挂入聊天，聊天不反向依赖其消费者。日程向聊天申请投递能力，ABS、社交、语音、任务通过各自受限端口接入。Hello 和迁移通过生命周期回调协调已启用的采集器、ABS 和社交，不直接访问其它插件内部对象。缺少会破坏数据一致性的回调时拒绝导入。
+**依赖方向**　箭头以“需要”为义。人格需要状态，聊天需要人格，快捷对话需要聊天和桌宠，MCP 工具需要连接与聊天。模型、记忆和工具作为可选服务挂入聊天，聊天不反向依赖其消费者。日程可以独立查看。只有聊天提供投递能力且主动搭话提供当前会话时，日程才启用定时投递。ABS、社交、语音、任务通过各自受限端口接入。Hello 和迁移通过生命周期回调协调已启用的采集器、ABS 和社交，不直接访问其它插件内部对象。缺少会破坏数据一致性的回调时拒绝导入。
 
 **授权入口**　仅允许受信原生面板中的插件管理页通过专用桥变更启用项与权限，由宿主核实窗口、插件 ID、版本、权限集和用户确认。普通页面、陪伴工具、深链与本地 HTTP 不能批准。新权限需重新确认。Pi 兼容驱动仅在已明确允许、当前模式可写且策略匹配时沿用旧兜底。停用模型插件、撤权或只读时不得转用 Pi。
 
@@ -203,6 +203,8 @@ sequenceDiagram
 
 ### 4.1 插件与交互
 
+**独立插件**　[工作台议题](desktop-work-issues-design-v1.md)（`work.issues`）仅依赖 `work.workspace`。在会话左上角关联议题后，可将回答或选段发布到该议题。各会话按需用 `#` 引用共享内容。
+
 | 插件 | 拥有 | 不可获得 |
 | --- | --- | --- |
 | `work.workspace` | 项目选择、线程、时间线、工作台、审批、产物审阅和工作记录 | 鱼鱼会话、人格、陪伴工具、个人资料与记忆 |
@@ -260,7 +262,7 @@ sequenceDiagram
 
 选择随草稿保存。运行中可以为下一轮调整 CLI、模型和强度。发送前核对项目、执行器、模型和强度。Codex 根据模型声明的可选档位和默认档位展示，明确选择的档位随每轮 `turn/start` 传入。agy 把同一型号的不同档位合并为一行，首次选择该型号时沿用列表中首个可用选项，保存完整调用 ID，通过 ACP 设置型号和思考强度。选「跟随 CLI 设置」时不指定模型或档位。模型列表仅供选择。工作库 v21 按会话和提供方实例记录上一次成功应用的本地选择。升级时沿用当前会话已保存的选择。仅在新建会话或用户换模型时指定模型。恢复会话跳过模型设置，CLI 回显不会修改选择或模型列表。工作库从 v4 升到 v5 时新增思考强度字段，保留会话、模型、草稿和历史。
 
-**同一会话切换 CLI**　参照 T3 Code 的[原生会话复用](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/orchestration-v2/Orchestrator.ts#L9963-L9975)和[增量交接](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/orchestration-v2/Orchestrator.ts#L10193-L10278)。工作库 v6 逐轮记录实际执行器，按工作线程和 CLI 分开保存原生会话和已接收的消息位置。旧回复始终显示原执行器。选择模型只更改下一轮目标，输入区说明交接范围，发送时直接提交。两端均用独立文本块传递当前线程中目标 CLI 未见过的已完成提问和回复，优先保留近期对话，最多 64 KiB，截断时标记。不附加工具记录、差异、审批、旧版只读历史或陪伴数据。只有成功完成后才更新位置，交接内容不写回用户原文。
+**同一会话切换 CLI**　参照 T3 Code 的[原生会话复用](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/orchestration-v2/Orchestrator.ts#L9963-L9975)和[增量交接](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/orchestration-v2/Orchestrator.ts#L10193-L10278)。工作库 v6 逐轮记录实际执行器，按工作线程和 CLI 分开保存原生会话和已接收的消息位置。旧回复始终显示原执行器。选择模型只更改下一轮目标，输入区说明交接范围，发送时直接提交。两端均用独立文本块传递当前线程中目标 CLI 未见过的已完成提问和回复，使用与非原生分叉相同的[历史交接预算](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/provider-core/src/server/handoffBudget.ts)。先扣除原生上下文占用、本次正文、附件和工作预留，最多按 16,000 字节挑选完整问答。优先最近的提问、最近的回复及首个提问，再从近到远补足，按时间顺序交接并标记省略条数。原生命令推迟交接。不附加工具记录、差异、审批、旧版只读历史或陪伴数据。只有成功完成后才更新位置，交接内容不写回用户原文。
 
 **工作台**　和陪伴页共用 macOS 窗口，使用独立的页面实例。Enter 发送，Shift + Enter 换行，中文输入法选词不触发发送。首发受理后，同一条草稿转为项目下的正式会话，输入框移到底部。保存失败或发送未受理时保留原稿。左侧跨项目展示会话、待确认、运行和失败状态。中间保留用户输入、CLI 流式回复、可折叠的文件与工具步骤、待决请求、结果与产物。底部输入区显示目录、执行器、可用模型和实际权限。每条会话独立保存后续草稿、滚动位置和审阅状态。结果查看支持普通文档与代码，不要求 Git。首版不提供任意终端、自动提交或自动回滚。
 
@@ -320,10 +322,12 @@ flowchart TD
 | 通信 | `codex app-server`，stdio JSONL，`initialize → initialized` | `agy acp`，stdio [ACP v1](https://agentclientprotocol.com/protocol/v1/initialization)，校验协议与能力 |
 | 建立与继续 | `thread/start`、`thread/resume`，记录返回的线程 ID | `session/new`。依[会话能力](https://agentclientprotocol.com/protocol/v1/session-setup)选择 `session/load` 回放或 `session/resume` 重连 |
 | 输入与增量 | `turn/start`、item 增量、`turn/diff/updated` | [`session/prompt` 与 `session/update`](https://agentclientprotocol.com/protocol/v1/prompt-turn)，按工具调用关联内容与差异 |
-| 默认权限 | 新建和恢复均传 `sandbox: "danger-full-access"`、`approvalPolicy: "never"` | 启动 ACP 时传 `--dangerously-skip-permissions`，不强制切换会话模式 |
+| 默认权限 | 新建、恢复和分叉均传 `sandbox: "danger-full-access"`。使用 `granular` 仅开放 `mcp_elicitations` 确认请求 | 启动 ACP 时传 `--dangerously-skip-permissions`，不强制切换会话模式 |
 | 运行中插话 | `turn/steer` 绑定原生轮次，按 `userMessage.clientId` 确认接收 | agy 1.5.0 起在同一会话追加 `session/prompt`，按 `usage_update` 和后续输出分段，等待所有请求结束 |
 | 待决与停止 | 转发当前轮及其子智能体的命令、文件、额外权限和 MCP 确认请求，`turn/interrupt` | `session/request_permission`，`session/cancel`。只在主动停止时取消会话 |
 | 判定结果 | 校验匹配的 `turn/completed` 及其 status，区分失败、中断与完成 | 按 prompt 返回原因、错误与工具状态判定。截断、拒绝、后台仍运行分别显示，不以退出码推断成功 |
+
+[Computer Use 适配](../app/desktop/work/algorithms/codex-computer.js)仅由 Codex 协议加载。可用性由本机 Codex 配置和系统权限决定。工作台不注入额外提示词、不覆盖插件开关，也不安装服务。全权限会话直接调用本机工具。工作台对当前轮次的 Computer Use 请求自动回复单次允许，不弹出选项，不设置会话或永久授权。仅支持持久授权、需输入数据或需访问 URL 的请求返回取消。屏幕内容可能发送给模型。主会话和子智能体的电脑操作步骤仅保留动作、应用与执行状态等展示信息，不将工具脚本、截图和原始输出写入步骤详情。工作库 v26 保存应用标识，图标由 macOS 查询。内嵌浏览器及其自动化仍由各自的工作台插件提供。
 
 [执行器](../app/desktop/work/turn-executor.js)在成功完成后短暂保留本机 CLI 进程，最多保留四个空闲进程，空闲五分钟回收。同一工作线程、原生会话、执行器、目录身份和工具环境匹配且用户未换模型时才复用。复用时继续检查插件授权，单独创建每轮的浏览器连接、可视化目录、待决请求和停止信号。失败或取消后关闭进程。空闲进程退出后，下次发送按已有会话标识恢复。
 
@@ -331,7 +335,7 @@ flowchart TD
 
 工作库升级到 v4 时保留项目、消息和草稿。旧的原生会话 ID、账号指纹和模型绑定只对应旧版的独立目录，升级时解除这些绑定并提示主人。下一次主动发送才在本机 CLI 中建立新上下文，旧消息不会重放。旧目录中的文件不读取、不迁移、不删除。
 
-工作库 v7 解除 v4 到 v6 的旧 CLI 会话绑定，避免恢复受限工具和禁止委派的历史指令。保留工作台消息与草稿。下次主动发送时建立新的原生上下文，只交接近期已完成的问答，最多 64 KiB。不会自动发送消息或删除原生会话。
+工作库 v7 解除 v4 到 v6 的旧 CLI 会话绑定，避免恢复受限工具和禁止委派的历史指令。保留工作台消息与草稿。下次主动发送时建立新的原生上下文，按当前交接预算挑选已完成的问答。不会自动发送消息或删除原生会话。
 
 工作库 v8 为步骤记录操作类型、对象、起始时间及 CLI 提供的退出码和耗时。保留 v7 的会话绑定。按工具调用标识更新同一条消息，按轮次替换 Codex 累计差异。工作页参照 T3 Code 的[操作分组](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/chat/TimelineWorkGroupRows.tsx)和[单步详情](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/chat/TimelineWorkEntryRow.tsx)，让计划、失败和待确认事项单独显示。只使用 CLI 公开的摘要，跳过空的分析步骤。已结束的长日志不随快照反复传输，展开时用 `stepOutput` 核对线程与消息标识后读取。步骤正文不进入跨执行器交接或陪伴提醒。
 
@@ -360,7 +364,7 @@ flowchart TD
 
 1. **入口**　原生工作页只装载受信本地资源，通过限定到工作页主框架的原生消息桥和继承管道连接独立工作进程。校验窗口代次、来源、命令类型、作用域与大小。工作输出按不可信内容渲染，禁止脚本、远程自动加载和从内容生成授权按钮。不向现有 HTTP、通用工具或 DSH 路由添加工作控制或查询接口。
 2. **启动**　在执行任何探测命令前核验发布来源、实际二进制身份和受信安装位置。固定参数数组、明确工作目录、最小环境，不经过 shell，不接受任意路径、别名、额外参数或通用 ACP 注册。拒绝项目与陪伴数据根、工作控制数据根交叠，处理符号链接和目录替换。转发本机 HOME、配置路径和系统提供的代理变量。
-3. **执行期间**　工作台对 Codex 和 agy 默认请求全权限，不覆盖本机的子智能体、命令工具、MCP、插件或 Hook 配置，不额外注入文件工具或禁止委派的指令。CLI 自行执行命令和文件操作，工作台展示步骤与差异，不重复应用。系统和组织策略仍生效。如 CLI 仍要求人工确认，工作台只转交能核对来源和范围的选项，不代选。需要表单输入、浏览器或设备验证的 MCP 请求尚不支持。工作台只能控制自己的启动入口，无法强制约束用户在 CLI 中另外配置的脚本、工具与外部进程。
+3. **执行期间**　工作台对 Codex 和 agy 默认请求全权限，不覆盖本机的子智能体、命令工具、MCP、插件或 Hook 配置，不额外注入文件工具或禁止委派的指令。CLI 自行执行命令和文件操作，工作台展示步骤与差异，不重复应用。系统和组织策略仍生效。Codex Computer Use 的单次应用访问由工作台直接允许。其他需要人工确认的请求只转交能核对来源和范围的选项。需要表单输入、浏览器或设备验证的 MCP 请求尚不支持。工作台只能控制自己的启动入口，无法强制约束用户在 CLI 中另外配置的脚本、工具与外部进程。
 4. **反向边界**　现有陪伴全权限允许按系统用户身份读写文件和运行命令，分进程、分库不能防止同权限进程自行读文件。工作台不授予陪伴任何新增能力。若须对同用户全权限工具实施强隔离，需单独的系统身份或受保护的执行环境和目录，对工具可访问的项目副本也要做实测。不得把工作禁令宣传成已管控整台电脑的其他应用。
 
 ### 5.2 数据归属

@@ -1,4 +1,4 @@
-import { conversation, digest, fail, keys, plain, publicError, readJson, serial, text, writeJson } from './core.js'
+import { conversation, digest, fail, keys, plain, publicError, serial, text } from './core.js'
 import { isConversationalUserMessage } from './policy.js'
 
 const FORMAT = 'channel-reply-v1'
@@ -52,15 +52,15 @@ function validate(state) {
 
 /** Host-only per-turn routing. Consumes live committed events, never scans history.
  * Caller MUST await register before submitting its user message to the session. */
-export async function createChannelReply({ file, service, syncDirectory = async () => {} }) {
+export async function createChannelReply({ file, service, storage }) {
   if (!text(file, 4096)) fail('SOCIAL_CHANNEL_REPLY_INVALID')
-  const state = validate(await readJson(file, { version: 1, format: FORMAT, routes: [], turns: [] }))
+  const state = validate(await storage.readJson(file, { version: 1, format: FORMAT, routes: [], turns: [] }))
   const queue = serial(64), events = [], current = new Map()
   let closed = false, poisoned = '', scheduled = false, closePromise
   function check() { if (poisoned) fail(poisoned); if (closed) fail('SOCIAL_BRIDGE_CLOSED') }
   async function persist() {
     if (Buffer.byteLength(JSON.stringify(state)) > 7 * 1024 * 1024) { poisoned = 'SOCIAL_REPLY_CAPACITY'; fail(poisoned) }
-    try { await writeJson(file, state, { syncDirectory }) } catch { poisoned = 'SOCIAL_REPLY_STORAGE_UNCERTAIN'; fail(poisoned) }
+    try { await storage.writeJson(file, state) } catch { poisoned = 'SOCIAL_REPLY_STORAGE_UNCERTAIN'; fail(poisoned) }
   }
   function cancel(row, code) { row.status = 'canceled'; row.errorCode = code; delete row.last; delete row.output }
   let recovered = false

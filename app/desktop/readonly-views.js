@@ -10,7 +10,7 @@ import { sanitizeAbsConfig } from '../../core/modules/abs/config.js'
 import { createState, updateState } from '../../core/modules/abs/core.js'
 import { nextAwakeTime, restWindow } from '../../core/modules/abs/rest.js'
 import { publicConfig } from '../../core/modules/social/config.js'
-import { createAbsActivitiesHttpHandler } from '../dsh/adapters/abs/http.js'
+import { createAbsActivitiesHttpHandler } from '../shared/adapters/abs/http.js'
 import { createAbsActivityRepository } from '../shared/storage/abs/sqlite.js'
 
 const READ_ONLY_ABS_REASON = 'DSH 正在运行并托管 ABS，桌面端当前为实时只读观察模式（关闭 DSH 并重启桌面端后自动接管控制）。'

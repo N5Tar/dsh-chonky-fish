@@ -51,15 +51,18 @@ export function dshModels(result) {
   })
 }
 
-async function setModel(rpc, result, sessionId, model) {
-  // DSH uses opaque option values. Other ACP drivers accept the saved ID.
-  const value = rpc.options.provider === 'dsh'
-    ? dshModels(result).find(row => row.id === model)?.value ?? JSON.stringify(['deepseek-official', model])
-    : model
-  const picker = option(result.configOptions, 'model')
-  const changed = picker
-    ? await rpc.setup('session/set_config_option', { sessionId, configId: picker.id, value })
-    : await rpc.setup('session/set_model', { sessionId, modelId: value })
+// agy 1.5 can return only the mode option when loadCodeAssist fails, then
+// reject even a valid cached ID. Never expose the provider's error body.
+function missingModelConfig(error, { modelId }) {
+  if (error.code === -32602 && error.message === 'Unknown model ID: ' + modelId) {
+    return 'agy 未能加载模型配置。请检查网络后重试，已保留所选模型。'
+  }
+}
+
+async function setModel(rpc, sessionId, value, { configId, retryMessage }) {
+  const changed = configId
+    ? await rpc.setup('session/set_config_option', { sessionId, configId, value })
+    : await rpc.setup('session/set_model', { sessionId, modelId: value }, retryMessage)
   if (changed.sessionId != null && changed.sessionId !== sessionId) throw new ProtocolError('ACP 会话不匹配。')
 }
 
@@ -67,6 +70,10 @@ export async function openSession(rpc) {
   const { sessionId, model, changeModel, cwd, provider = 'agy' } = rpc.options
   if (rpc.options.transport?.session) {
     const previous = rpc.options.transport.session
+    if (previous.reapplyModel && model) {
+      await setModel(rpc, previous.sessionId, model, previous.modelControl)
+      previous.reapplyModel = false
+    }
     rpc.session(previous.sessionId, previous.model)
     return previous
   }
@@ -88,8 +95,8 @@ export async function openSession(rpc) {
     else if (caps.loadSession === true) method = 'session/load'
     else throw new ProtocolError('当前执行器版本不支持继续原会话。')
   }
-  // ACP requires a list of client-supplied servers. agy loads its own configuration.
-  const params = { cwd, mcpServers: [], ...(sessionId && { sessionId }) }
+  // New, load and resume all take the client declarations. Auxiliary calls get none.
+  const params = { cwd, mcpServers: rpc.options.mcpServers ?? [], ...(sessionId && { sessionId }) }
   let result
   try { result = await rpc.setup(method, params) }
   catch (error) {
@@ -120,12 +127,24 @@ export async function openSession(rpc) {
       }
     }
   }
-  if (model && (!sessionId || changeModel)) await setModel(rpc, result, id, model)
+  // A saved choice describes the previous process. agy may restore a different
+  // executor on resume/load, even when the returned model metadata matches.
+  const modelControl = {
+    configId: option(result.configOptions, 'model')?.id,
+    retryMessage: provider === 'agy' && !result.models?.availableModels?.length && !result.models?.currentModelId
+      ? missingModelConfig : undefined,
+  }
+  if (model && (provider === 'agy' || !sessionId || changeModel)) {
+    const value = provider === 'dsh'
+      ? dshModels(result).find(row => row.id === model)?.value ?? JSON.stringify(['deepseek-official', model])
+      : model
+    await setModel(rpc, id, value, modelControl)
+  }
   rpc.session(id, model)
   const version = /^v?(\d+)\.(\d+)\./.exec(hello.agentInfo?.version)
   const supportsSteer = provider === 'agy' && !!version && (+version[1] > 1 || (+version[1] === 1 && +version[2] >= 5))
   const capabilities = { supportsSteer, images: caps.promptCapabilities?.image === true }
-  if (rpc.options.transport) rpc.options.transport.session = { ...rpc.identity, ...capabilities }
+  if (rpc.options.transport) rpc.options.transport.session = { ...rpc.identity, ...capabilities, modelControl }
   return capabilities
 }
 
@@ -266,7 +285,7 @@ export async function agy(rpc) {
     throw new ProtocolError('请使用 agy 模型对应的思考强度。')
   }
   const { supportsSteer, images } = await openSession(rpc)
-  const input = text => promptBlocks(text, rpc.options.provider, { attachments: rpc.options.attachments, images, readReply: rpc.options.readReply })
+  const input = (text) => promptBlocks(text, rpc.options.provider, { ...rpc.options, images })
   const compactions = new Map()
   const { sessionId } = rpc.identity
   const compact = rpc.options.text.trim() === '/compact'
@@ -281,7 +300,7 @@ export async function agy(rpc) {
   if (rpc.options.browserInstructions && !rpc.options.text.trimStart().startsWith('/')) {
     prompt.push({ type: 'text', text: '<fish_browser>\n' + rpc.options.browserInstructions + '\n</fish_browser>\n\n' })
   }
-  if (rpc.options.handoff) prompt.push({ type: 'text', text: rpc.options.handoff + '\n\n' })
+  if (rpc.options.handoff) prompt.push({ type: 'text', text: rpc.options.handoff + '\n\nUser message:\n' })
   prompt.push(...input(rpc.options.text))
   const tools = new Map()
   const agents = agyAgents(rpc)
@@ -359,7 +378,11 @@ export async function agy(rpc) {
       }
       const result = terminal(failure || last, remaining)
       // A warning delivered as ordinary assistant text is only a manual retry hint.
-      if (result.status === 'completed' && stream.suggestRetry()) result.retrySuggested = true
+      if (result.status === 'completed' && stream.suggestRetry()) {
+        result.retrySuggested = true
+        const session = rpc.options.transport?.session
+        if (session && rpc.options.provider === 'agy') session.reapplyModel = true
+      }
       if (result.status === 'completed' && nativeWaits().length) {
         release()
         settled = replyOpen = true

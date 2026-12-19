@@ -13,10 +13,11 @@ const permissionLabels = {
   'work.projects': '选择本机项目文件夹，切换 Git 分支和管理工作树', 'work.drafts': '在本机保存对话和草稿',
   'work.execute': '以全权限运行本机已签名的 CLI', 'work.read': '读取本机文件', 'work.edit': '修改本机文件',
   'work.notify': '向桌宠发送待处理、完成或失败状态',
+  'work.issues': '在本机关联会话和保存已发布的内容。引用时只发送议题编号和查询方式，模型可在本轮按需读取共享正文',
   'work.automate': '允许执行器读取和操作当前工作会话的网页、执行页面脚本、截图和上传文件',
   routes: '提供本机接口', 'plugins.manage': '管理插件', power: '阻止休眠',
   'config.write': '修改设置', 'models.manage': '管理模型', 'models.use': '调用模型',
-  'mcp.manage': '管理 MCP', network: '访问网络', process: '启动进程',
+  'mcp.manage': '管理 MCP', 'mcp.use': '为工作会话接入已分配的 MCP 工具', network: '访问网络', process: '启动进程',
   'state.write': '写入陪伴资料', 'wallet.write': '修改账本', 'profile.read': '读取个人档案',
   'full-access': '本机全权限', 'session.write': '写入会话', 'chat.read': '读取对话',
   'chat.deliver': '投递消息', 'chat.send': '发送对话', timer: '定时运行',
@@ -94,6 +95,7 @@ function pluginRow(plugin, plugins, byId) {
       <div>权限　${plugin.permissions.map(key => escapeHtml(permissionLabels[key] || key)).join('、') || '无额外权限'}</div>
       ${plugin.includes?.length ? `<div>同时启用　${names(plugin.includes.map(item => item.id))}</div>` : ''}
       ${plugin.permissions.includes('work.execute') ? '<div class="impact">执行器沿用本机登录，默认以当前用户的全权限运行，无需逐次确认即可执行命令、读写项目外的文件、联网并向云端服务发送工作内容。请只打开可信项目。</div>' : ''}
+      ${plugin.id === 'work.codex' ? '<div class="impact">本机 Codex 启用 Computer Use 后可直接查看和操作其他应用，工作台自动允许单次访问。屏幕内容可能发送给模型。</div>' : ''}
       ${plugin.permissions.includes('work.notify') ? '<div>默认关闭，在工作台设置。示例「有一步需要你看看。」不含工作内容。</div>' : ''}
       ${plugin.permissions.includes('work.drafts') ? '<div>工作台与宠物陪伴在同一窗口切换，记录分开保存。发送任务需另行启用执行器。</div>' : ''}
       ${plugin.permissions.includes('full-access') ? '<div class="impact">可按当前用户权限直接读写文件和执行命令，无沙箱，执行前不会再请求确认。</div>' : ''}

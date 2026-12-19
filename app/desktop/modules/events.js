@@ -13,7 +13,8 @@ import { handleEventsRequest } from '../../../core/modules/event-engine/delivery
 import { makeRecordId, messageText, toIsoTime } from '../../../core/modules/event-engine/domain/contracts.js'
 import { createExtractor, resolveModelFromId } from '../../../core/modules/event-engine/extraction/extractor.js'
 import { createExtractionRunner } from '../../../core/modules/event-engine/extraction/runner.js'
-import { createTurnCollector, toEventEngineEvent, toEventEngineSession } from '../../dsh/adapters/event-engine/dsh-source.js'
+import { SOCIAL_PRESET } from '../../../core/modules/social/policy.js'
+import { createTurnCollector, toEventEngineEvent } from '../../shared/adapters/event-engine/turn-collector.js'
 import { fetchWithRetry, formatHttpError, readSseRecords } from '../../shared/models/openai-stream.js'
 import { getActiveProvider, readModelsState } from '../../shared/models/store.js'
 import { platform } from '../../shared/platform/index.js'
@@ -30,23 +31,16 @@ function entryTimeMs(at) {
   return Date.now()
 }
 
-/** 构造满足 core/isFishSession 判定的桌面会话对象，并经 DSH 适配器投影。 */
 export function toDesktopEventSession({ sessionId, workspaceRoot, preset, provider = null }) {
-  const header = {
+  return {
     id: sessionId,
-    cwd: workspaceRoot,
-    agentPreset: preset,
+    workspacePath: workspaceRoot,
+    preset,
     origin: 'desktop',
     delegationDepth: 0,
+    social: preset === SOCIAL_PRESET,
+    modelId: provider?.id && provider?.model ? provider.id + '/' + provider.model : null,
   }
-  const session = {
-    id: sessionId,
-    header,
-    requestContext: provider?.id && provider?.model
-      ? () => ({ provider: provider.id, model: provider.model })
-      : undefined,
-  }
-  return toEventEngineSession(session)
 }
 
 /**

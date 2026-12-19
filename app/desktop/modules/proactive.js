@@ -10,7 +10,7 @@
  */
 import { LIMITS, ROUTES } from '../../../core/contracts/spec.js'
 import { NUDGE_SOURCE } from '../../../core/modules/proactive/narration.js'
-import { createProactiveService } from '../../../core/modules/proactive/proactive.js'
+import { createProactiveService } from '../../shared/storage/proactive.js'
 
 const READ_ONLY_PROACTIVE_REASON = 'DSH 正在运行并托管数据，桌面端当前为只读观察模式（关闭 DSH 并重启桌面端后可发送主动消息）。'
 

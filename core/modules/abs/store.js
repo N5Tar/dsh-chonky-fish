@@ -1,11 +1,8 @@
-import { mkdir, readFile, open, rename } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
 import { validateClockSnapshot } from './clock.js';
 
 const MAX_RECORDS = 2000;
 const MAX_BYTES = 8 * 1024 * 1024;
 const clone = (value) => structuredClone(value);
-const writers = new Set();
 function validate(state) {
   if (!state || state.schemaVersion !== 1 || !Number.isSafeInteger(state.revision) || state.revision < 0) throw new Error('ABS state schema invalid; refusing reset');
   if (state.drives) state.drives = { social: state.drives.social };
@@ -28,35 +25,16 @@ function validate(state) {
  * commit rejects on audit failure, exposing stateCommitted=true for reconciliation.
  * No automatic external side-effect retry is safe after any commit error.
  */
-export async function createAbsStore({ directory, syncDirectory }) {
-  if (typeof directory !== 'string' || !directory.trim()) throw new TypeError('ABS directory required');
-  if (typeof syncDirectory !== 'function') throw new TypeError('ABS store requires syncDirectory');
-  const root = resolve(directory);
-  await mkdir(root, { recursive: true });
-  const snapshotPath = join(root, 'state.json'), auditPath = join(root, 'audit.jsonl');
-  if (writers.has(root)) throw new Error('ABS store already has a writer in this process');
-  writers.add(root);
+export async function createAbsStore({ readSnapshot, readAudit, writeSnapshot, writeAudit, release }) {
   let state = null, audit = [], queue = Promise.resolve(), closed = false;
-  // All rename/unlink targets below are explicit children of this verified root.
-  async function atomic(path, text) {
-    if (![snapshotPath, auditPath].includes(path)) throw new Error('Unexpected ABS write target');
-    const temporary = `${path}.tmp`;
-    const file = await open(temporary, 'w', 0o600);
-    try { await file.writeFile(text); await file.sync(); } finally { await file.close(); }
-    await rename(temporary, path);
-    // Directory flush is a platform capability (app/shared/platform/): POSIX fsyncs the directory,
-    // Windows cannot and keeps the synced file + atomic rename instead.
-    await syncDirectory(root);
-  }
-  async function release() { writers.delete(root); }
   try {
     try {
-      const raw = await readFile(snapshotPath, 'utf8');
+      const raw = await readSnapshot();
       if (Buffer.byteLength(raw) > MAX_BYTES) throw new Error('ABS snapshot size exceeds limit');
       state = JSON.parse(raw); validate(state);
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
     try {
-      const raw = await readFile(auditPath, 'utf8');
+      const raw = await readAudit();
       if (Buffer.byteLength(raw) > MAX_BYTES) throw new Error('ABS audit size exceeds limit');
       audit = raw.split('\n').filter(Boolean).map((line) => JSON.parse(line)).slice(-MAX_RECORDS);
     } catch (error) { if (error.code !== 'ENOENT') throw new Error('ABS audit corrupt; reconciliation required', { cause: error }); }
@@ -84,9 +62,9 @@ export async function createAbsStore({ directory, syncDirectory }) {
         let bytes = lines.reduce((n, line) => n + Buffer.byteLength(line) + 1, 0);
         while (bytes > MAX_BYTES && lines.length) bytes -= Buffer.byteLength(lines.shift()) + 1;
         retained = retained.slice(retained.length - lines.length);
-        await atomic(snapshotPath, snapshot);
+        await writeSnapshot(snapshot);
         state = next;
-        try { await atomic(auditPath, lines.length ? `${lines.join('\n')}\n` : ''); audit = retained; }
+        try { await writeAudit(lines.length ? `${lines.join('\n')}\n` : ''); audit = retained; }
         catch (error) { error.stateCommitted = true; throw error; }
       });
     },

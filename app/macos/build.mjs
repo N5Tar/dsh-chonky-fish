@@ -10,6 +10,7 @@ import { buildWorkShell } from './build-work-shell.mjs'
 import { buildWorkFiles } from './build-work-files.mjs'
 import { buildWorkVisual } from './build-work-visual.mjs'
 import { buildWorkWait } from './build-work-wait.mjs'
+import { buildWorkIssue } from './build-work-issue.mjs'
 import { buildWorkBrowser } from './build-work-browser.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -38,6 +39,8 @@ const mask = spawnSync('python3', ['-'], {
   input: `
 from PIL import Image, ImageDraw
 from pathlib import Path
+# The Dock artwork already includes the rounded square, padding and shadow.
+app_icon = Image.open(${JSON.stringify(join(here, 'AppIcon.png'))}).convert('RGBA')
 source = Image.open(${JSON.stringify(join(root, 'assets/avatar/portrait.png'))}).convert('RGBA')
 circle = Image.new('L', source.size, 0)
 ImageDraw.Draw(circle).ellipse((0, 0, source.width - 1, source.height - 1), fill=255)
@@ -52,7 +55,7 @@ sizes = {
   'icon_512x512.png': 512, 'icon_512x512@2x.png': 1024,
 }
 for name, size in sizes.items():
-    source.resize((size, size), Image.Resampling.LANCZOS).save(iconset / name)
+    app_icon.resize((size, size), Image.Resampling.LANCZOS).save(iconset / name)
 source.resize((36, 36), Image.Resampling.LANCZOS).save(${JSON.stringify(join(resources, 'MenuIcon.png'))})
 `,
   encoding: 'utf8',
@@ -67,6 +70,7 @@ buildWorkShell(macos)
 buildWorkVisual(macos)
 buildWorkBrowser(macos)
 buildWorkWait(macos)
+buildWorkIssue(macos)
 buildWorkPage(join(resources, 'work.html'))
 buildAppearance(resources)
 
@@ -110,7 +114,7 @@ const compiled = spawnSync('clang', [
     'WorkWindow.m',
     'WorkTerminal.m',
     'WorkTabMenu.m',
-    'WorkComposer.m', 'WorkDetails.m',
+    'WorkComposer.m', 'WorkApplicationIcon.m', 'WorkDetails.m',
     'PanelAppearance.m',
     'WorkDictation.m',
     'WorkPreviewFiles.m',

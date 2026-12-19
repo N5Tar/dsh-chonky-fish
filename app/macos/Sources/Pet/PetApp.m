@@ -113,6 +113,7 @@ static void PetInstallMainMenu(void) {
                                                      name:ChonkyFishPreventSleepChangedNotification object:nil];
     }
     [self buildStatusMenu];
+    if (PetShouldRestorePanelOnLaunch()) PetOpenMenu(nil);
 }
 
 - (void)onHostStopped:(NSNotification *)notification {

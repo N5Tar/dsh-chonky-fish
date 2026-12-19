@@ -109,12 +109,17 @@ function readSelection(file, entries) {
         !selection || typeof selection !== 'object' || Array.isArray(selection) ||
         Object.values(selection).some(value => value !== false &&
           (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)))) throw new Error()
+    // Retiring a contribution must not grant its permissions to another plugin.
+    const retired = policy.retiredIds.filter(id => Object.hasOwn(selection, id))
+    for (const id of retired) delete selection[id]
     // Only the desktop host under its exclusive lock may upgrade the file.
     if (schema === policy.legacySchema && entries.length) {
       upgradeLegacySelection(selection, entries)
       return { selection, revision: randomUUID(), save: true }
     }
-    if ([policy.preComposerSchema, policy.preDetailsSchema, policy.preAppearanceSchema, policy.preTerminalSchema, policy.preUsageSchema, policy.preProvidersSchema, policy.preBackgroundSchema].includes(schema) && entries.length) {
+    if ([policy.preComposerSchema, policy.preDetailsSchema, policy.preAppearanceSchema, policy.preTerminalSchema,
+      policy.preUsageSchema, policy.preProvidersSchema, policy.preBackgroundSchema, policy.preCleanupSchema,
+      policy.preIssuesSchema, policy.preMcpSchema, policy.preCuaSchema].includes(schema) && entries.length) {
       // Only default newly introduced contributions under an intact owner.
       // Never recreate a lost grant, replace a stale fingerprint or undo an opt-out.
       for (const entry of entries) {
@@ -126,6 +131,7 @@ function readSelection(file, entries) {
       return { selection, revision: randomUUID(), save: true }
     }
     if (schema !== policy.schema) throw new Error()
+    if (entries.length && retired.length) return { selection, revision: randomUUID(), save: true }
     return { selection, revision }
   } catch {
     // Fail closed. Never reconstruct sensitive grants from defaults after corruption.

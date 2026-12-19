@@ -117,6 +117,10 @@ static dispatch_group_t ClosingHosts(void) {
         NSURL *tool = [NSBundle.mainBundle URLForAuxiliaryExecutable:@CHONKYFISH_WORK_WAIT_TOOL];
         if (tool) environment[@"CHONKYFISH_WORK_WAIT"] = tool.path;
     }
+    if ([plugins containsObject:@CHONKYFISH_PLUGIN_WORK_ISSUES]) {
+        NSURL *tool = [NSBundle.mainBundle URLForAuxiliaryExecutable:@CHONKYFISH_WORK_ISSUE_TOOL];
+        if (tool) environment[@"CHONKYFISH_WORK_ISSUE"] = tool.path;
+    }
     if ([plugins containsObject:@CHONKYFISH_PLUGIN_WORK_AUTOMATION]) {
         NSURL *tool = [NSBundle.mainBundle URLForAuxiliaryExecutable:@CHONKYFISH_WORK_BROWSER_TOOL];
         if (tool) environment[@"CHONKYFISH_WORK_BROWSER"] = tool.path;

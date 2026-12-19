@@ -1,11 +1,8 @@
-import { mkdir, open, readFile, rename, stat } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
 import { DEFAULT_INBOX_LIMITS } from './limits.js';
 export { DEFAULT_INBOX_LIMITS } from './limits.js';
 
-const owners = new Set();
 const clone = (value) => structuredClone(value);
 const bytes = (value) => Buffer.byteLength(JSON.stringify(value));
 const digest = (text) => createHash('sha256').update(text).digest('hex');
@@ -85,7 +82,7 @@ function validateState(state) {
  * One writer process per directory. Every method returns a Promise; failed writes
  * poison this instance so it cannot report success from an ambiguous disk state.
  */
-export async function createInboxStore({ directory, limits = {}, now = Date.now, syncDirectory = async () => {} } = {}) {
+export async function createInboxStore({ directory, limits = {}, now = Date.now, storage } = {}) {
   if (typeof directory !== 'string' || !directory) throw fail('INBOX_INVALID_DIRECTORY', 'Directory is required');
   const config = { ...DEFAULT_INBOX_LIMITS };
   for (const [key, value] of Object.entries(limits)) {
@@ -93,19 +90,11 @@ export async function createInboxStore({ directory, limits = {}, now = Date.now,
     config[key] = value;
   }
   if (typeof now !== 'function') throw fail('INBOX_INVALID_CLOCK', 'Clock must be a function');
-  const dir = resolve(directory);
-  const path = join(dir, 'inbox-state.json');
-  const temp = join(dir, '.inbox-state.tmp');
-  // Both rename paths are fixed names inside the explicitly resolved inbox directory.
-  if (resolve(path) !== path || resolve(temp) !== temp) throw fail('INBOX_INVALID_DIRECTORY', 'Invalid resolved paths');
-  if (owners.has(dir)) throw fail('INBOX_ALREADY_OPEN', 'Inbox directory is already open in this process');
-  owners.add(dir);
+  const snapshot = await storage.openInbox(directory);
   let state = { version: 1, sessions: [], acknowledged: [] };
   try {
-    await mkdir(dir, { recursive: true, mode: 0o700 });
     try {
-      if ((await stat(path)).size > config.maxStateBytes) throw fail('INBOX_CORRUPT', 'Inbox snapshot exceeds configured size');
-      const envelope = JSON.parse(await readFile(path, 'utf8'));
+      const envelope = JSON.parse(await snapshot.read(config.maxStateBytes));
       if (typeof envelope.payload !== 'string' || digest(envelope.payload) !== envelope.sha256) throw fail('INBOX_CORRUPT', 'Inbox snapshot checksum mismatch');
       state = JSON.parse(envelope.payload);
       validateState(state);
@@ -119,7 +108,7 @@ export async function createInboxStore({ directory, limits = {}, now = Date.now,
     } catch (error) {
       if (error.code !== 'ENOENT') throw fail('INBOX_CORRUPT', 'Inbox recovery failed; original snapshot preserved');
     }
-  } catch (error) { owners.delete(dir); throw error; }
+  } catch (error) { snapshot.close(); throw error; }
 
   let tail = Promise.resolve();
   let pendingOperations = 0;
@@ -163,17 +152,9 @@ export async function createInboxStore({ directory, limits = {}, now = Date.now,
     const payload = JSON.stringify(draft);
     const encoded = JSON.stringify({ sha256: digest(payload), payload });
     if (Buffer.byteLength(encoded) > config.maxStateBytes) throw fail('INBOX_CAPACITY', 'Inbox snapshot capacity reached');
-    let handle;
     try {
-      handle = await open(temp, 'w', 0o600);
-      await handle.chmod(0o600);
-      await handle.writeFile(encoded, 'utf8');
-      await handle.sync();
-      await handle.close(); handle = null;
-      await rename(temp, path);
-      await syncDirectory(dir);
+      await snapshot.write(encoded);
     } catch (error) {
-      if (handle) await handle.close().catch(() => {});
       poisoned = fail('INBOX_WRITE_FAILED', 'Inbox commit failed; close and recover before further use');
       throw poisoned;
     }
@@ -300,7 +281,7 @@ export async function createInboxStore({ directory, limits = {}, now = Date.now,
       if (!closePromise) {
         closed = true;
         closePromise = tail.then(() => {
-          owners.delete(dir);
+          snapshot.close();
           if (poisoned) throw poisoned;
         });
       }

@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { dirname } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { DESKTOP } from '../../../core/contracts/spec.js'
-import { workAttachments, workDetails, workVisual, workAutomation } from './manifest.js'
+import { workAttachments, workCua, workDetails, workVisual, workAutomation, workIssues, workMcp } from './manifest.js'
 import { launchCli, verifiedIdentity } from './cli.js'
 import { runTurn } from './protocol/index.js'
 import { SessionTransport } from './protocol/rpc.js'
@@ -10,7 +10,7 @@ import { SessionTransport } from './protocol/rpc.js'
 // A CLI inherits the project's cwd and the thread's tool environment at spawn.
 // Keep at most one idle process per conversation, never lend it to a different
 // thread or checkout. Active turns are owned and cancelled by the timeline.
-export function createTurnExecutor(enabled, broker, launch = launchCli) {
+export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile, cuaFile) {
   const idle = new Map(), stopping = new Set()
   let closed = false
 
@@ -27,6 +27,7 @@ export function createTurnExecutor(enabled, broker, launch = launchCli) {
   function closeEntry(entry) {
     entry.transport.disconnect()
     entry.wait?.close()
+    entry.issue?.close()
     return entry.cli.close()
   }
 
@@ -81,13 +82,33 @@ export function createTurnExecutor(enabled, broker, launch = launchCli) {
   }
 
   async function runOnce(options) {
+    const { readIssue, ...turn } = options
     const { provider, project, threadId, signal, onProcess, sessionId, changeModel } = options
     if (closed || signal.aborted) return { status: 'cancelled' }
     const cwd = project.path
     const identity = [provider, verifiedIdentity(provider, options.runtime?.binaryPath), options.instanceId, options.runtime?.generation, cwd, project.device, project.inode]
     let entry = take(threadId)
-    let visual, browser, wait, reusable = false
+    let visual, browser, wait, issue, reusable = false
     try {
+      let mcpServers = [], runtime = options.runtime
+      let codexOverrides = null
+      if (mcpFile && enabled(workMcp)) {
+        const { workMcpPlan, withMcpOverrides } = await import('./mcp.js')
+        mcpServers = workMcpPlan(mcpFile, provider, cwd, runtime)
+        codexOverrides = withMcpOverrides
+      }
+      if (cuaFile && enabled(workCua)) {
+        const { workCuaPlan } = await import('./cua.js')
+        const cuaServers = workCuaPlan(cuaFile, provider, cwd, runtime)
+        if (cuaServers.length) {
+          mcpServers = [...mcpServers, ...cuaServers]
+          if (!codexOverrides) codexOverrides = (await import('./mcp.js')).withMcpOverrides
+        }
+      }
+      if (provider === 'codex' && mcpServers.length && codexOverrides) {
+        runtime = codexOverrides(runtime, mcpServers)
+      }
+      identity.push(mcpServers)
       if (entry && (!sessionId || entry.transport.session.sessionId !== sessionId ||
           changeModel ||
           !isDeepStrictEqual(identity, entry.identity) || disconnected(entry))) {
@@ -110,6 +131,15 @@ export function createTurnExecutor(enabled, broker, launch = launchCli) {
       }
       const environment = { ...visual?.environment, ...browser?.environment, ...wait?.environment,
         ...(enabled(workDetails) && { CHONKYFISH_WORK_THREAD: threadId }) }
+      if (typeof readIssue === 'function' && enabled(workIssues) && process.env.CHONKYFISH_WORK_ISSUE) {
+        const tool = process.env.CHONKYFISH_WORK_ISSUE
+        const { issueBridge } = await import('./issue-bridge.js')
+        // A replacement CLI gets a new socket even when its thread is unchanged.
+        issue = entry?.issue && previous.CHONKYFISH_ISSUE === tool && !disconnected(entry) &&
+          isDeepStrictEqual({ ...environment, ...entry.issue.environment }, previous)
+          ? entry.issue : await issueBridge(tool)
+        Object.assign(environment, issue?.environment)
+      }
       if (entry && (disconnected(entry) || !isDeepStrictEqual(environment, previous))) {
         if (wait === entry.wait) entry.wait = null
         await closeEntry(entry)
@@ -118,14 +148,15 @@ export function createTurnExecutor(enabled, broker, launch = launchCli) {
       if (closed || signal.aborted) return { status: 'cancelled' }
       if (!entry) {
         if (options.wake) return { status: 'failed', error: '后台任务已结束，原执行器连接已关闭，未自动续跑。' }
-        const cli = launch(provider, cwd, signal, environment, options.runtime)
-        entry = { cli, identity, instanceId: options.instanceId ?? provider, environment, wait, transport: new SessionTransport(cli.child, provider) }
+        const cli = launch(provider, cwd, signal, environment, runtime)
+        entry = { cli, identity, instanceId: options.instanceId ?? provider, environment, wait, issue, transport: new SessionTransport(cli.child, provider) }
       }
       const { cli, transport } = entry
       if (!cli.child.pid) return { status: 'failed', error: '无法启动本机执行器。' }
       onProcess(cli.child.pid)
       const emit = visual?.onEvent ?? options.onEvent
-      const result = await runTurn({ ...options, child: cli.child, transport, cwd, waitInstructions: wait?.instructions,
+      issue?.bind({ readIssue, signal })
+      const result = await runTurn({ ...turn, mcpServers, child: cli.child, transport, cwd, issueTool: !!issue, waitInstructions: wait?.instructions,
         attachments: enabled(workAttachments), browserInstructions: browser?.instructions, visualInstructions: visual?.instructions,
         onEvent(event) {
           emit(event)
@@ -149,6 +180,8 @@ export function createTurnExecutor(enabled, broker, launch = launchCli) {
       if (entry) return { status: 'unknown', error: '执行器意外中断，本轮结果未知。' }
       return signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: '无法验证或启动本机执行器。' }
     } finally {
+      issue?.bind(null)
+      if (issue && entry?.issue !== issue) issue.close()
       wait?.bind(null)
       if (wait && entry?.wait !== wait) wait.close()
       browser?.close()

@@ -8,6 +8,8 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createTurnExecutor } from '../turn-executor.js'
+import { encodeDraft } from '../algorithms/composer.js'
+import { buildWorkIssue } from '../../../macos/build-work-issue.mjs'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 
 async function peer() {
@@ -17,7 +19,7 @@ async function peer() {
   const { CHONKYFISH_BROWSER_SOCKET: path, CHONKYFISH_VISUAL_DIR: directory, provider } = process.env
   const agy = provider === 'agy'
   const send = message => console.log(JSON.stringify({ ...message, ...(agy && { jsonrpc: '2.0' }) }))
-  let previous = 0, opened = false, initialized = false, turnId, override
+  let selections = 0, previous = 0, opened = false, initialized = false, turnId, override
   const sessionId = 's1'
   for await (const line of createInterface({ input: process.stdin })) {
     const { id, method, params } = JSON.parse(line)
@@ -33,10 +35,11 @@ async function peer() {
       if (opened || !initialized) process.exit(4)
       opened = true
       override = params.model
-      if (method === 'session/load') reply({ sessionId })
+      if (method === 'session/load') reply({ sessionId, configOptions: [{ id: 'model', currentValue: 'default' }] })
       else reply(agy ? { sessionId, models: { currentModelId: 'm' } } : { thread: { id: sessionId }, model: 'm' })
-    } else if (method === 'session/set_model') {
-      override = params.modelId
+    } else if (method === 'session/set_config_option' && params.configId === 'model') {
+      selections++
+      override = params.value
       reply({})
     } else if (method === 'turn/start' || method === 'session/prompt') {
       if (!opened) process.exit(5)
@@ -47,8 +50,25 @@ async function peer() {
       let data = ''
       for await (const part of socket) data += part
       const body = JSON.parse(data).turnId
+      if (body === 'first' || body === 'second') {
+        const { spawnSync } = await import('node:child_process')
+        const ref = JSON.stringify(params).includes('CHONKYFISH_ISSUE')
+        const read = spawnSync(process.env.CHONKYFISH_ISSUE, ['read', '24'], { encoding: 'utf8' })
+        if (body === 'first' ? !ref || JSON.parse(read.stdout).notes[0].text !== '本轮资料' :
+          ref || read.status !== 1 || read.stdout) process.exit(12)
+      }
+      if (params.additionalContext?.fish_computer) process.exit(11)
       if (body === 'idle' && override !== 'selected') process.exit(7)
-      if (body === 'after-timeout' && override) process.exit(8)
+      if (body === 'after-timeout' && (agy ? override !== 'selected' : override)) process.exit(8)
+      if (agy && body === 'warning') {
+        if (selections !== 1) process.exit(9)
+        override = undefined
+        send({ method: 'session/update', params: { sessionId, update: {
+          sessionUpdate: 'agent_message_chunk', content: { type: 'text',
+            text: '⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found' },
+        } } })
+      }
+      if (agy && body === 'retry' && (override !== 'selected' || selections !== 2)) process.exit(10)
       if (body === 'stop') continue
       writeFileSync(directory + '/00000000-0000-4000-8000-000000000000.html', '<!doctype html><title>' + body + '</title>')
       if (agy) reply({ stopReason: 'end_turn' })
@@ -65,7 +85,9 @@ async function exerciseRetry(mode) {
   const signal = new AbortController()
   let launches = 0, prompts = 0, exits = 0
   const retries = []
-  const created = mode === 'configure' || mode === 'noResume'
+  const missingConfig = mode === 'noConfig' || mode === 'restoreConfig'
+  const created = mode === 'configure' || mode === 'noResume' || missingConfig
+  const model = missingConfig ? 'gemini-4-neon-high' : created ? 'm' : ''
   let newCount = 0
   const executor = createTurnExecutor(() => false, null, () => {
     launches++
@@ -73,17 +95,26 @@ async function exerciseRetry(mode) {
       pid: launches, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
     })
     child.stdin.on('data', line => {
-      const { id, method } = JSON.parse(line)
+      const { id, method, params } = JSON.parse(line)
       const send = body => child.stdout.write(JSON.stringify({ id, jsonrpc: '2.0', ...body }) + '\n')
       if (method === 'initialize') {
         if (mode === 'eof' && launches === 1) return child.stdout.end()
-        send({ result: { protocolVersion: 1, agentCapabilities: { loadSession: mode !== 'noResume' } } })
-      } else if (method === 'session/new') {
-        newCount++
-        send({ result: { sessionId: 's1' } })
+        const agentCapabilities = missingConfig ? { sessionCapabilities: { resume: {} } } : { loadSession: mode !== 'noResume' }
+        send({ result: { protocolVersion: 1, agentCapabilities } })
+      } else if (method === 'session/new' || method === 'session/resume') {
+        if (method === 'session/new') newCount++
+        else assert.equal(params.sessionId, 's1')
+        const configOptions = [{ id: 'mode' }]
+        if (mode === 'restoreConfig' && launches === 3) configOptions.push({ id: 'model' })
+        send({ result: { sessionId: 's1', configOptions } })
       } else if (method === 'session/set_model') {
-        if (launches === 1) send({ error: { code: -32603, message: 'EOF' } })
+        assert.equal(params.modelId, model)
+        if (missingConfig) send({ error: { code: -32602, message: 'Unknown model ID: ' + model } })
+        else if (launches === 1) send({ error: { code: -32603, message: 'EOF' } })
         else send({ result: {} })
+      } else if (method === 'session/set_config_option') {
+        assert.deepEqual(params, { sessionId: 's1', configId: 'model', value: model })
+        send({ result: {} })
       } else if (method === 'session/load') {
         if (mode === 'auth') send({ error: { code: -32000, message: 'secret' } })
         else if (mode === 'invalid') send({ error: { code: -32602, message: 'bad input' } })
@@ -100,7 +131,7 @@ async function exerciseRetry(mode) {
   })
   try {
     const result = await executor.run({
-      provider: 'agy', project: { path: root }, threadId: 'a', turnId: 't', sessionId: created ? null : 's1', model: created ? 'm' : '',
+      provider: 'agy', project: { path: root }, threadId: 'a', turnId: 't', sessionId: created ? null : 's1', model,
       text: 'only once', signal: signal.signal, onEvent() {}, onProcess() {},
       onRetry(attempt) {
         assert.equal(exits, launches)
@@ -109,6 +140,7 @@ async function exerciseRetry(mode) {
       },
     })
     assert.doesNotMatch(result.error || '', /secret|private endpoint/)
+    if (mode === 'noConfig') assert.match(result.error, /模型配置.*网络/)
     if (created) assert.equal(newCount, 1)
     return [result.status, launches, prompts, retries]
   } finally {
@@ -120,6 +152,8 @@ async function exerciseRetry(mode) {
 const root = mkdtempSync(join(tmpdir(), 'fish-reuse-'))
 try {
   assert.deepEqual(await exerciseRetry('configure'), ['completed', 2, 1, [1]])
+  assert.deepEqual(await exerciseRetry('restoreConfig'), ['completed', 3, 1, [1, 2]])
+  assert.deepEqual(await exerciseRetry('noConfig'), ['failed', 5, 0, [1, 2, 3, 4]])
   assert.deepEqual(await exerciseRetry('noResume'), ['failed', 1, 0, []])
   assert.deepEqual(await exerciseRetry('eof'), ['completed', 2, 1, [1]])
   assert.deepEqual(await exerciseRetry('recover'), ['completed', 3, 1, [1, 2]])
@@ -128,6 +162,7 @@ try {
   assert.deepEqual(await exerciseRetry('lost'), ['unknown', 1, 1, []])
   for (const mode of ['invalid', 'auth']) assert.deepEqual(await exerciseRetry(mode), ['failed', 1, 0, []])
   console.log('Bounded setup retries, cancellation and single prompt delivery passed')
+  process.env.CHONKYFISH_WORK_ISSUE = buildWorkIssue(root)
   for (const tool of ['visual', 'browser']) {
     const path = join(root, DESKTOP.files[tool === 'visual' ? 'workVisual' : 'workBrowser'])
     writeFileSync(path, '')
@@ -141,7 +176,11 @@ try {
       if (turnId === 'stop') setImmediate(() => cancel.abort())
       return { turnId }
     } }
-    const executor = createTurnExecutor(() => true, broker, (provider, cwd, signal, env) => {
+    const config = provider === 'codex' ? Object.freeze({
+      args: Object.freeze(['-c', 'plugins.unified-computer-use@openai-bundled.enabled=false']),
+    }) : undefined
+    const executor = createTurnExecutor(() => true, broker, (provider, cwd, signal, env, runtime) => {
+      assert.equal(runtime, config)
       paths.push(env.CHONKYFISH_BROWSER_SOCKET, env.CHONKYFISH_VISUAL_DIR)
       const child = spawn(process.execPath, ['-e', '(' + peer.toString() + ')()'], { cwd, env: { ...env, provider } })
       children.push(child)
@@ -152,8 +191,9 @@ try {
       let pid
       const events = []
       const result = await executor.run({
-        threadId: 'a', turnId, provider, project: { path: root }, sessionId: turnId === 'first' ? null : 's1',
+        threadId: 'a', turnId, provider, runtime: config, project: { path: root }, sessionId: turnId === 'first' ? null : 's1',
         model: '', text: 'test', onProcess: id => { pid = id },
+        readIssue() { throw new Error('unreferenced') },
         signal: turnId === 'stop' ? cancel.signal : new AbortController().signal,
         onEvent: event => events.push(event), ...override,
       })
@@ -166,7 +206,11 @@ try {
       return pid
     }
     try {
-      const first = await turn('first')
+      const first = await turn('first', {
+        text: encodeDraft('test', [], undefined, undefined, { id: 24, title: '资料' }),
+        checkIssue(id) { assert.equal(id, 24) },
+        readIssue(id) { return { id, title: '资料', notes: [{ id: 1, text: '本轮资料' }] } },
+      })
       assert.equal(await turn('second'), first)
       assert.equal(children.length, 1)
       assert.notEqual(await turn('other', { threadId: 'b', instanceId: provider + '.second', sessionId: null }), first)
@@ -188,6 +232,10 @@ try {
       const idle = await turn('idle', { model: 'selected', changeModel: true })
       assert.notEqual(idle, warm)
       assert.equal(await turn('unchanged', { model: 'selected' }), idle)
+      if (provider === 'agy') {
+        assert.equal(await turn('warning', { model: 'selected' }), idle)
+        assert.equal(await turn('retry', { model: 'selected' }), idle)
+      }
       const child = children.at(-1)
       const exit = once(child, 'exit')
       mock.timers.tick(DESKTOP.work.cliIdleMs - 1)

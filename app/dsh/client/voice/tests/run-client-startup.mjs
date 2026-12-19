@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
 import { createHash } from 'node:crypto'
+import { getEventListeners } from 'node:events'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { ROUTES } from '../../../../../core/contracts/spec.js'
 
 const root = resolve(fileURLToPath(new URL('../../../../..', import.meta.url)))
 const clientSource = await readFile(resolve(root, 'client.js'), 'utf8')
@@ -65,8 +67,13 @@ class FakeElement {
 
 function makeEnvironment(injectionMode) {
   const cleanups = [], effects = [], registrations = [], consoleErrors = []
+  const intervals = new Set(), requests = []
   let injectionDisposals = 0
-  const document = { body: new FakeElement('body'), createElement: tag => new FakeElement(tag), createTextNode: text => ({ textContent: String(text), parentNode: null }) }
+  const document = Object.assign(new EventTarget(), {
+    hidden: false, body: new FakeElement('body'),
+    createElement: tag => new FakeElement(tag),
+    createTextNode: text => ({ textContent: String(text), parentNode: null }),
+  })
   const React = {
     Component: class Component { constructor(props) { this.props = props || {}; this.state = {} } setState(next) { this.state = { ...this.state, ...(typeof next === 'function' ? next(this.state, this.props) : next) } } },
     createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
@@ -79,7 +86,13 @@ function makeEnvironment(injectionMode) {
   const globals = {
     window, document, URL, Promise, AbortController, TextEncoder, TextDecoder,
     setTimeout, clearTimeout, queueMicrotask, console: { ...console, error(...args) { consoleErrors.push(args) } },
-    location: { href: 'dsh-app://app/' }, fetch: async () => { throw new Error('unexpected fetch in startup fixture') },
+    setInterval(fn) { intervals.add(fn); return fn },
+    clearInterval(fn) { intervals.delete(fn) },
+    location: { href: 'dsh-app://app/' },
+    async fetch(url, options) {
+      requests.push([url, options?.method])
+      return { ok: true, json: async () => ({ unreadCount: 0 }) }
+    },
   }
   vm.runInNewContext(clientSource, globals, { filename: 'client.js' })
   assert.ok(loadedModule, 'DSH ModuleLoader receives generated Client module')
@@ -112,10 +125,21 @@ function makeEnvironment(injectionMode) {
   Object.defineProperty(ctx, 'remote', { get() { throw new Error('unguarded ctx.remote access') } })
   plugin.apply(ctx)
   const mainPanels = registrations.filter(item => item.metadata?.name === 'main')
-  assert.equal(mainPanels.length, 8, 'all eight destinations remain registered')
+  assert.deepEqual(mainPanels.map(item => item.metadata.key), [
+    'chonkyfish', 'chonkyfish-wallet', 'chonkyfish-persona', 'chonkyfish-diary', 'chonkyfish-social',
+    'chonkyfish-skills', 'abs-lab', 'chonkyfish-settings', 'chonkyfish-models', 'chonkyfish-mcp',
+  ], 'all ten destinations remain registered exactly once and in order')
   assert(mainPanels.every(item => item.component.name === 'HelloGate'), 'generated bundle gates every destination')
   assert(!registrations.some(item => item.metadata?.id === 'chonkyfish-hello'), 'no first-use sidebar menu')
-  return { registrations, effects, cleanups, consoleErrors, document, ctx, get injectionDisposals() { return injectionDisposals } }
+  function dispose() {
+    assert.deepEqual(requests, [[ROUTES.proactive, 'GET']], 'startup only polls proactive unread')
+    assert.equal(intervals.size, 1)
+    assert.equal(getEventListeners(document, 'visibilitychange').length, 1)
+    for (const cleanup of cleanups.reverse()) cleanup()
+    assert.equal(intervals.size, 0, 'plugin cleanup cancels the poll')
+    assert.equal(getEventListeners(document, 'visibilitychange').length, 0)
+  }
+  return { registrations, effects, dispose, consoleErrors, document, ctx, get injectionDisposals() { return injectionDisposals } }
 }
 
 function voiceOverlay(env) {
@@ -135,6 +159,7 @@ await pause()
 assert.equal(missing.registrations.filter(item => item.metadata?.name === 'main').length > 0, true, 'core plugin panels remain registered')
 assert.deepEqual(missing.consoleErrors, [], 'missing optional speech does not crash the plugin or headless controller owner')
 missing.effects.at(-1)?.()
+missing.dispose()
 
 // Present optional Remote: Cordis supplies the guarded scope, and disposal runs its cleanup.
 const present = makeEnvironment('present')
@@ -145,5 +170,6 @@ assert.deepEqual(present.consoleErrors, [])
 present.effects.at(-1)?.()
 await pause()
 assert.equal(present.injectionDisposals, 1, 'disposing the React overlay releases the Cordis optional-service injection')
+present.dispose()
 
 console.log('DSH generated Client startup: optional Cordis injection, headless controller lifecycle, composer button, and bundle integrity passed')

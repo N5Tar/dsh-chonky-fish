@@ -1,11 +1,12 @@
 import React, { Component, createContext, memo, useContext, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { GitFork, Reply as ReplyIcon, Info, Lightbulb, MessageSquareWarning, OctagonAlert, Star, TriangleAlert } from 'lucide-react'
+import { BookmarkPlus, GitFork, RotateCw, Reply as ReplyIcon, Info, Lightbulb, MessageSquareWarning, OctagonAlert, Star, TriangleAlert } from 'lucide-react'
 import { decodeDraft, fileName } from '../../../desktop/work/algorithms/composer.js'
+import { citationParts } from '../../../desktop/work/algorithms/citations.js'
 import { responseLabel, responseTime } from '../algorithms/response.js'
 import { fileHref } from '../composer-files.js'
 import { copyText } from './actions.js'
-import { createPortal, flushSync } from 'react-dom'
+import { flushSync } from 'react-dom'
 import { createMarkdownRenderer, preserveBreaks } from './algorithms/render.js'
 import { destination, imageSource, referenceHref } from './algorithms/destination.js'
 import { splitMarkdownBlocks } from './algorithms/t3/markdownStreamBlocks.ts'
@@ -129,6 +130,20 @@ function Markdown({ text, user = false, streaming = false, nested = false, lineB
     nested={nested} streaming={streaming && i === blocks.length - 1} />)
 }
 
+function CitationCard({ citation, reveal }) {
+  const flat = value => value.replace(/\s+/g, ' ')
+  const { prefix, suffix, text, comment } = citation
+  return <div className="sent-citation">
+    <button type="button" className="response-card" dir="auto" onClick={() => reveal?.(citation)}
+      aria-label={'跳转到引用的原文 · ' + responseLabel(citation)}>
+      <span>{prefix && '…' + flat(prefix)}
+        {prefix || suffix ? <mark>{flat(text)}</mark> : flat(text)}
+        {suffix && flat(suffix) + '…'}</span>
+    </button>
+    {comment && <div dir="auto">{comment}</div>}
+  </div>
+}
+
 const Reply = memo(function Reply({ text, streaming, user, lineBreaks, published, reveal }) {
   // Parse a document before Words can strip its head or turn indented CSS into code.
   const enabled = !user && !lineBreaks && window.webkit?.messageHandlers?.workVisual
@@ -137,7 +152,9 @@ const Reply = memo(function Reply({ text, streaming, user, lineBreaks, published
   if (user) {
     const draft = decodeDraft(text)
     const reply = draft.replyTo
-    if (draft.files.length || reply) return <>
+    if (draft.files.length || reply || draft.citations || draft.issue || draft.invalidIssue) return <>
+      {draft.issue && <div className="sent-issue">#{draft.issue.id} {draft.issue.title}</div>}
+      {draft.invalidIssue && <div className="sent-issue">议题引用不可用</div>}
       {reply && <button type="button" className="response-card" dir="auto"
         aria-label={'跳转到回复的回答 · ' + responseLabel(reply)} onClick={() => reveal?.(reply)}>
         {!!reply.agents.length && <strong className="truncate">{reply.agents.join('、')}</strong>}
@@ -146,7 +163,9 @@ const Reply = memo(function Reply({ text, streaming, user, lineBreaks, published
       {!!draft.files.length && <div className="sent-files">{draft.files.map(file => file.kind === 'image'
         ? <Image key={file.path} src={fileHref(file.path)} alt={fileName(file)} />
         : <Link key={file.path} href={fileHref(file.path)}>{file.kind === 'skill' ? '$' : ''}{fileName(file)}</Link>)}</div>}
-      {draft.text && <Markdown text={draft.text} user streaming={streaming} lineBreaks={lineBreaks} />}
+      {citationParts(draft).map((part, index) => typeof part === 'string'
+        ? part.trim() && <Markdown key={index} text={part} user streaming={streaming} lineBreaks={lineBreaks} />
+        : <CitationCard key={index} citation={part} reveal={reveal} />)}
     </>
   }
   if (!parts) return <Markdown text={text} user={user} streaming={streaming} lineBreaks={lineBreaks} />
@@ -172,9 +191,15 @@ function CopyReply({ text }) {
   </button>
 }
 
-function ResponseActions({ message, actions, body }) {
+function ResponseActions({ message, actions, bodyRef }) {
   const time = responseTime(message.completedAt)
+  const publishLabel = message.issue && '发布到 #' + message.issue.id + ' ' + message.issue.title
   return <div className="response-actions">
+    {actions && message.retry &&
+      <button className="tool-icon retry-reply" type="button" disabled={message.retry !== 'ready'}
+        onClick={() => actions.retry(message.turnId)} data-link-tooltip="使用当前模型重新发送上一条消息">
+        <RotateCw aria-hidden="true" />重试
+      </button>}
     <CopyReply text={message.text} />
     {actions && message.forkable &&
       <button className="tool-icon" type="button" aria-label="从这条回复分叉" data-link-tooltip="从这条回复分叉"
@@ -183,8 +208,13 @@ function ResponseActions({ message, actions, body }) {
       </button>}
     {actions && message.status !== 'continuation' &&
       <button className="tool-icon" type="button" aria-label="回复这条回答" data-link-tooltip="回复这条回答"
-        onClick={() => actions.reply(message, body)}>
+        onClick={() => actions.reply(message, bodyRef.current)}>
         <ReplyIcon aria-hidden="true" />
+      </button>}
+    {message.issue && actions?.publish &&
+      <button className="tool-icon publish-answer" type="button" aria-label={publishLabel} data-link-tooltip={publishLabel}
+        onClick={() => actions.publish(message.issue.id, message.id, message.text)}>
+        <BookmarkPlus aria-hidden="true" />
       </button>}
     {time && <time dateTime={message.completedAt} data-link-tooltip={time.title} aria-label={time.title} data-time={time.text} />}
   </div>
@@ -204,22 +234,37 @@ export function FileMarkdown({ text, cwd }) {
   </Directory.Provider></MessageBoundary>
 }
 
+// Timeline rows and shared answers use the same DOM, directory resolution
+// and renderer. Only the timeline supplies response actions and selection IDs.
+export function MessageBody({ message, cwd, streaming = false, lineBreaks = false, actions, readOnly = false }) {
+  const body = useRef(null)
+  const { role, text } = message
+  const user = role === 'user'
+  const assistant = role === 'assistant' && !readOnly
+  const showActions = assistant && !streaming && !lineBreaks && !message.hideMeta && text.trim()
+  return <>
+    <div ref={body} className={user ? 'body chat-markdown user-message-markdown' : 'body chat-markdown'}
+      data-streaming={streaming ? '' : undefined}
+      data-assistant-citation-source={assistant && actions ? message.id : undefined}
+      data-publish-issue={assistant && actions ? message.issue?.id : undefined}>
+      <MessageBoundary text={text}>
+        <Directory.Provider value={cwd}>
+          <Reply text={text} user={user} streaming={streaming} lineBreaks={lineBreaks}
+            published={role === 'visual'} reveal={actions?.reveal} />
+        </Directory.Provider>
+      </MessageBoundary>
+    </div>
+    {showActions && <ResponseActions message={message} actions={actions} bodyRef={body} />}
+  </>
+}
+
 // The native timeline measures scroll anchors immediately after reconciling each reply.
-export function mountMessage(body, user, lineBreaks = false, actions) {
-  const root = createRoot(body)
-  body.classList.add('chat-markdown')
-  if (user) body.classList.add('user-message-markdown')
+export function mountMessage(row, { lineBreaks = false, actions } = {}) {
+  const root = createRoot(row)
   return {
     update(message, streaming, cwd) {
-      const { text, role } = message
-      body.toggleAttribute('data-streaming', streaming)
-      flushSync(() => root.render(
-        <MessageBoundary text={text}>
-          <Directory.Provider value={cwd}><Reply text={text} user={user} streaming={streaming} lineBreaks={lineBreaks} published={role === 'visual'} reveal={actions?.reveal} /></Directory.Provider>
-          {!user && !streaming && !lineBreaks && !message.hideMeta && role === 'assistant' && text.trim() &&
-            createPortal(<ResponseActions message={message} actions={actions} body={body} />, body.parentElement)}
-        </MessageBoundary>
-      ))
+      flushSync(() => root.render(<MessageBody message={message} cwd={cwd} streaming={streaming}
+        lineBreaks={lineBreaks} actions={actions} />))
     },
     dispose: () => root.unmount(),
   }

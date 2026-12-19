@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseSkillDocument } from '../../../core/modules/memory/core.js'
 import { isFishSession } from '../../../core/modules/proactive/identity.js'
-import { createActiveSessionWriter } from '../../dsh/adapters/memory/active-sessions.js'
+import { createActiveSessionWriter } from '../../shared/adapters/memory/active-sessions.js'
 import { platform } from '../../shared/platform/index.js'
 
 const SKILL_URL = new URL('../../../core/modules/memory/SKILL.md', import.meta.url)

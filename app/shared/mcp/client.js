@@ -1,5 +1,5 @@
 /**
- * 接入外部 MCP：HTTP（Streamable HTTP 的 JSON 响应）或本机 stdio。
+ * 接入外部 MCP：Streamable HTTP（JSON / SSE 响应）或本机 stdio。
  * 先 initialize，再调 tools/list 或 tools/call。
  */
 import { spawn } from 'node:child_process'
@@ -25,8 +25,15 @@ async function withMcpSession(server, { fetchImpl = fetch, spawnImpl = spawn, si
 
 export async function listMcpTools(server, { fetchImpl = fetch, spawnImpl = spawn, signal } = {}) {
   return withMcpSession(server, { fetchImpl, spawnImpl, signal }, async session => {
-    const result = await session.request('tools/list', {})
-    const tools = Array.isArray(result?.tools) ? result.tools : []
+    const tools = [], seen = new Set()
+    let cursor
+    do {
+      const result = await session.request('tools/list', cursor ? { cursor } : {})
+      if (Array.isArray(result?.tools)) tools.push(...result.tools)
+      cursor = result?.nextCursor
+      if (cursor && seen.has(cursor)) throw new Error('MCP 工具分页重复')
+      seen.add(cursor)
+    } while (cursor)
     return tools.map(tool => ({
       name: typeof tool?.name === 'string' ? tool.name : '',
       description: typeof tool?.description === 'string' ? tool.description : '',
@@ -45,10 +52,13 @@ export async function callMcpTool(server, name, args = {}, { fetchImpl = fetch, 
   })
 }
 
-function createHttpSession(server, fetchImpl, signal) {
+export function createHttpSession(server, fetchImpl, signal) {
   let id = 0
   let sessionId = ''
+  let version
   const headers = () => ({
+    ...server.headers,
+    ...(version && { 'mcp-protocol-version': version }),
     'content-type': 'application/json',
     accept: 'application/json, text/event-stream',
     ...(server.accessToken ? { authorization: 'Bearer ' + server.accessToken } : {}),
@@ -56,32 +66,56 @@ function createHttpSession(server, fetchImpl, signal) {
   })
   return {
     async request(method, params) {
+      const requestId = ++id
       const response = await fetchImpl(server.url, {
-        method: 'POST',
+        method: 'POST', redirect: 'error',
         headers: headers(),
-        body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
+        body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }),
         ...(signal ? { signal } : {}),
       })
       sessionId = response.headers.get('mcp-session-id') || sessionId
-      const payload = await readRpc(response)
+      const payload = await readRpc(response, requestId)
+      if (method === 'initialize') version = payload.result?.protocolVersion
       if (payload.error) throw new Error(payload.error.message || 'MCP 调用失败')
       return payload.result
     },
-    async notify(method) {
-      await fetchImpl(server.url, {
-        method: 'POST',
+    async notify(method, params) {
+      const response = await fetchImpl(server.url, {
+        method: 'POST', redirect: 'error',
         headers: headers(),
-        body: JSON.stringify({ jsonrpc: '2.0', method }),
+        body: JSON.stringify({ jsonrpc: '2.0', method, params }),
         ...(signal ? { signal } : {}),
       })
+      await response.body?.cancel?.()
+      if (!response.ok) throw new Error('MCP 接口 ' + response.status)
     },
     async close() {},
   }
 }
 
-async function readRpc(response) {
+async function readRpc(response, id) {
   if (!response.ok) throw new Error('MCP 接口 ' + response.status)
   const type = response.headers.get('content-type') || ''
+  if (type.includes('text/event-stream') && response.body?.getReader) {
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let pending = ''
+    try {
+      for (;;) {
+        const part = await reader.read()
+        pending += decoder.decode(part.value, { stream: !part.done })
+        const events = pending.split(/\r?\n\r?\n/)
+        pending = part.done ? '' : events.pop()
+        for (const event of events) {
+          const data = event.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5)).join('\n')
+          if (!data.trim()) continue
+          const message = JSON.parse(data)
+          if (message.id === id && !message.method) return message
+        }
+        if (part.done) throw new Error('MCP 没有返回结果')
+      }
+    } finally { await reader.cancel().catch(() => {}) }
+  }
   const text = await response.text()
   if (type.includes('text/event-stream')) {
     const data = text.split('\n').map(line => line.endsWith('\r') ? line.slice(0, -1) : line).find(line => line.startsWith('data:'))
@@ -92,7 +126,10 @@ async function readRpc(response) {
 }
 
 function createStdioSession(server, spawnImpl, signal) {
-  const child = spawnImpl(server.command, server.args || [], { stdio: ['pipe', 'pipe', 'pipe'] })
+  const child = spawnImpl(server.command, server.args || [], {
+    stdio: ['pipe', 'pipe', 'ignore'], ...(server.env && { env: { ...process.env, ...server.env } }),
+  })
+  child.stdout.setEncoding?.('utf8')
   let buffer = ''
   const waiting = new Map()
   let next = 0
@@ -130,6 +167,7 @@ function createStdioSession(server, spawnImpl, signal) {
       index = buffer.indexOf('\n')
     }
   })
+  child.stdin.on?.('error', failAll)
   child.once('error', failAll)
   child.once('exit', code => {
     if (!closed && waiting.size) failAll(new Error(`MCP 进程已退出（${code ?? 'signal'}）`))
@@ -146,9 +184,9 @@ function createStdioSession(server, spawnImpl, signal) {
         child.stdin.write(payload)
       })
     },
-    async notify(method) {
+    async notify(method, params) {
       if (signal?.aborted || closed) return
-      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method }) + '\n')
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n')
     },
     async close() {
       closed = true

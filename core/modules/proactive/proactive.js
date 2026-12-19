@@ -17,21 +17,20 @@
  * 自动调度（空闲问候、事件回访）暂时移除；回访计划器 revisit.js 先保留但不接线。
  */
 import { defaultNarration } from './narration.js'
-import { createProactiveStore } from './store.js'
 
 /**
  * @param {{
  *   resources: { paths: object, spec: object, getConfig: () => object },
+ *   store: object,
  *   deliverer: { deliver: (sessionId: string, text: string) => Promise<object> },
  *   logger?: { warn?: Function, info?: Function },
  *   now?: () => number,
  * }} options
  */
-export function createProactiveService({ resources, deliverer, logger, now = Date.now }) {
+export function createProactiveService({ resources, deliverer, logger, store, now = Date.now }) {
   if (!deliverer || typeof deliverer.deliver !== 'function') {
     throw new TypeError('createProactiveService requires a deliverer')
   }
-  const store = createProactiveStore({ file: resources.paths.proactive, now })
 
   function note(message) {
     try {
@@ -139,5 +138,5 @@ export function createProactiveService({ resources, deliverer, logger, now = Dat
     store.dispose()
   }
 
-  return { registerActiveSession, send, clearUnread, inspect, dispose }
+  return { registerActiveSession, activeSessionId: () => store.activeSessionId(), send, clearUnread, inspect, dispose }
 }

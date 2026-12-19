@@ -1,6 +1,7 @@
 #import "WorkWindow.h"
 #import "WorkComposer.h"
 #import "WorkDetails.h"
+#import "WorkApplicationIcon.h"
 #import "WorkDictation.h"
 #import "WorkHostProcess.h"
 #import "WorkTerminal.h"
@@ -76,11 +77,40 @@ static BOOL ValidProviderID(id value) {
 }
 
 // Project access still uses the native chooser. The host verifies CLI signatures.
+static BOOL ValidIssueMessage(NSDictionary *body) {
+    NSDictionary *input = body[@"input"];
+    if (![input isKindOfClass:NSDictionary.class]) return NO;
+    NSString *action = input[@"action"];
+    if (![action isKindOfClass:NSString.class]) return NO;
+    BOOL thread = body[@"threadId"] != nil;
+    if (body.count != (thread ? 4 : 3) || (thread && !ValidWorkUUID(body[@"threadId"]))) return NO;
+    if ([action isEqual:@"create"] || [action isEqual:@"rename"]) {
+        if (![input[@"title"] isKindOfClass:NSString.class] || [input[@"title"] length] > 2 * CHONKYFISH_WORK_MAX_TITLE)
+            return NO;
+        if ([action isEqual:@"create"]) return input.count == 2;
+    }
+    if (![input[@"issueId"] isKindOfClass:NSNumber.class]) return NO;
+    if (thread) {
+        if ([action isEqual:@"preview"]) return input.count == 3 && ValidWorkUUID(input[@"messageId"]);
+        if ([action isEqual:@"publish"]) return ValidWorkUUID(input[@"messageId"]) &&
+            (input[@"selection"] ? input.count == 4 && [input[@"selection"] isKindOfClass:NSDictionary.class] : input.count == 3);
+        return input.count == 2 && [@[@"link", @"unlink"] containsObject:action];
+    }
+    if ([action isEqual:@"remove"] || [action isEqual:@"visuals"])
+        return input.count == 3 && [input[@"noteId"] isKindOfClass:NSNumber.class];
+    if ([action isEqual:@"rename"]) return input.count == 3;
+    if ([action isEqual:@"read"] && input[@"cursor"])
+        return input.count == 3 && ValidIdentifier(input[@"cursor"]);
+    return input.count == 2 && [@[@"read", @"delete"] containsObject:action];
+}
+
 static BOOL ValidWorkMessage(NSDictionary *body) {
     NSString *type = body[@"type"];
     if ([type isEqual:@"openCompanion"] && body.count == 1) return YES;
     if (!ValidIdentifier(body[@"requestId"])) return NO;
-    if (body.count == 2) return [@[@"snapshot", @"loadModels", @"refreshModels", @"chooseProject", @"openCompanion", @"listWorktrees"] containsObject:type];
+    if ([type isEqual:@"issues"]) return ValidIssueMessage(body);
+    if (body.count == 2) return [@[@"snapshot", @"loadModels", @"refreshModels", @"chooseProject", @"openScratch", @"openCompanion", @"listWorktrees"] containsObject:type];
+    if ([type isEqual:@"pinProject"]) return body.count == 4 && ValidWorkUUID(body[@"projectId"]) && ValidWorkFlag(body[@"pinned"]);
     if ([type isEqual:@"cleanWorktrees"]) {
         NSArray *ids = body[@"worktreeIds"];
         if (body.count != 3 || ![ids isKindOfClass:NSArray.class] || !ids.count || ids.count > CHONKYFISH_WORK_MAX_ENTRIES) return NO;
@@ -96,6 +126,8 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
     if ([type isEqual:@"loadRefs"]) return body.count == 3 && ValidWorkUUID(body[@"projectId"]);
     if ([type isEqual:@"removeProject"]) return body.count == 3 && ValidIdentifier(body[@"projectId"]);
     if ([type isEqual:@"deleteThread"]) return body.count == 3 && ValidIdentifier(body[@"threadId"]);
+    if ([type isEqual:@"renameThread"]) return body.count == 4 && ValidWorkUUID(body[@"threadId"]) &&
+        [body[@"title"] isKindOfClass:NSString.class] && [body[@"title"] length] <= 2 * CHONKYFISH_WORK_MAX_TITLE;
     if ([type isEqual:@"setSettled"]) return body.count == 4 && ValidWorkUUID(body[@"threadId"]) &&
         ValidWorkFlag(body[@"settled"]);
     if ([type isEqual:@"createThread"]) return body.count == 4 && ValidIdentifier(body[@"projectId"]) &&
@@ -134,6 +166,7 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
     if ([type isEqual:@"startTurn"]) return body.count == 5 && ValidDraft(body[@"draft"]) && [body[@"draft"] length] > 0 &&
         [body[@"inputId"] isKindOfClass:NSString.class] && [[NSUUID alloc] initWithUUIDString:body[@"inputId"]];
     if (!ValidIdentifier(body[@"turnId"])) return NO;
+    if ([type isEqual:@"markRead"]) return body.count == 4 && ValidWorkUUID(body[@"threadId"]) && ValidWorkUUID(body[@"turnId"]);
     if ([type isEqual:@"followUp"]) return body.count == 7 && ValidWorkUUID(body[@"inputId"]) &&
         ValidDraft(body[@"draft"]) && [body[@"draft"] length] && [@[@"steer",@"queue"] containsObject:body[@"mode"]];
     if ([type isEqual:@"manageFollowUp"]) return body.count == 6 && ValidWorkUUID(body[@"inputId"]) &&
@@ -220,6 +253,12 @@ static void (^NoticeHandler)(WorkNoticeKind);
     }
     __weak WorkWindowController *weakSelf = self;
     PetHostProcess *plugins = PetHostProcess.shared;
+    if ([plugins isPluginActive:@CHONKYFISH_PLUGIN_WORK_MCP]) {
+        [config.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"workMcp"];
+    }
+    if ([plugins isPluginActive:@CHONKYFISH_PLUGIN_WORK_CUA]) {
+        [config.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"workCua"];
+    }
     if ([plugins isPluginActive:@CHONKYFISH_PLUGIN_WORK_ATTACHMENTS]) {
         _attachments = [WorkComposer new];
         [config.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"workAttachments"];
@@ -230,6 +269,9 @@ static void (^NoticeHandler)(WorkNoticeKind);
     }
     if ([plugins isPluginActive:@CHONKYFISH_PLUGIN_WORK_DETAILS]) {
         [config.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"workDetails"];
+    }
+    if ([plugins isPluginActive:@CHONKYFISH_PLUGIN_WORK_CODEX] || [plugins isPluginActive:@CHONKYFISH_PLUGIN_WORK_CUA]) {
+        [config.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"workCodexAppIcon"];
     }
     BOOL inspector = [plugins isPluginActive:@CHONKYFISH_PLUGIN_WORK_INSPECTOR];
     if (inspector && [plugins isPluginActive:@CHONKYFISH_PLUGIN_WORK_TERMINAL]) {
@@ -271,6 +313,8 @@ static void (^NoticeHandler)(WorkNoticeKind);
     }
     if (_files || _browser || _terminals) [config.userContentController addScriptMessageHandlerWithReply:self
         contentWorld:WKContentWorld.pageWorld name:@"workTabMenu"];
+    [config.userContentController addScriptMessageHandlerWithReply:self
+        contentWorld:WKContentWorld.pageWorld name:@"workThreadMenu"];
     if (_files || _browser) [config.userContentController addScriptMessageHandler:self
         contentWorld:WKContentWorld.defaultClientWorld name:@"workLink"];
     _host = [[WorkHostProcess alloc] initWithReply:^(NSDictionary *reply) { [weakSelf receiveFromHost:reply]; }];
@@ -310,7 +354,8 @@ static void (^NoticeHandler)(WorkNoticeKind);
         "const a = e.target.closest?.('a[href],button[data-preview-href],button[data-external-href]');"
         "if (!a || a.target || a.hasAttribute('download')) return;"
         "const external = a.matches('#inspector button[data-external-href]');"
-        "if (!external && !a.closest('#messages,#agentFeed,#changes,#approvals')) return;"
+        "if (!external && !a.closest('#messages,#agentFeed,#changes,#approvals,"
+        "#issuePage .issue-note .chat-markdown,dialog.issue-dialog .chat-markdown')) return;"
         "const href = external ? a.dataset.externalHref : a.dataset.previewHref || a.getAttribute('href');"
         "if (!/^(?:https?|file):\\/\\//i.test(href)) return;"
         "e.preventDefault();"
@@ -377,7 +422,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
     _window.delegate = nil;
     [_browser reset];
     [_terminals reset];
-    for (NSString *name in @[@"workTerminal", @"workTabMenu", @"workFiles", @"workBrowser", @"workAutomation", @"workAttachments", @"workDictation", @"workDetails"])
+    for (NSString *name in @[@"workMcp", @"workCua", @"workCodexAppIcon", @"workTerminal", @"workTabMenu", @"workThreadMenu", @"workFiles", @"workBrowser", @"workAutomation", @"workAttachments", @"workDictation", @"workDetails"])
         [_web.configuration.userContentController removeScriptMessageHandlerForName:name];
     [_visuals reset];
     [_web.configuration.userContentController removeScriptMessageHandlerForName:@"workVisual"];
@@ -570,7 +615,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
     NSMutableArray *roots = [NSMutableArray array];
     for (NSDictionary *project in _projects) {
         if (![project[@"id"] isEqual:selection[@"projectId"]] || ![project[@"unavailable"] isEqual:@NO]) continue;
-        if (project[@"path"]) [roots addObject:project[@"path"]];
+        if (project[@"path"] && ![project[@"scratch"] boolValue]) [roots addObject:project[@"path"]];
         // A checkout awaiting its first turn has a JSON null path.
         NSString *tree = thread[@"worktreePath"];
         if ([thread[@"projectId"] isEqual:project[@"id"]] && [thread[@"worktreeUnavailable"] isEqual:@NO] &&
@@ -600,6 +645,63 @@ static void (^NoticeHandler)(WorkNoticeKind);
                       inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
 }
 
+// Use the existing settings owner. Never expose its port or a general HTTP client to work.html.
+- (void)mcpRequest:(NSDictionary *)body reply:(void (^)(id, NSString *))reply {
+    NSDictionary *routes = CHONKYFISH_WORK_MCP_ROUTES;
+    NSArray *route = routes[body[@"action"]];
+    NSDictionary *input = body[@"input"];
+    NSInteger port = PetHostProcess.shared.currentPort;
+    if (!route || !port || ![input isKindOfClass:NSDictionary.class] || ![NSJSONSerialization isValidJSONObject:input]) {
+        reply(nil, @"无效的 MCP 设置请求");
+        return;
+    }
+    NSString *url = [NSString stringWithFormat:@"http://127.0.0.1:%ld%@", (long)port, route[1]];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+    request.HTTPMethod = route[0];
+    request.timeoutInterval = CHONKYFISH_MCP_SETTINGS_TIMEOUT;
+    if (![route[0] isEqual:@"GET"]) {
+        NSData *data = [NSJSONSerialization dataWithJSONObject:input options:0 error:nil];
+        if (!data || data.length > CHONKYFISH_MCP_REQUEST_BYTES) { reply(nil, @"MCP 配置过大"); return; }
+        request.HTTPBody = data;
+        [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    }
+    [[[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        id result = !error && data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (port == PetHostProcess.shared.currentPort && [result isKindOfClass:NSDictionary.class]) reply(result, nil);
+            else reply(nil, @"MCP 服务管理暂不可用");
+        });
+    }] resume];
+}
+
+- (void)cuaRequest:(NSDictionary *)body reply:(void (^)(id, NSString *))reply {
+    NSDictionary *routes = CHONKYFISH_WORK_CUA_ROUTES;
+    NSArray *route = routes[body[@"action"]];
+    NSDictionary *input = body[@"input"];
+    NSInteger port = PetHostProcess.shared.currentPort;
+    if (!route || !port || ![input isKindOfClass:NSDictionary.class] || ![NSJSONSerialization isValidJSONObject:input]) {
+        reply(nil, @"无效的桌面操控设置请求");
+        return;
+    }
+    NSString *url = [NSString stringWithFormat:@"http://127.0.0.1:%ld%@", (long)port, route[1]];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+    request.HTTPMethod = route[0];
+    request.timeoutInterval = CHONKYFISH_CUA_SETTINGS_TIMEOUT;
+    if (![route[0] isEqual:@"GET"]) {
+        NSData *data = [NSJSONSerialization dataWithJSONObject:input options:0 error:nil];
+        if (!data || data.length > CHONKYFISH_CUA_REQUEST_BYTES) { reply(nil, @"桌面操控配置过大"); return; }
+        request.HTTPBody = data;
+        [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    }
+    [[[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        id result = !error && data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (port == PetHostProcess.shared.currentPort && [result isKindOfClass:NSDictionary.class]) reply(result, nil);
+            else reply(nil, @"桌面操控服务管理暂不可用");
+        });
+    }] resume];
+}
+
 // Files and network pages share a tab strip, never a WebKit configuration.
 // This handler is installed on the trusted workbench document only.
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message
@@ -612,13 +714,26 @@ static void (^NoticeHandler)(WorkNoticeKind);
         reply(nil, @"工作台已断开。");
         return;
     }
-    if ([message.name isEqual:@"workDetails"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_DETAILS] &&
+    if ([message.name isEqual:@"workMcp"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_MCP] &&
+        self.isForeground) {
+        [self mcpRequest:body reply:reply];
+    } else if ([message.name isEqual:@"workCua"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_CUA] &&
+        self.isForeground) {
+        [self cuaRequest:body reply:reply];
+    } else if ([message.name isEqual:@"workCodexAppIcon"] && [body[@"action"] isEqual:@"icon"] &&
+        ([PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_CODEX] ||
+         [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_CUA])) {
+        reply(WorkComputerApplication(body), nil);
+    } else if ([message.name isEqual:@"workDetails"] && [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_DETAILS] &&
         (self.isForeground || [body[@"action"] isEqual:@"settings"])) {
         [WorkDetails handle:body directory:self.workLinkRoots.lastObject reply:reply];
     } else if ([message.name isEqual:@"workAttachments"] && _attachments && self.isForeground) {
         [_attachments handle:body window:_window roots:self.workLinkRoots reply:reply];
     } else if ([message.name isEqual:@"workDictation"] && _dictation && (self.isForeground || ![body[@"action"] isEqual:@"start"])) {
         [_dictation handle:body web:_web reply:reply];
+    } else if ([message.name isEqual:@"workThreadMenu"] && self.isForeground) {
+        WorkTabMenu *menu = [WorkTabMenu menuFor:@{@"items":@[@"rename"], @"disabled":@[]}];
+        reply([menu choose:body inView:_web], nil);
     } else if ([message.name isEqual:@"workTabMenu"] && self.isForeground) {
         reply([[WorkTabMenu menuFor:body] choose:body inView:_web], nil);
     } else if ([message.name isEqual:@"workTerminal"] && _terminals &&
@@ -667,6 +782,22 @@ static void (^NoticeHandler)(WorkNoticeKind);
     }
     BOOL scan = [type isEqual:@"listWorktrees"], clean = [type isEqual:@"cleanWorktrees"];
     BOOL readDetails = NO;
+    if ([type isEqual:@"markRead"]) {
+        NSDictionary *selected = [NSUserDefaults.standardUserDefaults dictionaryForKey:LastWorkSelection];
+        if (![selected[@"threadId"] isEqual:body[@"threadId"]]) {
+            [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"会话已切换。"}];
+            return;
+        }
+    }
+    if ([type isEqual:@"issues"]) {
+        NSString *thread = body[@"threadId"];
+        NSDictionary *selected = [NSUserDefaults.standardUserDefaults dictionaryForKey:LastWorkSelection];
+        if (![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_ISSUES] ||
+            (thread && (![selected[@"threadId"] isEqual:thread] || ![self thread:thread]))) {
+            [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"会话已切换或议题插件未启用。"}];
+            return;
+        }
+    }
     if ([type isEqual:@"threadDetails"]) {
         NSDictionary *selected = [NSUserDefaults.standardUserDefaults dictionaryForKey:LastWorkSelection];
         if (![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_DETAILS] ||
@@ -720,6 +851,11 @@ static void (^NoticeHandler)(WorkNoticeKind);
     } else if (remove || [type isEqual:@"deleteThread"]) {
         body = [self confirmedRemoval:body];
         allowed = body != nil;
+    } else if ([type isEqual:@"renameThread"]) {
+        if ([self thread:body[@"threadId"]][@"isDraft"] != (__bridge id)kCFBooleanFalse) {
+            [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"会话已不存在或尚未发送。"}];
+            return;
+        }
     } else if ([type isEqual:@"setSettled"]) {
         NSDictionary *thread = [self thread:body[@"threadId"]];
         if (thread[@"isDraft"] != (__bridge id)kCFBooleanFalse || !ValidWorkUUID(thread[@"turnId"]) ||

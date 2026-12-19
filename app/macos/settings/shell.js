@@ -7,6 +7,8 @@ const paths = {
   appearance: '<path d="M12 22a10 10 0 1 1 10-10c0 3-2 4-4.5 4H14a2 2 0 0 0-2 3c1 1 2 3 0 3Z"/><circle cx="6" cy="12" r=".7"/><circle cx="9" cy="7" r=".7"/><circle cx="14" cy="6" r=".7"/><circle cx="18" cy="10" r=".7"/>',
   chat: '<path d="M21 15a3 3 0 0 1-3 3H7l-4 3V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3ZM7 8h10M7 13h6"/>',
   providers: '<rect x="3" y="7" width="18" height="14" rx="4"/><path d="M12 7V3H8M8 12v3m8-3v3M3 14H1m22 0h-2"/>',
+  mcp: '<path d="M9 6v7m6-7v7M6 10h12v4a6 6 0 0 1-12 0v-4ZM12 20v2M9 2v4M15 2v4"/>',
+  cua: '<rect x="3" y="4" width="18" height="12" rx="2.2"/><path d="M8 20h8M12 16v4"/><path d="m10.5 8 4.8 2.4-2.1.7-.7 2.1Z"/>',
   worktrees: '<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M6 8v8M6 9c0 5 12 1 12 7"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
 }
@@ -16,6 +18,8 @@ const sections = [
   ['appearance', '外观', '主题 皮肤 背景 壁纸 图片 深色 浅色 系统 配色 透明度 玻璃 模糊 遮罩 材质 导入 导出'],
   ['chat', '聊天', '插话 运行中 按键 Enter 发送 排队 下一轮'],
   ['providers', '智能体提供方', '智能体 Codex Antigravity agy Cursor Grok DSH DeepSeek CLI 登录 认证 账号 模型 环境变量 启动参数 运行环境 用量 配额 后台检查 CODEX_HOME API 密钥'],
+  ['mcp', 'MCP 服务', '工具 接入 外部连接 HTTP stdio Google 导入 JSON'],
+  ['cua', '桌面操控', 'Cua cua-driver 桌面 辅助功能 录屏 无障碍 自动化'],
   ['worktrees', '工作树', 'Git Worktree 清理 分支 项目 目录'],
 ]
 

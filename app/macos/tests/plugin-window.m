@@ -27,7 +27,11 @@ static int prompts = 0, notices = 0;
 @end
 
 #define NSAlert TestAlert
+#define NSWindow SilentWindow
+#define NSApp ((NSApplication *)nil)
 #import "PetMenu.m"
+#undef NSApp
+#undef NSWindow
 #undef NSAlert
 
 @interface SilentPanel : NSPanel
@@ -96,6 +100,22 @@ static int runTest(PetHostProcess *host, BOOL restart) {
         [delegate unloadContributions];
         REQUIRE(![avatar valueForKey:@"pointer"]);
         REQUIRE(![avatar valueForKey:@"playback"]);
+        // Quitting with the panel open must auto-restore it on next launch.
+        REQUIRE(PetShouldRestorePanelOnLaunch());
+        [delegate onHostReady:nil];
+        REQUIRE(HomeWindow && CompanionWeb && HomeWindow.contentView == CompanionWeb &&
+            ((SilentWindow *)HomeWindow).frontRequests == 1);
+        // Closing the panel manually before quit must keep next launch on the pet only.
+        [HomeWindow close];
+        REQUIRE(!PetShouldRestorePanelOnLaunch());
+        [delegate unloadContributions];
+        [delegate onHostReady:nil];
+        REQUIRE(!HomeWindow && !CompanionWeb);
+        // Upgrade fallback: existing PanelShowsWork without PanelOpenOnLaunch still restores.
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:LastPanelOpen];
+        REQUIRE(PetShouldRestorePanelOnLaunch());
+        [NSUserDefaults.standardUserDefaults setBool:NO forKey:LastPanelOpen];
+        [delegate unloadContributions];
         NSLog(@"PASS real restart activates only requested avatar, no chat or sleep; timers released.");
         return 0;
     }

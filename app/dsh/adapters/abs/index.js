@@ -1,4 +1,4 @@
-import { createAbsStore } from '../../../../core/modules/abs/store.js'
+import { createAbsStore } from '../../../shared/storage/abs/store.js'
 import { createAbsHost } from './host.js'
 import { createAbsService } from '../../../../core/modules/abs/service.js'
 import { createAbsHttpHandler } from './http.js'

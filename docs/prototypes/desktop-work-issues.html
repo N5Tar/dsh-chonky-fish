@@ -1,0 +1,1649 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>大肥鱼 · 工作台议题交互原型</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --foreground: light-dark(#14263f, #ecedf2);
+      --background: light-dark(white, #18191c);
+      --popover: light-dark(white, #26272b);
+      --border: color-mix(in srgb, var(--foreground) 13%, transparent);
+      --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', system-ui, sans-serif;
+      --font-mono: ui-monospace, monospace;
+    }
+    body {
+      margin: 0;
+      background: var(--background);
+      color: var(--foreground);
+    }
+    #app {
+      max-width: 1040px;
+      margin: clamp(4px, 5vw, 68px) auto 0;
+    }
+    @media (max-width: 570px) {
+      #app {
+        margin: 0;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+    #app {
+      --blue: light-dark(#245fae, #96c0ff);
+      --soft: color-mix(in srgb, var(--blue) 12%, transparent);
+      --sub: color-mix(in srgb, var(--foreground) 65%, transparent);
+      --wash: color-mix(in srgb, var(--foreground) 4%, transparent);
+      font: 14px/1.6 var(--font-sans);
+      color: var(--foreground);
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: clamp(194px, 30%, 246px) minmax(0, 1fr);
+      border-block: 1px solid var(--border);
+    }
+    aside {
+      background: var(--wash);
+      border-right: 1px solid var(--border);
+      padding: 10px 8px;
+    }
+    button,
+    input,
+    textarea {
+      background: none;
+      border: 0;
+      font: inherit;
+      color: inherit;
+    }
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+      padding: 5px 7px;
+      font-size: 13px;
+      border-radius: 7px;
+      min-width: 0;
+      line-height: 1.5;
+    }
+    button:hover {
+      background: var(--wash);
+    }
+    button:focus-visible,
+    input:focus-visible {
+      outline: 2px solid var(--blue);
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    svg {
+      width: 15px;
+      height: 15px;
+      stroke-width: 1.8;
+      flex: none;
+    }
+    small,
+    .sm {
+      font-size: 12px;
+      color: var(--sub);
+    }
+    .f {
+      display: flex;
+      gap: 7px;
+      align-items: center;
+    }
+    .fill {
+      flex: 1;
+      min-width: 0;
+    }
+    .end {
+      margin-left: auto;
+    }
+    .trim {
+      display: block;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .row {
+      justify-content: flex-start;
+      width: 100%;
+      text-align: left;
+    }
+    .head {
+      font-weight: 620;
+      min-height: 32px;
+    }
+    .head svg {
+      width: 16px;
+      height: 16px;
+    }
+    aside .head {
+      padding: 2px 8px 6px;
+      margin-bottom: 6px;
+    }
+    .thread {
+      display: block;
+      padding: 8px 9px;
+      margin-bottom: 4px;
+    }
+    .thread .name {
+      margin-top: 4px;
+      font-size: 13.5px;
+    }
+    .thread small {
+      font-size: 11.5px;
+    }
+    .tag {
+      font: 600 10px/16px var(--font-mono);
+      padding: 0 3px;
+      background: var(--soft);
+      border-radius: 4px;
+      color: var(--blue);
+    }
+    .blue,
+    .num {
+      color: var(--blue);
+    }
+    .num {
+      font: 550 12px/1.5 var(--font-mono);
+    }
+    .selected,
+    .selected:hover {
+      background: var(--soft);
+    }
+    .selected .name {
+      font-weight: 550;
+    }
+    .label {
+      font-weight: 550;
+      font-size: 12px;
+      color: var(--sub);
+      padding: 7px;
+    }
+    .label svg {
+      width: 13px;
+    }
+    aside section {
+      border-top: 1px solid var(--border);
+      margin-top: 5px;
+      padding-top: 5px;
+    }
+    .group {
+      font-weight: 550;
+    }
+    main {
+      display: flex;
+      flex-direction: column;
+      padding: 10px 20px 17px;
+      min-height: 456px;
+      gap: 15px;
+      position: relative;
+      min-width: 0;
+    }
+    .bar {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    .question {
+      align-self: flex-end;
+      background: var(--wash);
+      padding: 9px 13px;
+      border-radius: 13px 13px 3px 13px;
+      font-size: 13px;
+      max-width: 94%;
+    }
+    .answer {
+      white-space: pre-wrap;
+      font-size: 14px;
+      line-height: 1.8;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .answer::selection {
+      background: var(--soft);
+      color: var(--foreground);
+    }
+    .bottom {
+      display: flex;
+      gap: 4px;
+      margin-top: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .compose {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 9px 10px;
+      margin-top: auto;
+    }
+    .compose:focus-within {
+      border-color: var(--blue);
+    }
+    textarea {
+      resize: none;
+      width: 100%;
+      outline: 0;
+      display: block;
+      padding: 4px;
+      font-size: 13px;
+      min-height: 57px;
+    }
+    .primary {
+      background: var(--blue);
+      color: light-dark(white, #142338);
+      font-size: 12px;
+      font-weight: 550;
+      padding: 6px 11px;
+    }
+    .primary:hover {
+      background: color-mix(in srgb, var(--blue) 88%, var(--foreground));
+    }
+    .send {
+      border-radius: 50%;
+      width: 29px;
+      height: 29px;
+      padding: 0;
+    }
+    .modal {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: color-mix(in srgb, var(--background) 70%, transparent);
+      z-index: 4;
+      padding: 12px;
+    }
+    .panel {
+      background: var(--popover);
+      color: var(--foreground);
+      padding: 14px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      width: 100%;
+      max-width: 390px;
+      box-shadow: 0 8px 40px #0002;
+      max-height: 99%;
+      overflow: auto;
+    }
+    .panel .head {
+      margin-bottom: 6px;
+    }
+    .panel .row {
+      padding: 9px 6px;
+    }
+    .panel input {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      width: 100%;
+      font-size: 13px;
+    }
+    .panel .actions {
+      margin-top: 14px;
+      justify-content: flex-end;
+    }
+    .preview {
+      padding: 10px 12px;
+      background: var(--wash);
+      font-size: 13px;
+      border-radius: 7px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      max-height: 145px;
+      overflow: auto;
+      margin: 7px 0;
+    }
+    .foot {
+      font-size: 12px;
+      color: var(--sub);
+      padding-top: 7px;
+    }
+    .foot button {
+      flex: none;
+    }
+    .quote {
+      display: inline-flex;
+      align-items: center;
+      background: var(--soft);
+      color: var(--blue);
+      border-radius: 7px;
+      max-width: 100%;
+    }
+    .quote button {
+      font-size: 12px;
+    }
+    .refmenu {
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 7px;
+    }
+    .refmenu:empty {
+      display: none;
+    }
+    #sel {
+      position: absolute;
+      display: none;
+      z-index: 2;
+      background: var(--popover);
+      color: var(--blue);
+      border: 1px solid var(--border);
+      box-shadow: 0 4px 14px #0002;
+    }
+    .muted {
+      color: var(--sub);
+    }
+    .mobile {
+      display: none;
+    }
+    details {
+      font-size: 13px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    summary {
+      color: var(--blue);
+      cursor: pointer;
+    }
+    .prev {
+      max-height: 170px;
+      overflow: auto;
+    }
+    .status {
+      font-size: 12px;
+      color: var(--blue);
+    }
+    .hist {
+      margin-top: 3px;
+    }
+    .newtitle {
+      padding: 9px 2px;
+    }
+    .toast {
+      font-size: 12px;
+      color: var(--blue);
+      margin-top: 4px;
+    }
+    @media (max-width: 570px) {
+      .layout {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      aside {
+        border: 0;
+        border-bottom: 1px solid var(--border);
+        padding: 4px;
+      }
+      aside .head {
+        margin: 0;
+        padding: 2px 6px;
+      }
+      .mobile {
+        display: inline-flex;
+      }
+      .collapsed .list {
+        display: none;
+      }
+      main {
+        padding: 10px 5px;
+        gap: 12px;
+        min-height: 420px;
+      }
+      .foot {
+        font-size: 11px;
+      }
+      .answer {
+        font-size: 13px;
+      }
+      .panel {
+        padding: 12px;
+      }
+      .modal {
+        padding: 6px;
+      }
+      .compose {
+        padding: 7px;
+      }
+      .bar {
+        font-size: 13px;
+      }
+      .list {
+        max-height: 300px;
+        overflow: auto;
+      }
+      .foot button {
+        padding-inline: 2px;
+      }
+    }
+    .page {
+      padding: 18px 23px;
+      gap: 0;
+    }
+    .page h1 {
+      font-size: 21px;
+      line-height: 1.4;
+      letter-spacing: -0.4px;
+      margin: 13px 0 18px;
+      overflow-wrap: anywhere;
+    }
+    .path {
+      gap: 6px;
+    }
+    .page h3 {
+      font-size: 14px;
+      font-weight: 620;
+      line-height: 1.5;
+      margin: 0 0 12px;
+    }
+    .page h3 small {
+      font-weight: 400;
+      margin-left: 4px;
+    }
+    .note {
+      container-type: inline-size;
+    }
+    .note + .note {
+      margin-top: 26px;
+      border-top: 1px solid color-mix(in srgb, var(--foreground) 21%, transparent);
+      padding-top: 20px;
+    }
+    .words {
+      font-size: 13.5px;
+      line-height: 1.75;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .note-head {
+      gap: 9px;
+      min-height: 32px;
+      margin-bottom: 12px;
+      padding: 6px 12px 6px 8px;
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--popover) 60%, var(--soft));
+      box-shadow: inset 0 0 0 1px var(--border);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .note-kind {
+      display: flex;
+      padding: 6px;
+      border-radius: 8px;
+      color: var(--blue);
+      background: var(--soft);
+    }
+    .note-kind svg {
+      width: 16px;
+      height: 16px;
+    }
+    .note .source {
+      display: flex;
+      align-items: center;
+      min-width: 0;
+      gap: 4px;
+      padding: 4px;
+      margin-inline: -4px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--foreground);
+    }
+    .note button.source:hover {
+      color: var(--blue);
+      background: var(--soft);
+    }
+    .source svg {
+      width: 14px;
+      height: 14px;
+      color: var(--sub);
+    }
+    .note-project {
+      max-width: 32%;
+    }
+    .note-head time {
+      flex: none;
+      margin-left: auto;
+      font-variant-numeric: tabular-nums;
+    }
+    .note-head .rm {
+      flex: none;
+      margin-right: -5px;
+      padding: 5px;
+    }
+    .note-head .rm:hover {
+      color: light-dark(#bd3030, #ff8888);
+      background: color-mix(in srgb, currentColor 10%, transparent);
+    }
+    @container (max-width: 460px) {
+      .note-project { display: none; }
+      .note-head { gap: 7px; }
+    }
+    .linked {
+      border-top: 1px solid var(--border);
+      padding-top: 15px;
+      margin-top: 4px;
+    }
+    .threadlink {
+      padding: 10px 2px;
+      gap: 9px;
+      border-radius: 4px;
+    }
+    .threadlink svg {
+      color: var(--sub);
+    }
+    .threadlink + .threadlink {
+      border-top: 1px solid var(--border);
+    }
+    .threadlink:hover,
+    .threadlink:hover svg {
+      color: var(--blue);
+    }
+    .threadlink .end {
+      white-space: nowrap;
+    }
+    .env {
+      margin-top: 4px;
+    }
+    .env svg {
+      width: 13px;
+      height: 13px;
+    }
+    .group {
+      padding: 8px;
+    }
+    .group .trim {
+      font-weight: 500;
+    }
+    .thread .name {
+      margin-top: 3px;
+    }
+    .thread {
+      padding-block: 7px;
+    }
+    .path .end {
+      padding: 4px;
+    }
+    .page .modal {
+      align-items: center;
+    }
+    aside section {
+      margin-top: 7px;
+    }
+    .list {
+      max-height: 550px;
+      overflow: auto;
+      scrollbar-width: thin;
+    }
+    @media (max-width: 570px) {
+      .page {
+        padding: 14px 6px;
+      }
+      .list {
+        max-height: 295px;
+      }
+      .page h1 {
+        margin: 8px 0 14px;
+      }
+    }
+    .bindbtn {
+      padding: 6px 10px;
+    }
+    .bindpill {
+      gap: 0;
+      border-radius: 7px;
+      background: var(--soft);
+    }
+    .bindpill button {
+      min-width: 0;
+      padding: 5px 7px;
+    }
+    .bindpill button.toggle {
+      flex: none;
+      border-left: 1px solid var(--border);
+      border-radius: 0 7px 7px 0;
+    }
+    .hint {
+      margin: 3px 0 11px;
+    }
+    .cut {
+      margin-top: 6px;
+      border-top: 1px solid var(--border);
+    }
+    .bottom button {
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      color: var(--sub);
+    }
+    .bottom button:hover {
+      color: var(--foreground);
+      background: var(--wash);
+    }
+    .sample-chart {
+      margin: 0 0 8px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      white-space: normal;
+    }
+    .sample-chart meter {
+      flex: 1;
+      min-width: 0;
+    }
+    .modal .head .end {
+      flex: none;
+    }
+    .panel .end {
+      white-space: nowrap;
+    }
+    .modal {
+      background: color-mix(in srgb, var(--background) 62%, transparent);
+    }
+    .panel .row:hover {
+      background: var(--soft);
+    }
+    .panel .row .sm {
+      flex: none;
+    }
+    .bindpill .num {
+      flex: none;
+    }
+    #sel {
+      white-space: nowrap;
+    }
+    .toast {
+      overflow-wrap: anywhere;
+    }
+    .float {
+      position: absolute;
+      right: 20px;
+      top: 46px;
+      width: min(264px, calc(100% - 18px));
+      z-index: 6;
+      background: var(--popover);
+      color: var(--foreground);
+      border: 1px solid color-mix(in srgb, var(--foreground) 13%, transparent);
+      padding: 6px;
+      border-radius: 13px;
+      box-shadow:
+        0 10px 32px #0002,
+        0 2px 5px #0001;
+      font-size: 13px;
+      max-height: 360px;
+      overflow: auto;
+    }
+    .float .row {
+      padding: 8px 10px;
+      gap: 9px;
+      font-size: 13px;
+    }
+    .float .row > svg {
+      color: var(--sub);
+    }
+    .float .summary {
+      display: flex;
+      align-items: center;
+      padding: 9px 10px;
+    }
+    .sum {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+    .sum .f {
+      font-weight: 600;
+      min-width: 0;
+      font-size: 14px;
+    }
+    .sum small {
+      font-weight: 400;
+    }
+    .float hr {
+      border: 0;
+      border-top: 1px solid var(--border);
+      margin: 4px 5px;
+    }
+    .float .mutedlabel {
+      padding: 7px 9px 4px;
+      font-size: 12px;
+      color: var(--sub);
+      font-weight: 550;
+    }
+    .float .paneltop {
+      display: flex;
+      align-items: center;
+      font-weight: 550;
+      gap: 5px;
+      margin-bottom: 6px;
+    }
+    .float .paneltop button {
+      padding: 6px;
+    }
+    .float .nameinput {
+      background: var(--wash);
+      padding: 6px 9px;
+      border: 1px solid var(--border);
+      width: 100%;
+      border-radius: 6px;
+    }
+    .float .newform {
+      padding: 1px 6px 6px;
+    }
+    .float .newform .f {
+      margin-top: 10px;
+    }
+    .float .row:hover {
+      background: var(--soft);
+      color: var(--blue);
+    }
+    .float button:hover svg {
+      color: inherit;
+    }
+    .bindpill .toggle[aria-expanded='true'] {
+      background: var(--soft);
+    }
+    .toggle[aria-expanded='true'] svg {
+      transform: rotate(180deg);
+    }
+    .float .row .end {
+      margin-left: auto;
+    }
+    .float .warn {
+      color: var(--sub);
+      font-size: 12px;
+      margin: 0 8px 9px;
+      overflow-wrap: anywhere;
+    }
+    .float .warn strong {
+      color: var(--foreground);
+    }
+    .float .f.actions {
+      justify-content: flex-end;
+      margin: 6px;
+    }
+    .float .warnhead {
+      margin: 6px 8px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .float .sum .num {
+      font-size: 13px;
+    }
+    .float .num {
+      flex: none;
+    }
+    .float .row .trim {
+      flex: initial;
+    }
+    .float .summary .f .trim {
+      flex: auto;
+    }
+    .float .sum small {
+      white-space: nowrap;
+    }
+    @media (max-width: 570px) {
+      .float {
+        right: 5px;
+        top: 45px;
+      }
+    }
+    .chat {
+      gap: 0;
+      padding: 0;
+      min-height: 506px;
+    }
+    .chat > .bar {
+      height: 46px;
+      min-height: 46px;
+      padding: 0 20px;
+      line-height: 20px;
+    }
+    .chatbody {
+      position: relative;
+      min-width: 0;
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      min-height: 0;
+      isolation: isolate;
+    }
+    .flow {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      flex: 1 1 auto;
+      max-height: 386px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      padding: 66px 20px 18px;
+    }
+    .chat > .compose {
+      margin: 9px 20px 17px;
+    }
+    .issuefloat {
+      position: absolute;
+      left: 12px;
+      top: 12px;
+      z-index: 3;
+      max-width: min(280px, 100% - 24px);
+      overflow: hidden;
+      padding: 4px;
+      border-radius: 16px;
+      background: color-mix(in srgb, var(--popover) 84%, transparent);
+      backdrop-filter: blur(32px) saturate(1.25);
+      -webkit-backdrop-filter: blur(32px) saturate(1.25);
+      box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--foreground) 12%, transparent),
+        0 3px 10px #0000000d;
+    }
+    .issuefloat .bindpill {
+      background: transparent;
+      max-width: 100%;
+      gap: 0;
+    }
+    .issuefloat .bindpill button,
+    .issuefloat .bindbtn {
+      flex: initial;
+      min-height: 32px;
+      border-radius: 11px;
+      padding: 5px 10px;
+      font-size: 13px;
+      font-weight: 550;
+    }
+    .issuefloat .bindpill .num {
+      font: inherit;
+    }
+    .issuefloat .bindpill .toggle {
+      border: 0;
+      flex-shrink: 0;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      color: var(--sub);
+    }
+    .issuefloat .bindpill button:hover,
+    .issuefloat .bindbtn:hover {
+      background: var(--soft);
+    }
+    .issuefloat .bindbtn {
+      background: none;
+    }
+    .issuefloat .bindpill .toggle svg {
+      width: 16px;
+      height: 16px;
+    }
+    .chatbody .float {
+      inset: 60px auto auto 12px;
+      border-radius: 15px;
+      width: min(259px, 100% - 24px);
+      max-height: calc(100% - 68px);
+    }
+    .chatbody .question {
+      flex: none;
+    }
+    .chatbody .prev {
+      max-height: none;
+      flex: none;
+    }
+    .chatbody .flow > div {
+      flex-shrink: 0;
+    }
+    .chat > .modal {
+      z-index: 10;
+    }
+    @media (max-width: 570px) {
+      .chat > .bar {
+        padding: 0 12px;
+      }
+      .chat .flow {
+        padding-inline: 12px;
+      }
+      .chat > .compose {
+        margin: 9px 12px 14px;
+      }
+      .chat {
+        min-height: 512px;
+      }
+      .flow {
+        max-height: 385px;
+      }
+      .chatbody .float {
+        max-height: calc(100% - 64px);
+      }
+    }
+  </style>
+  <div id="app"></div>
+  <script>
+    // Icons from lucide-react. License below.
+    const I = {
+      ChevronDown:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>',
+      ChevronRight:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>',
+      BriefcaseBusiness:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-briefcase-business" aria-hidden="true"><path d="M12 12h.01"></path><path d="M16 6V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"></path><path d="M22 13a18.15 18.15 0 0 1-20 0"></path><rect width="20" height="14" x="2" y="6" rx="2"></rect></svg>',
+      MessageSquare:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-message-square" aria-hidden="true"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"></path></svg>',
+      Laptop:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-laptop" aria-hidden="true"><path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z"></path><path d="M20.054 15.987H3.946"></path></svg>',
+      Plus: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>',
+      Pencil:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-pencil" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"></path><path d="m15 5 4 4"></path></svg>',
+      ArrowLeft:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-left" aria-hidden="true"><path d="m12 19-7-7 7-7"></path><path d="M19 12H5"></path></svg>',
+      RotateCcw:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-rotate-ccw" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></svg>',
+      X: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>',
+      Link2:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-link2 lucide-link-2" aria-hidden="true"><path d="M9 17H7A5 5 0 0 1 7 7h2"></path><path d="M15 7h2a5 5 0 1 1 0 10h-2"></path><line x1="8" x2="16" y1="12" y2="12"></line></svg>',
+      Check:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>',
+      CircleDashed:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-circle-dashed" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"></path><path d="M13.9 21.818a10 10 0 0 1-3.8 0"></path><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"></path><path d="M2.182 13.9a10 10 0 0 1 0-3.8"></path><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"></path><path d="M21.818 10.1a10 10 0 0 1 0 3.8"></path><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"></path><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"></path></svg>',
+      Hash: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-hash" aria-hidden="true"><line x1="4" x2="20" y1="9" y2="9"></line><line x1="4" x2="20" y1="15" y2="15"></line><line x1="10" x2="8" y1="3" y2="21"></line><line x1="16" x2="14" y1="3" y2="21"></line></svg>',
+      ArrowUp:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up" aria-hidden="true"><path d="m5 12 7-7 7 7"></path><path d="M12 19V5"></path></svg>',
+      TextQuote:
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 5H3M21 12H8M21 19H8M3 12v7"/></svg>',
+      Trash2:
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6M14 11v6M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+      BookmarkPlus:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-bookmark-plus" aria-hidden="true"><path d="M12 7v6"></path><path d="M15 10H9"></path><path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z"></path></svg>',
+      ArrowUpRight:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right" aria-hidden="true"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg>',
+      Unlink:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-unlink" aria-hidden="true"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"></path><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"></path><line x1="8" x2="8" y1="2" y2="5"></line><line x1="2" x2="5" y1="8" y2="8"></line><line x1="16" x2="16" y1="19" y2="22"></line><line x1="19" x2="22" y1="16" y2="16"></line></svg>',
+      ArrowLeftRight:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-left-right" aria-hidden="true"><path d="M8 3 4 7l4 4"></path><path d="M4 7h16"></path><path d="m16 21 4-4-4-4"></path><path d="M20 17H4"></path></svg>',
+    }
+    const $ = (id) => document.getElementById(id),
+      esc = (s) =>
+        String(s ?? '')
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+    const b = (a, l, c = '', tip = '') =>
+        '<button data-a="' +
+        a +
+        '" class="' +
+        c +
+        '" ' +
+        (tip ? 'aria-label="' + tip + '" title="' + tip + '"' : '') +
+        '>' +
+        l +
+        '</button>',
+      n = (id) => '<span class=num>#' + id + '</span>',
+      tr = (s) => '<span class="trim">' + esc(s) + '</span>'
+    // A local sample stands in for the workbench's sandboxed interactive page.
+    const chart = (note) => note.chart
+      ? '<details open class=sample-chart><summary>查询分布 · 示例</summary>' +
+        note.chart.map(([label, count]) => '<div class=f>' + esc(label) +
+          '<meter max="100" value="' + count + '"></meter>' + count + ' 条</div>').join('') +
+        '</details>'
+      : ''
+    const noteBody = (note) => chart(note) + esc(note.text)
+    const lookup = (id) => '议题 #' + id + ' · 本轮按需查询最新正文\n"$CHONKYFISH_ISSUE" read ' + id +
+      '\n若返回 next，追加它的值继续读取。'
+    // Demo state lives only in this page. Reset or reload to restore the sample.
+    let page = true,
+      running = true,
+      threads,
+      topics,
+      at,
+      popup,
+      expanded,
+      fold,
+      proposed,
+      chosen,
+      focusId,
+      info
+    let target, linkCreate
+    function reset() {
+      page = false
+      target = null
+      linkCreate = false
+      running = true
+      threads = [
+        {
+          title: '确定验收标准',
+          q: '这次搜索性能测试，怎么算通过？',
+          a: '先确认搜索结果与基线完全一致，再比较速度。\n\n每个方案连续跑 3 轮，取各轮 P95 的中位数。低于 100 ms 视为通过。\n\n建议把首次建索引的时间单独记录，方便排查冷启动问题。',
+        },
+        {
+          title: '方案 B · 全文检索',
+          q: '先看一下全文检索能不能用。',
+          a: '可以。SQLite FTS5 能在本地建立全文索引。\n\n建议先用同一批查询验证结果是否与基线一致，再单独统计检索耗时。建索引耗时另记。',
+          text: '用 FTS5 跑一遍测试。',
+        },
+        {
+          title: '方案 A · 前缀匹配',
+          q: '给方案 A 确定一套测试数据。',
+          a: '用同一份 1 万条会话记录和 100 条查询作为测试集。',
+          chart: [['标题', 50], ['正文', 30], ['混合', 20]],
+        },
+      ]
+      topics = [
+        {
+          id: 24,
+          title: '会话搜索提速',
+          notes: [
+            { from: 2, kind: 'answer', time: '15:50', text: threads[2].a, chart: threads[2].chart },
+            { from: 0, kind: 'selection', time: '16:10', text: threads[0].a.split('\n\n').slice(0, 2).join('\n\n') },
+          ],
+          links: [2, 0],
+        },
+        { id: 23, title: '索引空间优化', notes: [], links: [] },
+      ]
+      at = 0
+      popup = ''
+      expanded = false
+      fold = false
+      proposed = null
+      chosen = ''
+      focusId = 24
+      info = ''
+      draw()
+    }
+    const topic = (id) => topics.find((g) => g.id === id),
+      current = () => threads[at],
+      bound = () => topics.find((x) => x.links.includes(at)),
+      unlink = () => {
+        const x = bound()
+        if (x) x.links = x.links.filter((i) => i !== at)
+      },
+      link = (g) => {
+        if (!g || page) return
+        unlink()
+        g.links.push(at)
+        focusId = g.id
+        fold = false
+        expanded = false
+        info = ''
+        proposed = null
+        chosen = ''
+        target = null
+        popup = ''
+        linkCreate = false
+      }
+    const group = (g) =>
+      b(
+        'page:' + g.id,
+        n(g.id) + tr(g.title) + '<small class=end>' + g.links.length + '</small>',
+        'row group ' + (page && focusId === g.id ? 'selected blue' : ''),
+      )
+    // Navigation and the issue page share the same thread IDs.
+    function sidebar() {
+      function item(i) {
+        let t = threads[i]
+        return (
+          '<button class="row thread ' +
+          (!page && at === i ? 'selected' : '') +
+          '" data-a="open:' +
+          i +
+          '"><small class="f"><span class=tag>CF</span> chonkyFish<span class=end>' +
+          topics
+            .filter((g) => g.links.includes(i))
+            .map((g) => n(g.id))
+            .join(' ') +
+          '</span></small><span class="trim name">' +
+          esc(t.title) +
+          '</span><small class="f env">' +
+          I.Laptop +
+          '本机 · Codex' +
+          (i === 2 ? '<span class="end blue">运行中</span>' : '') +
+          '</small></button>'
+        )
+      }
+      return (
+        '<aside class="' +
+        (expanded ? '' : 'collapsed') +
+        '"><div class="head f">' +
+        I.BriefcaseBusiness +
+        '工作台' +
+        b('expand', '会话与议题 ' + I.ChevronDown, 'mobile end sm') +
+        '</div><div class=list>' +
+        item(1) +
+        item(0) +
+        b('running', (running ? I.ChevronDown : I.ChevronRight) + ' 运行中 <span class=end>1</span>', 'row label') +
+        (running ? item(2) : '') +
+        '<div class="f label">' +
+        I.ChevronRight +
+        ' 已收尾</div><section><div class=f>' +
+        b('foldAll', (fold ? I.ChevronRight : I.ChevronDown) + '议题', 'row label fill') +
+        b('create', I.Plus, 'muted', '新建议题') +
+        '</div>' +
+        (!fold ? topics.map(group).join('') : '') +
+        '</section></div></aside>'
+      )
+    }
+    function noteRow(note, index) {
+      const title = threads[note.from].title
+      const selection = note.kind === 'selection'
+      return (
+        '<article class=note><header class="f sm note-head">' +
+        '<span class=note-kind role=img aria-label="' + (selection ? '选段' : '完整回答') + '">' +
+        (selection ? I.TextQuote : I.MessageSquare) + '</span>' +
+        (index === undefined
+          ? '<span class=source>' + tr(title) + '</span>'
+          : b('go:' + note.from, tr(title) + I.ArrowUpRight, 'source', '打开会话 · ' + esc(title))) +
+        '<span class="trim note-project">chonkyFish</span><time>' + note.time + '</time>' +
+        (index === undefined ? '' : b('delete:' + index, I.Trash2, 'rm', '移除共享内容')) +
+        '</header><div class=words>' + noteBody(note) + '</div></article>'
+      )
+    }
+    function issuePage() {
+      let g = topic(focusId)
+      let notes = g.notes.map(noteRow).join('')
+      let links = g.links
+        .map((i) =>
+          b(
+            'go:' + i,
+            (i === 2 ? I.CircleDashed : I.MessageSquare) +
+              tr(threads[i].title) +
+              '<small class=end>' +
+              (i === 2 ? '运行中' : '') +
+              '</small>' +
+              I.ChevronRight,
+            'row threadlink',
+          ),
+        )
+        .join('')
+      return (
+        '<div class=layout>' +
+        sidebar() +
+        '<main class=page><div class="f sm path">chonkyFish ' +
+        I.ChevronRight +
+        ' 议题 ' +
+        n(g.id) +
+        b('rename', I.Pencil + '重命名', 'sm end') +
+        '</div><h1>' +
+        esc(g.title) +
+        '</h1><div class=topicblock><h3>共享内容 <small>' +
+        g.notes.length +
+        '</small></h3>' +
+        (notes || '<div class=sm>关联会话后，可从回答中发布选段或整条回答。</div>') +
+        '</div><div class="topicblock linked"><h3>关联会话 <small>' +
+        g.links.length +
+        '</small></h3>' +
+        (links || '<span class=sm>在会话左上角点「关联议题」，选择这个议题。</span>') +
+        '</div>' +
+        panel() +
+        '</main></div><div class="f foot"><span class=fill>离线示例 · 点击关联会话，再从左栏点议题返回。</span>' +
+        b('reset', I.RotateCcw + '重置', 'sm') +
+        '</div>'
+      )
+    }
+    function pick(g) {
+      return b('use:' + g.id, n(g.id) + tr(g.title) + '<small class=end>' + g.notes.length + ' 条</small>', 'row')
+    }
+    // The issue control floats over the conversation, outside the scrolling feed.
+    function floating() {
+      return ['bind', 'switch', 'detach'].includes(popup) || (popup === 'create' && linkCreate)
+    }
+    function menu() {
+      let x = bound(),
+        html = '',
+        top = (title) => '<div class=paneltop>' + b('backlink', I.ArrowLeft, 'sm', '返回') + title + '</div>'
+      if (popup === 'create') {
+        html =
+          top('新建并关联') +
+          '<div class=newform><input id=name class=nameinput maxlength=48 placeholder="议题名称" aria-label="议题名称"><div class=f>' +
+          b('save', '创建并关联', 'primary end') +
+          '</div></div>'
+      } else if (popup === 'detach' && x) {
+        html =
+          '<div class=warnhead>解除与 #' +
+          x.id +
+          ' 的关联？</div><div class=warn>已发布的内容仍保留在原议题中。</div><div class="f actions">' +
+          b('backlink', '取消', 'sm') +
+          b('unlink', '解除关联', 'primary') +
+          '</div>'
+      } else if (x && popup === 'bind') {
+        html =
+          b(
+            'page:' + x.id,
+            '<span class=sum><span class=f>' +
+              n(x.id) +
+              tr(x.title) +
+              '</span><small>' +
+              x.notes.length +
+              ' 条共享内容 · ' +
+              x.links.length +
+              ' 个关联会话</small></span><span class="end f muted">' +
+              I.ArrowUpRight +
+              '</span>',
+            'row summary',
+            '打开议题页',
+          ) +
+          '<hr>' +
+          b(
+            'switch',
+            I.ArrowLeftRight + '更换关联议题' + '<span class="end f muted">' + I.ChevronRight + '</span>',
+            'row',
+          ) +
+          b('newlink', I.Plus + '新建并关联', 'row') +
+          '<hr>' +
+          b('detach', I.Unlink + '解除关联', 'row')
+      } else {
+        html =
+          (x ? top('更换关联议题') : '<div class=mutedlabel>关联议题</div>') +
+          topics
+            .map((y) =>
+              b(
+                'bindto:' + y.id,
+                n(y.id) + tr(y.title) + (y === x ? '<span class="end blue f">' + I.Check + '</span>' : ''),
+                'row ' + (y === x ? 'blue' : ''),
+              ),
+            )
+            .join('') +
+          '<hr>' +
+          b('newlink', I.Plus + '新建并关联', 'row')
+      }
+      return '<section id="bindmenu" role="dialog" aria-label="关联议题" class="float">' + html + '</section>'
+    }
+    function dismissMenu(restore = false) {
+      if (!floating()) return
+      popup = ''
+      linkCreate = false
+      $('bindmenu')?.remove()
+      const btn = document.querySelector('[data-a=bind]')
+      btn?.setAttribute('aria-expanded', 'false')
+      if (restore) btn?.focus({ preventScroll: true })
+    }
+    function panel() {
+      if (floating()) return menu()
+      if (!popup) return ''
+      let g = topic(focusId),
+        t = current(),
+        body = '',
+        title = '',
+        actions = ''
+      if (popup === 'rename') {
+        title = '重命名议题'
+        body = '<input id=name maxlength=48 value="' + esc(g.title) + '">'
+        actions = b('update', '保存', 'primary')
+      }
+      if (popup === 'publish') {
+        const x = bound()
+        if (!x || x.id !== target) return ''
+        title = '发布到 ' + n(x.id) + tr(x.title)
+        body =
+          '<div class=sm>' +
+          (proposed.kind === 'answer' ? '整条回答' : '选中的文字') +
+          '</div><div class=preview>' +
+          noteBody(proposed) +
+          '</div>'
+        actions = b('close', '取消', 'sm') + b('publish', '发布', 'primary')
+      }
+      if (popup === 'create') {
+        title = linkCreate ? '新建并关联' : '新建议题'
+        body = '<input id=name placeholder="议题名称" maxlength=48>'
+        actions = b('save', linkCreate ? '创建并关联' : '创建', 'primary')
+      }
+      if (popup === 'notes') {
+        title = n(g.id) + tr(g.title)
+        body =
+          '<div class="sm newtitle">仅发送议题编号和查询方式。模型可在本轮按需读取最新正文，独立图表仅在本机展示。</div>' +
+          (g.notes.map((m) => noteRow(m)).join('') || '<div class=sm>议题暂无共享内容。</div>')
+      }
+      if (popup === 'send') {
+        g = topic(t.ref)
+        title = '模拟发送预览'
+        body =
+          (g
+            ? '<div class=sm>发给模型的议题引用</div><div class=preview>' +
+              esc(lookup(g.id)) +
+              '</div>'
+            : '') +
+          '<div class=sm>你的消息</div><div class=preview>' +
+          esc(t.text || '') +
+          '</div>'
+        actions = b('close', '返回编辑', 'sm') + b('confirm', '模拟发送', 'primary')
+      }
+      return (
+        '<div class=modal><section class=panel><div class="f head">' +
+        title +
+        b('close', I.X, 'end muted', '关闭') +
+        '</div>' +
+        body +
+        (actions ? '<div class="f actions">' + actions + '</div>' : '') +
+        '</section></div>'
+      )
+    }
+    function draw() {
+      let oldFlow = document.querySelector('.flow')
+      let offset = oldFlow?.dataset.at === String(at) ? oldFlow.scrollTop : 0
+      if (page) {
+        $('app').innerHTML = issuePage()
+        if ($('name')) $('name').focus()
+        return
+      }
+      let t = current(),
+        g = topic(t.ref),
+        back = bound()
+      $('app').innerHTML =
+        '<div class=layout>' +
+        sidebar() +
+        '<main class=chat><header class="head f bar">' +
+        tr(t.title) +
+        '</header><div class="chatbody"><div class="issuefloat" aria-label="会话议题">' +
+        (back
+          ? '<span class="f bindpill">' +
+            b('page:' + back.id, n(back.id) + tr(back.title), 'sm blue fill', '打开关联议题') +
+            b('bind', I.ChevronDown, 'blue toggle', '管理关联议题') +
+            '</span>'
+          : b('bind', I.Link2 + '关联议题', 'blue bindbtn')) +
+        '</div>' +
+        (floating() ? menu() : '') +
+        '<div class=flow><div class=question>' +
+        esc(t.q) +
+        '</div><div>' +
+        chart(t) +
+        '<div class=answer id=answer>' +
+        esc(t.a) +
+        '</div>' +
+        (back
+          ? '<div class=bottom>' +
+            b('share', I.BookmarkPlus, '', '发布到 #' + back.id + ' ' + esc(back.title)) +
+            '</div>'
+          : '') +
+        (info ? '<div class=toast>' + esc(info) + '</div>' : '') +
+        '</div>' +
+        (t.sent
+          ? '<div class="prev">' +
+            (t.sent.issueId
+              ? '<details><summary>已模拟发送 #' + t.sent.issueId + '</summary>' + esc(lookup(t.sent.issueId)) + '</details>'
+              : '<small>已模拟发送</small>') +
+            '<div class=preview>' +
+            esc(t.sent.text) +
+            '</div></div>'
+          : '') +
+        '</div></div><div class=compose><div id=options class=refmenu></div>' +
+        (g
+          ? '<div class=quote>' +
+            b('notes:' + g.id, I.Hash + tr(g.id + ' ' + g.title)) +
+            (g.notes.length ? '' : '<small>暂无共享内容</small>') +
+            b('remove', I.X, '', '取消引用') +
+            '</div>'
+          : '') +
+        '<textarea id=draft rows=2 placeholder="输入消息，或用 # 引用议题">' +
+        esc(t.text || '') +
+        '</textarea><div class=f>' +
+        b('choose', I.Hash + '引用议题', 'sm') +
+        b('send', I.ArrowUp, 'end primary send', '预览本次发送') +
+        '</div></div>' +
+        (back ? b('excerpt', I.BookmarkPlus + '发布选段到 #' + back.id, '', '发布所选文字') : '') +
+        (floating() ? '' : panel()) +
+        '</main></div><div class="f foot"><span class=fill>离线示例 · ' +
+        (back ? '点击议题名查看详情，点击箭头管理关联。' : '点击「关联议题」选择发布目标。') +
+        '</span>' +
+        b('reset', I.RotateCcw + '重置', 'sm') +
+        '</div>'
+      const flow = document.querySelector('.flow')
+      document.querySelector('[data-a=send]').disabled = !!g && !g.notes.length
+      flow.dataset.at = at
+      flow.scrollTop = offset
+      flow.onscroll = () => {
+        if ($('sel')) $('sel').style.display = 'none'
+      }
+      const trigger = document.querySelector('[data-a=bind]')
+      if (trigger) {
+        trigger.setAttribute('aria-haspopup', 'dialog')
+        trigger.setAttribute('aria-expanded', String(floating()))
+        if (floating()) trigger.setAttribute('aria-controls', 'bindmenu')
+      }
+      const sb = document.querySelector('[data-a="excerpt"]')
+      if (sb) {
+        sb.id = 'sel'
+        sb.onmousedown = (e) => e.preventDefault()
+      }
+      $('draft').oninput = (e) => {
+        t.text = e.target.value
+        const m = t.text.match(/#([^#\s]*)$/)
+        if (m) options(m[1])
+        else $('options').innerHTML = ''
+      }
+      if ($('name')) $('name').focus()
+    }
+    function options(q = '') {
+      $('options').innerHTML =
+        topics
+          .filter((g) => (g.id + ' ' + g.title).includes(q))
+          .map(pick)
+          .join('') || '<small>没有匹配的议题</small>'
+    }
+    document.addEventListener('selectionchange', () => {
+      if (popup || !$('sel')) return
+      let s = getSelection(),
+        btn = $('sel')
+      if (!s.rangeCount || !s.toString().trim() || !$('answer').contains(s.getRangeAt(0).commonAncestorContainer)) {
+        btn.style.display = 'none'
+        return
+      }
+      chosen = s.toString()
+      let r = s.getRangeAt(0).getBoundingClientRect(),
+        p = btn.parentNode.getBoundingClientRect()
+      btn.style.display = 'inline-flex'
+      btn.style.left = Math.max(5, Math.min(r.left - p.left, p.width - 145)) + 'px'
+      btn.style.top = Math.max(1, r.top - p.top - 36) + 'px'
+    })
+    $('app').onclick = (e) => {
+      let a = e.target.closest('button')
+      if (!a) return
+      let [what, id] = a.dataset.a.split(':'),
+        i = +id,
+        t = current(),
+        g = topic(i)
+      info = ''
+      if (what === 'reset') return reset()
+      if (floating() && !a.closest('.float')) {
+        dismissMenu()
+        if (what === 'bind') return
+      }
+      if (popup && !a.closest('.panel,.float')) return
+      if (what === 'switch') popup = 'switch'
+      if (what === 'detach') popup = 'detach'
+      if (what === 'backlink') {
+        popup = 'bind'
+        linkCreate = false
+      }
+      if (what === 'page') {
+        page = true
+        focusId = i
+        expanded = false
+        fold = false
+        popup = ''
+        proposed = null
+      }
+      if (what === 'rename') popup = 'rename'
+      if (what === 'update') {
+        let v = $('name').value.trim()
+        if (!v) return $('name').focus()
+        topic(focusId).title = v
+        popup = ''
+      }
+      if (what === 'running') running = !running
+      if (what === 'expand') expanded = !expanded
+      if (what === 'foldAll') fold = !fold
+
+      if (what === 'open' || what === 'go') {
+        chosen = ''
+        target = null
+        page = false
+        at = i
+        if (i === 2) running = true
+        popup = ''
+        expanded = false
+        proposed = null
+      }
+      if (what === 'bind' && !page) popup = 'bind'
+      if (what === 'bindto' && ['bind', 'switch'].includes(popup)) {
+        if (g !== bound()) link(g)
+        else popup = ''
+      }
+      if (what === 'unlink' && popup === 'detach') {
+        unlink()
+        popup = ''
+        chosen = ''
+        proposed = null
+        target = null
+        info = ''
+      }
+      if (what === 'share' || what === 'excerpt') {
+        let x = bound()
+        if (!x || page) return
+        proposed = what === 'share'
+          ? { from: at, kind: 'answer', text: t.a, chart: t.chart }
+          : { from: at, kind: 'selection', text: chosen }
+        if (!proposed.text) return
+        target = x.id
+        popup = 'publish'
+      }
+      if (what === 'publish' && popup === 'publish') {
+        const x = bound()
+        if (!page && x && x.id === target && proposed) {
+          if (x.notes.some((m) => m.from === at && m.kind === proposed.kind && m.text === proposed.text))
+            info = '这段内容已发布到 #' + x.id
+          else if (x.notes.length >= 256) info = '共享条目数量已达上限，请移除部分条目。'
+          else {
+            x.notes.push({ ...proposed, time: new Date().toTimeString().slice(0, 5) })
+            info = '已发布到 #' + x.id + ' ' + x.title
+          }
+        } else info = '关联已更改，请重新选择发布内容。'
+        popup = ''
+        target = null
+        proposed = null
+        chosen = ''
+      }
+      if (what === 'create' || what === 'newlink') {
+        linkCreate = what === 'newlink'
+        popup = 'create'
+      }
+      if (what === 'save') {
+        const title = $('name').value.trim()
+        if (!title) return $('name').focus()
+        g = { id: topics[0].id + 1, title, notes: [], links: [] }
+        topics.unshift(g)
+        fold = false
+        popup = ''
+        if (linkCreate) link(g)
+        else {
+          page = true
+          focusId = g.id
+          expanded = false
+        }
+      }
+      if (what === 'notes') {
+        focusId = i
+        popup = 'notes'
+      }
+      if (what === 'delete') {
+        const x = topic(focusId)
+        x.notes.splice(i, 1)
+      }
+      if (what === 'close') {
+        popup = ''
+        proposed = null
+        chosen = ''
+        target = null
+        linkCreate = false
+      }
+      if (what === 'choose') {
+        if ($('options').innerHTML) $('options').innerHTML = ''
+        else options()
+        return
+      }
+      if (what === 'use') {
+        t.ref = i
+        t.text = (t.text || '').replace(/#[^#\s]*$/, '')
+        popup = ''
+      }
+      if (what === 'remove') t.ref = null
+      if (what === 'send') {
+        if (!t.text?.trim() && !t.ref) return $('draft').focus()
+        popup = 'send'
+      }
+      // Simulate sending an explicit reference without changing the thread's issue.
+      if (what === 'confirm') {
+        t.sent = { issueId: t.ref, text: t.text }
+        t.text = ''
+        t.ref = null
+        popup = ''
+      }
+      draw()
+      if (floating() && popup !== 'create') document.querySelector('.float button')?.focus({ preventScroll: true })
+      if (what === 'use') $('draft').focus()
+      if (what === 'go') document.querySelector('.selected').scrollIntoView({ block: 'nearest' })
+    }
+    document.addEventListener('pointerdown', (e) => {
+      if (floating() && !e.target.closest('.float,[data-a=bind]')) dismissMenu()
+    })
+    document.onkeydown = (e) => {
+      if (e.isComposing) return
+      if (e.key === 'Tab' && !e.shiftKey && e.target.id === 'draft' && $('options')?.querySelector('button')) {
+        e.preventDefault()
+        $('options').querySelector('button').click()
+        return
+      }
+      if (e.key === 'Escape' && floating()) {
+        e.preventDefault()
+        dismissMenu(true)
+        return
+      }
+      if (e.key === 'Escape') {
+        popup = ''
+        proposed = null
+        draw()
+      }
+      if (e.key === 'Enter' && ['create', 'rename'].includes(popup) && e.target.id === 'name')
+        document.querySelector('[data-a=save],[data-a=update]').click()
+    }
+    reset()
+  </script>
+  <!--
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2026 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2026.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The MIT License (MIT) (for portions derived from Feather)
+
+Copyright (c) 2013-2026 Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+--></html>

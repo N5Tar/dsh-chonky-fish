@@ -692,6 +692,24 @@
   reply(retried)
   check(draft.value === '重新发送' && retryTurn.hidden && get('attention').hidden, 'retry preserved next draft')
 
+  // An ACP executor warning can arrive as a completed reply, with no error field.
+  const warning = '⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found'
+  saved.messages.push({ id: 'warning', turnId: 'retried', role: 'assistant', text: warning })
+  Object.assign(saved, { canRetry: true, retrySuggested: 1 })
+  push()
+  const inline = document.querySelector('.response-actions .retry-reply')
+  check(inline?.offsetWidth && !inline.disabled && inline.textContent.includes('重试'), 'missing retry at agy warning')
+  inline.click()
+  inline.click()
+  retryTurn.click()
+  const resend = next('retryTurn')
+  check(resend.threadId === saved.id && resend.turnId === 'retried' && !window.calls.length, 'one retry for the warning')
+  Object.assign(saved, { canRetry: false, retrySuggested: 0, turnId: 'done' })
+  state.revision++
+  reply(resend)
+  check(!document.querySelector('.retry-reply') && draft.value === '重新发送', 'obsolete warning retry or lost draft')
+  saved.messages.pop()
+
   // A Git-enabled host reports refs separately from work snapshots. The
   // branch popup has a different meaning for an unsent new worktree.
   check(get('branchToolbar').hidden, 'Git toolbar leaked into a plain folder')
@@ -735,6 +753,8 @@
   check(!workspacePicker.disabled && !branchPicker.disabled && branchPicker.textContent.includes('develop'), 'wrong started checkout controls')
   check(query('.worktree-indicator')?.title.includes('topic/review'), 'sidebar lost worktree indicator')
   key(draft, 'n', { metaKey: true })
+  check(get('newThreadPicker').open && !window.calls.length, 'multi-project shortcut must await a choice')
+  key(get('threadProjectSearch'), 'Enter')
   const clearAfterRetry = next('saveDraft')
   saved.draft = clearAfterRetry.draft
   state.revision++
@@ -981,8 +1001,40 @@
   key(inboxSearch, 'ArrowDown')
   key(inboxSearch, 'Enter', { isComposing: true })
   check(currentRow().classList.contains('highlighted') && inboxSearch.value, 'IME selected a result')
+  // This fixture runs in an offscreen WKWebView. Simulate an active work window.
+  let focused = true, hidden = false
+  Object.defineProperty(document, 'hasFocus', { value: () => focused })
+  Object.defineProperty(document, 'hidden', { get: () => hidden })
+  Object.assign(recent, { turnId: 'first', unread: true })
+  push()
+  const badge = () => currentRow().querySelector('.thread-stamp[data-tone="completed"]')
+  check(badge()?.textContent === '完成' && badge().querySelector('svg circle') && !currentRow().querySelector('time') &&
+    currentRow().querySelector('.draft-mark'), 'unread completion should replace the age without hiding the draft')
+  key(inboxSearch, 'ArrowDown')
   key(inboxSearch, 'Enter')
   check(!inboxSearch.value && get('title').textContent === recent.title && draft.value === recent.draft &&
     !document.body.classList.contains('show-nav'), 'open search result')
+  const confirmRead = () => {
+    drainRefs()
+    const receipt = next('markRead')
+    check(receipt.threadId === recent.id && receipt.turnId === recent.turnId, 'wrong completion receipt')
+    delete recent.unread
+    state.revision++
+    reply(receipt)
+    check(!badge() && currentRow().querySelector('time') && draft.value === recent.draft, 'read should restore the age and preserve the draft')
+  }
+  confirmRead()
+  focused = false
+  Object.assign(recent, { turnId: 'second', unread: true })
+  push()
+  check(badge() && !window.calls.some(m => m.type === 'markRead'), 'inactive window consumed a completion')
+  focused = hidden = true
+  window.dispatchEvent(new Event('focus'))
+  check(!window.calls.some(m => m.type === 'markRead'), 'hidden workbench consumed a completion')
+  hidden = false
+  document.dispatchEvent(new Event('visibilitychange'))
+  window.dispatchEvent(new Event('focus'))
+  confirmRead()
+  check(!window.calls.some(m => m.type === 'markRead'), 'duplicate read acknowledgement')
   return true
 })()

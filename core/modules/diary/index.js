@@ -11,16 +11,15 @@
  * 路径、上限、开关来自资源管理模块，本文件不硬编码。
  */
 import { createDiaryService } from './core.js'
-import { createLocalDiaryProvider } from './provider.js'
 import { createDiaryTool } from './tools.js'
 
 /**
  * @param {{
+ *   provider: object,
  *   resources: { paths: { diary: string }, getConfig: () => { diary: { maxContentChars: number } } },
  * }} options
  */
-export function createDiaryModule({ resources }) {
-  const provider = createLocalDiaryProvider({ directory: resources.paths.diary, isMigrationBusy: resources.isMigrationBusy || (() => false), withMigrationWrite: resources.withMigrationWrite || (operation => operation()), withMigrationRead: resources.withMigrationRead || (operation => operation()) })
+export function createDiaryModule({ resources, provider }) {
   const service = createDiaryService({
     provider,
     // 每次写入时重新读配置，PUT /chonkyfish/config 改上限后立即生效。

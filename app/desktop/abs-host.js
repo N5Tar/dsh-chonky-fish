@@ -1,6 +1,6 @@
 /**
  * 桌面端 ABS 宿主适配器。
- * 对接 core/modules/abs/service.js 所需的全部宿主契约（与 app/dsh/adapters/abs/host.js 同形）：
+ * 对接 core/modules/abs/service.js 所需的全部宿主契约（与 app/shared/adapters/abs/browser-evidence.js 同形）：
  *   - environment()：基于当前桌面会话与 runtime.tools.has('web_search') 报告能力；
  *   - surfaceAction()：经 chat.deliver() 以旁白投递到桌面会话，不冒充主人；
  *   - 观测与活动事件：订阅 runtime 的 turn/start、turn/end、tool/call、tool/result、message，
@@ -11,7 +11,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { ABS_ACTION_INTENTS, ABS_NO_FEEDBACK_INTENTS } from '../../core/modules/abs/actions.js'
 import { DESKTOP, PERSONAL_PROFILE_CDP_TOOL } from '../../core/contracts/spec.js'
-import { browseEvidenceKey, shellWords } from '../dsh/adapters/abs/host.js'
+import { browseEvidenceKey, shellWords } from '../shared/adapters/abs/browser-evidence.js'
 import { platform } from '../shared/platform/index.js'
 
 const ABS_ACTION_SOURCE = 'chonkyfish-abs-action'

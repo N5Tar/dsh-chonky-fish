@@ -37,6 +37,7 @@ export { ABS_ACTION_VIEWS }
 
 /** Social is disabled until a strict, separate configuration is explicitly enabled. */
 export const SOCIAL = Object.freeze({
+  inboxSnapshot: 'inbox-state.json', inboxTemporary: '.inbox-state.tmp',
   directory: 'social', preset: 'chonkyfish-social', workspace: '会话',
   files: Object.freeze({ config: 'config.json', identities: 'identities.json', inbox: 'inbox', bindings: 'session-bindings.json', mainDeliveries: 'main-deliveries.json', replies: 'replies.json', peerBindings: 'peer-bindings.json', channelReplies: 'channel-replies.json', webhooks: 'dingtalk-webhooks.json', operations: 'operations.json' }),
   limits: Object.freeze({ notificationMs: 250, maxSendChars: 8000, sendIntervalMs: 2000, maxOperations: 10000, inbox: DEFAULT_INBOX_LIMITS }),
@@ -58,6 +59,8 @@ export const FILES = Object.freeze({
   skills: 'skills',
   perception: 'perception',
   perceptionDatabase: 'activity.db',
+  absSnapshot: 'state.json',
+  absAudit: 'audit.jsonl',
   absActivityDatabase: 'activities.db',
   perceptionPreferences: 'collection-preference.json',
   voice: 'voice',
@@ -69,6 +72,7 @@ export const FILES = Object.freeze({
   schedule: 'schedule.json',
   models: 'models.json',
   mcp: 'mcp.json',
+  cua: 'cua.json',
 })
 
 /** Bundled native collector locations, relative to plugin package root. */
@@ -120,6 +124,11 @@ export const ROUTES = Object.freeze({
   mcpPage: '/chonkyfish/mcp/page',
   mcpGoogleClient: '/chonkyfish/mcp/google/client',
   mcpGoogleAuth: '/chonkyfish/mcp/google/auth',
+  cua: '/chonkyfish/cua',
+  cuaDoctor: '/chonkyfish/cua/doctor',
+  cuaGrant: '/chonkyfish/cua/grant',
+  cuaTools: '/chonkyfish/cua/tools',
+  cuaPage: '/chonkyfish/cua/page',
 })
 
 /**
@@ -129,6 +138,39 @@ export const ROUTES = Object.freeze({
 export const DESKTOP = Object.freeze({
   sessionId: 'desktop',
   sharedDataDir: Object.freeze(['.chonkyfish', 'desktop']),
+  mcp: Object.freeze({
+    requestBytes: 256 * 1024, maxConfigBytes: 2 * 1024 * 1024, probeMs: 15_000,
+    settingsTimeoutSeconds: 200, refreshBeforeMs: 30_000,
+    native: Object.freeze({
+      codex: { home: '.codex/config.toml', project: '.codex/config.toml', file: 'config.toml' },
+      agy: { home: '.gemini/config/mcp_config.json', project: '.agents/mcp_config.json' },
+      cursor: { home: '.cursor/mcp.json', project: '.cursor/mcp.json' },
+      grok: { home: '.grok/config.toml', project: '.grok/config.toml', file: 'config.toml' },
+    }),
+  }),
+  cua: Object.freeze({
+    schema: 1,
+    serverName: 'chonkyfish_cua',
+    toolPrefix: 'cua__',
+    binaryName: 'cua-driver',
+    fallbackPaths: Object.freeze([
+      '.local/bin/cua-driver',
+      '.cua/bin/cua-driver',
+      '/opt/homebrew/bin/cua-driver',
+      '/usr/local/bin/cua-driver',
+    ]),
+    installCommand: '/bin/bash -c "$(curl -fsSL https://cua.ai/driver/install.sh)"',
+    requestBytes: 64 * 1024,
+    doctorTimeoutMs: 8000,
+    grantTimeoutMs: 15000,
+    toolTimeoutMs: 25000,
+    idleSessionMs: 60000,
+    maxImageBytes: 512 * 1024,
+    maxOutputChars: 16000,
+    maxBinaryPathChars: 1024,
+    maxDisabledTools: 128,
+    settingsTimeoutSeconds: 30,
+  }),
   dataDir: 'desktop',
   files: Object.freeze({
     session: 'chat-session.json',
@@ -137,6 +179,7 @@ export const DESKTOP = Object.freeze({
     workDirectory: 'work',
     workUsageCache: 'usage-cache.sqlite',
     worktrees: 'worktrees',
+    workScratch: 'scratch',
     gitModules: '.gitmodules',
     gitMetadata: '.git',
     t3Project: 't3.json',
@@ -157,6 +200,7 @@ export const DESKTOP = Object.freeze({
     workVisual: 'FishVisual',
     workBrowser: 'FishBrowser',
     workWait: 'FishWait', waitTempPrefix: 'fish-wait-', waitSocket: 'wait.sock',
+    workIssue: 'FishIssue', issueTempPrefix: 'fish-issue-', issueSocket: 'i.sock',
     browserTempPrefix: 'fish-browser-',
     browserSocket: 'control.sock',
     visualTempPrefix: 'fish-visual-',
@@ -185,7 +229,9 @@ export const DESKTOP = Object.freeze({
     preventIdleSleep: true,
   }),
   work: Object.freeze({
-    schema: 24,
+    schema: 29,
+    issues: Object.freeze({ toolPageChars: 4000, maxNotes: 256, maxIssues: 512 }),
+    scratch: Object.freeze({ words: 5, nameChars: 48, shortIdChars: 8 }),
     usage: Object.freeze({
       periods: Object.freeze([1, 7, 30, 90]), refreshMs: 60000, limitsRefreshMs: 5 * 60000, timeoutMs: 20000,
       ratesRefreshMs: 86400000, cursorPageSize: 1000, cursorMaxPages: 1000,
@@ -220,6 +266,8 @@ export const DESKTOP = Object.freeze({
     maxBranchFragmentChars: 64,
     branchListTimeoutMs: 10000,
     branchPromptChars: 8000,
+    maxAppIdentifierChars: 512,
+    maxAppIcons: 64,
     maxStepChars: 32768,
     maxStepSummaryChars: 2048,
     thoughtPreviewSourceChars: 8192,
@@ -228,8 +276,10 @@ export const DESKTOP = Object.freeze({
     agentHistoryTimeoutMs: 10000,
     agentHistoryClockSkewMs: 3000,
     maxHistoryAgents: 8,
-    maxHandoffBytes: 65536,
-    maxForkHandoffBytes: 524288,
+    handoff: Object.freeze({
+      tokenCap: 16000, byteCap: 64000, defaultWindow: 128000, reserve: 16000,
+      imageTokens: 8192, fileTokens: 4096, envelopeBytes: 256,
+    }),
     maxFrameBytes: 8388608,
     maxModelsPerProvider: 128,
     maxModelNameChars: 128,
@@ -306,6 +356,7 @@ export const DESKTOP = Object.freeze({
     maxDraftChars: 32768,
     composer: Object.freeze({
       replyPreviewChars: 300, replyLabelChars: 64, replyAgents: 20,
+      citationTextChars: 8000, citationCommentChars: 8000, citationContextChars: 32,
       maxFiles: 100, maxImportBytes: 50 * 1024 * 1024, maxInlineImageBytes: 5 * 1024 * 1024,
       pasteThresholdBytes: 32 * 1024, pastedTextFile: 'pasted-text.txt', holdThresholdMs: 300,
       maxSuggestions: 20, searchEntries: 20000, maxRecordingSeconds: 60, finalTimeoutSeconds: 10,
@@ -327,7 +378,12 @@ export const DESKTOP = Object.freeze({
     maxThemes: 32, nameLength: 48, maxBlur: 32, thumbEdge: 384,
   }),
   plugins: Object.freeze({
-    schema: 9,
+    schema: 13,
+    preCuaSchema: 12,
+    preMcpSchema: 11,
+    preIssuesSchema: 10,
+    preCleanupSchema: 9,
+    retiredIds: Object.freeze(['work.computer']),
     preBackgroundSchema: 8,
     preProvidersSchema: 7,
     preUsageSchema: 6,

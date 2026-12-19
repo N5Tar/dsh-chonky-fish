@@ -1,4 +1,5 @@
 #import "WorkDetails.h"
+#import "WorkApplicationIcon.h"
 
 static NSString *const PreferenceKey = @"WorkThreadDetails";
 static NSArray *Applications(void) {
@@ -20,17 +21,6 @@ static BOOL KnownApplication(NSString *identifier) {
     return NO;
 }
 
-static NSString *EditorIcon(NSURL *url) {
-    NSImage *icon = [NSWorkspace.sharedWorkspace iconForFile:url.path];
-    NSBitmapImageRep *image = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:40 pixelsHigh:40
-        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
-    [NSGraphicsContext saveGraphicsState];
-    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:image];
-    [icon drawInRect:NSMakeRect(0,0,40,40)];
-    [NSGraphicsContext restoreGraphicsState];
-    NSData *data = [image representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-    return [@"data:image/png;base64," stringByAppendingString:[data base64EncodedStringWithOptions:0] ?: @""];
-}
 
 @implementation WorkDetails
 + (void)handle:(NSDictionary *)body directory:(NSString *)directory reply:(void (^)(id, NSString *))reply {
@@ -42,7 +32,7 @@ static NSString *EditorIcon(NSURL *url) {
         NSMutableArray *apps = [NSMutableArray array];
         for (NSArray *pair in Applications()) {
             NSURL *url = [workspace URLForApplicationWithBundleIdentifier:pair.firstObject];
-            if (url) [apps addObject:@{@"id":pair.firstObject, @"label":pair.lastObject, @"icon":EditorIcon(url)}];
+            if (url) [apps addObject:@{@"id":pair.firstObject, @"label":pair.lastObject, @"icon":WorkApplicationIcon(url)}];
         }
         reply(@{@"editors":apps, @"settings":settings},nil);
         return;

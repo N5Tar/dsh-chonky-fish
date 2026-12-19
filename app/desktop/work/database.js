@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { viewedImagePath } from './algorithms/step.js'
+import { issueVisuals } from './issue-visuals.js'
 import { acquireDesktopLock } from '../plugin-host.js'
 
 export class WorkError extends Error {}
@@ -281,6 +282,12 @@ export function openDatabase(directory) {
       if (!columns.has('selectedModel')) db.exec('ALTER TABLE turn ADD COLUMN selectedModel TEXT')
       if (!columns.has('forkHandoffFrom')) db.exec('ALTER TABLE turn ADD COLUMN forkHandoffFrom TEXT')
     }
+    if (version < 25) {
+      const columns = new Set(db.prepare('PRAGMA table_info(project)').all().map(c => c.name))
+      if (!columns.has('scratch')) db.exec('ALTER TABLE project ADD COLUMN scratch INTEGER NOT NULL DEFAULT 0')
+      if (!columns.has('pinned')) db.exec('ALTER TABLE project ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0')
+      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS one_scratch_project ON project(scratch) WHERE scratch=1')
+    }
     db.exec(`
       -- Transfer storage ownership before the existing cascading delete. Only
       -- shared turns survive. No provider session, draft, or task changes hands.
@@ -294,6 +301,54 @@ export function openDatabase(directory) {
         DELETE FROM forkHistory WHERE (threadId,turnId) IN (SELECT threadId,id FROM turn);
       END;
     `)
+    if (version < 26 && !db.prepare('PRAGMA table_info(stepInfo)').all().some(c => c.name === 'appId')) {
+      db.exec('ALTER TABLE stepInfo ADD COLUMN appId TEXT')
+    }
+    if (version < 27) {
+      // A delayed draft must never resolve to a different issue after deletion.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS issue(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, createdAt TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS issueThread(
+          threadId TEXT PRIMARY KEY REFERENCES thread(id) ON DELETE CASCADE,
+          issueId INTEGER NOT NULL REFERENCES issue(id) ON DELETE CASCADE
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS issue_threads ON issueThread(issueId);
+        CREATE TABLE IF NOT EXISTS issueNote(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, issueId INTEGER NOT NULL REFERENCES issue(id) ON DELETE CASCADE,
+          threadId TEXT REFERENCES thread(id) ON DELETE SET NULL,
+          messageId TEXT REFERENCES message(id) ON DELETE SET NULL,
+          kind TEXT NOT NULL CHECK(kind IN ('answer','selection')), text TEXT NOT NULL, createdAt TEXT NOT NULL
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS issue_notes ON issueNote(issueId, id);
+        CREATE INDEX IF NOT EXISTS issue_source_thread ON issueNote(threadId);
+        CREATE INDEX IF NOT EXISTS issue_source_message ON issueNote(messageId);
+      `)
+    }
+    // Older queues stored the body alongside the draft. The draft itself
+    // already carries the stable issue ID, including for retries and steers.
+    if (version < 29) {
+      for (const table of ['turn', 'followUp']) {
+        if (db.prepare('PRAGMA table_info(' + table + ')').all().some(c => c.name === 'issueSnapshot')) {
+          db.exec('ALTER TABLE ' + table + ' DROP COLUMN issueSnapshot')
+        }
+      }
+    }
+    // Only new completions should light up the inbox after an upgrade.
+    if (version < 28 && !db.prepare('PRAGMA table_info(thread)').all().some(c => c.name === 'unread')) {
+      db.exec('ALTER TABLE thread ADD COLUMN unread INTEGER NOT NULL DEFAULT 0')
+    }
+    if (version < 29 && !db.prepare('PRAGMA table_info(issueNote)').all().some(c => c.name === 'visuals')) {
+      db.exec('ALTER TABLE issueNote ADD COLUMN visuals TEXT')
+      // Recover only whole answers whose original messages still exist.
+      const update = db.prepare('UPDATE issueNote SET visuals=? WHERE id=?')
+      const answers = db.prepare("SELECT id,messageId FROM issueNote WHERE kind='answer' AND messageId IS NOT NULL")
+      for (const note of answers.all()) {
+        const visuals = issueVisuals(db, note.messageId)
+        if (visuals) update.run(JSON.stringify(visuals), note.id)
+      }
+    }
     if (version < DESKTOP.work.schema) db.exec(`PRAGMA user_version = ${DESKTOP.work.schema}`)
     // Crash recovery is a view-only transition. Replaying a prompt or old approval is unsafe.
     db.exec(`

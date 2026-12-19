@@ -1,0 +1,62 @@
+.start-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+#draftHeading.scratch-draft { flex-direction: column; }
+#draftHeading.scratch-draft > span:not(.project-picker, #scratchHeading) { display: none; }
+#draftHeading.scratch-draft .project-picker, #draftScratch {
+  font: 500 14px/21px var(--cf-font); color: var(--cf-ink-secondary);
+}
+#draftScratch { display: block; margin: -16px auto 20px; padding: 0 5px; border: 0; background: transparent; }
+#draftScratch:enabled:hover, #draftHeading.scratch-draft .project-picker:hover { color: var(--cf-ink); }
+@media (max-height: 600px) {
+  #draftScratch { margin: -8px auto 10px; }
+}
+.no-project-icon {
+  width: 16px; height: 16px; flex: none; color: var(--cf-ink-secondary);
+  fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round;
+}
+#newThreadPicker {
+  position: fixed; inset: 0; margin: auto; padding: 0; overflow: hidden;
+  box-sizing: border-box; width: min(576px, calc(100vw - 32px)); height: min(420px, calc(100vh - 42px));
+  color: var(--cf-ink); background: color-mix(in srgb, var(--cf-surface-solid) 97%, var(--cf-ink));
+  border: 1px solid color-mix(in srgb, var(--cf-ink) 12%, transparent); border-radius: 18px;
+  box-shadow: 0 22px 60px -16px #0005, 0 6px 18px -10px #0002;
+  font: 14px/20px var(--cf-font); -webkit-user-select: none;
+}
+#newThreadPicker[open] { display: flex; flex-direction: column; }
+#newThreadPicker::backdrop { background: #1616220d; -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); }
+.new-thread-search { display: flex; align-items: center; height: 50px; flex: none; padding: 0 16px; gap: 8px; }
+#newThreadPicker button {
+  display: grid; place-items: center; width: 24px; height: 24px; flex: none;
+  background: transparent; border: 0; border-radius: 6px; color: var(--cf-ink-secondary); padding: 0;
+}
+#newThreadPicker button:hover { background: color-mix(in srgb, currentColor 10%, transparent); color: var(--cf-ink); }
+#threadProjectBack { margin: 0 -3px; }
+#threadProjectSearch {
+  flex: 1; min-width: 0; height: 36px; margin: 0; padding: 0; outline: none; border: 0;
+  color: inherit; background: transparent; box-shadow: none; font: inherit; -webkit-user-select: text;
+}
+#threadProjectSearch::placeholder { color: var(--cf-ink-secondary); }
+.new-thread-results {
+  flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding: 6px 8px 12px;
+  scroll-padding-block: 8px 14px; mask-image: linear-gradient(black calc(100% - 12px), transparent);
+}
+#threadProjectGroup { margin: 5px 8px 6px; font: 550 12px/20px var(--cf-font); color: var(--cf-ink-secondary); }
+.new-thread-option { display: flex; align-items: center; padding: 6px 14px 6px 8px; border-radius: 9px; gap: 8px; cursor: pointer; }
+.new-thread-option[aria-selected=true] { background: color-mix(in srgb, var(--cf-ink) 7%, transparent); }
+.new-thread-option .project-mark { align-self: flex-start; margin-top: 2px; }
+.new-thread-label { flex: 1; min-width: 0; }
+.new-thread-detail { margin-top: 1px; color: var(--cf-ink-tertiary); font-size: 12px; line-height: 15px; }
+.new-thread-shortcut { color: var(--cf-ink-secondary); font-size: 12px; letter-spacing: .06em; }
+.new-thread-pin svg { width: 14px; height: 14px; }
+.new-thread-pin[aria-pressed=true] svg { fill: currentColor; }
+.new-thread-option:not(:hover, [aria-selected=true]) .new-thread-pin[aria-pressed=false] { visibility: hidden; }
+.new-thread-none { padding: 34px; text-align: center; color: var(--cf-ink-secondary); }
+.new-thread-keys {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 10px 16px; flex: none;
+  color: var(--cf-ink-secondary); font: 520 13px/20px var(--cf-font);
+  border-top: 1px solid color-mix(in srgb, var(--cf-ink) 10%, transparent);
+  background: color-mix(in srgb, var(--cf-ink) 2%, transparent);
+}
+.new-thread-keys kbd {
+  display: inline-block; min-width: 20px; text-align: center; padding: 0 4px; border-radius: 4px;
+  font: 500 12px/20px var(--cf-font); color: var(--cf-ink); background: color-mix(in srgb, currentColor 8%, transparent);
+}

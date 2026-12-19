@@ -3,6 +3,7 @@
 import { isAbsolute, relative } from 'node:path'
 import { viewedImagePath } from '../algorithms/step.js'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
+import { cuaRegistry } from '../../../../core/modules/cua/registry.js'
 
 const { maxStepChars, maxStepSummaryChars } = DESKTOP.work
 const labels = {
@@ -64,7 +65,16 @@ export function agyStep(cwd, tool, event, status) {
   if (tool.kind === 'think') return
   const kind = category(tool)
   const title = tool.kind === 'delete' ? '删除文件' : tool.kind === 'move' ? '移动文件' : labels[kind]
-  if (event.rawInput != null) tool.input = inputFields(event.rawInput)
+  if (event.rawInput != null) {
+    tool.rawInput = event.rawInput
+    tool.input = inputFields(event.rawInput)
+  }
+  const cua = cuaRegistry.projectCall({
+    server: tool.mcp?.server || tool.server,
+    tool: tool.mcp?.tool || tool.name,
+    arguments: tool.rawInput,
+  }, tool.cuaPrevious, DESKTOP.work)
+  if (cua) tool.cuaPrevious = cua
   const input = tool.input ?? {}
   const image = kind === 'read' && (input.image ||
     (!input.path && viewedImagePath(tool.locations?.[0]?.path, DESKTOP.work)))
@@ -91,6 +101,16 @@ export function agyStep(cwd, tool, event, status) {
   tool.output = output(tool.output, visible.includes(result) ? visible : output(visible, result))
   const directory = input.cwd && input.cwd !== cwd ? input.cwd : ''
   const context = distinct([path, ...places, input.query, input.url, directory].filter(v => v !== summary))
+  if (cua) {
+    return {
+      type: 'step', id: event.toolCallId, kind: 'computer',
+      title: cua.title, summary: line(cua.summary), status,
+      detail: output(context, tool.output) || '',
+      ...(cua.appId && { appId: cua.appId }),
+      ...(tool.exitCode != null && { exitCode: tool.exitCode }),
+      ...(tool.durationMs != null && { durationMs: tool.durationMs }),
+    }
+  }
   return {
     type: 'step', id: event.toolCallId, kind, title, summary, status,
     detail: output(context, tool.output) || '',

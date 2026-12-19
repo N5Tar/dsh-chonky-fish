@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readJson, writeJson, plain, text, fail, serial } from './core.js'
+import { plain, text, fail, serial } from './core.js'
 
 function validateIdentity(value) {
   if (!plain(value) || !['connectionId', 'platform', 'provider', 'protocolUserId'].every(key => text(value[key]))) fail('SOCIAL_INVALID_IDENTITY')
@@ -8,10 +8,10 @@ function validateIdentity(value) {
     ...(value.platformUserId ? { platformUserId: value.platformUserId } : {}),
     ...(text(value.displayName) ? { displayName: value.displayName } : {}), verifiedAt: new Date().toISOString() }
 }
-export function createIdentityStore(file, { syncDirectory = async () => {} } = {}) {
+export function createIdentityStore(file, { storage } = {}) {
   const run = serial()
   async function load() {
-    const state = await readJson(file, { version: 1, identities: [] })
+    const state = await storage.readJson(file, { version: 1, identities: [] })
     if (!plain(state) || state.version !== 1 || !Array.isArray(state.identities) || state.identities.length > 128) fail('SOCIAL_IDENTITY_STORAGE_INVALID')
     const ids = new Set()
     for (const row of state.identities) {
@@ -39,12 +39,12 @@ export function createIdentityStore(file, { syncDirectory = async () => {} } = {
         const nativeChanged = previous.platformUserId && next.platformUserId && previous.platformUserId !== next.platformUserId
         if (nativeChanged || (!sameProvider && !sameNative) || row.pending) {
           row.pending = next
-          await writeJson(file, state, { syncDirectory })
+          await storage.writeJson(file, state)
           return { status: 'identity_changed', identityRevision: row.identityRevision }
         }
         row.identity = next
       }
-      await writeJson(file, state, { syncDirectory })
+      await storage.writeJson(file, state)
       return { status: 'connected', ...structuredClone(row) }
     }),
     // Host-only operation. Confirming always rotates revision: old data is never inherited implicitly.
@@ -55,7 +55,7 @@ export function createIdentityStore(file, { syncDirectory = async () => {} } = {
       row.identity = row.pending
       delete row.pending
       row.identityRevision = randomUUID()
-      await writeJson(file, state, { syncDirectory })
+      await storage.writeJson(file, state)
       return structuredClone(row)
     }),
   }

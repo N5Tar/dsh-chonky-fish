@@ -15,8 +15,8 @@ import { createDiaryService } from '../core.js'
 import { isValidDateText } from '../date.js'
 import { DIARY_CODES, DiaryError } from '../errors.js'
 import { handleDiaryRequest } from '../http.js'
-import { createDiaryModule } from '../index.js'
-import { createLocalDiaryProvider } from '../provider.js'
+import { createDiaryModule } from '../../../../app/shared/storage/diary.js'
+import { createLocalDiaryProvider } from '../../../../app/shared/storage/diary.js'
 import { createDiaryTool, DIARY_TOOL_NAME, renderDiaryResult } from '../tools.js'
 
 const results = []

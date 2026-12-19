@@ -1,6 +1,6 @@
 /**
  * 桌面版语音宿主模块（/chonkyfish/voice/* 与 /desktop/voice-bundle.js）：
- * 复用 app/dsh/adapters/voice/http.js 的 registerVoiceRoutes 与 app/shared/voice/providers，
+ * 复用 app/shared/adapters/voice/http.js 的 registerVoiceRoutes 与 app/shared/voice/providers，
  * 将 sessionQuery / sourcePolicy / foreground 桥接到 desktop fish-runtime。
  * 只读模式（hostMode.readOnly）下仅开放能力、设置查看、目录浏览与静态资源读取，拒绝写入或占用通话租约。
  */
@@ -10,7 +10,7 @@ import { join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { messageText } from '../../../core/modules/event-engine/domain/contracts.js'
 import { DEFAULT_VOICE_CONFIG, validateVoiceConfig } from '../../../core/modules/voice/config.js'
-import { registerVoiceRoutes } from '../../dsh/adapters/voice/http.js'
+import { registerVoiceRoutes } from '../../shared/adapters/voice/http.js'
 import { runtimeInfo, voiceTtsTarget } from '../../shared/platform/index.js'
 import { createVoiceProviders } from '../../shared/voice/providers/index.js'
 import { visibleAssistantText } from '../fish-runtime.js'
@@ -456,30 +456,8 @@ export function install(runtime, context) {
   const foreground = createDesktopForeground({ runtime })
   const sessionQuery = createDesktopSessionQuery({ runtime })
 
-  // 为 registerVoiceRoutes 补全桌面主会话的身份校验面（sessions / agents / sessionPersistence）。
-  const canonicalHeader = {
-    id: runtime.sessionId,
-    agentPreset: resources.spec.PRESET,
-    cwd: resources.paths.workspace,
-  }
-  const desktopCtx = {
-    ...ctx,
-    sessions: {
-      list: {
-        getSnapshot: () => ({
-          byId: {
-            [runtime.sessionId]: { cwd: resources.paths.workspace, removed: false, header: canonicalHeader },
-          },
-        }),
-      },
-    },
-    agents: {
-      get: id => (id === runtime.sessionId ? { id: runtime.sessionId, session: { sessionId: runtime.sessionId, header: canonicalHeader } } : null),
-    },
-    get: name => (name === 'sessionPersistence' ? { stat: async id => (id === runtime.sessionId ? { header: canonicalHeader } : null) } : ctx.get(name)),
-  }
-
-  const voice = registerVoiceRoutes(desktopCtx, {
+  const voice = registerVoiceRoutes(ctx, {
+    isVisibleOwnedSession: id => !!id && id === runtime.sessionId,
     resources,
     ready,
     assetRoot,

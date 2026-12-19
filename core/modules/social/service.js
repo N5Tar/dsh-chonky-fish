@@ -6,20 +6,20 @@ import { createDingTalkDriver } from './drivers/dingtalk.js'
 import { createDingTalkRouteStore } from './dingtalk-routes.js'
 import { providerFor, PROVIDERS } from './providers.js'
 import { acceptMessage, createScopeAuthority } from './policy.js'
-import { fail, readJson, writeJson, serial, sessionKey, text, digest, plain, publicError } from './core.js'
+import { fail, serial, sessionKey, text, digest, plain, publicError } from './core.js'
 
 /** No method in this module calls an LLM, follows up an agent, or schedules a reply. */
-export async function createSocialService({ paths, limits, env = process.env, driverFactory, now = Date.now, peers, syncDirectory = async () => {} }) {
-  const configStore = createConfigStore(paths.socialConfig, { syncDirectory })
-  const routeStore = createDingTalkRouteStore(paths.socialWebhooks, { now, syncDirectory })
-  const identities = createIdentityStore(paths.socialIdentities, { syncDirectory })
-  const inbox = await createInboxStore({ directory: paths.socialInbox, limits: limits.inbox, now, syncDirectory })
+export async function createSocialService({ paths, limits, env = process.env, driverFactory, now = Date.now, peers, storage }) {
+  const configStore = createConfigStore(paths.socialConfig, { storage })
+  const routeStore = createDingTalkRouteStore(paths.socialWebhooks, { now, storage })
+  const identities = createIdentityStore(paths.socialIdentities, { storage })
+  const inbox = await createInboxStore({ directory: paths.socialInbox, limits: limits.inbox, now, storage })
   const scopes = createScopeAuthority()
   const connections = new Map(), listeners = new Set()
   const lifecycle = serial()
   let stopped = false, generation = 0, config = null, configError = null, notificationTimer = null, closePromise = null
   let operations
-  try { operations = await readJson(paths.socialOperations, { version: 1, operations: [] }) }
+  try { operations = await storage.readJson(paths.socialOperations, { version: 1, operations: [] }) }
   catch (error) { await inbox.close(); throw error }
   if (!plain(operations) || operations.version !== 1 || !Array.isArray(operations.operations) || operations.operations.length > limits.maxOperations || operations.operations.some(row => !plain(row) || !text(row.operationId) || !text(row.fingerprint) || !['accepted', 'failed', 'unknown'].includes(row.result?.status))) {
     await inbox.close(); fail('SOCIAL_OPERATIONS_INVALID')
@@ -194,7 +194,7 @@ export async function createSocialService({ paths, limits, env = process.env, dr
       if (operations.operations.length >= limits.maxOperations) fail('SOCIAL_OPERATION_CAPACITY')
       const row = { operationId: input.operationId, fingerprint, at: now(), result: { status: 'unknown', errorCode: 'SOCIAL_SEND_UNKNOWN' } }
       operations.operations.push(row)
-      try { await writeJson(paths.socialOperations, operations, { syncDirectory }) }
+      try { await storage.writeJson(paths.socialOperations, operations) }
       catch { operations.operations.pop(); fail('SOCIAL_STORAGE_FAILED') }
       if (validateScope(scope) !== entry || sendingEpoch !== entry.epoch) fail('SOCIAL_SCOPE_STALE')
       entry.lastSendAt = now()
@@ -204,7 +204,7 @@ export async function createSocialService({ paths, limits, env = process.env, dr
       if (!['accepted', 'failed', 'unknown'].includes(result?.status)) result = { status: 'unknown', errorCode: 'SOCIAL_SEND_UNKNOWN' }
       const safeFailure = ['SOCIAL_WEBHOOK_EXPIRED', 'SOCIAL_REPLY_UNSUPPORTED', 'SOCIAL_RATE_LIMITED'].includes(result.errorCode) ? result.errorCode : 'SOCIAL_SEND_FAILED'
       row.result = { status: result.status, ...(text(result.messageId) ? { messageId: result.messageId } : {}), ...(result.status !== 'accepted' ? { errorCode: result.status === 'unknown' ? 'SOCIAL_SEND_UNKNOWN' : safeFailure } : {}) }
-      try { await writeJson(paths.socialOperations, operations, { syncDirectory }) }
+      try { await storage.writeJson(paths.socialOperations, operations) }
       catch { row.result = { status: 'unknown', errorCode: 'SOCIAL_SEND_UNKNOWN' } }
       return structuredClone(row.result)
     }) },
@@ -224,7 +224,7 @@ export async function createSocialService({ paths, limits, env = process.env, dr
         if (operations.operations.length >= limits.maxOperations) fail('SOCIAL_OPERATION_CAPACITY')
         const row = { operationId: input.operationId, fingerprint, at: now(), result: { status: 'unknown', errorCode: 'SOCIAL_SEND_UNKNOWN' } }
         operations.operations.push(row)
-        try { await writeJson(paths.socialOperations, operations, { syncDirectory }) }
+        try { await storage.writeJson(paths.socialOperations, operations) }
         catch { operations.operations.pop(); fail('SOCIAL_STORAGE_FAILED') }
         active()
         if (entryFor(entry.config.id) !== entry || JSON.stringify(peers.owner(entry.config.id, entry.verified.identityRevision)) !== JSON.stringify(owner)) fail('SOCIAL_OWNER_CHANGED')
@@ -234,7 +234,7 @@ export async function createSocialService({ paths, limits, env = process.env, dr
         if (!['accepted', 'failed', 'unknown'].includes(result?.status)) result = { status: 'unknown', errorCode: 'SOCIAL_SEND_UNKNOWN' }
         const safeFailure = ['SOCIAL_NO_OWNER_CHAT', 'SOCIAL_OWNER_WEBHOOK_EXPIRED', 'SOCIAL_OWNER_SEND_FAILED', 'SOCIAL_OWNER_TOKEN_FAILED', 'SOCIAL_RATE_LIMITED', 'SOCIAL_NOT_CONNECTED', 'SOCIAL_INVALID_TEXT'].includes(result.errorCode) ? result.errorCode : 'SOCIAL_SEND_FAILED'
         row.result = { status: result.status, ...(result.status !== 'accepted' ? { errorCode: result.status === 'unknown' ? 'SOCIAL_SEND_UNKNOWN' : safeFailure } : {}) }
-        try { await writeJson(paths.socialOperations, operations, { syncDirectory }) }
+        try { await storage.writeJson(paths.socialOperations, operations) }
         catch { row.result = { status: 'unknown', errorCode: 'SOCIAL_SEND_UNKNOWN' } }
         return structuredClone(row.result)
       })

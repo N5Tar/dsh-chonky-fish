@@ -1,3 +1,4 @@
+import { showComputer } from './computer.js'
 import { createViewedImages } from './viewed-images.jsx'
 import { imagePath } from './algorithms/viewed-images.js'
 import { mountMessage } from './markdown/message.jsx'
@@ -6,6 +7,7 @@ import { diffSummary, formatDuration, groupLabel, liveStepLabel, workingTime } f
 
 // Local paths only. Tool names, output and file paths never become markup.
 const paths = {
+  computer: 'M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM12 18v3m-4 0h8',
   compaction: 'M3 9h6V3M21 15h-6v6M9 9 3 3m12 12 6 6',
   command: 'M4 5.5 10.5 12 4 18.5M12 19h8',
   eye: 'M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
@@ -171,6 +173,7 @@ function stepLabel(line, item, expandable, cwd) {
   const time = item.startedAt ? new Date(item.startedAt).toLocaleTimeString('zh-CN', { hour12: false }) : ''
   label.title = [time, title, subject].filter(Boolean).join('  ')
   line.append(label)
+  if (kind === 'computer') showComputer(item, line.firstElementChild, label.firstElementChild)
   if (kind === 'edit' && item.text) counts(line, diffSummary(item.text))
   if (live) line.append(icon('active'), element('span', '执行中', 'work-state'))
   if (failed) line.append(icon('error'), element('span', exitCode ? '退出码 ' + exitCode : '未完成', 'work-state'))
@@ -212,7 +215,7 @@ function createStep(item, position, expandable) {
       body.replaceChildren(next)
     }
     if (rich) {
-      prose ??= mountMessage(next, false, true)
+      prose ??= mountMessage(next, { lineBreaks: true })
       prose.update({ text: text || '这一步没有返回可显示的正文。' }, current.status === 'running', cwd)
     }
     next.scrollLeft = left
@@ -230,7 +233,7 @@ function createStep(item, position, expandable) {
     })
   }
   return { node, expandable, updateBody, dispose: () => prose?.dispose(), update(next, directory) {
-    if (current && cwd === directory && ['status', 'title', 'summary', 'viewedImagePath', 'text', 'kind', 'exitCode', 'durationMs'].every(k => current[k] === next[k])) return
+    if (current && cwd === directory && ['status', 'title', 'summary', 'viewedImagePath', 'appId', 'text', 'kind', 'exitCode', 'durationMs'].every(k => current[k] === next[k])) return
     current = next
     cwd = directory
     node.dataset.kind = next.kind || 'tool'
@@ -278,13 +281,16 @@ export function createActivity(position) {
       if (active) {
         const image = active.kind === 'read' && imagePath(active)
         const title = [active.title, image || active.summary].filter(Boolean).join(' ')
-        if (toggle.dataset.status !== 'live' || statusLine.title !== title || statusLine.dataset.kind !== active.kind || statusLine.dataset.state !== active.status) {
+        if (toggle.dataset.status !== 'live' || statusLine.title !== title || statusLine.dataset.kind !== active.kind ||
+            statusLine.dataset.appId !== (active.appId || '') || statusLine.dataset.state !== active.status) {
           const { action, subject } = liveStepLabel(active)
           toggle.dataset.status = 'live'
           statusLine.dataset.kind = active.kind
+          statusLine.dataset.appId = active.appId || ''
           statusLine.dataset.state = active.status
           statusLine.title = title
           statusLine.replaceChildren(icon(image ? 'eye' : active.kind), element('span', action, 'work-action'))
+          if (active.kind === 'computer') showComputer(active, statusLine.firstElementChild, statusLine.lastElementChild)
           if (subject) statusLine.append(element('span', subject, 'work-subject'))
         }
       } else {
@@ -292,14 +298,19 @@ export function createActivity(position) {
         statusLine.removeAttribute('title')
         const label = live ? [live.title, live.summary].filter(Boolean).join('  ') :
           groupLabel(steps)
+        const source = live ?? steps.find(step => step.kind === 'computer')
+        const sourceKey = source?.kind === 'computer' ? source.appId || source.title : ''
         const status = live ? 'running' : 'completed'
         const count = steps.length + ' 步'
-        if (toggle.dataset.status !== status || toggle.querySelector('.work-subject')?.title !== label ||
+        if (toggle.dataset.status !== status || statusLine.dataset.source !== sourceKey ||
+            toggle.querySelector('.work-subject')?.title !== label ||
             toggle.querySelector('.work-time')?.textContent !== count) {
           const subject = element('span', label, 'work-subject')
           subject.title = label
           toggle.dataset.status = status
-          statusLine.replaceChildren(icon(live ? live.kind : 'group'), subject)
+          statusLine.dataset.source = sourceKey
+          statusLine.replaceChildren(icon(source?.kind || 'group'), subject)
+          if (sourceKey) showComputer(source, statusLine.firstElementChild)
           if (live) statusLine.append(icon('active'))
           statusLine.append(element('span', count, 'work-time'), icon('arrow'))
         }

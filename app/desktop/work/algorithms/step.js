@@ -28,14 +28,21 @@ export function viewedImagePath(value, limits) {
   if (path && path.length <= limits.maxPathChars && !path.includes('•••') && display(path) === path) return path
 }
 
+export function appIdentifier(value, limits) {
+  const id = typeof value === 'string' && value.trim()
+  if (id && id.length <= limits.maxAppIdentifierChars && /^[A-Za-z0-9._-]+$/u.test(id)) return id
+}
+
 export function stepContent(event, limits) {
   const image = viewedImagePath(event.viewedImagePath, limits)
+  const appId = event.kind === 'computer' && appIdentifier(event.appId, limits)
   const line = text => display(text || '').replace(/\s+/g, ' ').trim()
   const title = line(event.title) || '工具步骤'
   const summary = event.kind === 'command' ? display(event.summary || '').trim() : line(event.summary)
   const short = text => text.length <= limits.maxStepSummaryChars ? text :
     text.slice(0, limits.maxStepSummaryChars - 1).toWellFormed() + '…'
   return {
+    ...(appId && { appId }),
     ...(image && { viewedImagePath: image }),
     title: short(title), summary: short(summary),
     detail: clip(display(event.detail || ''), limits.maxStepChars),

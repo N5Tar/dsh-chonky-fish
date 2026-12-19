@@ -7,6 +7,7 @@
 <template id="sidebar-laptop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10M4 16h16l2 3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z"/></svg></template>
 <template id="sidebar-chevron"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></template>
 <template id="sidebar-settle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg></template>
+<template id="sidebar-completed"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></template>
 <template id="sidebar-restore"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 14-6-6 6-6M3 8h12a6 6 0 0 1 0 12h-3"/></svg></template>
 <div class="workspace">
   <button id="scrim" aria-label="关闭项目列表" tabindex="-1"></button>
@@ -27,7 +28,7 @@
       <button class="tool-icon" id="choose" title="筛选或添加项目" aria-label="筛选或添加项目" aria-expanded="false" aria-controls="projectScope" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
       </button>
-      <button id="new" class="tool-icon" aria-keyshortcuts="Meta+N" aria-label="新建会话" title="新建会话（⌘ N）" disabled>
+      <button id="new" class="tool-icon" aria-keyshortcuts="Meta+N Meta+Shift+N Meta+Alt+N" aria-haspopup="dialog" aria-controls="newThreadPicker" aria-label="新建会话" title="新建会话（⌘N）&#10;当前项目（⇧⌘N）&#10;无项目（⌥⌘N）" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M17 4a2 2 0 0 1 3 3l-8 8-4 1 1-4Z"/></svg>
       </button>
     </div>
@@ -36,7 +37,9 @@
       <div id="scopeOptions"></div>
       <button class="scope-add" id="addProject"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10V8a2 2 0 0 0-2-2h-7L9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7M15 16h7m-3.5-3.5v7"/></svg>添加项目</button>
     </section>
+    <button id="restoreIssueFilters" class="cf-btn is-sm is-ghost" hidden>恢复原会话筛选</button>
     <div id="projects" role="region" aria-label="会话列表" data-page="{{PAGE}}" data-more="{{MORE}}"></div>
+    <div id="issueList" hidden></div>
     <section id="health" class="sidebar-popup" aria-label="执行器状态" hidden>
       <div class="cf-sidebar-label">执行器</div>
       <div id="codexHealth"></div>
@@ -69,6 +72,7 @@
     </footer>
   </aside>
   <main>
+    <section id="issuePage" aria-label="议题详情" hidden></section>
     <div class="thread-area">
       <header class="bar">
         <button id="menu" class="tool-icon" aria-expanded="false" aria-controls="sidebar" aria-label="项目与会话">
@@ -96,7 +100,7 @@
         <button class="tool-icon" id="toggleDetails" title="会话详情（⌘⇧B）" aria-label="会话详情" aria-expanded="false" aria-controls="threadDetails" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
         </button>
-        <button class="cf-btn is-ghost is-sm" id="quickNew" title="新建会话（⌘ N）" aria-label="新建会话" hidden>
+        <button class="cf-btn is-ghost is-sm" id="quickNew" title="新建会话（⌘N）&#10;当前项目（⇧⌘N）&#10;无项目（⌥⌘N）" aria-label="新建会话" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         </button>
         <button class="tool-icon" id="remove" hidden>
@@ -108,13 +112,17 @@
         <button id="reconnect" class="cf-btn is-ghost is-sm" hidden>重新连接</button>
       </div>
       <section id="conversation" aria-label="工作对话">
+        <div id="issuePanel" hidden></div>
         <div id="threadDetails"></div>
         <div id="feed" tabindex="0" aria-label="工作记录">
           <section id="empty">
             <div class="illustration" aria-hidden="true">{{FOLDER}}</div>
             <h1 id="heading">正在读取本机记录…</h1>
             <p id="hint"></p>
-            <button class="cf-btn is-primary" id="start" hidden>选择项目文件夹</button>
+            <div class="start-actions">
+              <button class="cf-btn is-primary" id="start" hidden>添加项目</button>
+              <button class="cf-btn is-ghost" id="startScratch" hidden>无项目开始</button>
+            </div>
           </section>
           <button class="cf-btn is-ghost is-sm" id="earlier" hidden>加载更早记录</button>
           <div id="messages" hidden></div>
@@ -135,6 +143,7 @@
         </nav>
         <footer class="composer" id="composer" hidden>
           <h1 id="draftHeading" hidden>
+            <span id="scratchHeading" hidden>想做些什么？</span>
             <span>想在</span>
             <span class="project-picker">
               <span id="projectName" class="truncate"></span>
@@ -143,6 +152,7 @@
             </span>
             <span>做些什么？</span>
           </h1>
+          <button id="draftScratch" type="button" title="无项目开始（⌥⌘N）" hidden>或不选项目直接开始</button>
           <button class="cf-btn is-ghost is-sm" id="latest" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>回到底部
           </button>
@@ -256,6 +266,28 @@
     </aside>
   </main>
 </div>
+<template id="no-project-icon">
+  <svg class="no-project-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H6a4 4 0 0 0-4 4v2m0 4v2m0 4v2.5l4-2.5m4 0h2m4 0h2a4 4 0 0 0 4-4v-2m0-4V7a4 4 0 0 0-4-4h-2m-4 0h-1"/></svg>
+</template>
+<template id="project-pin-icon">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5M6 3h12v3l-2 1v5l3 3v2H5v-2l3-3V7L6 6Z"/></svg>
+</template>
+<dialog id="newThreadPicker" aria-label="新建会话">
+  <div class="new-thread-search">
+    <button id="threadProjectBack" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button>
+    <input id="threadProjectSearch" role="combobox" aria-label="搜索项目" aria-autocomplete="list" aria-controls="threadProjectList" aria-expanded="true" autocomplete="off" spellcheck="false" placeholder="搜索…" autofocus>
+  </div>
+  <div class="new-thread-results">
+    <div id="threadProjectGroup">项目</div>
+    <div id="threadProjectList" role="listbox" aria-labelledby="threadProjectGroup"></div>
+  </div>
+  <div class="new-thread-keys">
+    <span><kbd>↑</kbd> <kbd>↓</kbd> 移动</span>
+    <span><kbd>Enter</kbd> 选择</span>
+    <span id="threadBackHint"><kbd>Backspace</kbd> 返回</span>
+    <span><kbd>Esc</kbd> 关闭</span>
+  </div>
+</dialog>
 <dialog id="workSettings">
   <section data-panel="general" hidden>
     <div class="prefs-group">
@@ -279,6 +311,8 @@
     </div>
   </section>
   <section data-panel="providers" hidden></section>
+  <section data-panel="mcp" hidden></section>
+  <section data-panel="cua" hidden></section>
   <section data-panel="worktrees" hidden>
     <div class="tree-heading">
       <h1 id="treesTitle">工作树</h1><span id="treeCount"></span>
@@ -346,3 +380,25 @@
   <div class="background-list"></div>
 </dialog>
 <dialog class="fish-dashboard" id="workUsage" aria-label="用量"></dialog>
+<div id="selectionActions" role="group" aria-label="选中文字的操作" hidden>
+<button id="citeSelection" type="button" hidden aria-label="在输入框中引用所选文字">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2a5 5 0 0 1-4 5v3a9 9 0 0 0 8-9V5a2 2 0 0 0-2-2ZM4 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2a5 5 0 0 1-4 5v3a9 9 0 0 0 8-9V5a2 2 0 0 0-2-2Z"/></svg>
+  <span>引用</span>
+</button>
+<button id="publishSelection" type="button" hidden></button>
+</div>
+<template id="citationChip">
+  <span class="citation-chip" contenteditable="false">
+    <button type="button" class="citation-source"><span class="truncate" dir="auto"></span></button>
+    <button type="button" class="citation-edit" aria-label="编辑引用批注"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.85 2.85 0 0 1 4 4L8 20l-6 2 2-6ZM14 6l4 4"/></svg></button>
+  </span>
+</template>
+<section id="citationComment" role="dialog" aria-label="编辑引用批注" hidden>
+  <textarea rows="2" dir="auto" placeholder="添加批注（可选）…" aria-label="为所选文字添加批注" aria-description="回车保存，⌘ 回车保存并发送，Shift 回车换行"></textarea>
+  <div role="status" hidden></div>
+  <div class="citation-actions">
+    <button class="tool-icon" type="button" id="citationVoice" aria-label="语音输入" hidden></button>
+    <button type="button" class="cf-btn is-sm is-secondary" id="discardCitation">取消</button>
+    <button type="button" class="cf-btn is-sm is-primary" id="saveCitation">保存</button>
+  </div>
+</section>

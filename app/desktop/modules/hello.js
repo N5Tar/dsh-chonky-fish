@@ -1,7 +1,7 @@
 /**
  * 桌面版首次设置（ROUTES.hello）：
  * 对齐 app/dsh/host/index.js 的 `chonkyfish: hello onboarding`、
- * app/dsh/adapters/hello/http.js、core/modules/hello 与 app/shared/storage/hello。
+ * app/shared/adapters/hello/http.js、core/modules/hello 与 app/shared/storage/hello。
  * 只读模式（hostMode.readOnly）下只允许 GET 读取状态，拒绝任何写入。
  */
 import { randomUUID } from 'node:crypto'
@@ -10,7 +10,7 @@ import { initialHelloState } from '../../../core/modules/hello/schema.js'
 import { createHelloService } from '../../../core/modules/hello/service.js'
 import { validateTimeScale } from '../../../core/modules/abs/clock.js'
 import { validRestTime } from '../../../core/modules/abs/rest.js'
-import { createHelloHttpHandler } from '../../dsh/adapters/hello/http.js'
+import { createHelloHttpHandler } from '../../shared/adapters/hello/http.js'
 import { platform } from '../../shared/platform/index.js'
 import { initializeHelloInstallation } from '../../shared/storage/hello/installation.js'
 import { createHelloRepository } from '../../shared/storage/hello/repository.js'

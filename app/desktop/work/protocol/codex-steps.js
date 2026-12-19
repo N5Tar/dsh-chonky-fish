@@ -2,6 +2,7 @@
 // whole items: they may contain reasoning.content, private metadata or images.
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { stepContent, viewedImagePath } from '../algorithms/step.js'
+import { projectComputer } from '../algorithms/codex-computer.js'
 import { changePreview } from '../algorithms/change.js'
 import { isRecord, isToken } from './rpc.js'
 
@@ -65,16 +66,23 @@ function json(value) {
   }, 2)
 }
 
-function tool(item) {
+function tool(item, previous, done) {
+  // The REPL can contain scripts, screenshots, page text and private app
+  // state. Project display fields before the generic tool serializer runs.
+  const surface = projectComputer(item, previous, limits)
+  if (surface) return surface
   const mcp = item.type === 'mcpToolCall'
+  const label = {
+    kind: mcp ? 'mcp' : 'tool', title: mcp ? 'MCP 工具' : '调用工具',
+    summary: join([item.server || item.namespace, item.tool], ' · '),
+  }
+  // Some REPLs only report their surface at completion. Keep the script
+  // and its progress out of live history until it is classified.
+  if (!done && typeof item.arguments?.code === 'string') return { ...label, pendingScript: true }
   const result = item.result
   const content = list(mcp ? result?.content : item.contentItems)
   const output = join(content.map(part => part?.text)) || json(result?.structuredContent)
-  return {
-    kind: mcp ? 'mcp' : 'tool', title: mcp ? 'MCP 工具' : '调用工具',
-    summary: join([item.server || item.namespace, item.tool], ' · '),
-    prefix: json(item.arguments), output: join([item.error?.message, output], '\n\n'),
-  }
+  return { ...label, prefix: json(item.arguments), output: join([item.error?.message, output], '\n\n') }
 }
 
 function search(item) {
@@ -87,13 +95,13 @@ function search(item) {
   }
 }
 
-function describe(item, cwd) {
+function describe(item, cwd, previous, done = true) {
   switch (item.type) {
     case 'commandExecution': return { ...command(item, cwd), output: text(item.aggregatedOutput) }
     case 'fileChange': return changesOf(item.changes, cwd)
     case 'reasoning': return { kind: 'reasoning', title: '分析', output: join(list(item.summary), '\n\n') }
     case 'plan': return { kind: 'plan', title: '制定计划', output: text(item.text) }
-    case 'mcpToolCall': case 'dynamicToolCall': return tool(item)
+    case 'mcpToolCall': case 'dynamicToolCall': return tool(item, previous, done)
     case 'webSearch': return search(item)
     case 'imageView': return { kind: 'read', title: '查看图片', summary: local(item.path, cwd), viewedImagePath: item.path }
     case 'imageGeneration': return { kind: 'tool', title: '生成图片', viewedImagePath: item.savedPath, summary: text(item.savedPath) || text(item.revisedPrompt) }
@@ -105,7 +113,7 @@ function describe(item, cwd) {
 
 // The same public item projection is used by the live sidebar and read-only
 // history. Never read rawResponseItem, hookPrompt, or reasoning.content.
-export function publicChildItem(item, cwd) {
+export function publicChildItem(item, cwd, previous, done) {
   if (!isToken(item?.id) || item.moderation?.moderated) return
   const mode = item.moderation?.display?.mode
   if (mode != null && mode !== 'show') return
@@ -117,16 +125,16 @@ export function publicChildItem(item, cwd) {
     if (!detail.trim()) return
     return { id, role: user ? 'user' : 'assistant', text: stepContent({ detail }, limits).detail }
   }
-  const fields = describe(item, cwd)
+  const fields = describe(item, cwd, previous, done)
   if (!fields || (['reasoning', 'plan'].includes(fields.kind) && !fields.output.trim())) return
   const { kind, prefix, output } = fields
-  const { title, summary, detail, exitCode, durationMs, viewedImagePath } = stepContent({
+  const { title, summary, detail, exitCode, durationMs, viewedImagePath, appId } = stepContent({
     ...fields, summary: fields.summary ?? headline(output || ''), detail: join([prefix, output], '\n\n'),
     exitCode: item.exitCode, durationMs: item.durationMs,
   }, limits)
   const failed = item.success === false || ['failed', 'declined', 'cancelled'].includes(item.status)
   return { id, role: 'step', kind, title, summary, text: detail, exitCode, durationMs,
-    ...(viewedImagePath && { viewedImagePath }),
+    ...(viewedImagePath && { viewedImagePath }), ...(appId && { appId }),
     status: failed ? 'failed' : item.status === 'inProgress' ? 'running' : 'completed' }
 }
 
@@ -189,7 +197,7 @@ export function codexSteps(rpc, agents) {
         agents.emit(item)
         return
       }
-      const fields = describe(item, rpc.options.cwd)
+      const fields = describe(item, rpc.options.cwd, row, done)
       if (!fields) return
       if (row.type && row.type !== item.type) return
       row.type = item.type
@@ -197,11 +205,19 @@ export function codexSteps(rpc, agents) {
         row.backgroundKind = 'command'
         if (isToken(item.processId)) row.processId = item.processId
       }
-      if (rpc.options.background && item.type === 'dynamicToolCall' && item.arguments?.persistent !== true) {
+      if (rpc.options.background && item.type === 'dynamicToolCall' && fields.kind === 'tool' && item.arguments?.persistent !== true) {
         row.backgroundKind = 'background_task'
       }
       row.started ??= item.startedAtMs ?? p.startedAtMs
-      if (fields.summary || !row.summary) {
+      // The final surface can correct a provisional tool or browser row.
+      row.pendingScript = fields.pendingScript
+      const surface = fields.kind === 'computer' || fields.kind === 'web'
+      if (surface) {
+        row.prefix = row.output = ''
+        delete row.backgroundKind
+      }
+      if (fields.summary || !row.summary || surface) {
+        row.appId = fields.appId
         row.kind = fields.kind
         row.title = fields.title
         row.summary = fields.summary
@@ -215,6 +231,7 @@ export function codexSteps(rpc, agents) {
       } else active.set(id, row)
     } else {
       const type = label(deltas, method)
+      if (type === 'mcpToolCall' && (row.kind !== 'mcp' || row.pendingScript)) return
       const chunk = type === 'mcpToolCall' ? text(p.message) : text(p.delta)
       if (!type || !chunk || row.type && row.type !== type) return
       if (!row.type) {
@@ -237,6 +254,7 @@ export function codexSteps(rpc, agents) {
       status: !done ? 'running' : failed ? 'failed' : 'completed',
       summary: row.summary ?? headline(row.output), detail,
       ...(row.backgroundKind && { backgroundKind: row.backgroundKind, processId: row.processId }),
+      ...(row.appId && { appId: row.appId }),
       ...(row.viewedImagePath && { viewedImagePath: row.viewedImagePath }),
       ...(Number.isInteger(item?.exitCode) && { exitCode: item.exitCode }),
       ...(Number.isFinite(durationMs) && durationMs >= 0 && { durationMs }),

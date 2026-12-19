@@ -8,11 +8,12 @@
  *     正常纯文本最终回复由 `createChannelReply` 自动回投原渠道；若该轮已调用 `social_send_message` 回复则不重复自动回投；
  *   - 不重复注册 `/chonkyfish/social`（已由 page-server 注册）；只读模式（social 为 null）不装任何工具或循环。
  */
-import { createChannelReply } from '../../../core/modules/social/channel-reply.js'
-import { digest, fail, plain, publicError, readJson, serial, text, writeJson } from '../../../core/modules/social/core.js'
+import { createChannelReply } from '../../shared/storage/social/index.js'
+import { digest, fail, plain, publicError, serial, text } from '../../../core/modules/social/core.js'
+import { readJson, writeJson } from '../../shared/storage/social/json.js'
 import { createMainDeliveryPump } from '../../../core/modules/social/main-delivery-pump.js'
 import { platform } from '../../shared/platform/index.js'
-import { createOwnerSendTool, createSocialTools } from '../../dsh/adapters/social/tools.js'
+import { createOwnerSendTool, createSocialTools } from '../../shared/adapters/social/tools.js'
 
 const SOURCE = 'chonkyfish-social'
 const MAX_DELIVERIES = 256

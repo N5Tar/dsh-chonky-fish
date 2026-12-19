@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
@@ -14,6 +14,7 @@ import { createWorkspace } from '../../../macos/work/workspace.js'
 import { activityRows } from '../../../macos/work/algorithms/activity.js'
 import { foldTurns } from '../../../macos/work/algorithms/turn-fold.js'
 import { serveWorkspace } from '../host.js'
+import { encodeDraft, decodeDraft, issuePrompt } from '../algorithms/composer.js'
 import { runTurn } from '../protocol/index.js'
 import { openWorkspace } from '../store.js'
 
@@ -49,7 +50,9 @@ function drive(options, trace) {
       if (trace) Object.assign(trace, { method, resumed: params.threadId })
       assert.equal(params.cwd, cwd)
       assert.deepEqual(params, {
-        cwd, ...(method === 'thread/start' && { model: models.codex }), sandbox: 'danger-full-access', approvalPolicy: 'never',
+        cwd, ...(method === 'thread/start' && { model: models.codex }), sandbox: 'danger-full-access',
+        approvalsReviewer: 'user', approvalPolicy: { granular: { mcp_elicitations: true, rules: false,
+          request_permissions: false, sandbox_approval: false, skill_approval: false } },
         ...(method === 'thread/resume' && { threadId: session, excludeTurns: true }),
       })
       // The peer still asks for a decision, as a managed installation may.
@@ -60,21 +63,18 @@ function drive(options, trace) {
     } else if (method === 'session/new' || method === 'session/resume') {
       if (trace) Object.assign(trace, { method, resumed: params.sessionId })
       assert.equal(params.cwd, cwd)
-      if (method === 'session/resume') {
-        activeModel = models.agy
-        return reply({ sessionId: session })
-      }
       activeModel = 'agy-default'
       reply({ sessionId: session, configOptions: [{
         id: 'model', currentValue: activeModel, options: [{ value: activeModel }, { value: models.agy }],
       }] })
     } else if (method === 'session/set_config_option') {
       assert.deepEqual(params, { sessionId: session, configId: 'model', value: models.agy })
+      if (trace) trace.applied = params.value
       activeModel = params.value
       reply({ configOptions: [{ id: 'model', currentValue: 'agy-pro' }, { id: 'thought_level', currentValue: 'high' }] })
     } else if (method === 'turn/start') {
       assert.equal(params.threadId, session)
-      assert.equal(params.input.at(-1).text, options.text)
+      if (!decodeDraft(options.text).issue) assert.equal(params.input.at(-1).text, options.text)
       assert.equal(params.effort, 'high')
       reply({ turn: { id: step } })
       codex('item/agentMessage/delta', { itemId: 'item', delta: response })
@@ -90,7 +90,7 @@ function drive(options, trace) {
       assert.equal(params.sessionId, session)
       assert(!Object.hasOwn(params, 'effort'))
       promptId = id
-      assert.equal(params.prompt.at(-1).text, options.text)
+      if (!decodeDraft(options.text).issue) assert.equal(params.prompt.at(-1).text, options.text)
       if (!trace) for (const text of ['查找', '文件 API_KEY=secret-value']) {
         send({ method: 'session/update', params: { sessionId: session, update: {
           sessionUpdate: 'agent_thought_chunk', messageId: 'analysis', content: { type: 'text', text },
@@ -138,7 +138,7 @@ function drive(options, trace) {
   return runTurn({ ...options, cwd, child })
 }
 
-async function pipeline(t, run = drive) {
+async function pipeline(t, run = drive, issuesEnabled) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cf-end-to-end-')))
   const directory = join(root, 'private'), project = join(root, 'project')
   for (const path of [directory, project]) mkdirSync(path)
@@ -146,7 +146,7 @@ async function pipeline(t, run = drive) {
   writeFileSync(file, '草稿')
   const commands = [], invoked = []
   const db = openWorkspace({
-    directory, protectedRoots: [],
+    directory, protectedRoots: [], issuesEnabled,
     runner: {
       inspect: name => ({ available: true, modelsStatus: 'ready', models: [
         { id: name + '-default', name: '默认模型', isDefault: true }, ...(catalogs[name] || []),
@@ -165,7 +165,7 @@ async function pipeline(t, run = drive) {
     rmSync(root, { recursive: true, force: true })
   })
   const ui = createWorkspace({
-    prefix: 'test', maxDraftChars: DESKTOP.work.maxDraftChars,
+    prefix: 'test', maxDraftChars: DESKTOP.work.maxDraftChars, maxTitleChars: DESKTOP.work.maxTitleChars,
     changed: () => changed.emit('update'),
     post: request => {
       commands.push(request)
@@ -225,6 +225,7 @@ test('agy 只返回执行器警告却报告 end_turn 时保留原文和完成状
   assert.equal(reply.error, '')
   assert.equal(reply.messages.at(-1).role, 'assistant')
   assert.equal(reply.messages.at(-1).text, warning)
+  assert.ok(reply.retrySuggested)
   assert.equal(calls.length, 1)
   ui.editDraft('留给下一轮的草稿')
   const original = { threadId: reply.id, turnId: reply.turnId }
@@ -234,11 +235,38 @@ test('agy 只返回执行器警告却报告 end_turn 时保留原文和完成状
   assert.equal(calls.length, 2)
   assert.equal(calls[1].method, 'session/resume')
   assert.equal(calls[1].resumed, nativeSession('agy'))
+  assert.equal(calls[1].applied, models.agy)
   assert.equal(calls[1].blocks.at(-1).text, '继续上次的工作')
   assert.equal(ui.view().draft, '留给下一轮的草稿')
   assert.equal(ui.view().thread.model, models.agy)
   assert(!ui.view().canRetry)
   assert.deepEqual(notices.map(n => n.kind), ['completed', 'completed'])
+})
+
+for (const provider of ['codex', 'agy']) test(provider + ' 无项目草稿经管道发送到独立目录，原项目文件保持不变', mac, async t => {
+  const { ui, until, invoked, file } = await pipeline(t)
+  ui.action('openScratch')
+  await until(view => view.project?.scratch)
+  const base = ui.view().project.path
+  const id = ui.view().thread.id
+  ui.action('setModel', { provider, model: models[provider], effort: provider === 'codex' ? 'high' : '' })
+  ui.editDraft('处理工作台独有的测试文档')
+  ui.action('startTurn')
+  await until(view => view.thread.status === 'waiting')
+  const { thread } = ui.view()
+  assert.equal(thread.id, id)
+  assert.equal(thread.envMode, 'local')
+  assert.equal(dirname(thread.worktreePath), base)
+  assert.deepEqual(invoked, [[provider, models[provider], thread.worktreePath]])
+  const [approval] = thread.approvals
+  ui.action('answer', {
+    threadId: id, turnId: thread.turnId, approvalId: approval.id,
+    optionId: approval.options.find(option => option.label === '允许本次').id,
+  })
+  await until(view => view.thread.status === 'completed')
+  assert.equal(readFileSync(join(thread.worktreePath, 'report.md'), 'utf8'), '已确认')
+  assert.equal(readFileSync(file, 'utf8'), '草稿')
+  assert(!existsSync(join(base, 'report.md')))
 })
 
 for (const provider of ['codex', 'agy']) test(provider + ' 工作树从草稿经管道传到 CLI，文件只写入新目录', mac, async t => {
@@ -355,6 +383,43 @@ for (const provider of ['codex', 'agy']) test(provider + ' 窗口选模型与思
 })
 
 for (const [first, second] of [['codex', 'agy'], ['agy', 'codex']]) {
+  test(first + ' 发布选段，' + second + ' 仅在显式引用的轮次按需查阅选段', mac, async t => {
+    const calls = []
+    const { ui, until } = await pipeline(t, options => {
+      const trace = { response: calls.length ? '方案结果' : '前文 **查询耗时** 低于 100ms，后文' }
+      calls.push(trace)
+      if (calls.length === 2) trace.page = options.readIssue(id)
+      if (calls.length === 3) assert.throws(() => options.readIssue(id))
+      return drive({ ...options, issueTool: true, attachments: false }, trace)
+    }, () => true)
+    async function send(provider, draft) {
+      const { turnId } = ui.view().thread
+      ui.editDraft(draft)
+      ui.action('setModel', { provider, model: models[provider], effort: provider === 'codex' ? 'high' : '' })
+      ui.action('startTurn')
+      await until(({ thread }) => thread.turnId !== turnId && thread.status === 'completed')
+    }
+    const source = ui.view().thread.id
+    const { id, title } = await ui.issues({ action: 'create', title: '测试目标' }, source)
+    assert.equal(calls.length, 0)
+    await send(first, '整理需求')
+    const messageId = ui.view().thread.messages.find(message => message.role === 'assistant').id
+    const text = '查询耗时 低于 100ms'
+    await ui.issues({ action: 'publish', issueId: id, messageId,
+      selection: { start: 3, end: 3 + text.length, text, prefix: '前文 ', suffix: '，后文' } }, source)
+    ui.action('newSession')
+    assert.notEqual(ui.view().thread.id, source)
+    await send(second, encodeDraft('测试方案', [], undefined, undefined, { id, title }))
+    assert.equal(calls[1].blocks.length, 2)
+    assert.equal(calls[1].blocks[0].text, '测试方案')
+    assert.equal(calls[1].blocks[1].text, issuePrompt(id))
+    assert.doesNotMatch(JSON.stringify(calls[1].blocks), /查询耗时|测试目标/)
+    assert.deepEqual(calls[1].page.notes.map(note => note.text), [text])
+    assert.deepEqual(ui.view().state.issues[0].threadIds, [source])
+    await send(second, '继续')
+    assert.deepEqual(calls[2].blocks, [{ type: 'text', text: '继续' }])
+  })
+
   test(first + ' → ' + second + ' 再切回，复用各自原生会话，只交接对方未见的对话', mac, async t => {
     const calls = []
     const { ui, until, commands, notices } = await pipeline(t, options => {
@@ -417,7 +482,7 @@ for (const [first, second] of [['codex', 'agy'], ['agy', 'codex']]) {
       }
       assert(!context.includes('accountKey') && !context.includes('native-session'))
       const expected = [{ type: 'text', text: prompt }]
-      if (missed.length) expected.unshift({ type: 'text', text: context + '\n\n' })
+      if (missed.length) expected.unshift({ type: 'text', text: context + '\n\nUser message:\n' })
       assert.deepEqual(call.blocks, expected)
       history.push({ provider, role: 'user', text: prompt }, { provider, role: 'assistant', text: call.response })
       seen.set(provider, history.length)

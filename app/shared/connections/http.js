@@ -1,12 +1,14 @@
 /**
  * 模型厂商和外部 MCP 的本地接口。DSH Host 和桌面页面宿主都调用这一份。
  */
-import { ROUTES } from '../../../core/contracts/spec.js'
+import { ROUTES, DESKTOP } from '../../../core/contracts/spec.js'
 import { listProviders, maskApiKey, publicProvider, readModelsState, saveModelsState } from '../models/store.js'
 import { listRemoteModels, streamChat } from '../models/openai-stream.js'
-import { deleteSession, listServers, readGoogleClient, readSession, saveGoogleClient, saveServers, saveSession, signedInIds } from '../mcp/store.js'
+import { deleteSession, listServers, publicServer, serverEnabled, readGoogleClient, readSession, saveGoogleClient, saveServers, saveSession, signedInIds } from '../mcp/store.js'
+import { scopedServer, changeServers } from '../mcp/management.js'
+import { resolveServerWithAuth } from '../mcp/auth.js'
 import { listMcpTools } from '../mcp/client.js'
-import { beginGoogleLogin, refreshAccess, revokeToken } from '../mcp/google-oauth.js'
+import { beginGoogleLogin, revokeToken } from '../mcp/google-oauth.js'
 import { GOOGLE_MCP } from './presets.js'
 import { connectionPage, connectionPageParts } from './pages.js'
 
@@ -45,7 +47,7 @@ function sentWith(baseUrl, apiKey) {
   return `\n本次发送：${baseUrl}，密钥 ${apiKey ? maskApiKey(apiKey) + '（' + apiKey.length + ' 位）' : '（空）'}`
 }
 
-export function createConnectionHandler({ modelsFile, mcpFile, readOnly = false, signal, fetchImpl, spawnImpl, openImpl, back = '', wrapPage = null }) {
+export function createConnectionHandler({ modelsFile, mcpFile, readOnly = false, signal, fetchImpl, spawnImpl, openImpl, back = '', wrapPage = null, desktopMcp }) {
   const renderPage = kind => (typeof wrapPage === 'function' ? wrapPage(connectionPageParts({ kind, back })) : connectionPage({ kind, back }))
   // 宿主可在等待请求体、远端响应或 OAuth 回调时停用插件。每次写盘前再次检查。
   function assertWritable() {
@@ -54,7 +56,9 @@ export function createConnectionHandler({ modelsFile, mcpFile, readOnly = false,
   }
   return async function handle(request, response) {
     const url = new URL(request.url || '/', 'http://127.0.0.1')
+    const scope = desktopMcp && url.searchParams.get('scope') === 'work' ? 'work' : 'pet'
     try {
+      if (scope === 'work' && !desktopMcp.workActive()) return send(response, 403, { ok: false, error: '工作台 MCP 插件未开启' })
       signal?.throwIfAborted()
       if (!['GET', 'HEAD'].includes(request.method)) assertWritable()
       if (url.pathname === ROUTES.modelsPage && request.method === 'GET') {
@@ -137,9 +141,19 @@ export function createConnectionHandler({ modelsFile, mcpFile, readOnly = false,
         const client = readGoogleClient(mcpFile)
         send(response, 200, {
           ok: true,
-          servers: listServers(mcpFile),
+          servers: listServers(mcpFile).map(row => desktopMcp ? scopedServer(row, scope) : publicServer(row)),
+          ...(desktopMcp && { readOnly, scope, presets: GOOGLE_MCP.map(({ id, name }) => ({ id, name })),
+            native: scope === 'work' ? await desktopMcp.native() : [] }),
           google: { clientId: client.clientId, hasSecret: Boolean(client.clientSecret), signedIn: signedInIds(mcpFile) },
         })
+        return
+      }
+      if (desktopMcp && url.pathname === ROUTES.mcp && request.method === 'POST') {
+        const body = await readJson(request, DESKTOP.mcp.requestBytes, signal)
+        assertWritable()
+        changeServers(mcpFile, scope, body)
+        desktopMcp.changed(scope)
+        send(response, 200, { ok: true })
         return
       }
       if (url.pathname === ROUTES.mcpGoogleClient && request.method === 'PUT') {
@@ -178,7 +192,11 @@ export function createConnectionHandler({ modelsFile, mcpFile, readOnly = false,
           expiresAt: Date.now() + (Number(token.expires_in) || 3600) * 1000,
         })
         const servers = listServers(mcpFile)
-        if (!servers.some(item => item.id === service.id)) saveServers(mcpFile, servers.concat(service))
+        const row = servers.find(item => item.id === service.id)
+        if (!row) servers.push({ ...service, enabled: scope === 'pet', workEnabled: scope === 'work' })
+        else if (desktopMcp) row[scope === 'work' ? 'workEnabled' : 'enabled'] = true
+        saveServers(mcpFile, servers)
+        desktopMcp?.changed()
         send(response, 200, { ok: true, id: service.id })
         return
       }
@@ -190,6 +208,10 @@ export function createConnectionHandler({ modelsFile, mcpFile, readOnly = false,
           send(response, 404, { ok: false, error: '没有这个谷歌服务' })
           return
         }
+        const current = listServers(mcpFile).find(item => item.id === service.id)
+        if (serverEnabled(current, scope === 'work' ? 'pet' : 'work')) {
+          return send(response, 409, { ok: false, error: '另一端仍在使用该授权，可在这里停用' })
+        }
         const session = readSession(mcpFile, service.id)
         const revoked = session
           ? await revokeToken({ token: session.refreshToken || session.accessToken, fetchImpl, signal })
@@ -197,13 +219,26 @@ export function createConnectionHandler({ modelsFile, mcpFile, readOnly = false,
         assertWritable()
         deleteSession(mcpFile, service.id)
         saveServers(mcpFile, listServers(mcpFile).filter(item => item.id !== service.id))
+        desktopMcp?.changed()
         send(response, 200, { ok: true, id: service.id, revoked })
         return
       }
       if (url.pathname === ROUTES.mcp && request.method === 'PUT') {
         const body = await readJson(request, 64 * 1024, signal)
         assertWritable()
-        send(response, 200, { ok: true, servers: saveServers(mcpFile, body.servers) })
+        // Legacy connection pages edit the pet list only. They cannot grant
+        // work access or accidentally delete a workbench server.
+        const existing = listServers(mcpFile)
+        const rows = (Array.isArray(body.servers) ? body.servers : []).map(row => {
+          const previous = existing.find(s => s.id === row?.id)
+          if (previous?.workEnabled) return { ...previous, enabled: row.enabled }
+          return { ...row, workEnabled: false, workDisabledTools: undefined,
+            env: previous?.command === row?.command && JSON.stringify(previous?.args) === JSON.stringify(row?.args) ? previous?.env : undefined,
+            headers: previous?.url === row?.url ? previous?.headers : undefined }
+        })
+        for (const row of existing) if (row.workEnabled && !rows.some(s => s.id === row.id)) rows.push({ ...row, enabled: false })
+        send(response, 200, { ok: true, servers: saveServers(mcpFile, rows).map(publicServer) })
+        desktopMcp?.changed()
         return
       }
       if (url.pathname === ROUTES.mcpTools && request.method === 'POST') {
@@ -213,36 +248,16 @@ export function createConnectionHandler({ modelsFile, mcpFile, readOnly = false,
           send(response, 404, { ok: false, error: '没有这个 MCP' })
           return
         }
-        if (server.enabled === false) {
+        if (!serverEnabled(server, scope)) {
           send(response, 400, { ok: false, error: '该 MCP 已断开，请先重新连接' })
           return
         }
-        const google = GOOGLE_MCP.find(item => item.id === server.id)
-        if (google) {
-          const session = readSession(mcpFile, server.id)
-          const client = readGoogleClient(mcpFile)
-          if (!session || !client.clientId) {
-            send(response, 401, { ok: false, error: '先用 Google 登录这个服务' })
-            return
-          }
-          const fresh = session.expiresAt > Date.now() + 30000
-            ? session
-            : await refreshAccess({ clientId: client.clientId, clientSecret: client.clientSecret, refreshToken: session.refreshToken, fetchImpl, signal })
-          assertWritable()
-          if (fresh.access_token) {
-            saveSession(mcpFile, server.id, {
-              refreshToken: session.refreshToken,
-              accessToken: fresh.access_token,
-              expiresAt: Date.now() + (Number(fresh.expires_in) || 3600) * 1000,
-            })
-            server.accessToken = fresh.access_token
-          } else {
-            server.accessToken = session.accessToken
-          }
-        }
-        signal?.throwIfAborted()
-        const tools = await listMcpTools(server, { fetchImpl, spawnImpl, signal })
-        signal?.throwIfAborted()
+        const deadline = AbortSignal.timeout(DESKTOP.mcp.probeMs)
+        const probe = signal ? (desktopMcp ? AbortSignal.any([signal, deadline]) : signal) : deadline
+        const auth = await resolveServerWithAuth(server, { mcpFile, fetchImpl, signal: probe })
+        if (!auth.ok) return send(response, 401, { ok: false, error: '先用 Google 登录这个服务' })
+        const tools = await listMcpTools(auth.server, { fetchImpl, spawnImpl, signal: probe })
+        probe.throwIfAborted()
         send(response, 200, { ok: true, tools })
         return
       }

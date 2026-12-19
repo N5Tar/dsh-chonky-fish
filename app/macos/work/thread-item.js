@@ -3,6 +3,7 @@ import { projectIdentity, sidebarTime } from './algorithms/sidebar.js'
 
 const clone = id => get(id).content.cloneNode(true)
 export function projectMark(project) {
+  if (project.scratch) return clone('no-project-icon')
   const { text, color } = projectIdentity(project.name)
   const badge = element('span', text, 'project-mark')
   badge.dataset.color = color
@@ -41,7 +42,11 @@ function timestamp({ item, section, time }, failed) {
   else if (item.backgroundWaiting && (!item.startedAt || item.backgroundHolding && item.status === 'running')) label = '等待中'
   else if (running) label = item.status === 'cancelling' ? '停止中' : '运行中'
   else if (waiting) label = item.approvals?.length > 1 ? item.approvals.length + ' 项待确认' : '待确认'
-  else if (section === 'active' && ['failed', 'unknown', 'cancelled'].includes(item.status)) label = statusLabel[item.status]
+  else if (section === 'active' && item.status === 'completed' && item.unread) {
+    stamp.append(clone('sidebar-completed'))
+    stamp.title = '已完成，未读'
+    label = '完成'
+  } else if (section === 'active' && ['failed', 'unknown', 'cancelled'].includes(item.status)) label = statusLabel[item.status]
   if (label) {
     stamp.append(element('span', label))
     stamp.dataset.tone = failed ? 'failed' : running ? 'running' : item.status
@@ -56,15 +61,19 @@ function timestamp({ item, section, time }, failed) {
   return stamp
 }
 
-export function threadItem(entry, view, open, settle) {
+export function threadItem(entry, view, open, settle, issue) {
   const { item, project, section } = entry
-  const selected = view.thread?.id === item.id
+  const selected = view.thread?.id === item.id && get('issuePage').hidden
   const draft = section === 'drafts'
   const settled = section === 'settled'
   const pending = draft || (!selected && !!item.draft?.trim())
   const row = element('div', '', 'inbox-entry')
   const button = element('button', '', draft ? 'draft-row' : 'thread')
   button.dataset.threadId = item.id
+  if (!draft) {
+    button.setAttribute('aria-keyshortcuts', 'F2 Shift+F10')
+    button.setAttribute('aria-description', '双击或按 F2 重命名')
+  }
   row.dataset.section = section
   if (pending) row.classList.add('has-draft')
   if (selected) button.setAttribute('aria-current', 'page')
@@ -80,14 +89,19 @@ export function threadItem(entry, view, open, settle) {
     top.append(pen)
   }
   const name = element('span', title, 'thread-title truncate')
-  top.append(projectMark(project), settled ? name : element('span', project.name, 'thread-project truncate'),
-    timestamp(entry, view.failed.includes(item.id)))
+  top.append(projectMark(project), settled ? name : element('span', project.name, 'thread-project truncate'))
+  if (issue) {
+    const mark = element('span', '#' + issue.id, 'thread-issue')
+    mark.title = issue.title
+    top.append(mark)
+  }
+  top.append(timestamp(entry, view.failed.includes(item.id)))
   button.append(top)
   if (!settled) button.append(name)
   if (!draft && !settled) {
     const bottom = element('span', '', 'thread-environment')
     bottom.append(clone('sidebar-laptop'), element('span', device, 'truncate'))
-    if (item.worktreePath) {
+    if (item.worktreePath && !project.scratch) {
       const tree = element('span', '', 'worktree-indicator')
       tree.title = [item.worktreeCleaned && '已清理', item.branch, item.worktreePath].filter(Boolean).join(' · ')
       tree.classList.toggle('cleaned', !!item.worktreeCleaned)

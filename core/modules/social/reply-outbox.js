@@ -1,4 +1,4 @@
-import { digest, fail, plain, readJson, writeJson, serial, text, conversation, publicError } from './core.js'
+import { digest, fail, plain, serial, text, conversation, publicError } from './core.js'
 import { isConversationalUserMessage } from './policy.js'
 
 const MAX_ROUTES = 1024
@@ -48,9 +48,9 @@ export function replyEvidence(events, route) {
 }
 
 /** Host-only durable routes. No body/target/credential escapes inspect(). */
-export async function createReplyOutbox({ file, service, readEvidence, syncDirectory = async () => {} }) {
+export async function createReplyOutbox({ file, service, readEvidence, storage }) {
   if (!text(file, 4096)) fail('SOCIAL_REPLIES_INVALID')
-  const state = await readJson(file, { version: 1, routes: [] })
+  const state = await storage.readJson(file, { version: 1, routes: [] })
   if (!plain(state) || state.version !== 1 || !Array.isArray(state.routes) || state.routes.length > MAX_ROUTES) fail('SOCIAL_REPLIES_INVALID')
   const ids = new Set()
   for (const row of state.routes) {
@@ -62,7 +62,7 @@ export async function createReplyOutbox({ file, service, readEvidence, syncDirec
   const queue = serial(32)
   let closed = false, poisoned = false, closePromise
   function active() { if (closed) fail('SOCIAL_BRIDGE_CLOSED'); if (poisoned) fail('SOCIAL_REPLY_STORAGE_UNCERTAIN') }
-  async function persist() { try { await writeJson(file, state, { syncDirectory }) } catch { poisoned = true; fail('SOCIAL_REPLY_STORAGE_UNCERTAIN') } }
+  async function persist() { try { await storage.writeJson(file, state) } catch { poisoned = true; fail('SOCIAL_REPLY_STORAGE_UNCERTAIN') } }
   return {
     register(input) {
       input = structuredClone(input)

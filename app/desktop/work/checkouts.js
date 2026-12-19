@@ -17,7 +17,7 @@ const directoryOf = (project, row) => row?.path
 const inside = (path, root) => path === root || path.startsWith(root + '/')
 
 // Sessions can share a checkout. Only operations that replace or remove files need it idle.
-export function checkouts({ db, transaction, directory, policy, available, push, runner, generators }) {
+export function checkouts({ db, transaction, directory, policy, scratch, available, push, runner, generators }) {
   const root = join(dirname(realpathSync.native(directory)), DESKTOP.files.worktrees)
   const project = db.prepare('SELECT * FROM project WHERE id=?')
   const thread = db.prepare('SELECT * FROM thread WHERE id=?')
@@ -29,6 +29,7 @@ export function checkouts({ db, transaction, directory, policy, available, push,
   function resolve(id) {
     const item = project.get(id)
     if (!item || !available(item)) reject('项目目录已变化，无法发送。')
+    if (item.scratch && item.path !== scratch.root) reject(changed)
     return item
   }
   function bind(path) {
@@ -67,6 +68,7 @@ export function checkouts({ db, transaction, directory, policy, available, push,
     const rows = all.all()
     const byThread = new Map(rows.map(row => [row.threadId, row]))
     const paths = [...projects, ...rows.filter(row => row.path)]
+    const scratchId = projects.find(p => p.scratch)?.id
     const valid = new Map()
     return item => {
       const row = byThread.get(item.id)
@@ -78,7 +80,8 @@ export function checkouts({ db, transaction, directory, policy, available, push,
         startFromOrigin: !pendingTree(row) || !!row.startFromOrigin, worktreePath: row.path, worktreeUnavailable: missing,
         worktreeCleaned: !!row.cleaned,
         preparingWorktree: (pendingTree(row) || !!row.cleaned) && item.status === 'starting',
-        canDeleteWorktree: !!row.path && !row.cleaned && !missing && !paths.some(other => other !== row && inside(other.path, row.path)) }
+        canDeleteWorktree: item.projectId !== scratchId && !!row.path && !row.cleaned && !missing &&
+          !paths.some(other => other !== row && inside(other.path, row.path)) }
     }
   }
 
@@ -105,6 +108,7 @@ export function checkouts({ db, transaction, directory, policy, available, push,
     if (expected !== undefined && expected !== row?.id) reject(changed)
     if (active.get(item.id, 0)) reject('此会话仍有工作在进行。')
     const target = directoryOf(base, row)
+    if (base.scratch && row && (!row.path || dirname(row.path) !== base.path || row.cleaned)) reject(changed)
     if (row?.path && !row.cleaned && !available(target)) reject(unavailable)
     if (!pendingTree(row) && !row?.cleaned) checkDirectory(target.path)
     return { base, target, row, first: !item.turnId }
@@ -167,7 +171,19 @@ export function checkouts({ db, transaction, directory, policy, available, push,
     const signal = task.controller.signal
     signal.throwIfAborted()
     if (!available(base)) reject('项目目录已变化，未启动执行器。')
-    if (pendingTree(row) || row?.cleaned) {
+    if (base.scratch) {
+      if (!row) {
+        // Claim once after the first send has been accepted. Forks inherit
+        // the source binding, and retries resume in the same directory.
+        const binding = scratch.claim(draftSummary(task.text), task.threadId)
+        transaction(() => {
+          if (!available(base) || !available(binding) || checkout.get(task.threadId)) reject(changed)
+          save(task.threadId, { envMode: 'local' }, binding)
+        })
+        task.project = directoryOf(base, binding)
+        push()
+      } else scratch.checkRoot()
+    } else if (pendingTree(row) || row?.cleaned) {
       await provision(task, signal)
     } else if (row?.path) {
       const actual = await checkWorktree(base.path, row.path)
@@ -183,6 +199,7 @@ export function checkouts({ db, transaction, directory, policy, available, push,
 
   async function refs(projectId) {
     const base = resolve(projectId)
+    if (base.scratch) return { git: { isRepo: false, refs: [], worktrees: [] } }
     if (!reads.has(projectId)) {
       reads.set(projectId, gitWorktrees(base.path).finally(() => reads.delete(projectId)))
     }
@@ -199,6 +216,7 @@ export function checkouts({ db, transaction, directory, policy, available, push,
     const item = thread.get(id)
     if (!item || item.projectId !== projectId || active.get(id, 1)) reject(changed)
     const base = resolve(projectId)
+    if (base.scratch) reject('无项目会话使用独立目录，无法切换项目工作树。')
     const previous = checkout.get(id)
     let next, binding, source
     if (type === 'setWorkspace') {
@@ -258,6 +276,7 @@ export function checkouts({ db, transaction, directory, policy, available, push,
     const item = thread.get(id), row = checkout.get(id)
     if (!item || !row?.path || row.cleaned || row.id !== expectedWorkspaceId || shared.all(id).some(other => inside(other.path, row.path))) reject(changed)
     const base = resolve(item.projectId)
+    if (base.scratch) reject(changed)
     const target = directoryOf(base, row)
     if (!available(target)) reject(unavailable)
     checkFree(target)
@@ -299,6 +318,7 @@ export function checkouts({ db, transaction, directory, policy, available, push,
     const item = thread.get(threadId)
     const row = checkout.get(threadId)
     if ((item && item.projectId !== projectId) || (row?.id || '') !== workspaceId || row?.cleaned) reject(changed)
+    if (base.scratch && (!row?.path || dirname(row.path) !== base.path)) reject('发送首条消息后才能使用会话目录。')
     const target = directoryOf(base, row)
     if (!available(target)) reject(unavailable)
     manager.assertOutsideRemoval(target.path)
@@ -307,7 +327,7 @@ export function checkouts({ db, transaction, directory, policy, available, push,
       if (pendingTree(row)) reject('请先创建工作树，或在当前工作副本中操作。')
       if (exclusive) checkFree(target)
     }
-    return { projectId, threadId, base: base.path, cwd: target.path, tree: !!row?.path, item }
+    return { projectId, threadId, base: base.scratch ? target.path : base.path, cwd: target.path, tree: !!row?.path && !base.scratch, item }
   }
 
   return { plan, prepare, projectThreads, refs, update, assertReady, manager, detailsContext, withProject,

@@ -21,7 +21,7 @@ function mode({ state, thread, draft, running, editing }, alternate) {
   return (state.followUpMode === 'queue') !== alternate ? 'queue' : 'steer'
 }
 
-export function createFollowUpControls(workspace, composing, refresh) {
+export function createFollowUpControls(workspace, composing, refresh, selection) {
   const editor = get('draft'), send = get('send'), panel = get('followUps')
   let modifier = false, previous = ''
 
@@ -100,14 +100,15 @@ export function createFollowUpControls(workspace, composing, refresh) {
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || composing() || event.keyCode === 229 || document.querySelector('dialog:modal')) return
     setModifier(event.metaKey)
-    const edit = event.altKey && event.key === 'ArrowUp' && event.target === editor && editor.selectionEnd === 0
-    if (event.key === 'Escape' && event.target === editor && workspace.view().editing) {
+    const inEditor = event.target === editor || event.target.id === 'citedDraft'
+    const edit = event.altKey && event.key === 'ArrowUp' && inEditor && selection().end === 0
+    if (event.key === 'Escape' && inEditor && workspace.view().editing) {
       event.preventDefault()
       workspace.action('manageFollowUp', { id: workspace.view().editing.id, action: 'discard' })
       return
     }
     const promote = event.key === 'Enter' && ((event.ctrlKey && !event.shiftKey && !event.metaKey && !event.altKey &&
-      (event.target === editor || !event.target.closest?.('input,textarea,select,[contenteditable]'))) ||
+      (inEditor || !event.target.closest?.('input,textarea,select,[contenteditable]'))) ||
       (event.metaKey && event.shiftKey && !event.altKey && !event.ctrlKey))
     if (!edit && !promote) return
     const view = workspace.view()

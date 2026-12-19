@@ -6,8 +6,8 @@ import { stepContent } from './algorithms/step.js'
 
 const limits = DESKTOP.work
 const title = value => stepContent({ title: value || '子智能体' }, limits).title
-const publicItem = ({ role, text, kind, title, summary, status, exitCode, durationMs, viewedImagePath }) =>
-  role === 'step' ? { role, text, kind, title, summary, status, exitCode, durationMs, viewedImagePath } : { role, text }
+const publicItem = ({ role, text, kind, title, summary, status, exitCode, durationMs, viewedImagePath, appId }) =>
+  role === 'step' ? { role, text, kind, title, summary, status, exitCode, durationMs, viewedImagePath, appId } : { role, text }
 
 export function recordAgents(db, insert, threadId, turnId) {
   const children = new Map()

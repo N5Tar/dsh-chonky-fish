@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { digest, fail, plain, text, keys, conversation, readJson, writeJson, serial } from './core.js'
+import { digest, fail, plain, text, keys, conversation, serial } from './core.js'
 
 const PREFIX = 'FISH-PAIR-'
 const TTL = 10 * 60 * 1000
@@ -69,10 +69,10 @@ function validate(raw) {
  * create({sessionId}) must resume that reserved ID before trying to create it.
  * A failed callback keeps the reservation: crash recovery retries the SAME ID.
  * All callers for one file must share this instance (single Host ownership). */
-export async function createPeerBindings({ file, now = Date.now, syncDirectory = async () => {} }) {
+export async function createPeerBindings({ file, now = Date.now, storage }) {
   if (!text(file, 4096)) fail(INVALID)
   let state
-  try { state = validate(await readJson(file, { version: 1, owners: [], codes: [], peers: [], guesses: [] })) } catch { fail(INVALID) }
+  try { state = validate(await storage.readJson(file, { version: 1, owners: [], codes: [], peers: [], guesses: [] })) } catch { fail(INVALID) }
   const run = serial(128)
   let committedOwners = structuredClone(state.owners), committedPeers = structuredClone(state.peers)
   let closed = false, poisoned = false, closePromise
@@ -80,7 +80,7 @@ export async function createPeerBindings({ file, now = Date.now, syncDirectory =
   function at() { const value = now(); if (!timestamp(value) || !timestamp(value + TTL)) fail(INVALID); return value }
   async function persist() {
     try {
-      await writeJson(file, state, { syncDirectory })
+      await storage.writeJson(file, state)
       committedOwners = structuredClone(state.owners)
       committedPeers = structuredClone(state.peers)
     } catch { poisoned = true; fail('SOCIAL_PEER_STORAGE_UNCERTAIN') }

@@ -6,7 +6,9 @@ const build = readFileSync(new URL('../../../build.mjs', import.meta.url), 'utf8
 assert(!build.includes("id: 'chonkyfish-hello'"), 'first-use is not a menu')
 assert(build.includes('createHelloGate('), 'all registered panels share the gate')
 const panels = [...build.matchAll(/id: '[^']+', view: '([^']+)'/g)].map(m => m[1])
-assert.equal(panels.length, 8)
+assert.deepEqual(panels, [
+  'chat', 'wallet', 'settings', 'diary', 'social', 'skills', 'abs', 'preferences', 'models', 'mcp',
+])
 for (const view of panels) {
   let states=[],cursor=0,effects=[],cleanups=[],fail=false,completed=false,existing=false
   const events = new EventTarget()

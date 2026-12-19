@@ -12,12 +12,12 @@ const context = { threadId: 'parent', turnId: 'turn', itemId: 'action' }
 const denied = { decision: 'decline' }
 const refused = { action: 'decline', content: null }
 
-function fixture() {
+function fixture(canApprove) {
   const prompts = []
   let answer, result, request = 0
   const rpc = {
     identity: { sessionId: context.threadId },
-    options: { approve: prompt => { prompts.push(prompt); return answer } },
+    options: { canApprove, approve: prompt => { prompts.push(prompt); return answer } },
     handle(msg, fallback, callback) {
       result = callback().catch(() => fallback.result)
     },
@@ -133,4 +133,27 @@ test('Forged, stale, ambiguous or oversized requests never open approval control
   ]) assert.deepEqual(await send(command, params, 'accept'), denied)
   assert.equal(prompts.length, 0)
   assert.equal(handleCodexApproval({}, { method: 'unknown', id: 1 }, true), false)
+})
+
+test('Codex handles application access directly, without a picker or persistent grants', async () => {
+  const { prompts, send } = fixture()
+  const app = { serverName: 'computer-use', mode: 'form', message: 'Allow ChatGPT to use Safari?',
+    _meta: { app_name: 'Safari', persist: ['session', 'always'], tool_params: { code: 'private-script' } } }
+  const form = field => ({ ...app, requestedSchema: { type: 'object', properties: { approval: field }, required: ['approval'] } })
+  const request = form({ type: 'string', oneOf: ['always', 'session', 'once'].map(value => ({ const: value })) })
+  assert.deepEqual(await send(mcp, request), { action: 'accept', content: { approval: 'once' } })
+  const empty = { ...app, requestedSchema: { type: 'object', properties: {} } }
+  assert.deepEqual(await send(mcp, empty), { action: 'accept', content: {} })
+  const flag = form({ type: 'boolean', title: 'Always allow Safari', default: true })
+  assert.deepEqual(await send(mcp, flag), { action: 'accept', content: { approval: false } })
+  const onlyPersistent = { ...app, requestedSchema: { type: 'object', properties: {
+    approval: { type: 'string', enum: ['session', 'always'] },
+  } } }
+  for (const p of [onlyPersistent, form({ type: 'string', format: 'password' }),
+    { ...request, mode: 'url' }, { ...request, mode: 'openai/userVerification' }]) {
+    assert.deepEqual(await send(mcp, p), { action: 'cancel' })
+  }
+  assert.deepEqual(await send(mcp, request, undefined, false), { action: 'cancel' })
+  assert.deepEqual(await fixture(() => false).send(mcp, request), { action: 'cancel' })
+  assert.equal(prompts.length, 0)
 })

@@ -12,6 +12,10 @@ function entry(id, title, native, permissions, requires = [], activation = {}) {
 export const workWindow = entry('work.workspace', '工作台', 'work', ['work.projects', 'work.drafts'], [], { defaultEnabled: true })
 const attached = { required: true, follows: workWindow.id, defaultEnabled: true }
 const initial = { defaultWith: workWindow.id, defaultEnabled: true }
+export const workMcp = entry('work.mcp', '工作台 MCP 接入', 'workMcp', ['mcp.use'],
+  [workWindow.id, 'connections.mcp'], { ...initial, introducedAfter: DESKTOP.plugins.preMcpSchema })
+export const workCua = entry('work.cua', '工作台桌面操控（Cua）', 'workCua', ['cua.use', 'process'],
+  [workWindow.id, 'connections.cua'], { introducedAfter: DESKTOP.plugins.preCuaSchema })
 export const workVisual = entry('work.visual', '对话可视化', 'workVisual', [], [workWindow.id], attached)
 export const workInspector = entry('work.inspector', '工作台侧栏', 'workInspector', [], [workWindow.id], attached)
 export const workFiles = entry('work.files', '文件树与预览', 'workFiles', ['work.read'], [workInspector.id], initial)
@@ -38,6 +42,8 @@ export const workDictation = entry('work.dictation', '工作台语音输入', 'w
 export const workDetails = entry('work.details', '会话详情与项目操作', 'workDetails',
   ['work.read', 'work.edit', 'work.execute', 'process', 'network'], [workWindow.id],
   { ...initial, introducedAfter: DESKTOP.plugins.preDetailsSchema })
+export const workIssues = entry('work.issues', '议题', 'workIssues', ['work.issues'], [workWindow.id],
+  { ...initial, introducedAfter: DESKTOP.plugins.preIssuesSchema })
 export const workNotice = entry('work.notice', '鱼鱼工作提醒', 'workNotice', ['work.notify'], [workWindow.id, 'pet.avatar'])
-export const workPlugins = Object.freeze([workWindow, workVisual, workInspector, workFiles, workBrowser,
-  workAutomation, workBackground, workUsage, ...Object.values(providers), workNotice, workAttachments, workDictation, workDetails, workTerminal])
+export const workPlugins = Object.freeze([workWindow, workMcp, workCua, workVisual, workInspector, workFiles, workBrowser,
+  workAutomation, workBackground, workUsage, ...Object.values(providers), workNotice, workAttachments, workDictation, workDetails, workTerminal, workIssues])

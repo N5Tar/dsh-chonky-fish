@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import vm from 'node:vm'
 
 import { installAbs } from '../../../../app/dsh/adapters/abs/index.js'
-import { createAbsStore } from '../store.js'
+import { createAbsStore } from '../../../../app/shared/storage/abs/store.js'
 import { platform } from '../../../../app/shared/platform/index.js'
 
 const source = await readFile(new URL('../../../../app/dsh/ui/abs/lab.js', import.meta.url), 'utf8')

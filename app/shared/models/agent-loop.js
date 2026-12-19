@@ -105,18 +105,20 @@ function toolsUnsupported(error) {
  *   onDelta?: (chunk: string, full: string) => void,
  *   onToolCall?: (call: object) => void,
  *   onToolResult?: (call: object, text: string) => void,
+ *   refreshTools?: () => object[],            // 工具管理操作可能改变下一步可用的工具
  *   onMessage?: (message: object) => void,       // 每追加一条 assistant / tool 消息就回调
  *   fetchImpl?: typeof fetch, signal?: AbortSignal,
  * }} options
  * @returns {Promise<{ text: string, appended: Array<object>, steps: number }>}
  */
 export async function runToolLoop({
-  baseUrl, apiKey, model, messages, tools = [], executeTool, maxSteps = 8,
+  baseUrl, apiKey, model, messages, tools = [], refreshTools, executeTool, maxSteps = 8,
   onDelta, onToolCallStart, onToolCall, onToolResult, onMessage, fetchImpl = fetch, signal,
 }) {
   const history = [...messages]
   const appended = []
   let activeTools = Array.isArray(tools) ? tools : []
+  let useTools = true
   let text = ''
   let steps = 0
   const push = message => {
@@ -131,6 +133,7 @@ export async function runToolLoop({
       result = await streamCompletion({ baseUrl, apiKey, model, messages: history, tools: activeTools, fetchImpl, signal, onDelta, onToolCallStart })
     } catch (error) {
       if (activeTools.length && toolsUnsupported(error)) {
+        useTools = false
         activeTools = []
         steps -= 1
         continue
@@ -161,6 +164,7 @@ export async function runToolLoop({
       push({ role: 'tool', tool_call_id: call.id, content })
     }
     if (signal?.aborted) break
+    if (useTools && refreshTools) activeTools = refreshTools()
   }
   // 步数用完：再要一次不带工具的总结，避免以工具调用结尾。
   const final = await streamCompletion({ baseUrl, apiKey, model, messages: history, tools: [], fetchImpl, signal, onDelta })

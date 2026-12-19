@@ -14,9 +14,10 @@ import { join } from 'node:path'
 import { createDeliverer, createNudgeMessage } from '../../../../app/dsh/adapters/proactive/delivery.js'
 import { isFishHeader } from '../identity.js'
 import { defaultNarration, NUDGE_SOURCE, timeBucket } from '../narration.js'
-import { createProactiveService as createCoreProactiveService } from '../proactive.js'
+import { createProactiveService as createCoreProactiveService } from '../../../../app/shared/storage/proactive.js'
 import { platform } from '../../../../app/shared/platform/index.js'
-import { createProactiveStore, dateKey } from '../store.js'
+import { createProactiveStore } from '../../../../app/shared/storage/proactive.js'
+import { dateKey } from '../store.js'
 import { formatProactiveNavLabel } from '../unread-label.js'
 
 const results = []

@@ -5,8 +5,10 @@ import { hostname } from 'node:os'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { bindProject, validateProject } from './project.js'
 import { decodeDraft } from './algorithms/composer.js'
+import { plainDraftText } from './algorithms/citations.js'
 import { forkThread, installHistoryViews } from './forks.js'
 import { checkouts } from './checkouts.js'
+import { scratchFolders } from './scratch.js'
 import { now, openDatabase, reject, WorkError } from './database.js'
 import { timeline, titleOf } from './timeline.js'
 import { agentReader, legacyAgent } from './agent-threads.js'
@@ -16,6 +18,7 @@ import { providerSettings } from './provider-settings.js'
 import { driverOf, providerId } from './algorithms/provider-settings.js'
 import { providers } from './manifest.js'
 import { isEffort, isModelId } from './models.js'
+import { workIssues } from './issues.js'
 
 const limits = DESKTOP.work
 // macOS's display name can contain spaces and Unicode that its DNS name loses.
@@ -43,13 +46,17 @@ const commands = new Map([
   ['historyIndex', ['threadId', 'before']],
   ['stepOutput', ['threadId', 'messageId']], ['agentThread', ['threadId', 'messageId']],
   ['openProject', ['path']], ['removeProject', ['projectId']],
+  ['openScratch', []], ['pinProject', ['projectId', 'pinned']],
   ['loadRefs', ['projectId']],
   ['providerSettings', ['input']],
+  ['issues', ['input']],
   ['threadDetails', ['threadId', 'projectId', 'workspaceId', 'input']],
   ['listWorktrees', []], ['cleanWorktrees', ['worktreeIds']],
   ['setWorkspace', ['threadId','projectId','envMode','branch','isRemote','startFromOrigin','previousThreadId']],
   ['switchBranch', ['threadId','projectId','branch','isRemote','create']],
   ['forkThread', ['threadId', 'messageId']],
+  ['renameThread', ['threadId', 'title']],
+  ['markRead', ['threadId', 'turnId']],
   ['createThread', ['projectId', 'provider']], ['deleteThread', ['threadId']], ['setSettled', ['threadId', 'settled']],
   ['saveSessionDraft', ['threadId', 'projectId', 'provider', 'draft']],
   ['moveSessionDraft', ['threadId', 'projectId', 'targetProjectId']],
@@ -74,8 +81,9 @@ function validField(key, value) {
   if (key === 'workspaceId' && !value) return value === ''
   if (key === 'worktreeIds') return Array.isArray(value) && value.length > 0 && value.length <= limits.maxEntries &&
     new Set(value).size === value.length && value.every(identifier)
-  if (['startFromOrigin', 'isRemote', 'create', 'deleteWorktree', 'settled'].includes(key)) return typeof value === 'boolean'
+  if (['startFromOrigin', 'isRemote', 'create', 'deleteWorktree', 'settled', 'pinned'].includes(key)) return typeof value === 'boolean'
   if (typeof value !== 'string') return false
+  if (key === 'title') return value.isWellFormed() && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(value)
   if (key === 'mode') return value === 'queue' || value === 'steer'
   if (key === 'envMode') return value === 'local' || value === 'worktree'
   if (key === 'branch') return value.length <= limits.maxPathChars && value.isWellFormed() &&
@@ -92,6 +100,8 @@ function validate(request) {
   if (request.type === 'startTurn' || request.type === 'retryTurn') {
     keys = keys.concat(['expectedProvider', 'expectedProjectId', 'expectedModel', 'expectedEffort', 'expectedWorkspaceId']
       .filter(key => Object.hasOwn(request, key)))
+  } else if (request.type === 'issues' && Object.hasOwn(request, 'threadId')) {
+    keys = keys.concat('threadId')
   } else if (request.type === 'deleteThread' && request.deleteWorktree === true) {
     keys = keys.concat(['deleteWorktree','expectedWorkspaceId'])
   } else if (['saveSessionDraft', 'saveDraft'].includes(request.type)) {
@@ -110,11 +120,12 @@ function validate(request) {
   }
 }
 
-export function openWorkspace({ directory, protectedRoots, runner = disabled, details, detailsEnabled }) {
+export function openWorkspace({ directory, protectedRoots, runner = disabled, details, detailsEnabled, issuesEnabled = () => false }) {
   const database = openDatabase(directory)
   const { db, transaction } = database
   installHistoryViews(db)
   const policy = { protectedRoots: [...protectedRoots, directory] }
+  const scratch = scratchFolders(directory, policy)
   let publish, timer, closing = false, broken = false
   function available(project) {
     try { return validateProject(project, policy) }
@@ -146,11 +157,12 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
   const settings = runner.configure && providerSettings({ ...database, directory }, runner)
   const inspect = (id, projectId) => settings ? settings.inspect(id, projectId) : runner.inspect(id)
   const generators = settings && textGeneration({ ...database, directory, runner, inspect, push })
-  const workspaces = checkouts({ ...database, directory, policy, available, push, runner, generators })
+  const workspaces = checkouts({ ...database, directory, policy, scratch, available, push, runner, generators })
   workspaces.generators = generators
   const panel = details?.({ db, workspaces, enabled: detailsEnabled, runner })
   workspaces.details = panel
-  const turns = timeline({ ...database, available, runner, inspect, push, notice, workspaces })
+  const issues = workIssues(db, issuesEnabled)
+  const turns = timeline({ ...database, available, runner, inspect, push, notice, workspaces, issues })
   runner.onHealthChange?.(() => push())
   // Stream live output. Once settled, fetch longer logs only on expansion.
   const recent = db.prepare(`SELECT m.id,m.turnId,m.role,m.title,m.status,m.steeredAt,m.phase,t.provider,
@@ -159,7 +171,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     t.startedAt AS turnStart,CASE WHEN t.status='completed' THEN t.updatedAt END AS turnEnd,
     ${legacyAgent} AS agentHistory, a.revision agentRevision,
     CASE WHEN s.kind='agent' THEN '' WHEN m.role='step' AND s.kind!='compaction' AND m.status!='running' AND length(m.text)>${limits.inlineStepChars}
-      THEN NULL ELSE m.text END AS text, s.kind,s.summary,s.startedAt,s.exitCode,s.durationMs,s.viewedImagePath
+      THEN NULL ELSE m.text END AS text, s.kind,s.summary,s.startedAt,s.exitCode,s.durationMs,s.viewedImagePath,s.appId
     FROM message m JOIN turn t ON t.id=m.turnId LEFT JOIN stepInfo s ON s.messageId=m.id
     LEFT JOIN turn src ON src.id=t.forkHandoffFrom AND m.role='user' AND m.steeredAt IS NULL
     LEFT JOIN agentThread a ON a.messageId=m.id
@@ -186,7 +198,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         continue
       }
       const draft = decodeDraft(row.text)
-      const user = (draft.text || draft.replyTo?.text || '').slice(0, limits.minimapPreviewChars).toWellFormed()
+      const user = (plainDraftText(draft) || draft.replyTo?.text || '').slice(0, limits.minimapPreviewChars).toWellFormed()
       const item = { id: row.id, user, assistant }
       bytes -= size(item) + 1
       if (bytes < 0 || items.length === limits.historyRows) return { items: items.reverse(), more: true }
@@ -206,7 +218,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       }
       if (item.agentHistory) { item.agentHistory = true; item.role = 'agent' }
       else delete item.agentHistory
-      for (const key of ['kind', 'summary', 'startedAt', 'exitCode', 'durationMs', 'viewedImagePath', 'agentRevision', 'steeredAt', 'phase']) if (item[key] === null) delete item[key]
+      for (const key of ['kind', 'summary', 'startedAt', 'exitCode', 'durationMs', 'viewedImagePath', 'appId', 'agentRevision', 'steeredAt', 'phase']) if (item[key] === null) delete item[key]
       const timing = turnEnd && !completedTurns[item.turnId] ? { startedAt: turnStart, completedAt: turnEnd } : null
       const length = size(item) + 1 + (timing ? size({ [item.turnId]: timing }) : 0)
       if (length > bytes || messages.length >= limits.historyRows) { historyTruncated = true; break }
@@ -225,13 +237,14 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     const meta = db.prepare('SELECT * FROM settings').get()
     const health = settings?.health() ?? Object.fromEntries(Object.keys(providers).map(name => [name, runner.inspect(name)]))
     const projects = db.prepare('SELECT * FROM project ORDER BY rowid').all().map(row => ({
-      id: row.id, name: row.name, path: row.path, unavailable: !available(row),
+      id: row.id, name: row.scratch ? '无项目' : row.name, path: row.path, unavailable: !available(row),
+      ...(row.scratch && { scratch: true }), ...(row.pinned && { pinned: true }),
     }))
     const followUps = db.prepare('SELECT id,text,state,savedDraft FROM followUp WHERE threadId=? ORDER BY seq')
     const questions = db.prepare('SELECT body FROM pending WHERE turnId=? ORDER BY rowid')
     const projectThread = workspaces.projectThreads(projects)
     const nextSidebar = new Map()
-    const threads = db.prepare(`SELECT t.id,t.projectId,coalesce(t.instanceId,t.provider) provider,t.draft,t.title,t.updatedAt,t.settledAt,t.model,t.effort,t.turnId,
+    const threads = db.prepare(`SELECT t.id,t.projectId,coalesce(t.instanceId,t.provider) provider,t.draft,t.title,t.updatedAt,t.settledAt,t.model,t.effort,t.turnId,t.unread,
       CASE WHEN turn.status IN ('completed','background') THEN coalesce(turn.instanceId,turn.provider)
         WHEN turn.id IS NOT NULL THEN
           (SELECT coalesce(instanceId,provider) FROM visibleTurn WHERE viewId=t.id AND status IN ('completed','background') ORDER BY ordinal DESC LIMIT 1)
@@ -240,7 +253,8 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       f.sourceThreadId,f.turnId AS forkPoint,u.used,u.size FROM thread t LEFT JOIN turn ON t.turnId=turn.id
       LEFT JOIN threadFork f ON f.threadId=t.id
       LEFT JOIN contextUsage u ON u.threadId=t.id AND u.provider=coalesce(t.instanceId,t.provider) AND u.model=t.model
-      ORDER BY t.updatedAt DESC,t.rowid DESC`).all().map(({ turnStart, used, size, sourceThreadId, forkPoint, ...row }) => {
+      ORDER BY t.updatedAt DESC,t.rowid DESC`).all().map(({ turnStart, used, size, sourceThreadId, forkPoint, unread, ...row }) => {
+      if (unread) row.unread = true
       if (sourceThreadId) row.forkedFrom = { threadId: sourceThreadId, turnId: forkPoint }
       const approvals = row.turnId ? questions.all(row.turnId).map(r => JSON.parse(r.body)) : []
       const cached = sidebar.get(row.turnId)
@@ -257,6 +271,8 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     const state = { ...meta, projects, threads, deviceName: deviceName(), providers: health,
       supportsWorktrees: true, supportsSettlement: true, noticeEnabled: runner.notices() }
     if (panel) state.details = true
+    const issueIndex = issues.index()
+    if (issueIndex) state.issues = issueIndex
     if (settings) {
       state.providerSettings = true
       if (runner.usage) state.usage = true
@@ -300,6 +316,22 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
   function mutate(request) {
     const { type, projectId, threadId, provider, draft } = request
     switch (type) {
+      case 'issues': return issues.handle(request)
+      case 'pinProject': {
+        if (!db.prepare('UPDATE project SET pinned=? WHERE id=?').run(Number(request.pinned), projectId).changes) reject('项目已移除。')
+        return { projectId }
+      }
+      case 'openScratch': {
+        const current = db.prepare('SELECT * FROM project WHERE scratch=1').get()
+        if (current) {
+          if (!available(current) || current.path !== scratch.root) reject('无项目会话目录已变化。')
+          return { projectId: current.id }
+        }
+        const { name, path, device, inode } = scratch.open()
+        const id = randomUUID()
+        db.prepare('INSERT INTO project (id,name,path,device,inode,scratch) VALUES (?,?,?,?,?,1)').run(id,name,path,device,inode)
+        return { projectId: id }
+      }
       case 'openProject': {
         let binding
         try { binding = bindProject(request.path, policy) }
@@ -307,6 +339,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         const { name, path, device, inode } = binding
         workspaces.manager.assertOutsideRemoval(path)
         const same = db.prepare('SELECT * FROM project WHERE path = ? OR (device = ? AND inode = ?)').get(path, device, inode)
+        if (same?.scratch || path === scratch.root) reject('请选择「无项目」来创建独立会话。')
         if (same) {
           // Explicitly choosing a replacement checkout rebinds the existing project.
           if (!available(same)) {
@@ -337,6 +370,16 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         return { threadId, projectId: targetProjectId }
       }
       case 'forkThread': return forkThread(db, workspaces, request)
+      case 'renameThread': {
+        const title = request.title.trim()
+        if (!title) reject('会话标题不能为空。')
+        if (Array.from(title).length > limits.maxTitleChars) reject('会话标题最多 ' + limits.maxTitleChars + ' 个字符。')
+        // Renaming is metadata-only, including while a CLI turn is running.
+        if (!db.prepare('UPDATE thread SET title=? WHERE id=? AND turnId IS NOT NULL').run(title, threadId).changes) {
+          reject('会话已不存在或尚未发送。')
+        }
+        return { threadId }
+      }
       case 'createThread':
       case 'saveSessionDraft': {
         // The window allocates a local draft UUID. Saving it never schedules work.
@@ -365,13 +408,18 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
           .run(driverOf(target), target.includes('.') ? target : null, model, effort, draft, now(), threadId)
         return { threadId }
       }
+      case 'markRead': {
+        // A delayed acknowledgement must not clear a later turn or reorder the inbox.
+        db.prepare('UPDATE thread SET unread=0 WHERE id=? AND turnId=? AND unread=1').run(threadId, request.turnId)
+        return { threadId }
+      }
       case 'setSettled': {
         const row = db.prepare('SELECT turnId,settledAt FROM thread WHERE id=?').get(threadId)
         if (!row?.turnId) reject('请先发送新会话的首条消息。')
         turns.assertIdle([threadId])
         if (request.settled !== (row.settledAt !== null)) {
           const time = now()
-          db.prepare('UPDATE thread SET settledAt=?,updatedAt=? WHERE id=?')
+          db.prepare('UPDATE thread SET settledAt=?,updatedAt=?,unread=0 WHERE id=?')
             .run(request.settled ? time : null, time, threadId)
           if (request.settled) return { threadId, afterCommit: () => {
             runner.release?.(threadId)
@@ -382,6 +430,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       }
       case 'deleteThread':
       case 'removeProject': {
+        if (type === 'removeProject' && db.prepare('SELECT 1 FROM project WHERE id=? AND scratch=1').get(projectId)) reject('请单独管理无项目会话。')
         workspaces.assertReady(projectId ?? db.prepare('SELECT projectId FROM thread WHERE id=?').get(threadId)?.projectId, threadId)
         const ids = type === 'deleteThread' ? [threadId] :
           db.prepare('SELECT id FROM thread WHERE projectId=?').all(projectId).map(row => row.id)
@@ -422,13 +471,24 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       if (closing || broken) reject('请重新连接工作台，核实运行状态。')
       validate(request)
       if (request.draft) {
-        const reply = decodeDraft(request.draft).replyTo
+        const { replyTo: reply, citations } = decodeDraft(request.draft)
+        if (citations) {
+          const source = db.prepare("SELECT 1 FROM visibleMessage WHERE viewId=? AND id=? AND role='assistant'")
+          for (const { citation: c } of citations) {
+            if (c.threadId !== request.threadId || !source.get(request.threadId, c.messageId)) reject('引用的文字不在当前会话中。')
+            if (c.text.length > limits.composer.citationTextChars || c.comment?.length > limits.composer.citationCommentChars ||
+              c.prefix.length > limits.composer.citationContextChars || c.suffix.length > limits.composer.citationContextChars) reject('引用或批注过长。')
+          }
+        }
         if (reply && (reply.text.length > limits.composer.replyPreviewChars || reply.agents.length > limits.composer.replyAgents ||
             !db.prepare(`SELECT 1 FROM visibleMessage m JOIN turn t ON t.id=m.turnId WHERE m.viewId=? AND m.id=?
               AND m.role='assistant' AND m.status!='continuation' AND t.status IN ('completed','failed','cancelled','background')`)
               .get(request.threadId, reply.messageId))) reject('引用的回答不在当前会话中或尚未完成。')
       }
       if (request.provider && !(settings?.has(request.provider) ?? Object.hasOwn(providers, request.provider))) reject('提供方不存在。')
+      if (request.type === 'issues' && ['read', 'preview', 'visuals'].includes(request.input.action)) {
+        return { requestId, ok: true, ...issues.handle(request) }
+      }
       if (request.type === 'providerSettings') {
         if (!settings) reject('提供方设置不可用。')
         if (request.input.action === 'usage' && runner.usage) {
@@ -517,9 +577,9 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         after = afterCommit
         const state = snapshot()
         // Reserve space for future live requests. A large saved draft cannot break an approval.
-        if (['saveDraft', 'saveSessionDraft', 'createThread', 'forkThread', 'openProject', 'followUp', 'manageFollowUp'].includes(request.type)) {
+        if (['saveDraft', 'saveSessionDraft', 'createThread', 'forkThread', 'renameThread', 'openProject', 'openScratch', 'followUp', 'manageFollowUp', 'issues'].includes(request.type)) {
           const base = state.threads.map(({ messages, approvals, ...thread }) => thread)
-          if (size([base, state.projects]) > limits.maxResponseBytes - limits.maxApprovalBytes - limits.maxRequestBytes) {
+          if (size([base, state.projects, state.issues]) > limits.maxResponseBytes - limits.maxApprovalBytes - limits.maxRequestBytes) {
             reject('工作记录空间不足，请清理不需要的草稿。')
           }
         }

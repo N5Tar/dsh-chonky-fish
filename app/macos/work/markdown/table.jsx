@@ -53,7 +53,7 @@ function CopyMenu({ trigger, onClose, onCopy }) {
     <div ref={menu} role="menu" aria-label="复制表格" className="table-copy-menu" onKeyDown={navigate}>
       {formats.map(([id, label]) => id === 'png' && !canCopyPng ? null :
         <button key={id} type="button" role="menuitem" tabIndex={-1} data-format={id} onClick={() => onCopy(id)}>{label}</button>)}
-    </div>, document.body)
+    </div>, trigger.current?.closest('dialog') ?? document.body)
 }
 
 export function MarkdownTable({ node, children, ...props }) {

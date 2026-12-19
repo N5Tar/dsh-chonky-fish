@@ -65,27 +65,18 @@ function validateArchive(entries, pluginVersion, archiveCodec) {
   return { manifest, identity, wallet, preferences, profile, diaries, skills, memory, includeMemory: Object.hasOwn(manifest.sections, 'memory'), pluginVersion }
 }
 
-async function readRegular(file, maxBytes) {
-  const { lstat, readFile } = await import('node:fs/promises')
-  try {
-    const st = await lstat(file)
-    if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || st.size > maxBytes) error('UNSAFE_PATH')
-    return await readFile(file)
-  } catch (e) { if (e.code === 'ENOENT') return null; throw e }
-}
-
 export function createMigrationService({ resources, storage, archiveCodec, pluginVersion = '0.0.0', now = () => new Date() }) {
   const operations = new Map()
   function pruneExpired() { for (const [id, operation] of operations) if (operation.expiresAt < Date.now() && !operation.done) operations.delete(id) }
   async function collect() {
-    const stateRaw = await readRegular(resources.paths.state, 8 * 1024 * 1024)
+    const stateRaw = await storage.readRegular(resources.paths.state, 8 * 1024 * 1024)
     let stateWrap = { version: 1, state: {} }
     if (stateRaw) {
       try { stateWrap = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(stateRaw)) } catch { error('INVALID_DATA') }
       if (!isObject(stateWrap) || !isObject(stateWrap.state)) error('INVALID_DATA')
     }
     const state = stateWrap.state
-    const configRaw = await readRegular(resources.paths.config, 4 * 1024 * 1024)
+    const configRaw = await storage.readRegular(resources.paths.config, 4 * 1024 * 1024)
     let config
     try { config = configRaw ? JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(configRaw)) : resources.getConfig() } catch { error('INVALID_DATA') }
     if (!isObject(config)) error('INVALID_DATA')

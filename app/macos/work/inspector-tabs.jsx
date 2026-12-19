@@ -178,7 +178,7 @@ export function Tabs({ state, actions, select, remove, close, toggle, duplicate,
       if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.shiftKey || blocked()) return
       if (e.key === 'Escape' && selected.length) { e.preventDefault(); setEnd(null); return }
       if (!e.metaKey || e.repeat) return
-      if (e.key.toLowerCase() === 't') {
+      if (e.key.toLowerCase() === 't' && add.current) {
         e.preventDefault()
         add.current.scrollIntoView({ inline:'nearest', block:'nearest' })
         add.current.click()
@@ -210,8 +210,8 @@ export function Tabs({ state, actions, select, remove, close, toggle, duplicate,
                 }} menu={e => menu(e, tab)} close={() => removeTabs([tab])} keep={() => keep(tab)} />)}
             </SortableContext>
           </DndContext>
-          <button type="button" className="tool-icon" title="新建标签页 (⌘T)" aria-label="新建标签页" aria-haspopup="menu"
-            data-action="new" ref={add} onClick={e => menu(e)}><Plus/></button>
+          {Object.values(actions).some(Boolean) && <button type="button" className="tool-icon" title="新建标签页 (⌘T)" aria-label="新建标签页" aria-haspopup="menu"
+            data-action="new" ref={add} onClick={e => menu(e)}><Plus/></button>}
         </div>
       </div>
       {arrows}

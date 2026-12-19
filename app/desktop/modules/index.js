@@ -12,7 +12,10 @@ import { install as installPreferences } from './preferences.js'
 import { install as installConfig } from './config.js'
 import { install as installHello } from './hello.js'
 import { install as installTools } from './builtin-tools.js'
+import { installMcpManager } from './mcp-manager.js'
 import { install as installMcpTools } from './mcp-tools.js'
+import { cuaPlugin } from './cua-http.js'
+import { install as installCuaTools } from './cua-tools.js'
 import { install as installProactive } from './proactive.js'
 import { install as installMemory } from './memory.js'
 import { install as installVoice } from './voice.js'
@@ -147,8 +150,11 @@ export const desktopPlugins = [
     connectionPlugin({ ...ports, kind: 'models' })
     return { getProvider: () => getActiveProvider(ports.resources.paths.models) }
   }, { views: ['models'] }),
-  plugin('connections.mcp', 'MCP 服务', ['routes', 'mcp.manage', 'network', 'process'], ports =>
-    connectionPlugin({ ...ports, kind: 'mcp' }), { views: ['mcp'] }),
+  plugin('connections.mcp', 'MCP 服务', ['routes', 'mcp.manage', 'network', 'process'], (ports, { active }) =>
+    connectionPlugin({ ...ports, kind: 'mcp', onChange: scope => active.get('companion.mcp-tools')?.changed?.(scope) }), { views: ['mcp'] }),
+  plugin('connections.cua', '桌面操控驱动（Cua）', ['routes', 'cua.manage', 'process'], (ports, { active }) =>
+    cuaPlugin({ ...ports, onChange: scope => active.get('companion.cua-tools')?.changed?.(scope) }),
+    { views: ['cua'], defaultEnabled: false, introducedAfter: DESKTOP.plugins.preCuaSchema }),
   plugin('companion.state', '陪伴资料', ['routes', 'state.write'], statePlugin),
   plugin('companion.wallet', '零花钱与投喂', ['wallet.write'], null, { requires: ['companion.state'], views: ['wallet'] }),
   plugin('companion.persona', '鱼鱼人格', ['profile.read'], persona, { requires: ['companion.state'], views: ['settings'] }),
@@ -161,10 +167,14 @@ export const desktopPlugins = [
     { requires: chat, writeOnly: true }),
   plugin('companion.mcp-tools', 'MCP 工具', ['tools', 'events', 'network', 'process'], feature(installMcpTools),
     { requires: [...chat, 'connections.mcp'], writeOnly: true }),
+  plugin('companion.mcp-manager', '鱼鱼管理 MCP', ['tools', 'mcp.manage', 'network', 'process'], installMcpManager,
+    { requires: ['companion.mcp-tools'], defaultWith: 'companion.mcp-tools', introducedAfter: DESKTOP.plugins.preMcpSchema, writeOnly: true }),
+  plugin('companion.cua-tools', '陪伴桌面操控（Cua）', ['tools', 'events', 'cua.use', 'process'], feature(installCuaTools),
+    { requires: [...chat, 'connections.cua'], writeOnly: true, defaultEnabled: false, introducedAfter: DESKTOP.plugins.preCuaSchema }),
   plugin('companion.proactive', '主动搭话', ['routes', 'chat.deliver'], ({ runtime, context }, { desktopResources }) =>
     installProactive(runtime, { ...context, desktopResources }), { requires: chat }),
-  plugin('companion.schedule', '日程', ['routes', 'tools', 'chat.deliver', 'timer'], (ports, { desktopResources }) =>
-    schedulePlugin({ ...ports, desktopResources }), { ...page('schedule'), requires: [...chat, 'companion.proactive'] }),
+  plugin('companion.schedule', '日程', ['routes', 'tools', 'chat.deliver', 'timer'], (ports, { desktopResources, active }) =>
+    schedulePlugin({ ...ports, desktopResources, getActiveSessionId: active.get('companion.proactive')?.service?.activeSessionId }), { ...page('schedule'), optional: [...chat, 'companion.proactive'] }),
   plugin('companion.skills', '技能', ['tools', 'routes', 'skills.write'], skillsPlugin, page('skills')),
   plugin('companion.diary', '日记', ['tools', 'routes', 'diary.write'], diaryPlugin, { views: ['diary'], requires: ['companion.state'] }),
   plugin('companion.memory', '记忆', ['events', 'chat.read', 'memory.write'], ({ runtime, context }, { active }) =>

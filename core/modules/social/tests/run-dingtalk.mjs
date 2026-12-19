@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { createDingTalkRouteStore, validateDingTalkRoute } from '../dingtalk-routes.js'
-import { writeJson } from '../core.js'
+import { createDingTalkRouteStore } from '../../../../app/shared/storage/social/index.js'
+import { validateDingTalkRoute } from '../dingtalk-routes.js'
+import { writeJson } from '../../../../app/shared/storage/social/json.js'
 import { createDingTalkDriver, DINGTALK_ROBOT_TOPIC, normalizeDingTalkEvent } from '../drivers/dingtalk.js'
 
 const config = { id: 'ding', platform: 'dingtalk', provider: 'dingtalk-stream', clientId: 'application', robotCode: 'robot' }

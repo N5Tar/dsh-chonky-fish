@@ -50,7 +50,11 @@ export async function initializeCodex(rpc) {
 // provider, tools, MCP servers, hooks and agent settings untouched.
 export function threadParams({ sessionId, model, changeModel, cwd }) {
   return {
-    cwd, sandbox: 'danger-full-access', approvalPolicy: 'never',
+    cwd, sandbox: 'danger-full-access',
+    // "never" rejects app and browser access requests before they reach the user.
+    approvalPolicy: { granular: { mcp_elicitations: true, request_permissions: false,
+      rules: false, sandbox_approval: false, skill_approval: false } },
+    approvalsReviewer: 'user',
     ...(model && (!sessionId || changeModel) && { model }), ...(sessionId && { threadId: sessionId, excludeTurns: true }),
   }
 }
@@ -85,6 +89,7 @@ async function openThread(rpc) {
   await initializeCodex(rpc)
   const params = threadParams(rpc.options)
   const fork = await nativeFork(rpc, params)
+  if (!fork && rpc.options.handoffError) throw new ProtocolError(rpc.options.handoffError)
   const result = fork ?? await rpc.setup(sessionId ? 'thread/resume' : 'thread/start', params)
   if (rpc.options.fork && result.thread?.id === rpc.options.fork.sessionId) throw new ProtocolError('Codex 未创建独立会话。')
   if ([result.cwd, result.thread?.cwd].some(path => path != null && !sameDirectory(path, params.cwd))) {
@@ -99,9 +104,10 @@ export async function codex(rpc) {
   const { effort, text, handoff } = rpc.options
   if (effort != null && effort !== '' && !isEffort(effort)) throw new ProtocolError('Codex 思考强度无效。')
   const forked = await openThread(rpc)
+  if (forked) rpc.options.onNativeFork?.()
   const threadId = rpc.identity.sessionId
   const input = []
-  if (handoff && !forked) input.push({ type: 'text', text: handoff + '\n\n' })
+  if (handoff && !forked) input.push({ type: 'text', text: handoff + '\n\nUser message:\n' })
   input.push(...promptBlocks(text, 'codex', rpc.options))
   const context = {}
   if (rpc.options.waitInstructions) context.fish_wait = { kind: 'application', value: rpc.options.waitInstructions }
@@ -117,9 +123,10 @@ export async function codex(rpc) {
   const buffered = [], streamed = new Map()
   const steers = new Set(), requests = new Map()
   function steer(clientUserMessageId, text) {
+    const input = promptBlocks(text, 'codex', rpc.options)
     steers.add(clientUserMessageId)
     const request = rpc.send('turn/steer', {
-      threadId, expectedTurnId: turnId, clientUserMessageId, input: promptBlocks(text, 'codex', rpc.options),
+      threadId, expectedTurnId: turnId, clientUserMessageId, input,
     })
     requests.set(request, clientUserMessageId)
   }

@@ -29,7 +29,24 @@
   border: none; padding: 7px 10px; text-align: left; background: transparent; border-radius: var(--cf-radius-xs); font-size: 13px;
 }
 #composerMenu small { flex: none; font-size: 12px; color: var(--cf-ink-secondary); }
-#composerMenu [aria-selected="true"] { background: var(--cf-accent-soft); color: var(--cf-accent); }
+#composerMenu [aria-selected="true"], #composerMenu button:not([aria-selected]):hover { background: var(--cf-accent-soft); color: var(--cf-accent); }
+.issue-reference {
+  display: flex; align-items: center; gap: 4px; margin: 2px 4px 8px; max-width: calc(100% - 8px);
+  width: fit-content; padding: 2px 4px 2px 8px; border-radius: var(--cf-radius-xs); background: var(--cf-accent-soft);
+}
+.issue-reference .truncate { font: 550 13px/22px var(--cf-font); background: none; border: 0; padding: 0; color: var(--cf-accent); }
+.issue-reference .truncate:enabled:hover { text-decoration: underline; }
+.issue-reference .tool-icon { width: 22px; height: 22px; font-size: 16px; }
+.issue-reference small { color: var(--cf-danger); font-size: 12px; flex: none; padding-inline: 3px; }
+.issue-reference-preview > header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.issue-reference-preview > header h3 { margin: 0; overflow-wrap: anywhere; }
+.issue-reference-preview > header button { flex: none; }
+.issue-reference-preview > small { color: var(--cf-ink-secondary); overflow-wrap: anywhere; }
+.issue-reference-content {
+  margin-top: 12px; max-height: 52vh; overflow-y: auto; overscroll-behavior: contain;
+  font-size: 14px; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text;
+}
+.sent-issue { font-size: 13px; font-weight: 550; color: var(--cf-accent); overflow-wrap: anywhere; }
 #attachedFiles, .sent-files { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 3px 4px 8px; }
 #attachedFiles { max-height: 17vh; overflow: auto; overscroll-behavior: contain; }
 .attached {
@@ -58,3 +75,68 @@
 #replySource { border: 0; padding: 2px 0; font: inherit; text-align: start; background: none; }
 #replySource:hover { color: var(--cf-ink); }
 #cancelReply { flex: none; width: 24px; height: 24px; margin-inline-start: auto; }
+
+/* Selection actions live outside the scroll container, like T3's glass toolbar. */
+#selectionActions, #citationComment {
+  position: fixed; z-index: 145; max-width: calc(100vw - 16px);
+}
+#selectionActions {
+  display: flex; align-items: center; gap: 4px; width: max-content;
+  -webkit-user-select: none; user-select: none;
+}
+#selectionActions button, #citationComment {
+  color: var(--cf-ink);
+  background: color-mix(in srgb, var(--cf-surface-solid) 89%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(145%); backdrop-filter: blur(20px) saturate(145%);
+  border: 1px solid var(--cf-ring-strong); box-shadow: 0 1px 3px #0001, 0 3px 12px #0001;
+}
+#selectionActions button {
+  display: inline-flex; align-items: center; gap: 4px; border-radius: 10px; padding: 0 7px;
+  height: 24px; font-size: 12px; line-height: 1; font-weight: 500; white-space: nowrap;
+}
+#citeSelection svg { width: 14px; height: 14px; color: var(--cf-ink-secondary); }
+#selectionActions button:enabled:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--cf-ink) 6%, var(--cf-surface-solid));
+  border-color: var(--cf-ring-hover); box-shadow: 0 1px 3px #0002, 0 3px 12px #0001;
+}
+#selectionActions button:enabled:active {
+  background: color-mix(in srgb, var(--cf-ink) 12%, var(--cf-surface-solid));
+}
+#citeSelection:disabled { color: var(--cf-ink-tertiary); }
+#citationComment { width: 320px; padding: 10px; border-radius: 14px; }
+#citationComment textarea {
+  display: block; font: 14px/1.5 var(--cf-font); background: none; color: inherit;
+  width: 100%; resize: none; min-height: 64px; max-height: min(160px, 36vh);
+  field-sizing: content; padding: 6px 4px; border: 0; outline: 0;
+}
+#citationComment [role=status] { padding: 4px; color: var(--cf-ink-secondary); font-size: 12px; max-height: 12vh; overflow: auto; }
+#citationComment textarea[aria-invalid=true] + [role=status] { color: var(--cf-danger); }
+.citation-actions { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 8px; }
+.citation-actions .cf-btn { height: 25px; font-size: 12px; font-weight: 500; border-radius: 8px; }
+#citationVoice { margin-right: auto; }
+#citationVoice[data-phase=recording] { background: var(--cf-danger-bg); color: var(--cf-danger); }
+#citationVoice[aria-busy=true] span { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: transcribing 1s linear infinite; }
+.chat-markdown::highlight(fish-citing), .chat-markdown ::highlight(fish-citing) { background: var(--cf-focus-ring); }
+#draft.citation-backing { position: absolute; opacity: 0; pointer-events: none; height: 1px !important; min-height: 0; width: 1px; padding: 0; margin: 0; }
+#citedDraft {
+  position: relative; width: 100%; margin: 0 0 8px; padding: 2px 4px; min-height: 42px; max-height: 24vh;
+  outline: 0; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; line-height: 1.65;
+  -webkit-user-select: text; user-select: text; cursor: text; -webkit-font-variant-ligatures: none; font-variant-ligatures: none;
+}
+#citedDraft .ProseMirror-separator { display: inline !important; width: 0 !important; margin: 0 !important; border: 0 !important; }
+#citedDraft .ProseMirror-hideselection { caret-color: transparent; }
+.citation-chip {
+  display: inline-flex; align-items: center; max-width: min(100%, 19em); vertical-align: -.3em;
+  font-size: 13px; line-height: 20px; border-radius: 6px; color: var(--cf-ink);
+  background: color-mix(in srgb, var(--cf-ink) 9%, transparent);
+  -webkit-user-select: none; user-select: none;
+}
+.citation-chip button { display: inline-flex; align-items: center; gap: 4px; font: inherit; min-width: 0; background: none; border: 0; padding: 0 5px; border-radius: 5px; }
+.citation-chip button:hover { background: var(--cf-ring); }
+.citation-chip .citation-edit { padding: 0 4px; height: 20px; flex: none; color: var(--cf-ink-secondary); }
+.citation-chip svg { width: 13px; height: 13px; }
+.sent-citation:not(:first-child) { margin-top: .65rem; }
+.sent-citation:not(:last-child) { margin-bottom: .65rem; }
+.sent-citation .response-card:not(:last-child) { margin-bottom: 6px; }
+.sent-citation mark { color: var(--cf-ink); background: color-mix(in srgb, var(--cf-ink) 12%, transparent); padding: 0 2px; border-radius: 2px; }
+.sent-citation > div { white-space: pre-wrap; }

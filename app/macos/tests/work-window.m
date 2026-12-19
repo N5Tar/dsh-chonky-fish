@@ -266,9 +266,50 @@ static int checkViewedImages(WKWebView *web, NSDictionary *state, NSURL *inside,
     return 0;
 }
 
+// Exercise the isolated click handler, not just its eventual workLink message.
+// Deliver both mouse events directly to this test's hidden web view.
+static int checkIssueLink(WKWebView *web, NSURL *file) {
+    __block NSArray *point;
+    [web callAsyncJavaScript:
+        @"document.querySelector('#inspector button[aria-label=关闭侧栏]').click();"
+        "const page=document.getElementById('issuePage');page.hidden=false;page.parentElement.classList.add('issue-mode');"
+        "const note=document.createElement('article'),body=document.createElement('div'),a=document.createElement('a');"
+        "note.className='issue-note';body.className='chat-markdown';a.href=href;a.dataset.line='2';a.textContent='example.js';"
+        "body.append(a);note.append(body);page.append(note);"
+        "const dialog=document.createElement('dialog');dialog.className='issue-dialog';"
+        "dialog.append(body.cloneNode(true));document.body.append(dialog);"
+        "const blocked=[a,dialog.querySelector('a')].every(el=>!el.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true})));"
+        "dialog.remove();const r=a.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;"
+        "return blocked && document.elementFromPoint(x,y)===a ? [x,y] : []"
+        arguments:@{@"href":file.absoluteString} inFrame:nil inContentWorld:WKContentWorld.pageWorld
+        completionHandler:^(id result, NSError *error) { point = result ?: @[]; }];
+    CHECK(waitUntil(^BOOL { return point != nil; }, 3) && point.count == 2);
+    CHECK([script(web, @"document.getElementById('inspector').hidden") boolValue]);
+    CGFloat y = [point[1] doubleValue];
+    NSPoint location = [web convertPoint:NSMakePoint([point[0] doubleValue], web.isFlipped ? y : NSHeight(web.bounds)-y) toView:nil];
+    for (int i = 0; i < 2; i++) {
+        NSEvent *event = [NSEvent mouseEventWithType:i ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDown
+            location:location modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+            windowNumber:web.window.windowNumber context:nil eventNumber:i+1 clickCount:1 pressure:i ? 0 : 1];
+        if (i) [web mouseUp:event];
+        else [web mouseDown:event];
+    }
+    CHECK(waitUntil(^BOOL { return [script(web,@"document.querySelector('#inspector .is-selected[data-line]')?.textContent==='console.log(n)' && "
+        "getComputedStyle(document.getElementById('inspector')).visibility==='visible' && !document.getElementById('issuePage').hidden") boolValue]; }, 4));
+    CHECK([script(web,@"(()=>{const p=document.getElementById('issuePage');p.hidden=true;p.replaceChildren();"
+        "p.parentElement.classList.remove('issue-mode');return true})()") boolValue]);
+    return 0;
+}
+
 static int checkWorkLinks(WKWebView *web, NSURL *project, NSDictionary *state) {
     CHECK(CurrentWork.visuals && [script(web,@"!!window.webkit.messageHandlers.workVisual") boolValue]);
     CHECK(CurrentWork.browser && [script(web,@"['workFiles','workBrowser','workAutomation','workDictation','workAttachments','workDetails','workTerminal','workTabMenu'].every(k=>!!window.webkit.messageHandlers[k])") boolValue]);
+    CHECK([script(web, @"window.cuaIconTest=false;const icons=window.webkit.messageHandlers.workCodexAppIcon;"
+        "Promise.all([icons.postMessage({action:'icon',appId:'com.apple.finder'}),icons.postMessage({action:'icon',name:'Calculator'}),"
+        "icons.postMessage({action:'icon',name:'../../Applications/Calculator'}),icons.postMessage({action:'icon',appId:'file:///tmp'})])"
+        ".then(([finder,calculator,path,url])=>{window.cuaIconTest=finder.icon.startsWith('data:image/png;base64,')&&"
+        "calculator.icon.startsWith('data:image/png;base64,')&&!path.icon&&!url.icon});true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(web,@"window.cuaIconTest") boolValue]; }, 3));
     CHECK([script(web,@"!window.webkit.messageHandlers.workLink") boolValue]);
     CHECK([script(web,@"(()=>{const a=document.createElement('a');a.href='https://example.invalid';"
         "document.getElementById('messages').append(a);const ok=!a.dispatchEvent(new MouseEvent('click',"
@@ -325,9 +366,7 @@ static int checkWorkLinks(WKWebView *web, NSURL *project, NSDictionary *state) {
     CHECK([revealedPath.path isEqual:inside.path]);
     NSURL *source = [project URLByAppendingPathComponent:@"example.js"];
     CHECK([@"const n = 2;\nconsole.log(n)" writeToURL:source atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
-    [web callAsyncJavaScript:@"window.webkit.messageHandlers.workLink.postMessage({href,external:false,line:2})"
-        arguments:@{@"href":source.absoluteString} inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:nil];
-    CHECK(waitUntil(^BOOL { return [script(web,@"document.querySelector('#inspector .is-selected[data-line]')?.textContent==='console.log(n)'") boolValue]; }, 4));
+    CHECK(checkIssueLink(web, source) == 0);
     CHECK([script(web,@"document.getElementById('showFiles').click(); true") boolValue]);
     CHECK(waitUntil(^BOOL { return [script(web,@"!!document.querySelector('#inspector .file-tree-row button[title$=\"example.js\"]')") boolValue]; }, 4));
     CHECK([script(web,@"document.querySelector('#inspector .file-tree-row button[title$=\"example.js\"]').click();true") boolValue]);
@@ -518,9 +557,10 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK(worker.standardInput != pet.standardInput && worker.standardOutput != pet.standardOutput);
     CHECK(!worker.environment[@"COMPANION_TEST_ONLY"] && [worker.environment[@"PATH"] isEqual:@"/usr/bin:/bin"]);
     CHECK([worker.environment[@"CODEX_HOME"] isEqual:[worker.environment[@"HOME"] stringByAppendingPathComponent:@"custom-codex"]]);
-    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.background,work.usage,work.codex,work.agy,work.dsh,work.grok,work.cursor,work.attachments,work.dictation,work.details,work.terminal"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.background,work.usage,work.codex,work.agy,work.dsh,work.grok,work.cursor,work.attachments,work.dictation,work.details,work.terminal,work.issues"]);
     CHECK([worker.environment[@"CHONKYFISH_WORK_BROWSER"] hasSuffix:@"/" CHONKYFISH_WORK_BROWSER_TOOL]);
     CHECK([worker.environment[@"CHONKYFISH_WORK_VISUAL"] hasSuffix:@"/" CHONKYFISH_WORK_VISUAL_TOOL]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_ISSUE"] hasSuffix:@"/" CHONKYFISH_WORK_ISSUE_TOOL]);
     CHECK(!worker.environment[@"CHONKYFISH_WORK_MUTE"] && !companion.isCompanionReadOnly);
     CHECK([script(work,@"const receive=window.receiveWork;window.receiveWork=r=>{if(r.requestId==='integration')window.sample=r;else receive(r)};true") boolValue]);
 
@@ -613,6 +653,27 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK([response[@"state"][@"threads"] count] == 1);
     NSDictionary *saved = response[@"state"][@"threads"][0];
     CHECK([saved[@"provider"] isEqual:@"agy"] && [saved[@"draft"] isEqual:@"本机草稿"]);
+    CHECK(waitUntil(^BOOL { return [script(work,@"!!document.querySelector('#issuePanel button[aria-label=关联议题]')") boolValue]; }, 4));
+    CHECK([script(work,@"document.querySelector('#issuePanel button').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(work,@"!!document.querySelector('.issue-popover button')") boolValue]; }, 3));
+    CHECK([script(work,@"[...document.querySelectorAll('.issue-popover button')].find(b=>b.textContent==='新建并关联').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(work,@"!!document.querySelector('.issue-dialog input')") boolValue]; }, 3));
+    CHECK([script(work,@"document.querySelector('.issue-dialog input').value='同一测试'; document.querySelector('.issue-dialog form').requestSubmit();true") boolValue]);
+    CHECK(waitUntil(^BOOL {return [script(work,@"!!document.querySelector('#issuePanel .issue-number')") boolValue];}, 4));
+    response = request(work,@{@"type":@"snapshot"});
+    NSDictionary *issue = [response[@"state"][@"issues"] firstObject];
+    CHECK([issue[@"title"] isEqual:@"同一测试"] && [issue[@"threadIds"] isEqual:@[saved[@"id"]]]);
+    NSDictionary *issueQuery = @{@"type":@"issues", @"input":@{@"action":@"read", @"issueId":issue[@"id"]}};
+    CHECK([request(work,issueQuery)[@"data"][@"notes"] isEqual:@[]]);
+    NSDictionary *stale = @{@"type":@"issues", @"threadId":thread, @"input":@{@"action":@"link", @"issueId":issue[@"id"]}};
+    CHECK([request(work,stale)[@"ok"] isEqual:@NO]);
+    testWindowKey = NO;
+    NSDictionary *dropIssue = @{@"type":@"issues", @"input":@{@"action":@"delete", @"issueId":issue[@"id"]}};
+    CHECK([request(work,dropIssue)[@"ok"] isEqual:@NO]);
+    testWindowKey = YES;
+    response = request(work,dropIssue);
+    CHECK([response[@"ok"] boolValue] && ![response[@"state"][@"issues"] count]);
+    NSLog(@"PASS issue panel, native selection binding and foreground-only issue mutation");
     CHECK(checkTerminal(work, project) == 0);
     CHECK(checkWorkLinks(work, project, response[@"state"]) == 0);
     CHECK([saved[@"isDraft"] isEqual:@YES] && ![saved[@"messages"] count] && !CurrentWork.hasLiveWork);
@@ -664,8 +725,11 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK(!waitUntil(^BOOL {return ![work.URL isEqual:CurrentWork.document];},.25));
     CHECK([[defaults dictionaryForKey:LastWorkSelection][@"threadId"] isEqual:saved[@"id"]]);
     CHECK([defaults boolForKey:LastPageIsWork]);
+    CHECK([defaults boolForKey:LastPanelOpen]);
     [panel close];
+    CHECK(![defaults boolForKey:LastPanelOpen] && !PetShouldRestorePanelOnLaunch());
     PetOpenMenu(nil);
+    CHECK([defaults boolForKey:LastPanelOpen] && PetShouldRestorePanelOnLaunch());
     CHECK(HomeWindow == panel && panel.contentView == work && [script(work,@"field.value") isEqual:@"本机草稿"]);
     CHECK([script(work,@"document.getElementById('companion').click();true") boolValue]);
     CHECK(waitUntil(^BOOL {return panel.contentView == home;}, 2));
@@ -700,11 +764,21 @@ static int runSettlementBridge(WKWebView *web) {
     NSArray *threads = CurrentWork.threads;
     NSDictionary *sent = threads[3];
     NSString *key = sent[@"id"];
+    CHECK([request(web,@{@"type":@"openScratch", @"path":@"/tmp"})[@"error"] isEqual:@"工作台请求无效。"]);
+    CHECK([request(web,@{@"type":@"openScratch"})[@"ok"] boolValue]);
+    CHECK([request(web,@{@"type":@"pinProject", @"projectId":sent[@"projectId"], @"pinned":@1})[@"error"] isEqual:@"工作台请求无效。"]);
+    CHECK([request(web,@{@"type":@"pinProject", @"projectId":sent[@"projectId"], @"pinned":@YES})[@"ok"] boolValue]);
     NSDictionary *settle = @{@"type":@"setSettled", @"threadId":key, @"settled":@YES};
     NSDictionary *restore = @{@"type":@"setSettled", @"threadId":key, @"settled":@NO};
+    NSDictionary *read = @{@"type":@"markRead", @"threadId":key, @"turnId":sent[@"turnId"]};
+    [CurrentWork rememberSelection:@{@"type":@"rememberSelection", @"projectId":sent[@"projectId"], @"threadId":NSNull.null}];
+    CHECK([request(web,read)[@"ok"] isEqual:@NO]);
+    [CurrentWork rememberSelection:@{@"type":@"rememberSelection", @"projectId":sent[@"projectId"], @"threadId":key}];
     testWindowKey = NO;
+    CHECK([request(web,read)[@"error"] isEqual:@"请在工作台前台操作。"]);
     CHECK([request(web,settle)[@"error"] isEqual:@"请在工作台前台操作。"]);
     testWindowKey = YES;
+    CHECK([request(web,read)[@"ok"] boolValue]);
     for (NSDictionary *fields in @[
         @{@"threadId":@"codex"}, @{@"threadId":key.uppercaseString}, @{@"settled":@1},
         @{@"settled":@"true"}, @{@"settled":NSNull.null}, @{@"turnId":sent[@"turnId"]},
@@ -727,6 +801,10 @@ static int runSettlementBridge(WKWebView *web) {
     CHECK([[CurrentWork thread:key][@"settledAt"] isKindOfClass:NSString.class]);
     CHECK([request(web,restore)[@"ok"] boolValue]);
     CHECK([[CurrentWork thread:key] isEqual:sent] && prompts == before);
+    CHECK([request(web,@{@"type":@"renameThread", @"threadId":threads[2][@"id"], @"title":@"草稿"})[@"ok"] isEqual:@NO]);
+    CHECK([request(web,@{@"type":@"renameThread", @"threadId":key, @"title":@"新标题", @"extra":@YES})[@"ok"] isEqual:@NO]);
+    CHECK([request(web,@{@"type":@"renameThread", @"threadId":key, @"title":@"新的会话标题"})[@"ok"] boolValue]);
+    CHECK([[[CurrentWork thread:key] objectForKey:@"title"] isEqual:@"新的会话标题"] && prompts == before);
     NSDictionary *fork = @{@"type":@"forkThread", @"threadId":key, @"messageId":NSUUID.UUID.UUIDString.lowercaseString};
     CHECK([request(web,fork)[@"ok"] boolValue] && prompts == before);
     for (NSDictionary *fields in @[@{@"threadId":@"wrong"}, @{@"messageId":@"wrong"}, @{@"path":@"/tmp"}]) {
@@ -849,7 +927,7 @@ static int runBridge(BOOL muted) {
     NSTask *worker = [CurrentWork.host valueForKey:@"task"];
     CHECK([worker.environment[@"CHONKYFISH_WORK_MUTE"] boolValue] == muted);
     CHECK(!worker.environment[@"FIXTURE_MODE"] && !worker.environment[@"COMPANION_TEST_ONLY"]);
-    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.background,work.usage,work.codex,work.agy,work.dsh,work.grok,work.cursor,work.notice,work.attachments,work.dictation,work.details,work.terminal"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.background,work.usage,work.codex,work.agy,work.dsh,work.grok,work.cursor,work.notice,work.attachments,work.dictation,work.details,work.terminal,work.issues"]);
 
     __block NSUInteger count = 0;
     __block WorkNoticeKind received;
@@ -1034,6 +1112,7 @@ static int runRestore(void) {
     CHECK(port && WorkEnabled());
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     CHECK([defaults boolForKey:LastPageIsWork]);
+    CHECK([defaults boolForKey:LastPanelOpen] && PetShouldRestorePanelOnLaunch());
     CHECK([[defaults stringForKey:LastCompanionPage] isEqual:@"plugins"]);
     PetOpenMenu(nil);
     CHECK(CurrentWork && HomeWindow.contentView == CurrentWork.web && !CompanionWeb);
@@ -1043,6 +1122,18 @@ static int runRestore(void) {
     CHECK(waitUntil(^BOOL {return [script(CurrentWork.web,@"document.documentElement.dataset.fish==='light' && getComputedStyle(document.documentElement,'::before').backgroundImage.includes('dafeiyu-armor')") boolValue];},4));
     CHECK([script(CurrentWork.web,@"document.getElementById('settings').click();document.querySelector('[data-setting=appearance]').click();true") boolValue]);
     CHECK(waitUntil(^BOOL {return [script(CurrentWork.web,@"!!document.querySelector('[data-panel=appearance]')?.shadowRoot?.querySelector('[data-skin=published-dafeiyu-armor]')") boolValue];},4));
+    CHECK([script(CurrentWork.web,@"document.querySelector('[data-setting=mcp]').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(CurrentWork.web,@"!!document.querySelector('[data-panel=mcp] .mc-empty')") boolValue]; },4));
+    CHECK([script(CurrentWork.web,@"(()=>{const root=document.querySelector('[data-panel=mcp]');"
+        "root.querySelector('.mc-bar .primary').click();"
+        "root.querySelector('.mc-google-tab').click();"
+        "const logos=root.querySelectorAll('.mc-google-grid svg[data-logo^=\"google-\"]');"
+        "if(logos.length!==10||!root.querySelector('.mc-google-tab svg[data-logo=\"google\"]'))return false;"
+        "root.querySelector('.mc-selector button').click();"
+        "const fields=root.querySelectorAll('.mc-fields input');"
+        "fields[0].value='MCP Test';fields[1].value='/usr/bin/false';root.querySelector('form .primary').click();return true})()") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(CurrentWork.web,@"document.querySelector('[data-panel=mcp] .mc-toggle')?.getAttribute('aria-checked')==='true'") boolValue]; },4));
+    CHECK([script(CurrentWork.web,@"document.querySelectorAll('[data-panel=mcp] [role=switch]').length===1") boolValue]);
     CHECK([script(CurrentWork.web,@"document.getElementById('closeSettings').click();true") boolValue]);
     PetBringCompanionForward();
     CHECK(waitUntil(^BOOL {return !CompanionWeb.loading && [CompanionWeb.URL isEqual:PageURL(port,@CHONKYFISH_ROUTE_PLUGINS)];}, 6));
@@ -1050,6 +1141,9 @@ static int runRestore(void) {
     CHECK(waitUntil(^BOOL {return [script(CompanionWeb,@"!!document.querySelector('.cf-sidebar .companion-preferences')") boolValue];},4));
     CHECK([script(CompanionWeb,@"document.querySelector('.companion-preferences').click();true") boolValue]);
     CHECK(waitUntil(^BOOL {return [script(CompanionWeb,@"!!document.querySelector('[data-panel=appearance]')?.shadowRoot?.querySelector('[data-skin=dafeiyu-armor] [data-half=light][aria-pressed=true]')") boolValue];},4));
+    CHECK([script(CompanionWeb,@"document.querySelector('[data-setting=mcp]').click();true") boolValue]);
+    CHECK(waitUntil(^BOOL { return [script(CompanionWeb,@"document.querySelector('[data-panel=mcp] .mc-toggle')?.getAttribute('aria-checked')==='false'") boolValue]; },4));
+    NSLog(@"PASS shared MCP editor with independent companion and work activation");
     CHECK([script(CompanionWeb,@"document.getElementById('closeSettings').click();true") boolValue]);
     NSLog(@"PASS real relaunch restores work selection, panel appearance and companion page on the new host port");
     NSWindow *panel = HomeWindow;
@@ -1078,11 +1172,12 @@ static int runPanelPlugins(BOOL files, BOOL browser) {
     OpenWorkWindow();
     CHECK(waitUntil(^BOOL {return CurrentWork.web.URL && !CurrentWork.web.loading &&
         [script(CurrentWork.web,@"!!document.querySelector('#choose:not(:disabled)')") boolValue];}, 7));
-    CHECK([script(CurrentWork.web, @"!window.webkit.messageHandlers.workTerminal") boolValue]);
+    CHECK([script(CurrentWork.web, @"!window.webkit.messageHandlers.workTerminal && !window.webkit.messageHandlers.workCodexAppIcon") boolValue]);
     CHECK((CurrentWork.files != nil) == files && (CurrentWork.browser != nil) == browser);
     CHECK(!CurrentWork.browser.automation && !CurrentWork.host.browserRequest);
     CHECK([script(CurrentWork.web, @"!!window.webkit.messageHandlers.workAttachments && !document.getElementById('attach').hidden") boolValue] == (files || browser));
     CHECK([script(CurrentWork.web, @"!!window.webkit.messageHandlers.workDictation && !document.getElementById('dictate').hidden") boolValue] == (files || browser));
+    CHECK([script(CurrentWork.web, @"!!document.querySelector('#issueList .issue-group')") boolValue] == (files || browser));
     NSTask *worker = [CurrentWork.host valueForKey:@"task"];
     CHECK(worker.running && !worker.environment[@"CHONKYFISH_WORK_BROWSER"]);
     CHECK([script(CurrentWork.web, @"!!window.webkit.messageHandlers.workFiles") boolValue] == files);

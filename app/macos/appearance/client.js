@@ -1,3 +1,10 @@
+import { mountMcpPanel, petMcpRequest } from '../../desktop/ui/mcp-panel.js'
+import mcpCss from '../../desktop/ui/mcp-panel.css'
+import { mcpRoutes } from '../../desktop/modules/mcp-routes.js'
+import { mountCuaPanel, petCuaRequest } from '../../desktop/ui/cua-panel.js'
+import cuaCss from '../../desktop/ui/cua-panel.css'
+import { cuaRoutes } from '../../desktop/modules/cua-routes.js'
+import { ROUTES } from '../../../core/contracts/spec.js'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Settings as Gear } from 'lucide-react'
@@ -104,6 +111,22 @@ function companion() {
   pane = document.createElement('section')
   pane.dataset.panel = 'appearance'
   dialog.append(pane)
+  if (document.querySelector('a[href="' + ROUTES.mcpPage + '"]')) {
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet(mcpCss)]
+    const mcp = document.createElement('section')
+    mcp.dataset.panel = 'mcp'
+    mcp.dataset.available = 'true'
+    dialog.append(mcp)
+    mcp.addEventListener('settings-selected', mountMcpPanel(mcp, petMcpRequest(mcpRoutes)))
+  }
+  if (document.querySelector('a[href="' + ROUTES.cuaPage + '"]')) {
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet(cuaCss)]
+    const cua = document.createElement('section')
+    cua.dataset.panel = 'cua'
+    cua.dataset.available = 'true'
+    dialog.append(cua)
+    cua.addEventListener('settings-selected', mountCuaPanel(cua, petCuaRequest(cuaRoutes)))
+  }
   document.body.append(dialog)
   createSettingsShell({ dialog, entry })
 }

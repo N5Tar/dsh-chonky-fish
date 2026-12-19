@@ -111,25 +111,39 @@ try {
     await platform.syncDirectory(directory)
   })
 
-  await test('business modules do not branch on the OS or re-implement platform rules', async () => {
-    const sourceRoot = new URL('../../../../core/modules/', import.meta.url)
+  async function sourceFiles(sourceRoot) {
     const files = []
     async function walk(directory) {
       for (const entry of await readdir(directory, { withFileTypes: true })) {
         const child = new URL(entry.name + (entry.isDirectory() ? '/' : ''), directory)
         if (entry.isDirectory()) {
-          if (entry.name === 'platform' || entry.name === 'tests' || entry.name === 'node_modules') continue
+          if (entry.name === 'tests' || entry.name === 'node_modules') continue
           await walk(child)
         } else if (entry.name.endsWith('.js')) files.push(child)
       }
     }
     await walk(sourceRoot)
+    return files
+  }
+
+  await test('desktop and shared adapters are independent of the DSH host', async () => {
+    for (const root of ['../../../desktop/', '../../adapters/']) {
+      for (const file of await sourceFiles(new URL(root, import.meta.url))) {
+        const text = await readFile(file, 'utf8')
+        assert.doesNotMatch(text, /(?:from\s*|import\s*\(?)['"][^'"]*\/dsh\//, file.pathname)
+      }
+    }
+  })
+
+  await test('business modules do not branch on the OS or re-implement platform rules', async () => {
+    const files = await sourceFiles(new URL('../../../../core/modules/', import.meta.url))
     assert.ok(files.length > 20)
     for (const file of files) {
       const text = await readFile(file, 'utf8')
       assert.doesNotMatch(text, /(?:from\s*|import\s*\()(['"])[^'"]*app\//, `${file.pathname} must not depend on an application adapter`)
       assert.doesNotMatch(text, /platform\/(?:posix|win32)\.js/, `${file.pathname} must import only the platform entry`)
       assert.doesNotMatch(text, /startsWith\([^)]*\+\s*sep\)/, `${file.pathname} must delegate path containment`)
+      assert.doesNotMatch(text, /['"](?:node:)?fs(?:\/promises)?['"]/, file.pathname + ' must use injected storage')
       assert.doesNotMatch(text, /process\.platform/, `${file.pathname} must use app/shared/platform instead of process.platform`)
       assert.doesNotMatch(text, /\b(dir|folder|directoryHandle)\.sync\(\)/, `${file.pathname} must use platform.syncDirectory`)
       assert.doesNotMatch(text, /relative\(resolve\(/, `${file.pathname} must use platform.isWithin instead of ad-hoc path checks`)
@@ -149,7 +163,7 @@ try {
     assert.match(engine, /createTurnCollector/)
     const host = await readFile(new URL('../../../../app/dsh/adapters/abs/host.js', import.meta.url), 'utf8')
     assert.match(host, /platform\.isWithin\(/)
-    assert.match(await readFile(new URL('../../../../core/modules/abs/store.js', import.meta.url), 'utf8'), /syncDirectory\(root\)/)
+    assert.match(await readFile(new URL('../../storage/abs/store.js', import.meta.url), 'utf8'), /syncDirectory\(root\)/)
     const engineSource = await readFile(new URL('../../../../core/modules/event-engine/engine.js', import.meta.url), 'utf8')
     const runnerSource = await readFile(new URL('../../../../core/modules/event-engine/extraction/runner.js', import.meta.url), 'utf8')
     const skillSource = await readFile(new URL('../../../../core/modules/skills/core.js', import.meta.url), 'utf8')

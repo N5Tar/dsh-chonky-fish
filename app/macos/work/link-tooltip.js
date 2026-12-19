@@ -42,7 +42,8 @@ export function installLinkTooltip() {
     popup.textContent = anchor.dataset.linkTooltip
     popup.classList.toggle('path', anchor.protocol === 'file:')
     popup.style.maxHeight = ''
-    document.body.append(popup)
+    const layer = anchor.closest('dialog:modal') || document.body
+    layer.append(popup)
     const toolbarHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--work-toolbar-height'))
     const position = tooltipPlacement(rect, popup.getBoundingClientRect(), innerWidth, innerHeight, toolbarHeight)
     if (!position) return close()

@@ -4,6 +4,8 @@ import { element, patch } from './elements.js'
 import { createTimelineMinimap } from './timeline-minimap.js'
 import { createAgentView } from './agents.js'
 import { responseRows, responseOpening, responseOpacity } from './algorithms/response.js'
+import { resolveAssistantCitationRange } from './algorithms/assistant-selection.ts'
+import { selectionToolbar } from './selection-toolbar.js'
 import { activityRows } from './algorithms/activity.js'
 import { minimapViewport } from './algorithms/timeline-minimap.ts'
 import { foldTurns } from './algorithms/turn-fold.js'
@@ -59,9 +61,7 @@ function createRow(message, position, review) {
     } }
   }
   if (!user) row.setAttribute('aria-label', position.item ? '子智能体回复' : '助手回复')
-  const body = element('div', '', 'body')
-  row.append(body)
-  return { row, ...mountMessage(body, user, false, position.responses) }
+  return { row, ...mountMessage(row, { actions: position.responses }) }
 }
 
 // 只更新变化的行。工作进程回放完整快照时，阅读位置、文本选区和折叠状态保持不变。
@@ -90,12 +90,16 @@ function reconcile(container, entries, thread, messages, position, review, cwd) 
     if (entry.row !== node) container.insertBefore(entry.row, node)
     node = entry.row.nextSibling
     if (entry.streaming !== streaming || entry.cwd !== cwd || item.role === 'activity' || item.role === 'agents' ||
+        item.issue?.id !== last?.issue?.id || item.issue?.title !== last?.issue?.title ||
         (item.role === 'fork-handoff' && (item.from.label !== last?.from?.label || item.to.label !== last?.to?.label ||
           item.from.name !== last?.from?.name || item.to.name !== last?.to?.name)) ||
         !last || item.startedAt !== last.startedAt || item.expanded !== last.expanded || item.text !== last.text || item.title !== last.title ||
-        item.completedAt !== last.completedAt || item.hideMeta !== last.hideMeta || item.forkable !== last.forkable || item.forking !== last.forking ||
+        item.retry !== last.retry || item.completedAt !== last.completedAt || item.hideMeta !== last.hideMeta || item.forkable !== last.forkable || item.forking !== last.forking ||
         item.status !== last.status || item.role !== last.role) {
+      const restoreSelection = last && item.role === 'assistant' && (streaming || entry.streaming || item.text !== last.text)
+        ? position.toolbar?.beforeUpdate(entry.row) : null
       entry.update(item, streaming, cwd)
+      restoreSelection?.()
       entry.streaming = streaming
       entry.cwd = cwd
       entry.message = item
@@ -121,6 +125,7 @@ function trackTimelineSelection(views) {
 export function createTimeline(render, readStep, readAgent, closeInspector, history, actions) {
   const feed = get('feed'), messages = get('messages'), changes = get('changes')
   trackTimelineSelection([feed, get('agentFeed'), changes, get('attention')])
+  const toolbar = selectionToolbar(feed, actions.cite, actions.publish)
   const minimap = createTimelineMinimap(get('timelineMinimap'), feed, messages, history)
   const rows = new Map(), reviewRows = new Map(), positions = new Map()
   const narrow = window.matchMedia('(max-width: 1040px)')
@@ -177,7 +182,12 @@ export function createTimeline(render, readStep, readAgent, closeInspector, hist
       latest.hidden = bottom()
       return
     }
-    if (position.bottom) return toEnd()
+    if (position.bottom) {
+      // Let output continue below the user's selection without moving the
+      // highlighted words and toolbar out from under the pointer.
+      if (toolbar.selecting) { latest.hidden = bottom(); return }
+      return toEnd()
+    }
     if (feed.scrollTop !== position.scrollTop) feed.scrollTop = position.scrollTop
     remember()
   }
@@ -199,7 +209,8 @@ export function createTimeline(render, readStep, readAgent, closeInspector, hist
   }
 
   let citation, clearHighlight, conversation
-  async function reveal({ messageId }) {
+  async function reveal(reference) {
+    const { messageId } = reference
     citation?.abort()
     clearHighlight?.()
     citation = new AbortController()
@@ -220,9 +231,20 @@ export function createTimeline(render, readStep, readAgent, closeInspector, hist
     const row = rows.get(messageId)?.row
     const body = row?.querySelector('.chat-markdown')
     if (!body) return
-    minimap.revealRow(row)
-    const { range } = responseOpening(body)
-    if (CSS.highlights && window.Highlight && !range.collapsed) CSS.highlights.set('fish-response', new Highlight(range))
+    const range = reference.version === 1 ? resolveAssistantCitationRange(body, reference) : responseOpening(body).range
+    // A long answer can span many screens. Scroll nested code/table panes too.
+    if (reference.version === 1 && range) {
+      const start = range.startContainer
+      for (let node = start.parentElement; node && node !== feed; node = node.parentElement) {
+        if (node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight) continue
+        const target = range.getClientRects()[0], bounds = node.getBoundingClientRect()
+        if (!target) break
+        if (target.left < bounds.left || target.left >= bounds.right) node.scrollLeft += target.left - bounds.left
+        if (target.top < bounds.top || target.bottom > bounds.bottom) node.scrollTop += target.top - bounds.top
+      }
+    }
+    minimap.revealRow(reference.version === 1 && range ? range : row)
+    if (CSS.highlights && window.Highlight && range && !range.collapsed) CSS.highlights.set('fish-response', new Highlight(range))
     else body.classList.add('revealed-response')
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const start = performance.now()
@@ -243,7 +265,7 @@ export function createTimeline(render, readStep, readAgent, closeInspector, hist
     frame = requestAnimationFrame(pulse)
   }
 
-  function show(thread, state, directory, forking) {
+  function show(thread, state, directory, forking, canRetry) {
     const { threads } = state
     conversation = thread
     restored = false
@@ -251,6 +273,7 @@ export function createTimeline(render, readStep, readAgent, closeInspector, hist
     agents.sync(thread)
     const next = thread?.id
     if (next !== current) {
+      if (current) toolbar.dismiss()
       citation?.abort()
       clearHighlight?.()
       if (position) position.previousTail = visible.at(-1)?.id
@@ -263,7 +286,7 @@ export function createTimeline(render, readStep, readAgent, closeInspector, hist
       messages.replaceChildren()
       changes.replaceChildren()
       if (current && !positions.has(current)) {
-        positions.set(current, { layout: 'inline', bottom: true, scrollTop: 0, reviewTop: 0, open: new Map(), toggleFold, readStep, agentCard: agents.card, responses: { ...actions, reveal } })
+        positions.set(current, { layout: 'inline', bottom: true, scrollTop: 0, reviewTop: 0, open: new Map(), toggleFold, readStep, toolbar, agentCard: agents.card, responses: { ...actions, reveal } })
       }
       position = positions.get(current)
     }
@@ -289,16 +312,21 @@ export function createTimeline(render, readStep, readAgent, closeInspector, hist
     }
     get('review').hidden = layout === 'inline'
     get('conversation').hidden = full
+    if (full) toolbar.dismiss()
     get('return').textContent = full ? (thread?.status === 'waiting' ? '返回确认' : '返回对话') : '收起审阅'
     get('empty').hidden = !!items.length || !!thread?.historyTruncated
     messages.hidden = !items.length
     if (full || thread?.isDraft) minimap.update([])
     if (thread?.isDraft) latest.hidden = true
     else if (!full) {
-      const folded = foldTurns(responseRows(activityRows(items, thread), thread, forking).filter(item => layout === 'inline' || item.role !== 'diff'),
+      const folded = foldTurns(responseRows(activityRows(items, thread), thread, forking, canRetry).filter(item => layout === 'inline' || item.role !== 'diff'),
         thread?.completedTurns, position?.open)
-      visible = forkRows(folded, thread, state)
+      const issue = state.issues?.find(issue => issue.threadIds.includes(next))
+      visible = forkRows(folded, thread, state).map(item => issue && item.role === 'assistant' &&
+        (item.forkable || (item.status !== 'continuation' && thread.completedTurns?.[item.turnId]))
+        ? { ...item, issue } : item)
       reconcile(messages, rows, thread, visible, position, false, cwd)
+      toolbar.syncPublication()
       restore()
       minimap.update(visible, thread)
     }
@@ -342,10 +370,10 @@ export function createTimeline(render, readStep, readAgent, closeInspector, hist
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
         event.target.matches('input, textarea, select, [contenteditable]') || document.body.classList.contains('show-nav')) return
-    if (document.querySelector('dialog[open]')) return
+    if (document.querySelector('dialog[open]') || !get('issuePage').hidden) return
     if (/^[123]$/.test(event.key)) choose(buttons[Number(event.key) - 1].dataset.layout)
     if (event.key === 'Escape' && !get('agentPane').hidden) return agents.close()
     if (event.key === 'Escape' && !get('review').hidden) choose('inline')
   })
-  return { capture, show, reveal, openAgent: agents.open }
+  return { capture, show, reveal, openAgent: agents.open, dismissSelection: toolbar.dismiss }
 }

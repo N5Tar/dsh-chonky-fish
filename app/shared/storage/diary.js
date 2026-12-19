@@ -12,12 +12,13 @@
  * 这个文件是 V1 唯一的 Provider。将来接 Notion 时只需要另写一个实现
  * `write / read / list / has` 的同构对象，Tool 与 Core 不变。
  */
+import { createDiaryModule as assembleDiary } from '../../../core/modules/diary/index.js'
 import { randomUUID } from 'node:crypto'
 import { access, mkdir, open, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { isValidDateText } from './date.js'
-import { DiaryError, alreadyExists, invalidDate, storageError } from './errors.js'
+import { isValidDateText } from '../../../core/modules/diary/date.js'
+import { DiaryError, alreadyExists, invalidDate, storageError } from '../../../core/modules/diary/errors.js'
 
 /** 严格 `YYYY-MM-DD.md` 文件名。 */
 const DIARY_FILE_PATTERN = /^(\d{4}-\d{2}-\d{2})\.md$/
@@ -192,4 +193,9 @@ export function createLocalDiaryProvider({ directory, isMigrationBusy = () => fa
   function has(date) { return withMigrationRead(() => hasImpl(date)) }
 
   return { directory, write, read, list, has }
+}
+
+export function createDiaryModule({ resources }) {
+  const provider = createLocalDiaryProvider({ directory: resources.paths.diary, isMigrationBusy: resources.isMigrationBusy || (() => false), withMigrationWrite: resources.withMigrationWrite || (operation => operation()), withMigrationRead: resources.withMigrationRead || (operation => operation()) })
+  return assembleDiary({ resources, provider })
 }

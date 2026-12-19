@@ -15,6 +15,7 @@ import { buildWorkPage } from '../work/build.mjs'
 import { buildWorkVisual } from '../build-work-visual.mjs'
 import { buildWorkShell } from '../build-work-shell.mjs'
 import { buildWorkBrowser } from '../build-work-browser.mjs'
+import { buildWorkIssue } from '../build-work-issue.mjs'
 
 if (process.platform !== 'darwin') {
   console.log('SKIP macOS work window')
@@ -45,7 +46,7 @@ function compile(config) {
     ...['Cocoa', 'WebKit', 'IOKit', 'Intents', 'QuartzCore', 'CoreGraphics', 'ImageIO', 'UniformTypeIdentifiers', 'QuickLookUI', 'AVFoundation', 'Speech', 'Accelerate'].flatMap(name => ['-framework', name]),
     '-larchive', join(src, 'WorkPreviewOffice.m'), fileURLToPath(new URL('./appearance-picker.m', import.meta.url)),
     '-o', join(temp, 'work-test'), fileURLToPath(new URL('./work-window.m', import.meta.url)),
-    ...['PetPowerGuard', 'PetHostProcess', 'WorkHostProcess', 'WorkTerminal', 'WorkTabMenu', 'WorkVisualStore', 'WorkBrowser', 'WorkMiniPlayer', 'WorkComposer', 'WorkDictation', 'WorkFilePanel', 'WorkPreviewFiles', 'PetChatClient', 'PetOverlayLayout',
+    ...['PetPowerGuard', 'PetHostProcess', 'WorkHostProcess', 'WorkApplicationIcon', 'WorkTerminal', 'WorkTabMenu', 'WorkVisualStore', 'WorkBrowser', 'WorkMiniPlayer', 'WorkComposer', 'WorkDictation', 'WorkFilePanel', 'WorkPreviewFiles', 'PetChatClient', 'PetOverlayLayout',
       'PetQuickInputView', 'PetSpeechBubbleView'].map(name => join(src, name + '.m')),
   ], { stdio: 'inherit' })
 }
@@ -57,6 +58,7 @@ try {
   buildAppearance(temp)
   buildWorkVisual(temp)
   buildWorkBrowser(temp)
+  buildWorkIssue(temp)
   buildWorkShell(temp)
   compile(petBuildConfig())
   const configure = async (id, enabled = true) => {
@@ -80,6 +82,8 @@ try {
   writeFileSync(join(published, external.id + '.webp'), readFileSync(join(temp, DESKTOP.appearance.resources, external.id + '.webp')))
   assert.deepEqual(readdirSync(join(appearance, DESKTOP.appearance.images)), [])
   assert.equal(JSON.parse(readFileSync(join(appearance, DESKTOP.appearance.state))).light, external.id)
+  await configure('connections.mcp')
+  await configure('work.mcp')
   run('restore')
   await configure('work.workspace', false)
   run('chat')
@@ -97,18 +101,22 @@ try {
   console.log('PASS single macOS panel with isolated companion and work pages, authorization, navigation, RPC, draft and shutdown')
 
   await configure('work.workspace')
+  await configure('work.codex', false)
   await configure('work.terminal', false)
   await configure('work.browser', false)
   run('files')
   await configure('work.files', false)
   await configure('work.attachments', false)
   await configure('work.dictation', false)
+  await configure('work.issues', false)
   run('none')
+  await configure('work.issues')
   await configure('work.attachments')
   await configure('work.dictation')
   await configure('work.browser')
   await configure('work.browser.automation', false)
   run('manual')
+  await configure('work.codex')
   await configure('work.terminal')
   await configure('work.files')
   await configure('work.browser.automation')

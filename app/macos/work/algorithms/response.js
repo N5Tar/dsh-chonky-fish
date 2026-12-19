@@ -3,7 +3,7 @@
 const limit = __WORK_COMPOSER__
 const active = new Set(['starting', 'running', 'waiting', 'cancelling', 'unknown'])
 
-export function responseRows(rows, thread, forking) {
+export function responseRows(rows, thread, forking, canRetry) {
   const terminal = new Map()
   let unkeyed = 0
   for (const row of rows) {
@@ -18,6 +18,7 @@ export function responseRows(rows, thread, forking) {
     const completed = thread.completedTurns?.[row.turnId]
     return { ...row, completedAt: completed?.completedAt ?? row.updatedAt,
       forkable: !!row.turnId && row.status !== 'continuation' && (!!completed || current && thread.status === 'completed'),
+      retry: row.turnId && current && thread.retrySuggested && thread.canRetry ? (canRetry ? 'ready' : 'disabled') : null,
       forking: row.id === forking }
   })
 }
@@ -25,6 +26,25 @@ export function responseRows(rows, thread, forking) {
 const excluded = 'button,input,textarea,select,[role=button],[contenteditable],[hidden],[aria-hidden=true],svg,script,style,template,noscript,.chat-markdown-codeblock-header'
 const block = 'address,article,aside,blockquote,br,dd,div,dl,dt,figcaption,figure,footer,h1,h2,h3,h4,h5,h6,header,hr,li,main,nav,ol,p,pre,section,table,td,th,tr,ul'
 const clip = (text, length) => text.slice(0, length).replace(/[\uD800-\uDBFF]$/, '')
+
+// Native completion and dictation still replace plain text in the textarea.
+// Move only atoms outside the replaced slice, never infer new ones from pasted text.
+export function moveCitations(citations, start, end, inserted) {
+  return citations?.flatMap(entry => {
+    if (entry.offset < start) return [entry]
+    if (entry.offset < end) return []
+    return [{ ...entry, offset: entry.offset + inserted - (end - start) }]
+  })
+}
+
+export function replaceDraftText({ text, citations }, next) {
+  if (!citations || text === next) return citations
+  let start = 0, after = 0
+  const common = Math.min(text.length, next.length)
+  while (start < common && text[start] === next[start]) start++
+  while (after < common - start && text.at(-after - 1) === next.at(-after - 1)) after++
+  return moveCitations(citations, start, text.length - after, next.length - start - after)
+}
 
 // Read the rendered opening and its range together. A real text selection
 // belongs to the user, even when a quote is being revealed.

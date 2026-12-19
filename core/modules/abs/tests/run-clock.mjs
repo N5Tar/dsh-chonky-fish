@@ -3,7 +3,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { MAX_TIME_SCALE, validateTimeScale, validateClockSnapshot, createAbsClock } from '../clock.js';
-import { createAbsStore } from '../store.js';
+import { createAbsStore } from '../../../../app/shared/storage/abs/store.js';
 import { platform } from '../../../../app/shared/platform/index.js';
 import { createState } from '../core.js';
 let checks = 0;

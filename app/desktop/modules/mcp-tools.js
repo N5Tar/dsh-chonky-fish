@@ -5,13 +5,12 @@
 import { createHash } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { callMcpTool, listMcpTools } from '../../shared/mcp/client.js'
-import { refreshAccess } from '../../shared/mcp/google-oauth.js'
-import { listServers, readGoogleClient, readSession, saveSession } from '../../shared/mcp/store.js'
-import { GOOGLE_MCP } from '../../shared/connections/presets.js'
+import { resolveServerWithAuth } from '../../shared/mcp/auth.js'
+import { petIdentity } from '../../shared/mcp/algorithms/identity.js'
+import { listServers, serverEnabled, toolEnabled } from '../../shared/mcp/store.js'
 
 const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000
 const DEFAULT_SERVER_TIMEOUT_MS = 10_000
-const GOOGLE_IDS = new Set(GOOGLE_MCP.map(item => item.id))
 
 function cleanSegment(value) {
   return String(value || '')
@@ -90,37 +89,6 @@ function withTimeoutSignal(externalSignal, timeoutMs) {
   }
 }
 
-async function resolveServerWithAuth(server, { mcpFile, fetchImpl, now, signal }) {
-  signal.throwIfAborted()
-  if (!GOOGLE_IDS.has(server.id)) return { ok: true, server: { ...server } }
-  const session = readSession(mcpFile, server.id)
-  const client = readGoogleClient(mcpFile)
-  if (!session || !client.clientId) {
-    return { ok: false, skipped: true, reason: '未登录 Google 服务' }
-  }
-  const currentTime = now()
-  if (session.accessToken && Number(session.expiresAt) > currentTime + 30_000) {
-    return { ok: true, server: { ...server, accessToken: session.accessToken } }
-  }
-  const fresh = await refreshAccess({
-    clientId: client.clientId,
-    clientSecret: client.clientSecret,
-    refreshToken: session.refreshToken,
-    fetchImpl: (url, options) => fetchImpl(url, { ...options, signal }),
-  })
-  signal.throwIfAborted()
-  const nextAccess = fresh.access_token || session.accessToken || ''
-  if (!nextAccess) throw new Error('Google 刷新令牌未返回 access_token')
-  const nextRefresh = fresh.refresh_token || session.refreshToken
-  const nextExpiresAt = currentTime + (Number(fresh.expires_in) || 3600) * 1000
-  saveSession(mcpFile, server.id, {
-    refreshToken: nextRefresh,
-    accessToken: nextAccess,
-    expiresAt: nextExpiresAt,
-  })
-  return { ok: true, server: { ...server, accessToken: nextAccess } }
-}
-
 export async function install(runtime, context = {}) {
   const readOnly = Boolean(context.hostMode?.readOnly || runtime.readOnly)
   if (readOnly) {
@@ -149,6 +117,7 @@ export async function install(runtime, context = {}) {
   const listRegistered = () => registered.map(entry => entry.def.name)
   let lastRefreshAt = 0
   let lastMtimeMs = null
+  let lastIdentity
   let refreshing = null
   let closed = false
   const lifetime = new AbortController()
@@ -198,7 +167,7 @@ export async function install(runtime, context = {}) {
       async execute(args = {}, exec = {}) {
         const currentServers = mcpFile ? listServers(mcpFile) : []
         const latest = currentServers.find(item => item.id === serverMeta.id)
-        if (!latest || latest.enabled === false) return `MCP 服务 ${serverMeta.name} 已断开，无法调用`
+        if (!serverEnabled(latest, 'pet') || !toolEnabled(latest, mcpTool.name)) return `MCP 服务 ${serverMeta.name} 已断开，无法调用`
         const signal = exec?.signal ? AbortSignal.any([lifetime.signal, exec.signal]) : lifetime.signal
         const timeout = withTimeoutSignal(signal, serverTimeoutMs)
         try {
@@ -225,15 +194,17 @@ export async function install(runtime, context = {}) {
       const startedAt = now()
       const currentMtime = readMtimeMs(mcpFile)
       const servers = mcpFile ? listServers(mcpFile) : []
+      const identity = petIdentity(servers)
       if (!servers.length) {
         disposeCurrent()
+        lastIdentity = identity
         lastRefreshAt = startedAt
         lastMtimeMs = currentMtime
         return []
       }
 
       const settled = await Promise.allSettled(servers.map(async server => {
-        if (server.enabled === false) return { server, tools: [], skipped: true }
+        if (!serverEnabled(server, 'pet')) return { server, tools: [], skipped: true }
         const timeout = withTimeoutSignal(lifetime.signal, serverTimeoutMs)
         try {
           const auth = await resolveServerWithAuth(server, { mcpFile, fetchImpl, now, signal: timeout.signal })
@@ -262,12 +233,14 @@ export async function install(runtime, context = {}) {
         }
         const { tools } = entry.value
         for (const tool of tools) {
+          if (!toolEnabled(server, tool.name)) continue
           const registeredName = sanitizeMcpToolName(server, tool.name, usedNames)
           nextDefs.push(buildToolDefinition(server, tool, registeredName))
         }
       })
 
       replaceTools(nextDefs)
+      lastIdentity = identity
       lastRefreshAt = startedAt
       lastMtimeMs = currentMtime
       return listRegistered()
@@ -292,6 +265,17 @@ export async function install(runtime, context = {}) {
 
   return {
     refresh,
+    changed(scope) {
+      // Work-only toggles also touch the shared file. Keep the pet cache warm.
+      if (scope === 'work' && !refreshing && mcpFile && lastIdentity === petIdentity(listServers(mcpFile))) {
+        lastMtimeMs = readMtimeMs(mcpFile)
+        return Promise.resolve(listRegistered())
+      }
+      const pending = refreshing
+      lastRefreshAt = 0
+      // A save can arrive during discovery. Never leave the previous scope cached.
+      return Promise.resolve(pending).catch(() => {}).then(refresh).catch(error => warn('[desktop/mcp] 刷新失败', error))
+    },
     listRegistered,
     close() {
       closed = true

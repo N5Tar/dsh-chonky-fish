@@ -117,6 +117,23 @@ async function verifyWorkGrants() {
   await host.close()
 
   const original = JSON.parse(readFileSync(file, 'utf8'))
+  const issues = { ...byId('work.issues'), start() {} }
+  assert.deepEqual(issues.requires, [owner])
+  assert.deepEqual(issues.permissions, ['work.issues'])
+  for (const patch of [{}, { [issues.id]: false }, { [owner]: false }]) {
+    writeFileSync(file, JSON.stringify({ schema: DESKTOP.plugins.preIssuesSchema, revision: 'previous',
+      selection: { ...original.selection, ...patch } }))
+    const entries = [...definitions, issues]
+    host = await launch(entries)
+    assert.equal(active(host, issues.id), active(host, owner) && patch[issues.id] !== false)
+    if (active(host, issues.id)) {
+      const granted = reader(entries, [...ids, issues.id])
+      assert.ok(granted(issues))
+      set(host, issues.id, false)
+      assert.ok(!granted(issues) && granted(byId(owner)))
+    }
+    await host.close()
+  }
   const panel = { ...byId('work.details'), start() {} }
   for (const patch of [{}, { 'work.details': false }, { [owner]: false }]) {
     writeFileSync(file, JSON.stringify({ schema: DESKTOP.plugins.preDetailsSchema, revision: 'previous',
@@ -132,6 +149,27 @@ async function verifyWorkGrants() {
     host = await launch([...definitions,...providers])
     for (const provider of providers) assert.equal(active(host, provider.id), active(host, owner) && patch[provider.id] !== false)
     await host.close()
+  }
+  assert.equal(byId('work.computer'), undefined)
+  const codex = { ...byId('work.codex'), start() {} }
+  const withCodex = [...definitions, codex]
+  rmSync(file)
+  host = await launch(withCodex)
+  assert.ok(active(host, codex.id))
+  await host.close()
+  const prior = JSON.parse(readFileSync(file, 'utf8'))
+  for (const schema of [DESKTOP.plugins.preCleanupSchema, DESKTOP.plugins.schema]) {
+    for (const patch of [{}, { [owner]: false }, { [codex.id]: false }]) {
+      const expected = { ...prior.selection, ...patch }
+      const selection = schema === DESKTOP.plugins.schema ? { ...expected, 'work.computer': 'a'.repeat(64) } : expected
+      writeFileSync(file, JSON.stringify({ schema, revision: 'previous', selection }))
+      host = await launch(withCodex)
+      assert.equal(active(host, codex.id), !Object.keys(patch).length)
+      await host.close()
+      const saved = JSON.parse(readFileSync(file, 'utf8'))
+      assert.equal(saved.schema, DESKTOP.plugins.schema)
+      assert.deepEqual(saved.selection, expected)
+    }
   }
   const background = { ...byId('work.background'), start() {} }
   for (const patch of [{}, { [background.id]: false }, { [owner]: false }]) {
@@ -289,8 +327,12 @@ async function verifyToggles() {
     assert.ok(active(first, 'work.workspace') && active(first, 'work.browser.automation'))
     for (const id of ['work.codex', 'work.agy', 'work.dsh', 'work.grok', 'work.cursor']) assert.ok(active(first, id))
     assert.ok(!active(first, 'work.notice'))
+    for (const id of ['connections.cua', 'work.cua', 'companion.cua-tools']) assert.ok(!active(first, id))
     set(first, 'work.notice', true)
     set(first, 'companion.pi', true)
+    set(first, 'connections.cua', true)
+    set(first, 'work.cua', true)
+    set(first, 'companion.cua-tools', true)
   } finally { await first.close() }
 
   let count = 0
@@ -322,6 +364,11 @@ async function verifyToggles() {
         assert.equal((await get(server, ROUTES.mcpPage)).status, 200)
         assert.ok(!active(server, 'companion.pi'))
         assert.equal((await server.runtime.send('没有模型')).ok, false)
+      }
+      if (id === 'companion.proactive' || id === 'companion.chat') {
+        assert.ok(active(server, 'companion.schedule'))
+        assert.equal((await get(server, ROUTES.schedule)).status, 200)
+        assert.equal((await get(server, routes.schedulePage)).status, 200)
       }
       if (id === 'connections.mcp') assert.equal((await get(server, ROUTES.modelsPage)).status, 200)
       if (id === 'desktop.home') assert.equal((await get(server, routes.page + '?view=chat')).status, 200)

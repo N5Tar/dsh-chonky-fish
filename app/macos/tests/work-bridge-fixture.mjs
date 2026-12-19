@@ -77,6 +77,7 @@ if (process.env.CHONKYFISH_DESKTOP_PARENT) {
     }
     if (type === 'setNotice') state.noticeLevel = command.level
     if (type === 'setSettled') thread.settledAt = command.settled ? new Date().toISOString() : null
+    if (type === 'renameThread') thread.title = command.title
     if (type === 'saveDraft' && 'provider' in command) thread.provider = command.provider
     if (type === 'saveDraft' && 'model' in command) thread.model = command.model
     if (type === 'saveDraft' && 'effort' in command) thread.effort = command.effort

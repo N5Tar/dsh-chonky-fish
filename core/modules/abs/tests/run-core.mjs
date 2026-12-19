@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 
 import { createState, updateState, nextReviewAt, applyFeedback, demand, DEFAULT_CONFIG } from '../core.js'
 import { ABS_DEFAULTS } from '../config.js'
-import { createAbsStore } from '../store.js'
+import { createAbsStore } from '../../../../app/shared/storage/abs/store.js'
 import { platform } from '../../../../app/shared/platform/index.js'
 
 const start = Date.parse('2026-11-07T00:00:00Z')

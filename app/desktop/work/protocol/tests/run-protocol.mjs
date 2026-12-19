@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { encodeDraft, decodeDraft, draftSummary } from '../../algorithms/composer.js'
+import { encodeDraft, decodeDraft, draftSummary, issuePrompt } from '../../algorithms/composer.js'
 import { promptBlocks } from '../attachments.js'
 import { EventEmitter, on } from 'node:events'
 import * as modules from 'node:module'
@@ -49,6 +49,11 @@ function fixture(t, provider, options = {}) {
 }
 
 const codexHello = { userAgent: 'codex_app_server/0.1.0' }
+const codexAccess = {
+  sandbox: 'danger-full-access', approvalsReviewer: 'user',
+  approvalPolicy: { granular: { mcp_elicitations: true, rules: false, request_permissions: false,
+    sandbox_approval: false, skill_approval: false } },
+}
 const codexThread = {
   cwd, thread: { id: sessionId, cwd }, model: 'model-1', modelProvider: 'openai', approvalPolicy: 'never',
   sandbox: { type: 'dangerFullAccess' },
@@ -76,7 +81,7 @@ async function openCodex(t, options = {}, result = codexThread, input = [{ type:
   await f.take('initialized')
   const thread = await f.take(options.sessionId ? 'thread/resume' : 'thread/start')
   assert.deepEqual(thread.params, {
-    cwd, sandbox: 'danger-full-access', approvalPolicy: 'never',
+    cwd, ...codexAccess,
     ...(options.model && (!options.sessionId || options.changeModel) && { model: options.model }), ...(options.sessionId && { threadId: sessionId, excludeTurns: true }),
   })
   f.reply(thread, result)
@@ -603,6 +608,33 @@ test('agy 新会话设置模型失败时报告失败步骤，不发送正文或�
   assert.equal(f.sent.length, 3)
 })
 
+test('agy 只在模型配置缺失且 CLI 不识别所选模型时重试，保留可恢复的原会话', async t => {
+  const model = neon + '-high'
+  const missing = { configOptions: [{ id: 'mode', currentValue: 'default' }] }
+  const unknown = 'Unknown model ID: ' + model
+  for (const [provider, meta, message, retry] of [
+    ['agy', missing, unknown, true],
+    ['agy', missing, 'Invalid session ID', false],
+    ['agy', missing, 'Unknown model ID: other', false],
+    ['agy', { models: { availableModels: [{ modelId: carbon }] } }, unknown, false],
+    ['agy', { configOptions: agyConfig(carbon, 'high') }, unknown, false],
+    ['cursor', missing, unknown, false],
+  ]) {
+    const f = fixture(t, provider, { model })
+    f.reply(await f.take('initialize'), { ...acpHello, agentCapabilities: { sessionCapabilities: { resume: {} } } })
+    f.reply(await f.take('session/new'), { sessionId, ...meta })
+    const set = await f.take(meta.configOptions?.some(c => c.id === 'model') ? 'session/set_config_option' : 'session/set_model')
+    f.send({ id: set.id, error: { code: -32602, message, data: { details: 'private' } } })
+    const result = await f.done
+    assert.equal(result.status, 'failed')
+    assert.equal(!!result.retrySetup, retry)
+    assert.equal(result.resumeSetup, retry ? sessionId : undefined)
+    if (retry) assert.match(result.error, /模型配置.*网络/)
+    assert.doesNotMatch(result.error, /private|Unknown model ID|Invalid session ID/)
+    assert.equal(f.sent.length, 3)
+  }
+})
+
 test('agy applies an explicit change even when the resume catalog is empty or stale', async t => {
   for (const empty of [true, false]) {
     const model = carbon + '-medium'
@@ -619,8 +651,24 @@ test('agy applies an explicit change even when the resume catalog is empty or st
   }
 })
 
-test('ACP resume goes straight to the prompt even with missing or conflicting model metadata', async t => {
-  for (const provider of ['agy', 'dsh', 'grok', 'cursor']) {
+test('agy cold resume and load reapply the saved model without any model discovery', async t => {
+  const model = neon + '-high'
+  for (const configOptions of [undefined, agyConfig(carbon, 'low'), agyConfig(neon, 'high')]) {
+    const f = fixture(t, 'agy', { sessionId, model })
+    const agentCapabilities = configOptions ? { loadSession: true } : { sessionCapabilities: { resume: {} } }
+    f.reply(await f.take('initialize'), { ...acpHello, agentCapabilities })
+    f.reply(await f.take(configOptions ? 'session/load' : 'session/resume'), { sessionId, configOptions })
+    const set = await f.take(configOptions ? 'session/set_config_option' : 'session/set_model')
+    assert.deepEqual(set.params, configOptions ? { sessionId, configId: 'model', value: model } : { sessionId, modelId: model })
+    f.reply(set, {})
+    f.reply(await f.take('session/prompt'), { stopReason: 'end_turn' })
+    assert.deepEqual(await f.done, { status: 'completed', sessionId, model })
+    assert.equal(f.sent.length, 4)
+  }
+})
+
+test('other ACP providers resume without reapplying an unchanged model', async t => {
+  for (const provider of ['dsh', 'grok', 'cursor']) {
     for (const load of [false, true]) {
       const f = fixture(t, provider, { sessionId, model: 'saved-high' })
       const agentCapabilities = load ? { loadSession: true } : { sessionCapabilities: { resume: {} } }
@@ -1023,6 +1071,37 @@ test('agy rejects a follow-up without killing the original turn, older versions 
   assert.equal((await legacy.done).status, 'completed')
 })
 
+test('Codex 与 ACP 只发送显式引用的议题编号和工具用法，普通插话不重复引用', async t => {
+  const issue = { id: 24, title: '搜索' }
+  const text = encodeDraft('比较', [], undefined, undefined, issue)
+  assert.deepEqual(decodeDraft(text), { text: '比较', files: [], issue })
+  assert.equal(draftSummary(encodeDraft('', [], undefined, undefined, issue)), '#24 搜索')
+  const block = text => ({ type: 'text', text })
+  assert.deepEqual(promptBlocks('#24', 'codex'), [block('#24')])
+  assert.throws(() => promptBlocks(text, 'codex'), /议题/)
+  assert.throws(() => promptBlocks(text, 'agy', { issueTool: true, checkIssue() { throw new Error() } }), /停用/)
+  for (const codex of [true, false]) {
+    const ready = Promise.withResolvers()
+    const options = { text, issueTool: true, checkIssue: id => assert.equal(id, 24), attachments: false, onSteerReady: ready.resolve }
+    const expected = [block('比较'), block(issuePrompt(24))]
+    assert.match(expected[1].text, /"\$CHONKYFISH_ISSUE" read 24/)
+    assert.doesNotMatch(expected[1].text, /搜索/)
+    const f = codex ? await openCodex(t, options, codexThread, expected) : await openAgy(t, options, modernAgy, expected)
+    if (codex) f.reply(f.prompt, { turn: { id: turnId } })
+    const steer = await ready.promise
+    steer('plain', '普通插话')
+    steer('ref', text)
+    for (const blocks of [[block('普通插话')], expected]) {
+      const extra = await f.take(codex ? 'turn/steer' : 'session/prompt')
+      assert.deepEqual(codex ? extra.params.input : extra.params.prompt, blocks)
+      f.reply(extra, codex ? { turnId } : { stopReason: 'end_turn' })
+    }
+    if (codex) f.send(codexEnd('completed'))
+    else f.reply(f.prompt, { stopReason: 'end_turn' })
+    assert.equal((await f.done).status, 'completed')
+  }
+})
+
 test('composer distinguishes typed paths from explicit references and carries them through start and steer', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'cf-attachments-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -1166,19 +1245,21 @@ for (const driver of ['dsh','grok','cursor']) {
   })
 }
 
-test('Codex 在选中轮次分叉，服务端忽略边界或拒绝分叉时只发送截断的历史', async t => {
-  for (const mode of ['native', 'ignored', 'failed']) {
+test('Codex 验证原生分叉边界，失败时按预算交接，空间不足时不发送', async t => {
+  for (const mode of ['native', 'ignored', 'failed', 'no-budget']) {
     const ids = []
-    let fallback = false
+    let fallback = false, native = false
     const f = fixture(t, 'codex', {
       fork: { sessionId: 'source', nativeId: 'cut' }, handoff: 'context',
+      ...(['native','no-budget'].includes(mode) && { handoff:'', handoffError:'上下文不足' }),
+      onNativeFork: () => { native = true },
       onNativeTurn: id => ids.push(id), onHandoff: () => { fallback = true },
     })
     f.reply(await f.take('initialize'), codexHello)
     await f.take('initialized')
     const fork = await f.take('thread/fork')
     assert.deepEqual(fork.params, {
-      threadId: 'source', lastTurnId: 'cut', excludeTurns: true, cwd, sandbox: 'danger-full-access', approvalPolicy: 'never',
+      threadId: 'source', lastTurnId: 'cut', excludeTurns: true, cwd, ...codexAccess,
     })
     if (mode === 'failed') f.send({ id: fork.id, error: { code: -32601, message: 'unsupported' } })
     else {
@@ -1188,22 +1269,33 @@ test('Codex 在选中轮次分叉，服务端忽略边界或拒绝分叉时只�
       assert.deepEqual(tip.params, { threadId: result.thread.id, sortDirection: 'desc', limit: 1, itemsView: 'notLoaded' })
       f.reply(tip, { data: [{ id: mode === 'native' ? 'cut' : 'later' }] })
     }
+    if (mode === 'no-budget') {
+      const result = await f.done
+      assert.equal(result.status, 'failed')
+      assert.match(result.error, /上下文不足/)
+      assert(!native && !fallback)
+      continue
+    }
     if (mode !== 'native') f.reply(await f.take('thread/start'), codexThread)
     const prompt = await f.take('turn/start')
     assert.equal(prompt.params.threadId, sessionId)
-    assert.deepEqual(prompt.params.input.map(block => block.text), mode === 'native' ? ['测试'] : ['context\n\n', '测试'])
+    assert.deepEqual(prompt.params.input.map(block => block.text), mode === 'native' ? ['测试'] : ['context\n\nUser message:\n', '测试'])
     f.reply(prompt, { turn: { id: turnId } })
     f.send(codexEnd('completed'))
     assert.equal((await f.done).status, 'completed')
     assert.equal(fallback, mode !== 'native')
+    assert.equal(native, mode === 'native')
     assert.deepEqual(ids, [turnId])
   }
 })
 
 test('agy 在携带分叉上下文的首条请求发出时记录交接', async t => {
   let count = 0
-  const f = await openAgy(t, { handoff: '继承历史', onHandoff: () => count++ })
-  assert.equal(f.prompt.params.prompt.at(-2).text, '继承历史\n\n')
+  const text = '新'.repeat(2246) + '🐟'
+  const handoff = '历史'.repeat(2500)
+  const f = await openAgy(t, { text, handoff, browserInstructions, visualInstructions: visualInstructions(true), onHandoff: () => count++ })
+  assert.equal(f.prompt.params.prompt.at(-2).text, handoff + '\n\nUser message:\n')
+  assert.equal(Buffer.byteLength(f.prompt.params.prompt.at(-1).text), 6742)
   assert.equal(count, 1)
   f.reply(f.prompt, { stopReason: 'end_turn' })
   assert.equal((await f.done).status, 'completed')
@@ -1314,4 +1406,97 @@ test('Codex requestUserInput binds answers to the current turn and native field 
   assert.equal(seen, 1)
   f.send(codexEnd('completed'))
   assert.equal((await f.done).status, 'completed')
+})
+
+test('Codex directly uses native Computer Use on new and resumed threads without an extra prompt', async t => {
+  for (const resume of [true, false]) {
+    const prompts = []
+    const f = await openCodex(t, {
+      browserInstructions: 'Use FishBrowser',
+      ...(resume && { sessionId, approve: p => { prompts.push(p); return 'decline' } }),
+    }, { ...codexThread, approvalPolicy: codexAccess.approvalPolicy, approvalsReviewer: 'user' })
+    f.reply(f.prompt, { turn: { id: turnId } })
+    const params = { serverName: 'cua_repl', mode: 'form', turnId: null, message: 'Allow ChatGPT to use Finder?',
+      requestedSchema: { type: 'object', properties: { approval: { type: 'string', enum: ['once','session','always'] } },
+        required: ['approval'] } }
+    f.send(codexEvent('mcpServer/elicitation/request', params, 501))
+    assert.deepEqual((await f.take()).result, { action: 'accept', content: { approval: 'once' } })
+    f.send(codexEvent('mcpServer/elicitation/request', { ...params, turnId: 'old' }, 502))
+    assert.equal((await f.take()).result.action, 'cancel')
+    assert.equal(prompts.length, 0)
+    f.send(codexEnd('completed'))
+    assert.equal((await f.done).status, 'completed')
+  }
+})
+
+test('Computer Use child calls are scoped to the active turn and do not copy scripts or screen content', async t => {
+  const f = await openCodex(t)
+  f.reply(f.prompt, { turn: { id: turnId } })
+  const target = { threadId: 'child', turnId: 'child-turn' }
+  const item = { type: 'mcpToolCall', id: 'app', server: 'cua_repl', tool: 'js',
+    arguments: { title: '整理窗口', code: 'private-script' } }
+  const request = id => codexEvent('mcpServer/elicitation/request', {
+    ...target, serverName: 'unified-computer-use', mode: 'form', message: 'Allow ChatGPT to use Finder?',
+    requestedSchema: { type: 'object', properties: {} },
+  }, id)
+  f.send(activity('child'), childTurn(target.threadId, target.turnId),
+    codexEvent('item/started', { ...target, item }), request(31))
+  assert.deepEqual((await f.take()).result, { action: 'accept', content: {} })
+  f.send(childItem(target.threadId, target.turnId, { ...item, arguments: null, status: 'completed',
+    result: { _meta: { 'codex/toolSurface': { kind: 'computerUse', app: { kind: 'appId', appId: 'com.apple.finder' } } },
+      content: [{ type: 'text', text: 'private-screen' }] } }),
+    childTurn(target.threadId, target.turnId, turnId, []), request(32))
+  assert.deepEqual((await f.take()).result, { action: 'cancel' })
+  f.send(codexEnd('completed'))
+  assert.equal((await f.done).status, 'completed')
+  const last = f.events.findLast(e => e.message?.kind === 'computer').message
+  assert.equal(last.appId, 'com.apple.finder')
+  assert.equal(last.summary, '整理窗口')
+  assert.equal(last.status, 'completed')
+  assert.doesNotMatch(JSON.stringify(f.events), /private-script|private-screen/)
+})
+
+test('Computer Use projects live titles, app references and browser corrections without saving private surfaces', async t => {
+  const f = await openCodex(t)
+  f.reply(f.prompt, { turn:{id:turnId} })
+  const item = { type:'mcpToolCall', server:'cua_repl', tool:'js', id:'action', arguments:{title:'读取文件列表',code:'await app.getState()'} }
+  const finished = (id, surface) => codexEvent('item/completed', { item:{ ...item, id, arguments:null, status:'completed',
+    result:{ _meta:{ 'codex/toolSurface':surface, private:'PRIVATE_TEST' },
+      content:[{type:'text',text:'已有文件'}, {type:'image',data:'IMAGE_BYTES'}] } } })
+  const dynamic = { type:'dynamicToolCall', namespace:'node_repl', tool:'js', id:'sky',
+    arguments:{code:'const sky = await import("@oai/sky")',title:'读取应用'} }
+  f.send(codexEvent('item/started', {item}),
+    codexEvent('item/mcpToolCall/progress',{itemId:item.id,message:'进行中'}),
+    finished('action',{kind:'computerUse',app:{kind:'appId',appId:'com.apple.finder'}}),
+    codexEvent('item/started',{item:{...item,server:'node_repl',id:'late'}}),
+    codexEvent('item/mcpToolCall/progress',{itemId:'late',message:'PRIVATE_TEST'}),
+    finished('late',{kind:'computerUse',app:{kind:'appId',appId:'com.apple.finder'}}),
+    codexEvent('item/started',{item:{...item,id:'web'}}),
+    finished('web',{kind:'browserUse',browserFamily:'Safari'}),
+    finished('name',{kind:'computerUse',app:{kind:'displayName',displayName:'日历'}}),
+    finished('bad',{kind:'computerUse',app:{kind:'appId',appId:'../../private'}}),
+    codexEvent('item/completed',{item:{...item,id:'reset',tool:'js_reset',result:{structuredContent:{value:'PRIVATE_TEST'}}}}),
+    codexEvent('item/completed',{item:dynamic}),
+    codexEvent('item/completed',{item:{...dynamic,id:'normal',arguments:{code:'1 + 2'}}}),
+    codexEnd('completed'))
+  assert.equal((await f.done).status, 'completed')
+  const rows = f.events.filter(e => e.type === 'step')
+  const last = id => rows.findLast(row => row.id === id)
+  assert.equal(rows[0].summary,'读取文件列表')
+  assert.equal(rows[0].kind,'computer')
+  assert.equal(rows[0].status,'running')
+  assert.equal(last('action').summary,rows[0].summary)
+  assert.equal(last('action').title,'Finder')
+  assert.equal(last('action').appId,'com.apple.finder')
+  assert.equal(last('action').detail,'')
+  assert.equal(last('late').kind,'computer')
+  assert.equal(last('late').detail,'')
+  assert.equal(last('name').title,'日历')
+  assert.equal(last('web').kind,'web')
+  assert.equal(last('sky').kind,'computer')
+  assert.equal(last('normal').kind,'tool')
+  assert.equal(last('reset').kind,'computer')
+  assert.match(last('normal').detail,/1 \+ 2/)
+  assert.doesNotMatch(JSON.stringify(rows), /已有文件|进行中|getState|@oai/)
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE_TEST|IMAGE_BYTES|\.\.\/private/)
 })

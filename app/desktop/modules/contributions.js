@@ -1,3 +1,4 @@
+import { mcpManagementTools } from './mcp-manager.js'
 import { DESKTOP, ROUTES } from '../../../core/contracts/spec.js'
 import { SKILL_TOOL_NAMES } from '../../../core/modules/skills/tools.js'
 
@@ -11,6 +12,7 @@ const routes = {
   'desktop.hello': ['hello'],
   'connections.models': ['models'],
   'connections.mcp': ['mcp'],
+  'connections.cua': ['cua'],
   'companion.state': ['state'],
   'companion.chat': ['chat', 'chatSend', 'chatReset', 'chatStop', 'chatStream', 'turn'],
   'companion.proactive': ['session', 'proactive', 'proactiveUnreadClear'],
@@ -35,6 +37,7 @@ const layout = {
 }
 
 const tools = {
+  'companion.mcp-manager': mcpManagementTools.map(tool => tool.name),
   'companion.tools': ['bash', 'read', 'write', 'edit', 'read_image', 'web_search', 'web_fetch'],
   'companion.tasks': ['fish_task_start', 'fish_task_list', 'fish_task_inspect', 'fish_task_cancel'],
   'companion.skills': SKILL_TOOL_NAMES,
@@ -47,7 +50,10 @@ const tools = {
 export function contributions(id) {
   const paths = (routes[id] || []).map(key => ({
     path: DESKTOP.routes[key] || ROUTES[key],
-    kind: ['models', 'mcp'].includes(key) ? 'prefix' : 'exact',
+    kind: ['models', 'mcp', 'cua'].includes(key) ? 'prefix' : 'exact',
   }))
-  return { paths, layout: layout[id], tools: tools[id] || [], toolPrefix: id === 'companion.mcp-tools' ? 'mcp__' : null }
+  const toolPrefix = id === 'companion.mcp-tools' ? 'mcp__'
+    : id === 'companion.cua-tools' ? DESKTOP.cua.toolPrefix
+    : null
+  return { paths, layout: layout[id], tools: tools[id] || [], toolPrefix }
 }

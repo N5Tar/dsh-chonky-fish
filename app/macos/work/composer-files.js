@@ -48,7 +48,7 @@ function base64(file) {
   })
 }
 
-export function createIntake(port, { box, pick, notice, refresh, add, current }) {
+export function createIntake(port, { box, pick, notice, refresh, add, current, draftEditor }) {
   let job
   pick.hidden = !port
   if (!port) return {}
@@ -102,7 +102,8 @@ export function createIntake(port, { box, pick, notice, refresh, add, current })
       return
     }
     const text = data.getData('text/plain')
-    const available = editor.maxLength - editor.value.length + editor.selectionEnd - editor.selectionStart
+    const { start, end } = draftEditor().selection()
+    const available = editor.maxLength - editor.value.length + end - start
     const name = pastedTextFile(text, current().map(fileName), available, __WORK_COMPOSER__)
     if (!name) return
     event.preventDefault()

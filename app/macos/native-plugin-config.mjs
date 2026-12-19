@@ -2,6 +2,8 @@ import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { DESKTOP } from '../../core/contracts/spec.js'
 import { drivers } from '../desktop/work/drivers.js'
+import { mcpRoutes } from '../desktop/modules/mcp-routes.js'
+import { cuaRoutes } from '../desktop/modules/cua-routes.js'
 import { desktopPlugins } from '../desktop/modules/index.js'
 import { activationRequirements } from '../desktop/plugin-host.js'
 import { MENUS } from '../desktop/nav.js'
@@ -16,11 +18,14 @@ const factories = {
   plugins: 'PLUGINS',
   appearance: 'APPEARANCE',
   work: 'WORK',
+  workMcp: 'WORK_MCP',
+  workCua: 'WORK_CUA',
   workVisual: 'WORK_VISUAL',
   workInspector: 'WORK_INSPECTOR',
   workAttachments: 'WORK_ATTACHMENTS',
   workDictation: 'WORK_DICTATION',
   workDetails: 'WORK_DETAILS',
+  workIssues: 'WORK_ISSUES',
   workTerminal: 'WORK_TERMINAL',
   workBackground: 'WORK_BACKGROUND',
   workFiles: 'WORK_FILES',
@@ -88,6 +93,10 @@ export function petBuildConfig() {
     APPEARANCE_STATE_BYTES: DESKTOP.appearance.maxStateBytes,
     APPEARANCE_THUMB: DESKTOP.appearance.thumbEdge,
     PAGE_SERVER: fileURLToPath(new URL('../desktop/page-server.js', import.meta.url)),
+    MCP_REQUEST_BYTES: DESKTOP.mcp.requestBytes,
+    MCP_SETTINGS_TIMEOUT: DESKTOP.mcp.settingsTimeoutSeconds,
+    CUA_REQUEST_BYTES: DESKTOP.cua.requestBytes,
+    CUA_SETTINGS_TIMEOUT: DESKTOP.cua.settingsTimeoutSeconds,
     WORK_SERVER: fileURLToPath(new URL('../desktop/work/host.js', import.meta.url)),
     WORK_MAX_REQUEST_BYTES: DESKTOP.work.maxRequestBytes,
     WORK_MAX_RESPONSE_BYTES: DESKTOP.work.maxResponseBytes,
@@ -99,6 +108,7 @@ export function petBuildConfig() {
     WORK_PREVIEW_EDGE: DESKTOP.work.previewEdge,
     WORK_INSPECTOR_TOOLBAR_HEIGHT: DESKTOP.work.inspectorToolbarHeight,
     WORK_SHELL: DESKTOP.files.workShell,
+    WORK_APP_ID_LENGTH: DESKTOP.work.maxAppIdentifierChars,
     WORK_TERMINAL_SESSIONS: DESKTOP.work.terminal.maxSessions,
     WORK_TERMINAL_PENDING: DESKTOP.work.terminal.pendingBytes,
     WORK_BROWSER_MAX_TABS: DESKTOP.work.browserMaxTabs,
@@ -107,6 +117,7 @@ export function petBuildConfig() {
     WORK_BROWSER_MAX_DIMENSION: DESKTOP.work.browserControl.maxDimension,
     WORK_BROWSER_MAX_AREA: DESKTOP.work.browserControl.maxArea,
     WORK_WAIT_TOOL: DESKTOP.files.workWait,
+    WORK_ISSUE_TOOL: DESKTOP.files.workIssue,
     WORK_BROWSER_TOOL: DESKTOP.files.workBrowser,
     WORK_BROWSER_SCRIPT: readFileSync(new URL('./work/browser-page.js', import.meta.url), 'utf8'),
     WORK_BROWSER_LIMITS: JSON.stringify(DESKTOP.work.browserControl),
@@ -128,6 +139,7 @@ export function petBuildConfig() {
     WORK_RECORD_SECONDS: DESKTOP.work.composer.maxRecordingSeconds,
     WORK_FINAL_SECONDS: DESKTOP.work.composer.finalTimeoutSeconds,
     WORK_MAX_DRAFT: DESKTOP.work.maxDraftChars,
+    WORK_MAX_TITLE: DESKTOP.work.maxTitleChars,
     WORK_MAX_NOTICE_BYTES: DESKTOP.work.maxNoticeBytes,
     WORK_NOTICE_COOLDOWN_MS: DESKTOP.work.noticeCooldownMs,
     WORK_AVAILABILITY_TIMEOUT_MS: DESKTOP.work.availabilityTimeoutMs,
@@ -143,7 +155,13 @@ export function petBuildConfig() {
     ROUTE_CHAT_STREAM: routes.chatStream,
     ROUTE_CHAT_STOP: routes.chatStop,
   }
+  const mcp = Object.entries(mcpRoutes).map(([action, [method, path]]) =>
+    `@"${action}": @[@"${method}", @"${path}?scope=work"]`)
+  const cua = Object.entries(cuaRoutes).map(([action, [method, path]]) =>
+    `@"${action}": @[@"${method}", @"${path}?scope=work"]`)
   return [nativePluginConfig(desktopPlugins),
+    '#define CHONKYFISH_WORK_MCP_ROUTES @{' + mcp.join(', ') + '}',
+    '#define CHONKYFISH_WORK_CUA_ROUTES @{' + cua.join(', ') + '}',
     '#define CHONKYFISH_PANEL_PAGES @{' + pages.join(', ') + '}',
     ...Object.entries(config).map(([name, value]) => '#define CHONKYFISH_' + name + ' ' + JSON.stringify(value)),
   ].join('\n') + '\n'

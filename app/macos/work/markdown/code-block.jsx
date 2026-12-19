@@ -22,27 +22,26 @@ function loadHighlights() {
   return loading
 }
 
-// Words adds a trailing newline even to an unfinished fence. Keep that newline
-// out of the editable document so appended chunks extend the current line.
-function liveDocument({ LiveTokenizer }, options) {
-  const tokenizer = new LiveTokenizer(options)
-  let previous = '', rows = []
-  return {
-    dispose: () => tokenizer.dispose(),
-    highlight(code) {
-      const input = code.endsWith('\n') ? code.slice(0, -1) : code
-      let first = 0
-      if (input.startsWith(previous)) {
-        first = tokenizer.lineCount - 1
-        const end = { line: first, character: tokenizer.getLineLength(first) }
-        tokenizer.applyEdits([{ range: { start: end, end }, newText: input.slice(previous.length) }])
-      } else tokenizer.reset(input)
-      previous = input
-      rows = rows.slice(0, first)
-      for (let i = first; i < tokenizer.lineCount; i++) rows.push(tokenizer.getLineTokens(i).tokens)
-      return input === code ? rows : [...rows, []]
-    },
+// Never allocate per-block LiveTokenizer instances: each creates a new
+// WebAssembly.Instance + Memory, which exceeds macOS 14 WebKit's 4-fast-memory
+// budget and crashes in JavaScriptCore's slow_path_wasm_simd_go_straight_to_bbq_osr.
+// Always reuse the single shared highlights instance and preserve unchanged
+// line references so memo(Line) keeps completed lines mounted during streaming.
+const maxHighlightChars = __WORK_PREVIEW_LIMITS__.highlightChars
+
+function sameLine(a, b) {
+  if (!a || !b || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const left = a[i], right = b[i]
+    if (left.content !== right.content || left.color !== right.color ||
+        left.bgColor !== right.bgColor || left.fontStyle !== right.fontStyle) return false
   }
+  return true
+}
+
+function mergeTokenLines(previous, next) {
+  if (!previous?.length) return next
+  return next.map((tokens, index) => sameLine(previous[index], tokens) ? previous[index] : tokens)
 }
 
 // Keep completed lines mounted during streaming. Only trusted token styles are
@@ -58,41 +57,27 @@ export const Line = memo(function Line({ tokens }) {
   ))}</span>
 })
 
-const Source = memo(function Source({ code, language, streaming }) {
+const Source = memo(function Source({ code, language }) {
   const theme = useSyncExternalStore(subscribeTheme, syntaxTheme, () => light)
-  const live = useRef(null)
   const [lines, setLines] = useState(null)
   const lang = language === 'gitignore' ? 'ini' : language.toLowerCase()
-  useLayoutEffect(() => () => {
-    live.current?.dispose()
-    live.current = null
-  }, [lang, theme])
   useLayoutEffect(() => {
-    if (/^(?:text|txt|plain|plaintext)$/.test(lang)) return setLines(null)
+    if (/^(?:text|txt|plain|plaintext)$/.test(lang) || code.length > maxHighlightChars) return setLines(null)
     let stale = false
     function highlight() {
       if (stale || !engine) return
-      const options = { lang, theme }
       try {
         if (!engine.isSupportedLanguage(lang)) return setLines(null)
-        if (streaming && lang !== 'ansi' && !code.includes('\r')) {
-          live.current ??= liveDocument(engine, options)
-          setLines(live.current.highlight(code))
-        } else {
-          live.current?.dispose()
-          live.current = null
-          setLines(engine.codeToTokens(code, options).tokens)
-        }
+        const next = engine.codeToTokens(code, { lang, theme }).tokens
+        setLines(previous => mergeTokenLines(previous, next))
       } catch {
-        live.current?.dispose()
-        live.current = null
         setLines(null)
       }
     }
     if (engine) highlight()
     else loadHighlights().then(highlight)
     return () => { stale = true }
-  }, [code, lang, streaming, theme])
+  }, [code, lang, theme])
   return <div className="chat-markdown-shiki">
     <pre tabIndex={0}><code>{lines ? lines.map((tokens, i) =>
       <React.Fragment key={i}>{i > 0 && '\n'}<Line tokens={tokens} /></React.Fragment>
@@ -141,6 +126,6 @@ export function CodeBlock({ code, language = 'text', title, streaming, preview }
       </span>
     </div>
     {rendered ? <div className="code-preview">{preview}</div> :
-      <Source code={code} language={language} streaming={streaming} />}
+      <Source code={code} language={language} />}
   </div>
 }

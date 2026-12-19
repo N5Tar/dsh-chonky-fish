@@ -27,7 +27,8 @@ function levelLine(canvas) {
 
 // The recognizer never owns a draft. Bind its final result to the original
 // selection and discard late events after navigation or cancellation.
-export function createDictation(port, { editor, button, refresh, notice, submit, workspace }) {
+export function createDictation(port, { editor: draft, button: mic, refresh, notice: inform, submit, workspace, draftEditor }) {
+  let editor = draft, button = mic, notice = inform
   let take, held
   button.hidden = !port
   if (!port) return {}
@@ -43,13 +44,13 @@ export function createDictation(port, { editor, button, refresh, notice, submit,
 
   function paint() {
     const phase = take?.phase || 'idle'
-    meter.hidden = phase !== 'recording'
+    meter.hidden = phase !== 'recording' || editor !== draft
     if (!meter.hidden) draw(null)
     button.dataset.phase = phase
     button.title = labels[phase]
     button.setAttribute('aria-label', labels[phase])
     button.setAttribute('aria-busy', String(['preparing', 'transcribing'].includes(phase)))
-    button.replaceChildren(phase === 'idle' ? icon : phase === 'recording' ? stopIcon : document.createElement('span'))
+    button.replaceChildren(phase === 'idle' ? icon.cloneNode(true) : phase === 'recording' ? stopIcon : document.createElement('span'))
     editor.readOnly = !!take
     if (!take) notice('')
     else notice(phase === 'recording' ? '正在听写 · Esc 取消' : labels[phase])
@@ -59,6 +60,9 @@ export function createDictation(port, { editor, button, refresh, notice, submit,
     take = null
     paint()
     if (message) notice(message, true)
+    editor = draft
+    button = mic
+    notice = inform
     refresh()
   }
 
@@ -83,20 +87,25 @@ export function createDictation(port, { editor, button, refresh, notice, submit,
     send('stop')
   }
 
-  button.onclick = () => {
+  function start(target = draft, trigger = mic, status = inform) {
     if (take) return stop()
+    editor = target
+    button = trigger
+    notice = status
     held = null
-    editor.focus({ preventScroll: true })
-    take = { id: crypto.randomUUID(), phase: 'preparing', start: editor.selectionStart,
-      end: editor.selectionEnd, original: editor.value }
+    const selection = editor === draft ? draftEditor().selection() : { start: editor.selectionStart, end: editor.selectionEnd }
+    if (editor === draft) draftEditor().focus()
+    else editor.focus({ preventScroll: true })
+    take = { id: crypto.randomUUID(), phase: 'preparing', ...selection, original: editor.value }
     paint()
     refresh()
     send('start')
   }
+  mic.onclick = () => start()
   window.workSpeechEvent = async ({ id, phase, text, level }) => {
     if (!take || take.id !== id) return
     if (phase === 'level') {
-      if (take.phase === 'recording') draw(level)
+      if (take.phase === 'recording' && editor === draft) draw(level)
       return
     }
     if (phase === 'error') return end(text || '语音识别失败。')
@@ -114,26 +123,36 @@ export function createDictation(port, { editor, button, refresh, notice, submit,
     }
     if (phase !== 'final') return
     const saved = take
+    const target = editor
+    const warn = notice
+    const fits = value => target.maxLength < 0 ||
+      value.length + saved.original.length - (saved.end - saved.start) <= target.maxLength
     const { state, thread } = workspace.view()
     if (state.textGeneration?.cleanup && thread && text?.trim()) {
       notice('正在整理转写文本…')
       try {
         const result = await workspace.providers({ action:'textGenerators', op:'speech', threadId:thread.id,
           provider:thread.provider, projectId:thread.projectId, text })
-        if (result.text && result.text.length + saved.original.length - (saved.end - saved.start) <= editor.maxLength) {
+        if (result.text && fits(result.text)) {
           text = result.text
         }
       } catch { /* Preserve the original transcript on failure. */ }
       if (take !== saved || workspace.view().thread?.id !== thread.id) return
     }
     end()
-    if (!text?.trim() || editor.value !== saved.original) return
-    if (editor.value.length + text.length - (saved.end - saved.start) > editor.maxLength) {
-      return notice('转写结果超出草稿长度上限，请缩短内容。' + text, true)
+    if (target.value !== saved.original) return
+    if (!text?.trim()) return saved.finish?.()
+    if (!fits(text)) {
+      return warn('转写结果超出长度上限，请缩短内容。' + text, true)
     }
-    editor.setRangeText(text, saved.start, saved.end, 'end')
-    editor.dispatchEvent(new Event('input', { bubbles: true }))
-    editor.focus({ preventScroll: true })
+    if (target === draft) {
+      if (!draftEditor().replace(text, saved.start, saved.end)) return
+    } else {
+      target.setRangeText(text, saved.start, saved.end, 'end')
+      target.dispatchEvent(new Event('input', { bubbles: true }))
+      target.focus({ preventScroll: true })
+    }
+    if (saved.finish) return saved.finish()
     if (saved.submitAfter) submit(saved.alternate)
   }
   document.addEventListener('keydown', event => {
@@ -168,5 +187,13 @@ export function createDictation(port, { editor, button, refresh, notice, submit,
   window.addEventListener('pagehide', cancel)
   document.addEventListener('visibilitychange', () => { if (document.hidden) cancel() })
   paint()
-  return { cancel, stop, get phase() { return take?.phase } }
+  return { start, cancel, stop, get phase() { return take?.phase },
+    finish(callback) {
+      if (!take || editor === draft) return false
+      take.finish = callback
+      if (take.phase === 'preparing') take.released = true
+      else stop()
+      return true
+    },
+  }
 }

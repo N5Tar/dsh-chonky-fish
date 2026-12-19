@@ -115,6 +115,7 @@ export function liveStepLabel(step) {
   const image = kind === 'read' && imagePath(step)
   if (image) return { action: status === 'completed' ? '已读取' : '正在读取', subject: image }
   const action = actions[kind] ?? '正在执行'
+  if (kind === 'computer') return { action: title || 'Computer Use', subject: summary || '' }
   if (kind === 'reasoning') return { action, subject: '' }
   const subject = kind === 'command' ? commandProgramName(summary || '') || '命令' : summary || title || '工具'
   return { action, subject }
@@ -124,6 +125,7 @@ const counts = {
   read: n => '读取 ' + n + ' 次', list: n => '查看目录 ' + n + ' 次', search: n => '搜索 ' + n + ' 次',
   command: n => '执行 ' + n + ' 条命令', edit: n => '编辑 ' + n + ' 次', web: n => '浏览网页 ' + n + ' 次',
   reasoning: n => '分析 ' + n + ' 次',
+  computer: n => '操作电脑 ' + n + ' 次',
   mcp: n => '调用 MCP ' + n + ' 次', tool: n => '调用工具 ' + n + ' 次',
 }
 

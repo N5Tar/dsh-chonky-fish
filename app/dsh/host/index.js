@@ -29,7 +29,7 @@ import { mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promis
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { createPanelSupplement } from '../../../core/modules/persona/supplement.js'
+import { createPanelSupplement } from '../../shared/storage/persona.js'
 import { createModulePrompt } from '../../../core/modules/persona/modules.js'
 import { readProfileOverview } from '../../shared/resources/profile-overview.js'
 import { normalizeProfileDirectory } from '../../../core/modules/persona/profile-directory.js'
@@ -696,7 +696,7 @@ function startDiary(ctx, { resources, ready, warn }) {
   let disposed = false
   let disposeTool = () => {}
   const diaryReady = Promise.all([
-    import('../../../core/modules/diary/index.js'),
+    import('../../shared/storage/diary.js'),
     import('../../../core/modules/diary/http.js'),
   ]).then(([{ createDiaryModule }, { handleDiaryRequest }]) => {
     const diary = createDiaryModule({ resources })
@@ -853,7 +853,7 @@ async function startProactive(ctx, { resources, ready, warn, onActiveSession }) 
   try {
     await ready
     const [{ createProactiveService }, { createDeliverer }] = await Promise.all([
-      import('../../../core/modules/proactive/proactive.js'),
+      import('../../shared/storage/proactive.js'),
       import('../adapters/proactive/delivery.js'),
     ])
     const deliverer = createDeliverer({ ctx, workspaceRoot: resources.paths.workspace, preset: resources.spec.PRESET, logger: ctx.logger })

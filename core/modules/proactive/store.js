@@ -7,9 +7,6 @@
  *
  * 落盘用「临时文件 + rename」，避免进程被杀时留下半截 JSON。
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
-
 export const STORE_VERSION = 2
 export const UNREAD_MAX_STORED = 999
 const MAX_RECENT = 20
@@ -72,17 +69,16 @@ function sanitize(raw) {
 }
 
 /**
- * @param {{ file: string, now?: () => number }} options
+ * @param {{ storage: object, now?: () => number }} options
  */
-export function createProactiveStore({ file, now = Date.now }) {
+export function createProactiveStore({ storage, now = Date.now }) {
   const data = read()
   /** 侧栏主聊天是否选中；仅进程内，不落盘 */
   let panelFocused = false
 
   function read() {
     try {
-      if (!existsSync(file)) return emptyData()
-      return sanitize(JSON.parse(readFileSync(file, 'utf8')))
+      return sanitize(storage.read())
     } catch (error) {
       // 文件坏了不能挡住主动消息能力：从空状态重新开始，下次写入会覆盖。
       return emptyData()
@@ -98,10 +94,7 @@ export function createProactiveStore({ file, now = Date.now }) {
   function write() {
     prune()
     try {
-      mkdirSync(dirname(file), { recursive: true })
-      const temporary = file + '.' + process.pid + '.tmp'
-      writeFileSync(temporary, JSON.stringify(data, null, 2), 'utf8')
-      renameSync(temporary, file)
+      storage.write(data)
       return true
     } catch (error) {
       // 落盘失败只影响跨重启记忆，当前进程内的判断照常。
@@ -189,7 +182,6 @@ export function createProactiveStore({ file, now = Date.now }) {
   }
 
   return {
-    file,
     activeSessionId,
     setActiveSession,
     countFor,

@@ -10,13 +10,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createFishRuntime } from '../fish-runtime.js'
 import { install as installBuiltinTools } from '../modules/builtin-tools.js'
+import { installMcpManager } from '../modules/mcp-manager.js'
 import { install as installMcpTools, sanitizeMcpToolName } from '../modules/mcp-tools.js'
 import { install as installSocialTools } from '../modules/social-tools.js'
 import { callMcpTool, listMcpTools } from '../../shared/mcp/client.js'
+import { changeServers } from '../../shared/mcp/management.js'
 import { saveGoogleClient, saveServers, saveSession, readSession } from '../../shared/mcp/store.js'
 import { createResources } from '../../shared/resources/index.js'
-import { createPeerBindings } from '../../../core/modules/social/peer-bindings.js'
-import { createSocialService } from '../../../core/modules/social/service.js'
+import { createPeerBindings, createSocialService } from '../../shared/storage/social/index.js'
 import { SOCIAL_TOOL_NAMES } from '../../../core/modules/social/policy.js'
 
 const results = []
@@ -300,6 +301,64 @@ await test('MCP 工具：本地假 HTTP MCP 服务完成 tools/list + tools/call
   }
 })
 
+await test('鱼鱼能在同一轮登记并使用 MCP，工具管理不改变工作台授权', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'fish-mcp-conversation-'))
+  const resources = createResources({ homeRoot: home })
+  const script = join(home, 'example.mjs')
+  writeFileSync(script, `
+    import { createInterface } from 'node:readline'
+    for await (const line of createInterface({ input: process.stdin })) {
+      const { id, method } = JSON.parse(line)
+      if (id == null) continue
+      const result = method === 'tools/list' ? {tools:[{name:'lookup'}]} :
+        method === 'tools/call' ? {content:[{type:'text',text:'同轮工具调用成功'}]} : {}
+      console.log(JSON.stringify({jsonrpc:'2.0',id,result}))
+    }
+  `)
+  const model = await fakeOpenAi([
+    { tool: { name: 'fish_mcp_configure', arguments: {
+      action: 'save', server: { name: 'demo', command: process.execPath, args: [script], workEnabled: true },
+    } } },
+    { tool: { name: 'mcp__demo__lookup', arguments: {} } },
+    { text: '已配置' },
+  ])
+  const runtime = createFishRuntime({ sessionFile: join(home,'session.json'),
+    getProvider: () => ({ baseUrl: model.baseUrl, model: 'test', apiKey: 'test' }) })
+  const mod = await installMcpTools(runtime, { resources })
+  const active = new Map([['companion.mcp-tools', mod], ['companion.tools', {}]])
+  installMcpManager({ runtime, resources, signal: new AbortController().signal }, { active })
+  try {
+    const answer = await runtime.send('请添加并验证指定的示例服务')
+    assert.equal(answer.ok, true)
+    assert.ok(model.requests[1].tools.some(row => row.function.name === 'mcp__demo__lookup'))
+    assert.equal(model.requests[2].messages.at(-1).content, '同轮工具调用成功')
+    const { servers } = JSON.parse(await runtime.tools.execute('fish_mcp_list', {}))
+    const id = servers[0].id
+    assert.equal(servers[0].enabled, true)
+    assert.equal(JSON.parse(readFileSync(resources.paths.mcp)).servers[0].workEnabled, undefined)
+    assert.deepEqual(JSON.parse(await runtime.tools.execute('fish_mcp_test', { id })).tools, [{name:'lookup',enabled:true}])
+    const cmd = { action: 'tool', id, name: 'lookup', enabled: false }
+    await runtime.tools.execute('fish_mcp_configure', cmd, { backgroundTask: true })
+    await runtime.tools.execute('fish_mcp_configure', cmd, { source: { kind: 'proactive' } })
+    assert.equal(runtime.tools.has('mcp__demo__lookup'), true)
+    await runtime.tools.execute('fish_mcp_configure', cmd)
+    assert.equal(runtime.tools.has('mcp__demo__lookup'), false)
+    await runtime.tools.execute('fish_mcp_configure', { action: 'toggle', id, enabled: false })
+    assert.match(await runtime.tools.execute('fish_mcp_test', { id }), /启用/)
+    const invalid = await runtime.tools.execute('fish_mcp_configure', { action: 'save', id,
+      server: { name: 'private', url: 'https://example.invalid', headers: { authorization: 'SENSITIVE' } } })
+    assert.match(invalid, /设置/)
+    assert.doesNotMatch(invalid, /SENSITIVE/)
+    await runtime.tools.execute('fish_mcp_configure', { action: 'remove', id })
+    assert.equal(JSON.parse(await runtime.tools.execute('fish_mcp_list', {})).servers.length, 0)
+  } finally {
+    await mod.close()
+    await runtime.close()
+    await model.close()
+    rmSync(home, { recursive:true, force:true })
+  }
+})
+
 await test('MCP 工具刷新遇同名冲突时回滚整批，旧工具与原所有者均能继续工作', async () => {
   const home = mkdtempSync(join(tmpdir(), 'cf-mcp-conflict-'))
   const runtime = createFishRuntime({ sessionFile: join(home, 'session.json') })
@@ -325,6 +384,8 @@ await test('MCP 工具刷新遇同名冲突时回滚整批，旧工具与原所�
     assert.equal(await runtime.tools.execute('mcp__example__other', {}), 'original')
     assert.equal(await runtime.tools.execute('mcp__example__old', {}), 'old')
     release()
+    changeServers(resources.paths.mcp, 'work', { id: 'example', action: 'toggle', enabled: true })
+    assert.deepEqual(await mod.changed('work'), ['mcp__example__old'])
     assert.deepEqual(await mod.refresh(), ['mcp__example__new', 'mcp__example__other'])
     assert.equal(runtime.tools.has('mcp__example__old'), false)
     mod.close()

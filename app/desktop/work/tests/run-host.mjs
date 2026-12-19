@@ -32,8 +32,10 @@ function denied() {
   assert.equal(r.stdout, '')
   assert.equal(r.stderr, 'WORK_HOST_UNAVAILABLE\n')
 }
-function launch() {
-  const processHandle = spawn(process.execPath, [worker], { env, stdio: ['pipe', 'pipe', 'pipe'] })
+function launch(plugins = env.CHONKYFISH_WORK_PLUGINS) {
+  const processHandle = spawn(process.execPath, [worker], {
+    env: { ...env, CHONKYFISH_WORK_PLUGINS: plugins }, stdio: ['pipe', 'pipe', 'pipe'],
+  })
   const exited = once(processHandle, 'exit')
   const lines = createInterface({ input: processHandle.stdout })[Symbol.asyncIterator]()
   const timer = setTimeout(() => processHandle.kill('SIGKILL'), DESKTOP.plugins.startupTimeoutMs)
@@ -88,6 +90,8 @@ try {
     const empty = (await request('snapshot')).state
     assert.deepEqual(empty.projects, [])
     assert.deepEqual(empty.threads, [])
+    assert.equal(empty.issues, undefined)
+    await request('issues', { input: { action: 'create', title: '禁止越权创建' } }, false)
     assert.equal(empty.noticeEnabled, false)
     assert.equal(empty.providers.codex.available, false)
     assert.equal(empty.providers.agy.available, false)
@@ -171,7 +175,7 @@ try {
   console.log('ok 工作进程单写、目录边界、两种草稿、输入校验、禁止执行、与陪伴双向隔离')
 
   const offline = await first()
-  const reopened = launch()
+  const reopened = launch(env.CHONKYFISH_WORK_PLUGINS + ',work.issues')
   try {
     assert.ok(!offline.catalog.active.includes('companion.chat'))
     assert.ok(offline.catalog.active.includes('work.workspace'))
@@ -180,6 +184,9 @@ try {
     assert.equal(restored.threads.length, 1)
     assert.equal(restored.threads[0].draft, draft)
     assert.equal(restored.threads[0].isDraft, true)
+    assert.deepEqual(restored.issues, [])
+    const issue = (await request('issues', { threadId, input: { action: 'create', title: '离线目标' } })).data
+    assert.deepEqual(issue.threadIds, [threadId])
     const oldPath = join(home, '移动后的资料')
     renameSync(folder, oldPath)
     mkdirSync(folder)
@@ -195,7 +202,28 @@ try {
     const cleared = await request('removeProject', { projectId })
     assert.deepEqual(cleared.state.projects, [])
     assert.deepEqual(cleared.state.threads, [])
+    assert.deepEqual(cleared.state.issues[0].threadIds, [])
+    const read = { input: { action: 'read', issueId: issue.id } }
+    assert.equal((await request('issues', read)).data.title, '离线目标')
+    control(offline, 'work.issues', false)
+    await request('issues', read, false)
+    assert.equal((await request('snapshot')).state.issues, undefined)
     assert.equal(readFileSync(join(oldPath, '原始记录.md'), 'utf8'), '保留原始记录')
+    // A draft can change projects before its first turn. The client cannot supply a scratch path.
+    await request('openScratch', { path: folder }, false)
+    const scratch = await request('openScratch')
+    const scratchRoot = join(data, DESKTOP.files.workScratch)
+    assert.equal(scratch.state.projects[0].path, scratchRoot)
+    assert.equal(lstatSync(scratchRoot).mode & 0o077, 0)
+    const normal = await request('openProject', { path: folder })
+    const saved = { projectId: normal.projectId, threadId: randomUUID(), draft, provider: 'codex' }
+    await request('saveSessionDraft', saved)
+    const moved = await request('moveSessionDraft', {
+      projectId: normal.projectId, targetProjectId: scratch.projectId, threadId: saved.threadId,
+    })
+    assert.equal(moved.state.threads[0].draft, draft)
+    assert.equal(moved.state.threads[0].projectId, scratch.projectId)
+    assert.deepEqual(readdirSync(scratchRoot), [])
     control(offline, 'work.workspace', false)
   } finally { await reopened.close(); await offline.close() }
   denied()

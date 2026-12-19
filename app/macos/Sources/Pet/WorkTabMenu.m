@@ -10,7 +10,7 @@
     WorkTabMenu *menu = [[self alloc] initWithTitle:@""];
     menu.autoenablesItems = NO;
     NSDictionary *titles = @{@"browser":@"浏览器", @"terminal":@"终端", @"files":@"文件",
-        @"keep":@"保持打开", @"copy":@"复制路径", @"duplicate":@"复制标签页",
+        @"keep":@"保持打开", @"copy":@"复制路径", @"duplicate":@"复制标签页", @"rename":@"重命名",
         @"close":@"关闭", @"selected":@"关闭选中的标签页", @"others":@"关闭其他标签页",
         @"right":@"关闭右侧标签页", @"all":@"全部关闭"};
     NSDictionary *icons = @{@"browser":@"globe", @"terminal":@"terminal", @"files":@"doc.on.doc"};

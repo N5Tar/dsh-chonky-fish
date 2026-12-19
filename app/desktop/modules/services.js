@@ -2,15 +2,15 @@
 import { platform } from '../../shared/platform/index.js'
 import { createScheduleRepository } from '../../shared/storage/schedule/repository.js'
 import { createScheduleService } from '../../../core/modules/schedule/index.js'
-import { installSchedule } from '../../dsh/adapters/schedule/index.js'
-import { handleScheduleRequest } from '../../dsh/adapters/schedule/http.js'
-import { installSkills } from '../../dsh/adapters/skills/index.js'
-import { handleSkillsRequest } from '../../dsh/adapters/skills/http.js'
+import { installSchedule } from '../../shared/adapters/schedule/index.js'
+import { handleScheduleRequest } from '../../shared/adapters/schedule/http.js'
+import { installSkills } from '../../shared/adapters/skills/index.js'
+import { handleSkillsRequest } from '../../shared/adapters/skills/http.js'
 import { createSkillService } from '../../../core/modules/skills/core.js'
 import { createSkillFileStorage } from '../../shared/storage/skills-file.js'
 import { SKILL_LIMITS } from '../../../core/contracts/spec.js'
-import { installPerception } from '../../dsh/adapters/perception/index.js'
-import { installMigration } from '../../dsh/adapters/migration/index.js'
+import { installPerception } from '../../shared/adapters/perception/index.js'
+import { installMigration } from '../../shared/adapters/migration/index.js'
 
 function replyJson(response, status, body, head = false) {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -70,14 +70,15 @@ function installSkillsReadOnly(runtime, { resources }) {
 }
 
 
-export function schedulePlugin({ runtime, hostMode, ctx, resources, desktopResources, ready }) {
+export function schedulePlugin({ runtime, hostMode, ctx, resources, desktopResources, ready, getActiveSessionId }) {
   if (hostMode.readOnly) {
     installScheduleReadOnly(runtime, { resources })
     return
   }
   return installSchedule(ctx, {
     resources: desktopResources,
-    deliverer: { deliver: runtime.deliver },
+    getActiveSessionId,
+    deliverer: runtime.deliver && getActiveSessionId ? { deliver: runtime.deliver } : null,
     ready,
   })
 }

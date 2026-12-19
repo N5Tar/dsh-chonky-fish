@@ -17,6 +17,7 @@ export const MENUS = [
   ['preferences', '设置', '已加载功能的设置与桌面偏好', 'preferences', DESKTOP.routes.settingsPage],
   ['models', '模型厂商', 'OpenAI 兼容接口，流式 stream 回复', 'models', ROUTES.modelsPage],
   ['mcp', '外部 MCP', 'Google OAuth 与自定义远程/本地工具', 'mcp', ROUTES.mcpPage],
+  ['cua', '桌面操控', 'Cua 驱动状态、权限引导与工具开关', 'cua', ROUTES.cuaPage],
   ['plugins', '插件管理', '管理桌面插件、权限与运行状态', 'plugins', DESKTOP.routes.plugins],
   ['ui-kit', '组件库', 'Apple 桌面设计规范与交互组件预览', 'uikit', DESKTOP.routes.uiKitPage],
 ]
@@ -26,7 +27,7 @@ export const SIDEBAR_GROUPS = [
   { label: '概览', ids: ['home'] },
   { label: '日常陪伴', ids: ['chat', 'wallet', 'settings', 'sense', 'diary', 'social'] },
   { label: '驱动与日程', ids: ['schedule', 'skills', 'abs'] },
-  { label: '系统与接入', ids: ['models', 'mcp', 'preferences', 'plugins', 'ui-kit'] },
+  { label: '系统与接入', ids: ['models', 'mcp', 'cua', 'preferences', 'plugins', 'ui-kit'] },
 ]
 
 export const MENU_ICONS = {
@@ -43,6 +44,7 @@ export const MENU_ICONS = {
   abs: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6.5 4 13L16.5 12H21"/></svg>',
   models: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.2"/><path d="M12 4v4.8M12 15.2V20M4 12h4.8M15.2 12H20"/></svg>',
   mcp: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 19.5 7.3v9.4L12 21l-7.5-4.3V7.3L12 3Z"/><path d="M12 12 19.5 7.3M12 12v9M12 12 4.5 7.3"/></svg>',
+  cua: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2.2"/><path d="M8 20h8M12 16v4"/><path d="m10.5 8 4.8 2.4-2.1.7-.7 2.1Z"/></svg>',
   uikit: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><circle cx="17" cy="17" r="3.5"/></svg>',
   home: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/></svg>',
 }

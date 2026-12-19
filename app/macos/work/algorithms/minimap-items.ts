@@ -2,6 +2,7 @@
 import type { Nodes } from 'hast'
 import { wordsHast } from '../markdown/algorithms/t3/wordsHast.ts'
 import { decodeDraft } from '../../../desktop/work/algorithms/composer.js'
+import { plainDraftText } from '../../../desktop/work/algorithms/citations.js'
 
 declare const __MINIMAP_PREVIEW_CHARS__: number
 
@@ -53,7 +54,7 @@ function markdownNodeText(node: Nodes): string {
 
 export function minimapPreview(input: string, user = false) {
   const draft = user ? decodeDraft(input) : undefined
-  const markdown = draft ? draft.text || draft.replyTo?.text : input
+  const markdown = draft ? plainDraftText(draft) || draft.replyTo?.text : input
   if (!markdown) return ''
   const text = markdown.slice(0, __MINIMAP_PREVIEW_CHARS__).replace(/[\uD800-\uDBFF]$/, '')
   const tree = wordsHast(text, { math: false, breaks: true, escapeHtml: false, insights: false, extensions: {} })

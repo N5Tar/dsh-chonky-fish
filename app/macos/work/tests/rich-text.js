@@ -131,5 +131,22 @@
   update()
   query('#messages [data-kind=reasoning] summary').click()
   check(query('.work-prose strong')?.textContent === '分支' && query('.work-prose br'), 'reasoning markdown')
+  // Regression for macOS 14 WebKit maxNumWebAssemblyFastMemories=4 SIMD BBQ OSR crash:
+  // streaming 6 code fences in one running turn must reuse the single highlights instance.
+  const multi = { id: 'multi-fence', role: 'assistant', text: [
+    '```json\n{"a": 1}\n```',
+    '```sql\nSELECT 1 FROM t;\n```',
+    '```bash\necho "ok"\n```',
+    '```python\ndef f(x): return x\n```',
+    '```ts\nconst n: number = 1\n```',
+    '```rust\nfn main() {}\n```',
+  ].join('\n\n') }
+  thread.status = 'running'
+  thread.messages = [user, multi]
+  update()
+  await wait(() => document.querySelectorAll('#messages [data-language] .line span').length >= 6, 'multi-fence streaming highlight')
+  multi.text += '\n\n```sql\nSELECT 2;\n```'
+  update()
+  await wait(() => document.querySelectorAll('#messages [data-language="sql"]').length === 2, 'appended streaming fence')
   return true
 })()

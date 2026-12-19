@@ -1,5 +1,6 @@
 import { element, get } from './timeline.js'
 import { projectMark, threadItem, updateClock } from './thread-item.js'
+import { threadRename } from './thread-rename.js'
 import { sidebarFilter, sidebarSections } from './algorithms/sidebar.js'
 
 const headings = { running: '运行中', settled: '已收尾' }
@@ -16,8 +17,13 @@ function projectAction(className, title, icon, disabled, click) {
 
 export function createSidebar(workspace, { select, newSession, drawer }) {
   const list = get('projects'), search = get('findThread')
+  const rows = document.createElement('div')
+  list.append(rows)
+  const rename = threadRename(list, workspace)
   const menu = get('projectScope'), filter = get('findProject')
   const scope = new Set(), collapsed = new Set()
+  const restore = get('restoreIssueFilters')
+  let priorFilters
   let limit = Number(list.dataset.page), last = '', selected, timer
 
   function close() {
@@ -37,6 +43,33 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
     search.value = ''
     limit = Number(list.dataset.page)
   }
+
+  // A link in an issue is a shortcut to the original thread. Only lift
+  // filters if needed, and keep a one-click way back to the previous view.
+  function reveal(thread) {
+    const view = workspace.view()
+    const sectionFor = groups => Object.keys(groups).find(key => groups[key].some(row => row.item.id === thread.id))
+    let section = sectionFor(sidebarSections(view, scope, search.value))
+    if (!section) {
+      priorFilters = { scope: [...scope], search: search.value }
+      restore.hidden = false
+      scope.clear()
+      resetSearch()
+      section = sectionFor(sidebarSections(view, scope, ''))
+    }
+    collapsed.delete(section)
+    last = ''
+    select(thread.projectId, thread.id)
+    list.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' })
+  }
+  restore.addEventListener('click', () => {
+    scope.clear()
+    for (const id of priorFilters.scope) scope.add(id)
+    search.value = priorFilters.search
+    restore.hidden = true
+    priorFilters = null
+    redraw()
+  })
 
   function open(projectId, threadId) {
     close()
@@ -79,14 +112,18 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
     const groups = sidebarSections(view, scope, search.value)
     const searching = !!search.value.trim()
     const fragment = document.createDocumentFragment()
+    const owners = new Map()
+    for (const issue of view.state.issues || []) {
+      for (const id of issue.threadIds) owners.set(id, issue)
+    }
     for (const [section, entries] of Object.entries(groups)) {
       if (!entries.length) continue
       if (!searching && headings[section]) fragment.append(heading(section, entries.length))
       const folded = !searching && collapsed.has(section)
       const paged = !searching && section === 'settled'
       for (const [index, entry] of entries.entries()) {
-        if ((folded || (paged && index >= limit)) && entry.item.id !== view.thread?.id) continue
-        fragment.append(threadItem(entry, view, open, settle))
+        if ((folded || (paged && index >= limit)) && entry.item.id !== view.thread?.id && entry.item.id !== rename.threadId) continue
+        fragment.append(threadItem(entry, view, open, settle, owners.get(entry.item.id)))
       }
       if (paged && !folded && entries.slice(limit).some(entry => entry.item.id !== view.thread?.id)) {
         const more = element('button', '显示更多', 'inbox-more')
@@ -105,8 +142,9 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
     const follow = previous && previous.parentElement.offsetTop + previous.offsetHeight >= scroll &&
       previous.parentElement.offsetTop < scroll + list.clientHeight
     const { group, threadId } = document.activeElement.dataset
-    list.replaceChildren(fragment)
+    rows.replaceChildren(fragment)
     list.scrollTop = scroll
+    rename.position()
     if (group || threadId) {
       Array.from(list.querySelectorAll('button')).find(b => group
         ? b.dataset.group === group : b.dataset.threadId === threadId)?.focus({ preventScroll: true })
@@ -159,7 +197,8 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
         projectAction('project-new', '在「' + name + '」新建会话', 'new', disabled || !!project.unavailable, () => {
           if (scope.size && !scope.has(id)) scope.clear()
           newSession(id)
-        }),
+        }))
+      if (!project.scratch) row.append(
         projectAction('project-remove', '移除项目「' + name + '」', 'remove', disabled || locked, () => {
           close()
           workspace.action('removeProject', id)
@@ -173,17 +212,18 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
 
   function sync(view) {
     const { state, thread, ready, busy } = view
+    if (!state.issues) restore.hidden = true
     get('sidebarBranch').hidden = get('branchToolbar').hidden
     get('sidebarBranch').disabled = get('branchPicker').disabled
     for (const id of scope) if (!state.projects.some(p => p.id === id)) scope.delete(id)
     if (selected !== thread?.id && scope.size && !scope.has(view.project?.id)) scope.clear()
     get('choose').classList.toggle('filtered', !!scope.size)
     get('choose').disabled = !ready || busy
-    get('new').disabled = !ready || !!target(view)?.unavailable
+    get('new').disabled = !ready
     // Streaming output changes messages constantly, but rarely changes a row.
-    const key = JSON.stringify([ready, busy, thread?.id, view.failed, view.drafts, state.deviceName,
-      state.supportsSettlement, state.projects, state.threads.filter(t => !t.isDraft).map(t => [
-        t.id, t.projectId, t.title, t.provider, t.lastProvider, t.usedProviders, t.status, t.approvals?.length,
+    const key = JSON.stringify([ready, busy, thread?.id, view.failed, view.drafts, state.deviceName, get('issuePage').hidden,
+      state.supportsSettlement, state.issues, state.projects, state.threads.filter(t => !t.isDraft).map(t => [
+        t.id, t.projectId, t.title, t.provider, t.lastProvider, t.usedProviders, t.status, t.unread, t.approvals?.length,
         !!t.background, t.backgroundWaiting, t.backgroundHolding, t.backgroundStopping,
         t.worktreePath, t.branch, t.preparingWorktree, t.worktreeCleaned, t.updatedAt, t.startedAt, t.settledAt, !!t.draft?.trim(),
       ])])
@@ -270,5 +310,5 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
     row.classList.add('highlighted')
     row.scrollIntoView({ block: 'nearest' })
   })
-  return { sync, close, target, resetSearch }
+  return { sync, close, target, resetSearch, reveal, get singleScope() { return scope.size === 1 } }
 }

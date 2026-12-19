@@ -20,6 +20,59 @@ static BOOL waitUntil(BOOL (^ready)(void)) {
     return ready();
 }
 
+// Drive WebKit's selection, including blur of the composer and a real mouseup.
+// No synthetic DOM selection, visible window or animation-frame shim.
+static BOOL checkCitationDrag(WKWebView *web, NSArray *origin) {
+    NSPoint start = NSMakePoint([origin[0] doubleValue], web.bounds.size.height - [origin[1] doubleValue]);
+    NSPoint end = origin.count == 4
+        ? NSMakePoint([origin[2] doubleValue], web.bounds.size.height - [origin[3] doubleValue])
+        : NSMakePoint(start.x + 150, start.y);
+    for (int i = 0; i <= 11; i++) {
+        NSEventType type = i == 0 ? NSEventTypeLeftMouseDown : i == 11 ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDragged;
+        CGFloat fraction = MIN(10, i) / 10.0;
+        NSPoint location = NSMakePoint(start.x + (end.x-start.x)*fraction, start.y + (end.y-start.y)*fraction);
+        NSEvent *event = [NSEvent mouseEventWithType:type location:location
+            modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:web.window.windowNumber
+            context:nil eventNumber:i+1 clickCount:1 pressure:i == 11 ? 0 : 1];
+        if (i == 0) [web mouseDown:event];
+        else if (i == 11) [web mouseUp:event];
+        else [web mouseDragged:event];
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.025]];
+    }
+    __block BOOL done = NO, passed = NO;
+    __block NSPoint point;
+    [web evaluateJavaScript:@"(() => {const button=document.getElementById('citeSelection');"
+        "const r=button.getBoundingClientRect(), text=String(getSelection());"
+        "if (!text.includes('测试回答') || !button.contains(document.elementFromPoint(r.left+6,r.top+6))) return null;"
+        "window.draggedText=text;return [r.left+r.width/2,r.top+r.height/2]})()"
+        completionHandler:^(NSArray *result, NSError *error) {
+        passed = [result isKindOfClass:NSArray.class] && result.count == 2;
+        if (passed) point = NSMakePoint([result[0] doubleValue], web.bounds.size.height - [result[1] doubleValue]);
+        else NSLog(@"Native drag did not show a quotation button: %@", error);
+        done = YES;
+    }];
+    if (!waitUntil(^BOOL { return done; }) || !passed) return NO;
+    for (int i = 0; i < 2; i++) {
+        NSEventType type = i ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDown;
+        NSEvent *event = [NSEvent mouseEventWithType:type location:point
+            modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:web.window.windowNumber
+            context:nil eventNumber:i+13 clickCount:1 pressure:i ? 0 : 1];
+        if (i) [web mouseUp:event];
+        else [web mouseDown:event];
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.025]];
+    }
+    done = passed = NO;
+    [web evaluateJavaScript:@"!document.getElementById('citationComment').hidden && "
+        "document.querySelector('.citation-chip .citation-source')?.dataset.linkTooltip === window.draggedText && "
+        "(!window.expectedDragEnd || window.draggedText.endsWith(window.expectedDragEnd))"
+        completionHandler:^(id result, NSError *error) {
+        passed = [result isEqual:@YES];
+        if (!passed) NSLog(@"Native drag did not create a citation: %@", error);
+        done = YES;
+    }];
+    return waitUntil(^BOOL { return done; }) && passed;
+}
+
 static BOOL test(NSURL *page, NSString *testScript, NSSize size) {
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     __attribute__((objc_precise_lifetime)) TestNavigation *delegate = [TestNavigation new];
@@ -48,19 +101,30 @@ static BOOL test(NSURL *page, NSString *testScript, NSSize size) {
     [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:bridge
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
     WKWebView *web = [[WKWebView alloc] initWithFrame:(NSRect){NSZeroPoint, size} configuration:config];
+    __attribute__((objc_precise_lifetime)) NSWindow *host = nil;
+    if ([testScript containsString:@"citationDrag"]) {
+        host = [[NSWindow alloc] initWithContentRect:web.frame styleMask:NSWindowStyleMaskTitled
+            backing:NSBackingStoreBuffered defer:NO];
+        host.contentView = web;
+    }
     web.navigationDelegate = delegate;
     [web loadFileURL:page allowingReadAccessToURL:page];
     if (!waitUntil(^BOOL { return !web.loading && web.URL != nil; })) return NO;
     __block BOOL done = NO, passed = NO;
     __block NSString *expectedSelection;
+    __block NSArray *citationDrag;
     [web callAsyncJavaScript:[@"return " stringByAppendingString:testScript] arguments:@{}
         inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
         if (error) NSLog(@"WKWebView %@: %@", NSStringFromSize(size), error);
         done = YES;
-        if ([result isKindOfClass:NSDictionary.class]) expectedSelection = result[@"expectedSelection"];
-        passed = [result isEqual:@YES] || expectedSelection.length > 0;
+        if ([result isKindOfClass:NSDictionary.class]) {
+            expectedSelection = result[@"expectedSelection"];
+            citationDrag = result[@"citationDrag"];
+        }
+        passed = [result isEqual:@YES] || expectedSelection.length > 0 || citationDrag.count == 2 || citationDrag.count == 4;
     }];
     if (!waitUntil(^BOOL { return done; }) || !passed) return NO;
+    if (citationDrag && !checkCitationDrag(web, citationDrag)) return NO;
     if (expectedSelection) {
         // Exercise WebKit's native text export without changing the user's clipboard.
         NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];

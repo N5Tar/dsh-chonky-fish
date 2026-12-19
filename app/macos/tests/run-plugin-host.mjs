@@ -22,7 +22,7 @@ const pages = petBuildConfig().match(/^#define CHONKYFISH_PANEL_PAGES (.+)$/m)[1
 const { routes } = DESKTOP
 const expected = {
   home: routes.page, plugins: routes.plugins, schedule: routes.schedulePage, skills: routes.skillsPage,
-  preferences: routes.settingsPage, 'ui-kit': routes.uiKitPage, models: ROUTES.modelsPage, mcp: ROUTES.mcpPage,
+  preferences: routes.settingsPage, 'ui-kit': routes.uiKitPage, models: ROUTES.modelsPage, mcp: ROUTES.mcpPage, cua: ROUTES.cuaPage,
 }
 for (const view of VIEWS) expected[view] = routes.page + '?view=' + view
 assert.equal(pages.match(/@\[/g).length, Object.keys(expected).length)

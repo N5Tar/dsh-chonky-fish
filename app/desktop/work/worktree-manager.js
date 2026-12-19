@@ -49,6 +49,7 @@ export function worktreeManager({ db, transaction, root, available, bind, checkF
     let skippedProjects = 0
     // Run on demand only. Git bounds parallel status probes within a repository.
     for (const project of projects.all()) {
+      if (project.scratch) continue
       if (closing) reject(stale)
       if (!available(project)) { skippedProjects++; continue }
       try {

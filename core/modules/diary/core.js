@@ -18,7 +18,7 @@ export const DEFAULT_LIST_LIMIT = 30
 
 /**
  * @param {{
- *   provider: ReturnType<typeof import('./provider.js').createLocalDiaryProvider>,
+ *   provider: { write: Function, read: Function, list: Function },
  *   getMaxChars?: () => number,
  * }} options
  */

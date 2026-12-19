@@ -8,13 +8,24 @@
 // Only the visible document is attached to the panel. Each side retains its own WebView and bridge.
 static NSWindow *HomeWindow;
 static WKWebView *CompanionWeb;
+static id HomeCloseObserver;
+static __weak NSWindow *ObservedCloseWindow;
+static BOOL ClosingPanelForShutdown;
 static NSString *const LastCompanionPage = @"PanelCompanionPage";
 static NSString *const LastPageIsWork = @"PanelShowsWork";
+static NSString *const LastPanelOpen = @"PanelOpenOnLaunch";
 
 @interface PetMainWindow : NSWindow
 @end
 
 @implementation PetMainWindow
+- (void)close {
+    if (!ClosingPanelForShutdown) {
+        [NSUserDefaults.standardUserDefaults setBool:NO forKey:LastPanelOpen];
+    }
+    [super close];
+}
+
 - (void)sendEvent:(NSEvent *)event {
     // Full-size WebKit content paints the wallpaper behind the transparent
     // title bar. Only reclaim clicks there that AppKit would send to the page.
@@ -49,15 +60,44 @@ NSWindow *PetPanelWindow(void) {
     return HomeWindow;
 }
 
+static void ObservePanelClose(NSWindow *window) {
+    if (!window || ObservedCloseWindow == window) return;
+    if (HomeCloseObserver) {
+        [NSNotificationCenter.defaultCenter removeObserver:HomeCloseObserver];
+        HomeCloseObserver = nil;
+    }
+    ObservedCloseWindow = window;
+    HomeCloseObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification
+        object:window queue:nil usingBlock:^(NSNotification *note) {
+            (void)note;
+            if (!ClosingPanelForShutdown) {
+                [NSUserDefaults.standardUserDefaults setBool:NO forKey:LastPanelOpen];
+            }
+        }];
+}
+
+BOOL PetShouldRestorePanelOnLaunch(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if ([defaults objectForKey:LastPanelOpen] != nil) {
+        return [defaults boolForKey:LastPanelOpen];
+    }
+    // Upgrade fallback: users who already opened the panel before this key existed
+    // have PanelShowsWork saved, while clean test runs leave both keys unset.
+    return [defaults objectForKey:LastPageIsWork] != nil;
+}
+
 void PetShowPanelPage(NSView *page, BOOL work) {
     NSWindow *window = PetPanelWindow();
+    ObservePanelClose(window);
     if (window.contentView != page) {
         page.frame = window.contentView.bounds;
         window.contentView = page;
         [window makeFirstResponder:page];
     }
     window.title = work ? @"大肥鱼 · 工作台" : @"大肥鱼";
-    [NSUserDefaults.standardUserDefaults setBool:work forKey:LastPageIsWork];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setBool:work forKey:LastPageIsWork];
+    [defaults setBool:YES forKey:LastPanelOpen];
     if (window.isMiniaturized) [window deminiaturize:nil];
     [window makeKeyAndOrderFront:nil];
     [PanelAppearance present:window];
@@ -109,12 +149,14 @@ static NSString *ConfirmationDetails(NSDictionary *plugin, NSArray<NSDictionary 
     if ([permissions containsObject:@"full-access"]) [details appendFormat:@"\n\n%@", @CHONKYFISH_FULL_ACCESS_NOTICE];
     NSMutableSet *granted = [NSMutableSet setWithArray:permissions];
     BOOL files = [plugin[@"id"] isEqual:@CHONKYFISH_PLUGIN_WORK_FILES];
+    BOOL codex = [plugin[@"id"] isEqual:@CHONKYFISH_PLUGIN_WORK_CODEX];
     for (NSDictionary *child in plugin[@"includes"]) {
         NSArray *grants = child[@"permissions"];
         [details appendFormat:@"\n同时启用　%@（%@）　%@", child[@"title"], child[@"version"],
             grants.count ? [grants componentsJoinedByString:@"、"] : @"无额外权限"];
         [granted addObjectsFromArray:grants];
         files |= [child[@"id"] isEqual:@CHONKYFISH_PLUGIN_WORK_FILES];
+        codex |= [child[@"id"] isEqual:@CHONKYFISH_PLUGIN_WORK_CODEX];
     }
     if ([plugin[@"group"] isEqual:@"work"] && ![granted containsObject:@"work.execute"]) {
         if (files)
@@ -124,9 +166,15 @@ static NSString *ConfirmationDetails(NSDictionary *plugin, NSArray<NSDictionary 
         if ([granted containsObject:@"work.automate"])
             [details appendString:@"\n\n网页自动化允许执行器读取网页、执行页面脚本、截图、提交表单及上传本机文件。网页内容和截图可能发送给所选模型。可在插件页单独停用。"];
     }
+    if ([granted containsObject:@"work.issues"])
+        [details appendString:@"\n\n议题在本机保存会话关联和已发布的内容。引用时只发送议题编号和查询方式，模型可在本轮按需读取共享正文。"];
     if ([permissions containsObject:@"work.execute"]) {
         [details appendString:@"\n\n执行器沿用本机登录，默认以当前用户的全权限运行，无需逐次确认即可执行命令、读写项目外的文件、联网并向云端服务发送工作内容。请只打开可信项目。"];
     }
+    if (codex)
+        [details appendString:@"\n\n本机 Codex 启用 Computer Use 后可查看和操作其他应用，屏幕内容可能发送给模型。工作台自动允许单次应用访问，系统权限由 macOS 管理。"];
+    if ([granted containsObject:@"cua.use"] || [granted containsObject:@"cua.manage"])
+        [details appendString:@"\n\n桌面操控通过本机 CuaDriver.app 读取窗口无障碍树与屏幕画面，并向本机应用发送点击、输入或快捷键。屏幕内容与界面结构可能发送给当前所选模型。请仅在可信场景启用，可随时在插件管理或设置页关闭。"];
     if ([permissions containsObject:@"work.notify"]) {
         [details appendString:@"\n\n提醒偏好可在工作台设置，初始为关闭。鱼鱼只会显示状态，例如「有一步在等你点头。」"];
     }
@@ -235,6 +283,12 @@ void PetPluginResult(NSDictionary *result) {
 }
 
 void PetClosePages(void) {
+    ClosingPanelForShutdown = YES;
+    if (HomeCloseObserver) {
+        [NSNotificationCenter.defaultCenter removeObserver:HomeCloseObserver];
+        HomeCloseObserver = nil;
+    }
+    ObservedCloseWindow = nil;
     CloseWorkWindow();
     [CompanionWeb.configuration.userContentController removeScriptMessageHandlerForName:@"desktopPlugins"];
     [CompanionWeb.configuration.userContentController removeScriptMessageHandlerForName:@"openWork"];
@@ -243,6 +297,7 @@ void PetClosePages(void) {
     CompanionWeb = nil;
     [HomeWindow close];
     HomeWindow = nil;
+    ClosingPanelForShutdown = NO;
 }
 
 static void openHome(NSInteger port, BOOL plugins) {

@@ -1,3 +1,5 @@
+import { mountMcpPanel } from '../../desktop/ui/mcp-panel.js'
+import { mountCuaPanel } from '../../desktop/ui/cua-panel.js'
 import { createSettingsShell } from '../settings/shell.js'
 import { providerPanel } from './provider-panel.jsx'
 import { element, get } from './timeline.js'
@@ -18,6 +20,20 @@ export function createWorkSettings(workspace, beforeOpen) {
   const chat = dialog.querySelector('[data-panel=chat]')
   const providers = providerPanel(dialog.querySelector('[data-panel=providers]'), workspace)
   const trees = dialog.querySelector('[data-panel=worktrees]')
+  const mcp = dialog.querySelector('[data-panel=mcp]')
+  const bridge = window.webkit?.messageHandlers?.workMcp
+  if (bridge) {
+    mcp.dataset.available = 'true'
+    const refresh = mountMcpPanel(mcp, (action, input) => bridge.postMessage({ action, input }))
+    mcp.addEventListener('settings-selected', refresh)
+  }
+  const cua = dialog.querySelector('[data-panel=cua]')
+  const cuaBridge = window.webkit?.messageHandlers?.workCua
+  if (cua && cuaBridge) {
+    cua.dataset.available = 'true'
+    const refreshCua = mountCuaPanel(cua, (action, input) => cuaBridge.postMessage({ action, input }))
+    cua.addEventListener('settings-selected', refreshCua)
+  }
   const shell = createSettingsShell({
     entry, dialog, beforeOpen,
     onSelect(id) {

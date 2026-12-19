@@ -1,4 +1,4 @@
-import { fail, keys, readJson, serial, text, writeJson } from './core.js'
+import { fail, keys, serial, text } from './core.js'
 
 const EMPTY = { version: 1, routes: [] }
 const LIMIT = 1024, PER_CONNECTION = 256
@@ -62,13 +62,13 @@ function validate(value) {
   } catch { fail(INVALID) }
 }
 
-export function createDingTalkRouteStore(file, { now = Date.now, syncDirectory = async () => {} } = {}) {
+export function createDingTalkRouteStore(file, { now = Date.now, storage } = {}) {
   const run = serial()
   async function read() {
-    try { return validate(await readJson(file, EMPTY)) } catch { fail(INVALID) }
+    try { return validate(await storage.readJson(file, EMPTY)) } catch { fail(INVALID) }
   }
   async function save(value) {
-    try { await writeJson(file, value, { syncDirectory }) } catch { fail('SOCIAL_DINGTALK_ROUTES_WRITE_FAILED') }
+    try { await storage.writeJson(file, value) } catch { fail('SOCIAL_DINGTALK_ROUTES_WRITE_FAILED') }
   }
   return {
     load: config => run(async () => {

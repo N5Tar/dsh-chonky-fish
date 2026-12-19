@@ -126,3 +126,21 @@ test('复用子会话仅加载有本机记录的已完成前序轮，排除后�
   turn.rootTurnId = 'unrelated'
   assert.deepEqual(await lookup(), [])
 })
+
+test('子智能体的电脑操作从原生记录恢复，保留失败动作、应用标识并排除原始截图', async () => {
+  const { lookup, messages } = fixture()
+  messages.push({
+    id: 'cua', type: 'mcpToolCall', server: 'cua_repl', tool: 'js', status: 'failed',
+    arguments: { title: '查看窗口', code: 'private-script' }, error: { message: 'private-error' },
+    result: { _meta: { 'codex/toolSurface': { kind:'computerUse', app:{ kind:'appId', appId:'com.apple.finder' } } },
+      content: [{ type: 'image', data: 'private' }], structuredContent: { window: 'private-window' } },
+  })
+  const [child] = await lookup()
+  const row = child.messages.at(-1)
+  assert.equal(row.kind, 'computer')
+  assert.equal(row.status, 'failed')
+  assert.equal(row.appId, 'com.apple.finder')
+  assert.equal(row.summary, '查看窗口')
+  assert.equal(row.text, '')
+  assert.doesNotMatch(JSON.stringify(row), /private/)
+})

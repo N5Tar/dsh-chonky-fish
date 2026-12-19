@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { platform } from '../../../shared/platform/index.js'
-import { createSocialService } from '../../../../core/modules/social/service.js'
-import { createPeerBindings } from '../../../../core/modules/social/peer-bindings.js'
+import { createSocialService, createPeerBindings } from '../../../shared/storage/social/index.js'
 import { createSocialHttpHandler } from './http.js'
 import { createSocialBridge } from './session-bridge.js'
 import { createOwnerSendTool } from './tools.js'

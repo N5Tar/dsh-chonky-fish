@@ -3,7 +3,7 @@ import { requiresNewTurn } from './algorithms/follow-up.js'
 
 // The database owns unsent input. Only the live turn can deliver it, and only
 // a receipt from that turn can move it into the conversation.
-export function followUps({ db, transaction, live, push }) {
+export function followUps({ db, transaction, live, push, prepareFollowIssue, referencedIssue }) {
   const get = db.prepare('SELECT * FROM followUp WHERE id=?')
   const remove = db.prepare('DELETE FROM followUp WHERE id=?')
   const state = db.prepare('UPDATE followUp SET state=? WHERE id=?')
@@ -20,11 +20,20 @@ export function followUps({ db, transaction, live, push }) {
 
   function deliver(task, item) {
     if (task.steer === undefined || task.controller.signal.aborted || live.get(task.turnId) !== task) return
+    let issueId
+    try { issueId = referencedIssue(item.text) } catch {
+      transaction(() => state.run('held', item.id))
+      return push()
+    }
     try {
-      if (task.steer) return task.steer(item.id, item.text)
+      if (task.steer) {
+        if (issueId) task.issueIds.set(item.id, issueId)
+        return task.steer(item.id, item.text)
+      }
       // A known unsupported driver can safely queue before any write.
       transaction(() => state.run('queued', item.id))
     } catch {
+      task.issueIds.delete(item.id)
       transaction(() => state.run('unconfirmed', item.id))
     }
     push()
@@ -48,12 +57,14 @@ export function followUps({ db, transaction, live, push }) {
         if (!['update', 'discard'].includes(action)) stale()
         const text = action === 'update' ? thread.draft : prior.text
         if (!text.trim()) reject('待发消息不能为空。')
+        if (action === 'update') prepareFollowIssue(threadId, thread, text)
         db.prepare('UPDATE followUp SET text=?,savedDraft=NULL WHERE id=?').run(text, inputId)
         saveDraft.run(prior.savedDraft, now(), threadId)
         return { threadId, turnId }
       }
       if (action === 'promote') {
         if (!active || prior.turnId !== turnId || prior.state !== 'queued' || requiresNewTurn(prior.text) || !canSteer(thread)) stale()
+        prepareFollowIssue(threadId, thread, prior.text)
         state.run('steering', inputId)
         return { threadId, turnId, afterCommit: () => deliver(task, prior) }
       }
@@ -82,6 +93,7 @@ export function followUps({ db, transaction, live, push }) {
     }
     if (!active || editing.get(threadId) || !draft.trim() || draft !== thread.draft || db.prepare('SELECT 1 FROM turn WHERE inputId=?').get(inputId)) stale()
     const steer = mode === 'steer' && canSteer(thread) && !requiresNewTurn(draft)
+    prepareFollowIssue(threadId, thread, draft)
     db.prepare('INSERT INTO followUp(id,threadId,turnId,text,state) VALUES(?,?,?,?,?)')
       .run(inputId, threadId, turnId, draft, steer ? 'steering' : 'queued')
     db.prepare("UPDATE thread SET draft='',updatedAt=? WHERE id=?").run(now(), threadId)
@@ -91,8 +103,10 @@ export function followUps({ db, transaction, live, push }) {
   function receipt(task, event) {
     const item = get.get(event.id)
     if (!item || item.turnId !== task.turnId || item.state !== 'steering') return
-    if (event.type === 'steerFailed') state.run('held', item.id)
-    else {
+    if (event.type === 'steerFailed') {
+      task.issueIds.delete(item.id)
+      state.run('held', item.id)
+    } else {
       remove.run(item.id)
       return item
     }

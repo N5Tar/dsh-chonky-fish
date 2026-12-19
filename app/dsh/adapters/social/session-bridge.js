@@ -1,9 +1,10 @@
-import { digest, fail, plain, readJson, writeJson, serial, text, publicError } from '../../../../core/modules/social/core.js'
+import { digest, fail, plain, serial, text, publicError } from '../../../../core/modules/social/core.js'
+import { readJson, writeJson } from '../../../shared/storage/social/json.js'
 import { platform } from '../../../shared/platform/index.js'
 import { isFishHeader } from '../../../../core/modules/proactive/identity.js'
 import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { createChannelReply } from '../../../../core/modules/social/channel-reply.js'
+import { createChannelReply } from '../../../shared/storage/social/index.js'
 import { isChannelUserMessage, isConversationalUserMessage } from '../../../../core/modules/social/policy.js'
 
 const SOURCE = 'chonkyfish-social'

@@ -5,6 +5,14 @@ import { platform } from '../../platform/index.js'
 import { mergeMigrationPreferences, migrationFail, validateMemoryRelative } from '../../../../core/modules/migration/policy.js'
 
 const fail = code => migrationFail(code)
+async function readRegular(file, maxBytes) {
+  try {
+    const st = await lstat(file)
+    if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || st.size > maxBytes) fail('UNSAFE_PATH')
+    return await readFile(file)
+  } catch (e) { if (e.code === 'ENOENT') return null; throw e }
+}
+
 const fingerprint = async (targets, preservedRules) => {
   const hash = createHash('sha256')
   async function visit(p) {
@@ -159,6 +167,7 @@ export function createMigrationRepository({ resources, beforeExclusive = async (
     try { return JSON.parse(await readFile(pathname, 'utf8')) } catch (e) { if (e.code === 'ENOENT') return fallback; fail('INVALID_DATA') }
   }
   return {
+    readRegular,
     async readDirectory(directory, prefix, maxFiles, filter, skipRootName) { return safeFiles(directory, prefix, maxFiles, filter, skipRootName) },
     async saveExport(id, bytes) { const dir = path.join(root, 'exports'); await mkdir(dir, { recursive: true }); await writeFile(path.join(dir, `${id}.fishpack`), bytes, { flag: 'wx', mode: 0o600 }) },
     async saveImport(id, plan) { const dir = path.join(root, 'staging', id); await mkdir(dir, { recursive: true }); await this.writePlan(dir, plan) },

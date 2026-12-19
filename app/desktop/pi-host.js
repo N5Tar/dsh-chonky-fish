@@ -8,7 +8,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DESKTOP } from '../../core/contracts/spec.js'
 import { createModulePrompt, DEFAULT_PROMPT_MODULES } from '../../core/modules/persona/modules.js'
-import { createPanelSupplement } from '../../core/modules/persona/supplement.js'
+import { createPanelSupplement } from '../shared/storage/persona.js'
 import { readProfileOverview } from '../shared/resources/profile-overview.js'
 
 export function defaultSessionDir() {

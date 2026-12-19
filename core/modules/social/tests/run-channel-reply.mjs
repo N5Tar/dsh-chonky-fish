@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { createChannelReply } from '../channel-reply.js'
-import { digest, writeJson } from '../core.js'
+import { createChannelReply } from '../../../../app/shared/storage/social/index.js'
+import { digest } from '../core.js'
+import { writeJson } from '../../../../app/shared/storage/social/json.js'
 
 const directory = await mkdtemp(join(tmpdir(), 'channel-reply-test-'))
 const instances = new Set()

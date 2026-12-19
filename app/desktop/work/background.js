@@ -102,6 +102,7 @@ export function backgroundQueue({ db, transaction, live, runner, start, push, no
     transaction(() => {
       mark.run(status === 'completed' ? 'unknown' : status, turnId)
       setStatus.run(status, error, now(), turnId)
+      if (status === 'completed') db.prepare('UPDATE thread SET unread=1 WHERE id=? AND turnId=?').run(task.threadId, turnId)
     })
   }
 

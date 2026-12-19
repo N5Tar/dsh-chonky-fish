@@ -1,3 +1,4 @@
+import { workspacePath } from './workspace-path.js'
 import React from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
@@ -23,7 +24,7 @@ export function createInspector() {
   return {
     close: () => instance?.close(),
     dispose,
-    sync(view, cwd) {
+    sync(view, cwd, issueId) {
       const ports = window.webkit?.messageHandlers
       const files = !!ports?.workFiles, browser = !!ports?.workBrowser, terminal = !!ports?.workTerminal
       const automation = browser && !!ports?.workAutomation
@@ -31,7 +32,7 @@ export function createInspector() {
       if (instance?.key !== key || view.disconnected) dispose()
       if (!view.ready || view.disconnected || (!files && !browser && !terminal)) return
       instance ??= startInspector({ key, withFiles: files, withBrowser: browser, withAutomation: automation, withTerminal: terminal })
-      instance.sync(view, cwd)
+      instance.sync(view, cwd, issueId)
     },
   }
 }
@@ -68,8 +69,8 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     if (panel.hidden) { clear(); tabs.render(null); return }
     const actions = {
       browser: withBrowser && (() => openBrowser('')),
-      files: withFiles && !state.unavailable && openFiles,
-      terminal: withTerminal && (() => {
+      files: withFiles && !state.issue && !state.unavailable && openFiles,
+      terminal: withTerminal && !state.issue && (() => {
         const number = nextTerminalNumber(state.tabs)
         add({ terminal: true, number, cwd: state.terminalCwd, title: '终端 ' + number })
       }),
@@ -107,7 +108,7 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     else if (active.path) {
       root.render(<FileTools active={active} state={state} viewer={viewer} />)
     } else {
-      const browser = <Browser tab={active} update={show} automation={withAutomation} />
+      const browser = <Browser tab={active} update={show} automation={withAutomation && !state.issue} />
       if (docking) {
         // Move the native view before retiring its old tracker. Detaching
         // first would pause playback and cancel any pointer movement.
@@ -121,7 +122,7 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
   }
   function select(tab) {
     if (!state?.tabs.includes(tab)) return
-    if (!get('review').hidden && get('conversation').hidden) get('return').click()
+    if (!state.issue && !get('review').hidden && get('conversation').hidden) get('return').click()
     state.active = tab
     state.visible = true
     if (isWebTab(tab)) {
@@ -177,6 +178,9 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     if (!state) return
     const target = destination(href, state.cwd)
     if (!target || (target.path ? !withFiles : !withBrowser)) return
+    // The native click can come from a modal issue preview. Dismiss it
+    // only once the linked destination has a panel to open in.
+    document.querySelector('dialog.issue-dialog:modal')?.close()
     if (!target.path) return openBrowser(target.href)
     const at = Number.isSafeInteger(line) && line > 0 ? line : target.line
     const existing = state.tabs.find(t => t.path === target.path)
@@ -197,7 +201,7 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     }
   }
   if (withBrowser) window.workBrowserChanged = browserChanged
-  if (withFiles) files.onclick = () => state && (state.visible && state.active?.tree ? close() : openFiles())
+  if (withFiles) files.onclick = () => state && !state.issue && (state.visible && state.active?.tree ? close() : openFiles())
   if (withBrowser) web.onclick = () => {
     if (!state) return
     const preferred = state.target || state.lastWeb
@@ -210,7 +214,7 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     if (state.visible) close()
     else if (state.tabs.length) select(state.active || state.tabs[0])
     else {
-      if (!get('review').hidden && get('conversation').hidden) get('return').click()
+      if (!state.issue && !get('review').hidden && get('conversation').hidden) get('return').click()
       state.visible = true
       show()
     }
@@ -256,7 +260,7 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     grip.onpointerdown = grip.onpointermove = grip.onkeydown = grip.ondblclick = null
     panel.hidden = get('inspectButtons').hidden = true
   }
-  function sync({ project, thread, state: snapshot, localDrafts = [] }, cwd) {
+  function sync({ project, thread, state: snapshot, localDrafts = [] }, cwd, issueId) {
     const key = thread?.id || project?.id
     const enabled = !!(key && cwd)
     get('inspectButtons').hidden = !enabled
@@ -265,14 +269,22 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     // Reconcile all live owners from the same snapshot, independently of focus.
     const threads = new Map([...localDrafts, ...snapshot.threads].map(t => [t.id, t]))
     const projects = new Map(snapshot.projects.map(p => [p.id, p]))
+    // Issue links are already absolute. Keep their tabs separate from the
+    // underlying thread and never launch a terminal in an unrelated project.
+    const issueKey = issueId && 'issue:' + issueId
+    if (state?.issue && state.key !== issueKey) {
+      state.tabs.forEach(release)
+      sessions.delete(state.key)
+    }
     const owners = new Set(sessions.keys())
+    owners.delete(issueKey)
     if (enabled) owners.add(key)
     if (automation) for (const t of threads.values()) if (liveTurn(t)) owners.add(t.id)
     const previousTurn = state?.turn
     for (const id of owners) {
       const t = id === key ? thread : threads.get(id)
       const p = id === key ? project : projects.get(t?.projectId || id)
-      const path = id === key ? cwd : t?.worktreePath || p?.path
+      const path = id === key ? cwd : workspacePath(p, t)
       const unavailable = !!(p?.unavailable || t?.worktreeUnavailable || t?.worktreeCleaned)
       let entry = sessions.get(id)
       if (entry && (entry.cwd !== path || entry.unavailable !== unavailable)) {
@@ -293,7 +305,10 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
       automation?.releaseTarget(entry)
       for (const tab of entry.tabs) tab.generation = (tab.generation || 0) + 1
     }
-    const next = enabled ? sessions.get(key) : null
+    if (issueKey && !sessions.has(issueKey)) {
+      sessions.set(issueKey, { key: issueKey, issue: true, tabs: [] })
+    }
+    const next = issueKey ? sessions.get(issueKey) : enabled ? sessions.get(key) : null
     if (state !== next || previousTurn !== next?.turn) {
       state = next
       show()

@@ -6,7 +6,7 @@ import { createTurnExecutor } from './turn-executor.js'
 import { Connection } from './protocol/rpc.js'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 
-export function workRunner(directory, enabled, muted, broker) {
+export function workRunner(directory, enabled, muted, broker, mcpFile, cuaFile) {
   let usage
   async function usagePlugin() {
     const { usageService } = await import('./usage/service.js')
@@ -14,7 +14,7 @@ export function workRunner(directory, enabled, muted, broker) {
     return usage ??= usageService(directory)
   }
   const catalog = providerRuntime(directory, enabled)
-  const turns = createTurnExecutor(enabled, broker)
+  const turns = createTurnExecutor(enabled, broker, launchCli, mcpFile, cuaFile)
   const history = new Map()
   const shutdown = new AbortController()
   let registry

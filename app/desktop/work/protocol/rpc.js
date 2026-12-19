@@ -283,7 +283,7 @@ export class Connection {
   }
 
   // Never handle replayed server requests during initialization or session/load.
-  async setup(method, params) {
+  async setup(method, params, retryMessage) {
     this.signal.throwIfAborted()
     this.setupDeadline((setupActions[method] || '执行器请求') + '超时（' + method + '）。')
     const id = this.send(method, params)
@@ -295,6 +295,8 @@ export class Connection {
       }
       if (msg.id !== id) continue
       if (msg.error || !isRecord(msg.result)) {
+        const retry = msg.error && retryMessage?.(msg.error, params)
+        if (retry) throw new ConnectionError(retry)
         const code = Number.isSafeInteger(msg.error?.code) ? '，错误码 ' + msg.error.code : ''
         const action = setupActions[method] || '执行器请求'
         const reason = action + (msg.error ? '失败' : '返回的结果格式无效')

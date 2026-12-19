@@ -1,4 +1,4 @@
-import { readJson, writeJson, keys, text, fail, serial } from './core.js'
+import { keys, text, fail, serial } from './core.js'
 import { providerFor, PROVIDERS } from './providers.js'
 
 /** 配置里只有连接本身：OneBot 保留凭证引用，钉钉密钥值只保存在本机私有配置。
@@ -81,18 +81,18 @@ function readCompatibleConfig(raw) {
   return { config: validateConfig({ ...raw, connections: supported }), unavailable }
 }
 
-export function createConfigStore(file, { syncDirectory = async () => {} } = {}) {
+export function createConfigStore(file, { storage } = {}) {
   const run = serial()
   return {
     // Retired/unknown providers remain on disk but never enter the active connection list.
     // This keeps unrelated supported connections usable without destructive config migration.
-    read: () => run(async () => readCompatibleConfig(await readJson(file, EMPTY_CONFIG)).config),
+    read: () => run(async () => readCompatibleConfig(await storage.readJson(file, EMPTY_CONFIG)).config),
     write: raw => run(async () => {
       const value = validateConfig(raw)
       let unavailable
-      try { unavailable = readCompatibleConfig(await readJson(file, EMPTY_CONFIG)).unavailable }
+      try { unavailable = readCompatibleConfig(await storage.readJson(file, EMPTY_CONFIG)).unavailable }
       catch { fail('SOCIAL_CONFIG_RECOVERY_REQUIRED') }
-      await writeJson(file, { ...value, connections: [...value.connections, ...unavailable] }, { syncDirectory })
+      await storage.writeJson(file, { ...value, connections: [...value.connections, ...unavailable] })
       return value
     }),
   }

@@ -15,7 +15,7 @@ import { homedir } from 'node:os'
 import { normalizeProfileDirectory } from '../profile-directory.js'
 
 import { DEFAULT_PANEL_PROMPT, PANEL_SUPPLEMENT_VARIABLE } from '../../../contracts/spec.js'
-import { createPanelSupplement } from '../supplement.js'
+import { createPanelSupplement } from '../../../../app/shared/storage/persona.js'
 
 const results = []
 function test(name, fn) {

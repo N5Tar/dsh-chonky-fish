@@ -1,5 +1,6 @@
-// Codex owns the permission policy. Only requests it actually sends need human input.
+// Codex owns the permission policy. Handle requests only from the active turn.
 import { DESKTOP } from '../../../../core/contracts/spec.js'
+import { computerAccess, isComputerServer } from '../algorithms/codex-computer.js'
 import { isRecord, isToken } from './rpc.js'
 
 const limits = DESKTOP.work
@@ -154,9 +155,15 @@ export function handleCodexApproval(rpc, msg, matches) {
     return false
   }
   if (!Object.hasOwn(requests, method)) return false
-  const [describe, denied] = requests[method]
+  const [describe, fallback] = requests[method]
+  const computer = describe === mcp && isComputerServer(p?.serverName)
+  // Decline can persist a denial for the entire thread. Unsupported requests
+  // must leave the user's decision unset.
+  const denied = computer ? { action: 'cancel' } : fallback
   rpc.handle(msg, { result: denied }, async () => {
-    if (!matches || !isRecord(p) || !isToken(p.threadId) || !rpc.options.approve) return denied
+    if (!matches || !isRecord(p) || !isToken(p.threadId)) return denied
+    if (computer) return rpc.options.canApprove?.() === false ? denied : computerAccess(p) ?? denied
+    if (!rpc.options.approve) return denied
     if (describe !== mcp && (!isToken(p.itemId) || !isToken(p.turnId))) return denied
     const prompt = describe(p, rpc)
     if (!prompt?.choices.length) return denied
@@ -166,7 +173,7 @@ export function handleCodexApproval(rpc, msg, matches) {
     if (rpc.identity?.sessionId && p.threadId !== rpc.identity.sessionId) lines.unshift('子智能体　' + p.threadId)
     if (p.reason) lines.push('原因　' + p.reason)
     const detail = lines.join('\n').replaceAll('\r', '\\r')
-    if (detail.length > limits.maxApprovalChars || /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(detail)) return denied
+    if (title.length + detail.length > limits.maxApprovalChars || /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(title + detail)) return denied
     const options = choices.map(([id, label]) => ({ id, label }))
     if (new Set(options.map(option => option.id)).size !== options.length) return denied
     const choice = await rpc.options.approve({ id: String(id), title, detail, options })

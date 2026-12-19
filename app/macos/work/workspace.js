@@ -16,9 +16,9 @@ function scopedState(state, projectId) {
 }
 const savingDraft = task => task?.type === 'saveDraft' || task?.type === 'saveSessionDraft'
 const changingCheckout = task => task?.type === 'setWorkspace' || task?.type === 'switchBranch'
-const blocking = task => task && !savingDraft(task) && !['loadModels', 'refreshModels'].includes(task.type)
+const blocking = task => task && !savingDraft(task) && !['loadModels', 'refreshModels', 'renameThread', 'pinProject'].includes(task.type)
 
-export function createWorkspace({ post, changed, prefix, maxDraftChars, initialSelection }) {
+export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitleChars, initialSelection }) {
   let state = { projects: [], threads: [] }
   let projectId = null, threadId = null, selection = 0, preferred = null
   const pending = new Map()
@@ -37,7 +37,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
   const findThread = id => stored(id) || local.get(id)
   const textOf = item => edits.get(item?.id)?.draft ?? item?.draft ?? ''
   const outstanding = () => [...pending.values(), ...queue]
-  const busy = () => outstanding().some(task => blocking(task) && (task.body.threadId ?? null) === threadId)
+  const busy = () => outstanding().some(task => blocking(task) && (task.body.threadId ?? task.movingDraftId ?? null) === threadId)
   const waitingSend = id => outstanding().find(item => submitting(item) && item.body.threadId === id)
 
   function thread() {
@@ -72,6 +72,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
     if (type === 'removeProject') return !state.threads.some(t => t.projectId === body.projectId && locked(t))
     if (type === 'forkThread') return current?.messages.some(row => row.id === body.messageId && row.role === 'assistant')
     if (type === 'deleteThread') return current && !locked(current)
+    if (type === 'renameThread') return current && !current.isDraft
     if (type === 'setSettled') return state.supportsSettlement && current && !current.isDraft && !locked(current)
     if (['answer', 'answerQuestions', 'cancel'].includes(type)) {
       if (!body.turnId || current?.turnId !== body.turnId) return false
@@ -177,7 +178,8 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
   function blank(nextProject) {
     const target = state.projects.find(p => p.id === nextProject)
     if (!target || target.unavailable) return
-    const same = item => item?.projectId === nextProject && item.isDraft && !draftSummary(textOf(item)) && !waitingSend(item.id)
+    const same = item => item?.projectId === nextProject && item.isDraft && !draftSummary(textOf(item)) && !waitingSend(item.id) &&
+      !state.issues?.some(issue => issue.threadIds.includes(item.id))
     const current = thread()
     const previous = same(current) ? current : [...local.values(), ...state.threads].find(same)
     if (previous) {
@@ -250,7 +252,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
   // Git discovery is independent of the draft/send queue. Late results
   // belong to the project which requested them, never the current selection.
   function loadRefs(force = false) {
-    if (!ready || !state.supportsWorktrees || !project() || project().unavailable) return
+    if (!ready || !state.supportsWorktrees || !project() || project().scratch || project().unavailable) return
     const id = projectId
     const cached = repositories.get(id)
     if (cached?.loading || (cached && !force)) return
@@ -321,6 +323,39 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
   function action(type, value) {
     if (type === 'openCompanion') { save(); send({ type }); return }
     if (ready && type === 'newSession') return select(value ?? projectId)
+    if (ready && type === 'openScratch') {
+      const existing = state.projects.find(item => item.scratch)
+      if (existing?.unavailable) {
+        error = '无项目会话目录不可用。请恢复原目录后重试。'
+        return changed()
+      }
+      if (existing) return value === 'move' ? moveDraft(existing.id) : select(existing.id)
+      if (outstanding().some(task => task.type === type)) return
+      save()
+      const movingDraftId = value === 'move' && thread()?.isDraft ? threadId : null
+      queue.push({ type, body: {}, selection, movingDraftId })
+      pump()
+      changed()
+      return
+    }
+    if (ready && type === 'pinProject') {
+      if (!state.projects.some(p => p.id === value.projectId) || typeof value.pinned !== 'boolean') return
+      queue.push({ type, body: { projectId: value.projectId, pinned: value.pinned }, selection })
+      pump()
+      return
+    }
+    if (type === 'renameThread') {
+      if (!ready || !validControl(type, value)) return
+      const title = value.title.trim()
+      error = !title ? '会话标题不能为空。' : Array.from(title).length > maxTitleChars
+        ? '会话标题最多 ' + maxTitleChars + ' 个字符。' : ''
+      if (!error) {
+        queue.push({ type, body: { threadId: value.threadId, title }, selection })
+        pump()
+      }
+      changed()
+      return
+    }
     if (busy() || (!ready && type !== 'snapshot')) return
     const body = {}
     const current = thread()
@@ -575,8 +610,11 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
             activate(fork.projectId, fork.id)
             focus = true
           } else fail(body, '已创建分叉，请刷新后从侧栏打开。')
-        } else if (type === 'chooseProject') {
-          if (task.moveOnChoose) moveDraft(reply.projectId)
+        } else if (type === 'chooseProject' || type === 'openScratch') {
+          if (task.movingDraftId) {
+            if (thread()?.isDraft && threadId === task.movingDraftId) moveDraft(reply.projectId)
+          } else if (task.moveOnChoose) moveDraft(reply.projectId)
+          else if (type === 'openScratch') blank(reply.projectId)
           else openProject(reply.projectId)
           focus = true
         } else if (type === 'moveSessionDraft' || submitting(task) || type === 'manageFollowUp' || (initial && thread()?.isDraft)) {
@@ -603,7 +641,10 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
           fail(body, '草稿未保存，已取消操作。')
         }
       }
-    } else if (!ok && !reply.cancelled) fail(body, reason)
+    } else if (!ok && !reply.cancelled) {
+      if (type === 'renameThread') error = reason
+      else fail(body, reason)
+    }
     pump()
     changed(focus ? 'focus' : undefined)
   }
@@ -615,12 +656,46 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
       if (!item.isDraft) continue
       const preview = item.id === threadId ? openedPreview : draftSummary(textOf(item))
       if (preview) drafts.push({ id: item.id, projectId: item.projectId, title: preview.split(/\r?\n/, 1)[0] })
+      else if (state.issues?.some(issue => issue.threadIds.includes(item.id))) {
+        drafts.push({ id: item.id, projectId: item.projectId, title: '新会话' })
+      }
     }
     return drafts
   }
 
+  async function requestIssue(input, sourceId) {
+    const requestId = prefix + '-' + ++serial
+    const reply = await new Promise(resolve => {
+      reads.set(requestId, { resolve })
+      try { post({ type: 'issues', requestId, input, ...(sourceId && { threadId: sourceId }) }) }
+      catch { reads.delete(requestId); resolve(null) }
+    })
+    if (!reply?.ok || !ready || !state.issues) throw new Error(reply?.error || '议题不可用，请重新连接工作台。')
+    if (validState(reply.state)) {
+      apply(reply.state)
+      changed()
+    }
+    return reply.data
+  }
+
   return {
     select, action, editDraft, save, flush, receive, loadRefs,
+    markRead() {
+      const item = stored(threadId)
+      if (!ready || !item?.unread || item.status !== 'completed' || item.backgroundWaiting || !item.turnId) return
+      const { turnId } = item
+      if ([...reads.values()].some(read => read.readTurn === turnId)) return
+      // This receipt must not block the composer or change the current selection.
+      const requestId = prefix + '-' + ++serial
+      reads.set(requestId, { readTurn: turnId, resolve(reply) {
+        if (reply?.ok && validState(reply.state)) {
+          apply(reply.state)
+          changed()
+        }
+      } })
+      try { post({ type: 'markRead', requestId, threadId, turnId }) }
+      catch { reads.delete(requestId) }
+    },
     openRelatedThread(id) {
       const source = stored(id)
       if (source) return select(source.projectId, source.id)
@@ -641,6 +716,34 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, initialS
         changed()
       }
       return reply.data
+    },
+    async issues(input, sourceId) {
+      if (!ready || !state.issues) throw new Error('议题插件不可用。')
+      if (sourceId) {
+        const selected = selection
+        if (threadId !== sourceId) throw new Error('当前会话已变更。')
+        // An empty draft has a client UUID only. Persist it before linking,
+        // without starting a turn, and never retarget after navigation.
+        if (local.has(sourceId)) {
+          if (!edits.has(sourceId)) editDraft(textOf(thread()))
+          await flush()
+        }
+        if (!ready || !state.issues || selected !== selection || !stored(sourceId)) {
+          throw new Error('会话已变更或草稿未保存，请核对后重试。')
+        }
+      }
+      const data = await requestIssue(input, sourceId)
+      if (input.action !== 'read') return data
+      // Join transport fragments before parsing Markdown. A table, code fence
+      // or inline document may cross a page boundary.
+      while (data.next) {
+        const page = await requestIssue({ ...input, cursor: data.next })
+        const last = data.notes.at(-1)
+        if (page.notes[0]?.id === last.id) last.text += page.notes.shift().text
+        data.notes.push(...page.notes)
+        data.next = page.next
+      }
+      return data
     },
     async details(input) {
       if (!ready || !state.details || !thread()) throw new Error('请重新连接工作台。')

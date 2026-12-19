@@ -1,4 +1,4 @@
-TimelineAssistantRows, AssistantCitationChip, assistantTextSelection, ChatComposer, MessagesTimeline.logic, ThreadForkService, ProjectionStore, V2LifecycleRow, TimelineSystemDivider, CodexAdapterV2, AntigravityProtocol and elicitationForm
+CommandPalette, CommandPaletteProjectItems, Sidebar.logic, sidebarProjectGrouping, useScratchProject, DraftHeroHeadline, ManagedProjectFolders, SidebarThreadRow, handoffBudget, ContextHandoffDelivery, AssistantSelectionToolbar, selectionActions, assistantCitations, AssistantCitationCommentEditor, TimelineAssistantRows, AssistantCitationChip, assistantTextSelection, ChatComposer, MessagesTimeline.logic, ThreadForkService, ProjectionStore, V2LifecycleRow, TimelineSystemDivider, CodexAdapterV2, CodexToolPresentation, toolActivity, CodexMcpElicitation, AntigravityProtocol and elicitationForm
 https://github.com/pingdotgg/t3code/tree/bc0f04da94f64b5e487c598761a43b4cf06b2ac9
 ThreadNow, background task presentation and lifecycle, usage dashboard, Codex, Cursor, Grok and Antigravity usage readers and pricing algorithms
 https://github.com/pingdotgg/t3code/tree/bc0f04da94f64b5e487c598761a43b4cf06b2ac9

@@ -54,6 +54,9 @@ html[data-fish=dark] .handoff-model[data-driver=codex] img { filter: invert(1); 
 }
 .work-label { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 7px; }
 .work-action { flex: none; white-space: nowrap; }
+:is(.step, .work-progress)[data-kind="computer"] .work-action {
+  max-width: 42%; overflow: hidden; text-overflow: ellipsis; color: var(--cf-ink-secondary);
+}
 .work-subject { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .work-line .work-subject { color: var(--cf-ink); }
 .work-toggle .work-subject, .step[data-kind="reasoning"] .work-subject { color: inherit; }

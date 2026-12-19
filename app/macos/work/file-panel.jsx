@@ -75,7 +75,7 @@ export function mountFile(node, tab, open) {
 }
 
 export function FileTools({ active, state, viewer }) {
-  const relative = active.path.startsWith(state.cwd + '/') ? active.path.slice(state.cwd.length + 1) : active.path
+  const relative = state.cwd && active.path.startsWith(state.cwd + '/') ? active.path.slice(state.cwd.length + 1) : active.path
   return <div className="inspector-tools file-tools">
     <FileIcon path={active.path} />
     <strong className="truncate" title={relative}>{nameOf(active.path)}</strong>

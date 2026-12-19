@@ -1,3 +1,4 @@
+import { workspacePath } from '../workspace-path.js'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
@@ -301,7 +302,7 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
             disabled={get('workspacePicker').disabled || get('branchToolbar').hidden}
             onClick={e=>branches.openWorkspace(e.currentTarget)}
             extra={<button title={'在访达中显示 '+cwd} onClick={()=>openDirectory('com.apple.finder')}>
-              {thread.worktreePath?<FolderGit2/>:<Folder/>}</button>}/>
+              {thread.worktreePath && !project.scratch?<FolderGit2/>:<Folder/>}</button>}/>
         </div>}
         {showEditor && <div className="dt-open"><Row editor={preferred}
           label={preferred===terminal?'在终端中打开':'在 '+preferred.label+' 中打开'}
@@ -396,7 +397,8 @@ export function createThreadDetails(workspace,branches,timeline) {
   let prefs,loading,latest,signature
   function sync(view) {
     latest=view
-    button.hidden = !(view.ready && view.state.details && view.thread && view.project && !view.project.unavailable && !get('conversation').hidden)
+    button.hidden = !(view.ready && view.state.details && view.thread && view.project && !view.project.unavailable &&
+      workspacePath(view.project, view.thread) && !get('conversation').hidden)
     if (button.hidden) { signature=null;return root.render(null) }
     if (!prefs) {
       loading ||= native({action:'settings'}).then(value=>{prefs=value;sync(latest)},()=>{loading=null;button.hidden=true})

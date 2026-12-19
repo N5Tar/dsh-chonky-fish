@@ -19,7 +19,8 @@ function terminal(status) {
 
 export function codexAgents(rpc, root, rootTurn) {
   const names = new Map(), children = new Map(), seen = new Set()
-  const project = item => publicChildItem(item, rpc.options.cwd)
+  const project = (item, previous, done) => publicChildItem(item, rpc.options.cwd, previous, done)
+  const messageKey = (run, id) => (run.turn || 'collab') + '/' + id
 
   function publish(run, message) {
     if (!run.linked) return
@@ -34,7 +35,7 @@ export function codexAgents(rpc, root, rootTurn) {
   function append(run, message) {
     if (!message) return
     // Native item IDs can repeat on a follow-up turn.
-    const id = (run.turn || 'collab') + '/' + message.id
+    const id = messageKey(run, message.id)
     const previous = run.messages.get(id)
     if (previous?.text === message.text && previous.status === message.status) return
     const next = { ...message, id }
@@ -112,7 +113,7 @@ export function codexAgents(rpc, root, rootTurn) {
     } else if (item.type === 'agentMessage') {
       run.streams.set(item.id, { ...item, text: '' })
     }
-    const message = project(item)
+    const message = project(item, run.messages.get(messageKey(run, item.id)), done)
     if (message?.role === 'user' && run.prompt === message.text) return
     if (message?.role === 'step' && !done) message.status = 'running'
     append(run, message)
