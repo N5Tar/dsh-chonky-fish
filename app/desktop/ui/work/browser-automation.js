@@ -1,6 +1,7 @@
 import { browserOwner, postBrowser, toggleControl, trackBrowser } from './browser-panel.jsx'
 import { isWebTab } from './algorithms/inspector-tabs.js'
 import { message } from './inspector-tools.jsx'
+import { pageId, workSlots } from './algorithms/browser-slots.js'
 
 // The selected thread owns the surfaces. Each live turn owns its own target.
 export function startBrowserAutomation({ current, session, show, select, add, remove }) {
@@ -14,43 +15,54 @@ export function startBrowserAutomation({ current, session, show, select, add, re
         continue
       }
       const tab = add({ ...saved, prepared: true, agent: owner.provider }, false, owner)
+      targets(owner).add(tab)
       owner.target = owner.lastWeb = tab
       if (!owner.visible) owner.active = tab
       if (owner === current()) show()
     }
   })
+  const multiple = window.webkit?.messageHandlers?.workAutomation?.multiple
+  const targets = owner => owner.targets ??= new Set()
   function releaseTarget(owner) {
-    const tab = owner.target
-    if (!tab) return
     owner.target = null
-    tab.agent = null
-    tab.prepared = false
-    postBrowser({ action: 'control', tab: tab.key, owner: browserOwner(tab), release: true }).catch(() => {})
-  }
-  let player
-  // The thread's automation target is independent of the user's selected
-  // panel tab. Dock only on identity, never on URL, title or panel visibility.
-  function syncPlayer(active) {
-    const target = current()?.target
-    const tab = target?.url && target !== active && !target.dismissed ? target : null
-    if (player && (player.tab !== tab || player.viewport !== tab.viewport ||
-        player.scheme !== tab.colorScheme || player.revision !== tab.mountRevision)) {
-      player.stop()
-      player = null
+    owner.workSlots = null
+    for (const tab of targets(owner)) {
+      tab.worker = false
+      tab.pageId = undefined
+      tab.agent = null
+      tab.prepared = false
+      postBrowser({ action: 'control', tab: tab.key, owner: browserOwner(tab), release: true }).catch(() => {})
     }
-    if (!tab) return
-    const owner = browserOwner(tab)
-    if (!player) {
-      player = { tab, owner, revision: tab.mountRevision, viewport: tab.viewport, scheme: tab.colorScheme,
-        stop: trackBrowser(tab, document.getElementById('feed'), null, true) }
-    } else if (player.owner !== owner) {
-      player.owner = owner
-      postBrowser({ action: 'control', tab: tab.key, owner }).catch(() => {})
+    targets(owner).clear()
+  }
+  const players = new Map()
+  // Display selection and automation ownership are independent. A later page
+  // update never raises a covered preview or retires its control channel.
+  function syncPlayer(active) {
+    const owner = current()
+    const visible = new Set(owner ? [...targets(owner)].filter(t => t.url && t !== active && !t.dismissed && !t.sleeping) : [])
+    for (const [tab, player] of players) {
+      if (!visible.has(tab) || player.viewport !== tab.viewport ||
+          player.scheme !== tab.colorScheme || player.revision !== tab.mountRevision) {
+        player.stop()
+        players.delete(tab)
+      }
+    }
+    for (const tab of visible) {
+      const owner = browserOwner(tab)
+      const player = players.get(tab)
+      if (!player) {
+        players.set(tab, { owner, revision: tab.mountRevision, viewport: tab.viewport, scheme: tab.colorScheme,
+          stop: trackBrowser(tab, document.getElementById('feed'), null, true) })
+      } else if (player.owner !== owner) {
+        player.owner = owner
+        postBrowser({ action: 'control', tab: tab.key, owner }).catch(() => {})
+      }
     }
   }
   const actionForPlayer = (key, action) => {
-    const tab = player?.tab
-    if (!tab || tab.key !== key || current()?.target !== tab) return
+    const tab = [...players.keys()].find(t => t.key === key)
+    if (!tab || !current()?.targets?.has(tab)) return
     if (action === 'dock') select(tab)
     if (action === 'control') toggleControl(tab, show)
     if (action === 'dismiss') { tab.dismissed = true; show() }
@@ -63,30 +75,73 @@ export function startBrowserAutomation({ current, session, show, select, add, re
     if (!owner?.turn || owner.turn !== turnId) return { error: 'This work turn has ended.' }
     const tabs = owner.tabs.filter(isWebTab)
     const op = c.operation
-    let tab = c.tabId ? tabs.find(t => t.key === c.tabId) : owner.target || owner.lastWeb
-    if (c.tabId && !tab) return { error: 'Browser tab closed. Check status.' }
+    const controlled = targets(owner)
+    if (!c.tabId && controlled.size>1 && op!=='status' && !(op==='open' && c.reuseExistingTab===false))
+      return { error: 'Multiple active tabs. Specify tabId.' }
+    const pool = multiple && (owner.workSlots ??= workSlots())
+    let tab = c.tabId ? tabs.find(t => pageId(t) === c.tabId) : owner.target || owner.lastWeb
+    const saved = !tab && c.tabId && pool?.archive?.get(c.tabId)
+    if (c.tabId && !tab && !saved) return { error: 'Browser tab closed. Check status.' }
+    if (saved) {
+      if (op === 'close') {
+        pool.archive.delete(c.tabId)
+        return {closed:true,tabId:c.tabId}
+      }
+      if (op === 'status') return {...saved,tabId:c.tabId,archived:true}
+      if (op !== 'snapshot') return {error:'Page archived. Take a fresh snapshot before acting.'}
+    }
+    const identity = () => ({tabId:pageId(tab) || null,...(tab?.pageId && tab.pageId !== tab.key && {slot:tab.key})})
     function status() {
       const displayed = foreground && owner === current() && !document.hidden
-      return { available: true, tabId: tab?.key || null, title: tab?.title || '', url: tab?.url || '',
+      return { available: true, ...identity(), title: tab?.title || '', url: tab?.url || '',
         viewportSetting: tab?.viewport || { mode: 'fill' }, colorScheme: tab?.colorScheme || 'system',
         loading: !!tab?.loading, loadError: tab?.error || (displayed && tab?.mountError) || null,
         control: { owner: browserOwner(tab), generation: tab?.generation || 0 },
         tabs: owner.tabs.filter(isWebTab).map(t => ({
-          tabId: t.key, url: t.url, title: t.title || '',
-          visible: displayed && !!t.mounted && ((owner.visible && t === owner.active) || player?.tab === t),
-          floating: displayed && !!t.mounted && player?.tab === t,
+          tabId: pageId(t), url: t.url, title: t.title || '', sleeping: !!t.sleeping,
+          visible: displayed && !!t.mounted && ((owner.visible && t === owner.active) ||
+            (players.has(t) && (!multiple || window.webkit.messageHandlers.workAutomation.isFront(t.key)))),
+          floating: displayed && !!t.mounted && players.has(t),
         })) }
     }
+    if (op === 'status' && c.retire && tab && controlled.has(tab) && !tab.human) {
+      if (pool) pool.retire(tab)
+      else tab.retired = true
+      if (current()===owner) show()
+      await postBrowser({action:'control',tab:tab.key,owner:browserOwner(tab),idle:true})
+      return {...identity(),...(pool && {tabPool:{...pool.stats,live:tabs.length}})}
+    }
     if (op === 'status' && !c.poll) return status()
-    if (op === 'open' && !c.tabId && c.reuseExistingTab === false) tab = null
+    if (op === 'open' && !c.tabId && (c.reuseExistingTab === false ||
+        pool && !owner.target && c.reuseExistingTab !== true)) tab = null
+    const worker = pool && (saved || op === 'open' && !c.tabId && c.parallelTask && c.url && !c.keepTab)
+    const borrowed = worker && pool.acquire(controlled,owner.visible && owner.active,saved?.url || c.url,c.tabId)
+    if (borrowed) tab = borrowed
     if (tab?.human && !['snapshot','status','wait_for'].includes(op)) return { error: 'User has control. Wait until they return it.' }
-    if (op === 'open' && !tab) {
-      if (tabs.length >= __WORK_BROWSER_TABS__) return { error: 'Close a browser tab first.' }
+    const created = (op === 'open' || saved) && !tab
+    if (created) {
+      if (!multiple && tabs.length >= __WORK_BROWSER_TABS__) return { error: 'Close a browser tab first.' }
       tab = add({ url: '' }, false, owner)
+      if (pool) {
+        pool.assign(tab,!!worker && (controlled.size>0 || !!saved),c.tabId)
+        pool.stats.peak = Math.max(pool.stats.peak,tabs.length+1)
+      }
     }
     if (!tab) return { error: 'Open a browser tab first.' }
-    if (op === 'close') { remove(tab, owner); return { closed: true, tabId: tab.key } }
-    if (op === 'open' && !c.poll) {
+    if (op === 'close') { remove(tab, owner); return { closed: true, tabId: pageId(tab) } }
+    if (saved) {
+      pool.stats.restored++
+      pool.archive.delete(c.tabId)
+    }
+    if (c.keepTab || ['handoff','evaluate','resize','set_appearance'].includes(op) ||
+        op === 'act' && !c.localSearch && !['hover','scroll'].includes(c.action)) tab.pinned = true
+    if (tab.retired || borrowed) {
+      tab.retired = false
+      await postBrowser({action:'control',tab:tab.key,owner:browserOwner(tab),idle:false})
+      if (borrowed && (tab.human || tab.pinned) || session(threadId)!==owner || owner.turn!==turnId || !controlled.has(tab))
+        return { error:'Work tab changed.' }
+    }
+    if ((op === 'open' || saved) && !c.poll) {
       tab.dismissed = false
       // Retry only on a fresh request. Polls must observe the failed attempt
       // instead of spinning or dispatching the same navigation repeatedly.
@@ -94,27 +149,28 @@ export function startBrowserAutomation({ current, session, show, select, add, re
         tab.mountError = ''
         tab.mountRevision = (tab.mountRevision || 0) + 1
       }
-    } else if (owner.target !== tab && owner.lastWeb !== tab) {
+    } else if (!controlled.has(tab) && owner.lastWeb !== tab) {
       return { error: 'Selected tab changed. Check status or reopen the tab.' }
     }
     // The local runner can request a persistent sidebar for its first open.
     // Snapshot reads, polling and later actions must never reclaim focus.
-    const dock = op === 'open' && c.dock === true && !c.poll && !owner.target && owner.dockedTurn !== turnId
+    const dock = op === 'open' && c.dock === true && !c.parallelTask && !c.poll && !owner.target && owner.dockedTurn !== turnId
     if (dock) owner.dockedTurn = turnId
     const reveal = dock && foreground && owner === current() && !document.hidden
-    if (owner.target !== tab) {
-      releaseTarget(owner)
+    if (!controlled.has(tab)) {
+      if (!multiple) releaseTarget(owner)
+      controlled.add(tab)
       owner.target = tab
       owner.lastWeb = tab
-      if (!owner.visible) owner.active = tab
+      if (!owner.visible && (!owner.active || controlled.size===1)) owner.active = tab
     }
     if (op === 'handoff') { tab.human = true; tab.generation = (tab.generation || 0) + 1 }
-    if (!tab.agent) tab.agent = dock ? 'JEV' : owner.provider
+    if (!tab.agent) tab.agent = c.dock ? 'JEV' : owner.provider
     const active = owner.active, visible = owner.visible
     if (op === 'resize') tab.viewport = c.viewport
     if (op === 'set_appearance') tab.colorScheme = c.colorScheme
-    const destination = c.url || (op === 'open' && tab.error && tab.url)
-    const navigate = ['open','navigate'].includes(op) && destination && (destination !== tab.url || tab.error)
+    const destination = saved?.url || c.url || (op === 'open' && tab.error && tab.url)
+    const navigate = (saved || ['open','navigate'].includes(op)) && destination && (destination !== tab.url || tab.error)
     // Prepare the document independently of React layout. Showing it later
     // attaches the same WKWebView, without replaying a navigation or action.
     if (navigate || (tab.url && (!tab.prepared || op === 'resize' || op === 'set_appearance'))) {
@@ -127,12 +183,15 @@ export function startBrowserAutomation({ current, session, show, select, add, re
           target: { threadId, turnId, ...(tab.agent === 'JEV' ? {localPointer:true} : {}), generation: generation || 0, viewport: tab.viewport || null,
             colorScheme: tab.colorScheme || 'system' }, owner: browserOwner(tab) })
       } catch (e) {
+        if (saved) pool.archive.set(c.tabId,saved)
         if (navigate && tab.url === destination && tab.loading) Object.assign(tab, previous)
+        if (created && owner.tabs.includes(tab) && !tab.human) remove(tab,owner)
         return { error: message(e) }
       }
-      if (session(threadId) !== owner || owner.turn !== turnId || owner.target !== tab || tab.generation !== generation)
+      if (session(threadId) !== owner || owner.turn !== turnId || !controlled.has(tab) || tab.generation !== generation)
         return { error: 'Work tab changed.' }
       tab.prepared = true
+      tab.sleeping = false
     }
     if (current() === owner) {
       // Preparation is asynchronous. A new selection, takeover or dismissal wins.
@@ -143,7 +202,7 @@ export function startBrowserAutomation({ current, session, show, select, add, re
     if (tab.error) return { error: tab.error }
     if (op === 'handoff' || !tab.url && op === 'open') return status()
     if (!tab.url) return { error: 'Navigate to a URL first.' }
-    if (op === 'resize' || op === 'set_appearance' || (tab.loading && c.readiness !== 'none')) return { tabId: tab.key, pending: true }
+    if (op === 'resize' || op === 'set_appearance' || (tab.loading && c.readiness !== 'none')) return { ...identity(), pending: true }
     return status()
   }
   window.workMiniPlayerAction = actionForPlayer
@@ -151,10 +210,10 @@ export function startBrowserAutomation({ current, session, show, select, add, re
   return {
     sync: syncPlayer,
     releaseTarget,
-    isFloating: tab => player?.tab === tab,
+    isFloating: tab => players.has(tab),
     dispose() {
-      player?.stop()
-      player = null
+      for (const player of players.values()) player.stop()
+      players.clear()
       if (window.workMiniPlayerAction === actionForPlayer) delete window.workMiniPlayerAction
       if (window.workBrowserTarget === targetForCommand) delete window.workBrowserTarget
     },

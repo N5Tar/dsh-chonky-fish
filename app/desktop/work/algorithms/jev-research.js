@@ -50,6 +50,37 @@ export function researchGoals(raw,supplied) {
   })
 }
 
+// Collapse equivalent entry queries before allocating tabs. A destination
+// name appended to the original subject is already covered by discovery.
+// Never equate two different secondary queries merely because they share words.
+export function researchGroups(goals,request) {
+  const compact=s=>norm(s).replace(/[^\p{L}\p{N}]+/gu,'')
+  const subject=compact(request.query)
+  const domain=(request.domain||'').replace(/^www\./,'')
+  const aliases=new Set([...(request.forms || []),request.query].map(s=>norm(s).trim()))
+  const destinations=new Set()
+  if(domain && subject) for(const name of [domain,domain.split('.')[0]]) {
+    destinations.add(subject+compact(name))
+    destinations.add(compact(name)+subject)
+  }
+  const groups=new Map()
+  const normalized=goals.map((goal,i)=>{
+    const search=norm(goal.search).trim().replace(/\s+/gu,' ')
+    const primary=!search || aliases.has(search) || destinations.has(compact(search))
+    const key=primary?'':search
+    if(!groups.has(key))groups.set(key,[])
+    groups.get(key).push(i)
+    if(primary && goal.search && request.domain)return {...goal,search:undefined}
+    return goal
+  })
+  const indices=[...groups.values()]
+  if(groups.has('') && indices[0]!==groups.get('')) {
+    indices.splice(indices.indexOf(groups.get('')),1)
+    indices.unshift(groups.get(''))
+  }
+  return {goals:normalized,groups:indices,primary:groups.has('')}
+}
+
 const hostKey=u=>u.hostname.replace(/^www\./,'')
 export function observedLinks(frame) {
   const origin=publicAddress(frame.url)

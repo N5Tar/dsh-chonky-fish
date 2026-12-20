@@ -35,6 +35,9 @@ internal sealed partial class WorkbenchBrowser : IDisposable
         internal int? World;
         internal BrowserCursor? Cursor;
         internal bool LocalPointer;
+        internal bool Automated, Protected, Idle;
+        internal long LastUsed = Environment.TickCount64;
+        internal int InFlight;
         internal string Error = "";
     }
 
@@ -107,7 +110,7 @@ internal sealed partial class WorkbenchBrowser : IDisposable
         if (Allowed(browser.Source)) tab.Url = browser.Source;
         reply(new
         {
-            type = "browserChanged", tab = tab.Id, url = tab.Url, title = browser.DocumentTitle,
+            type = "browserChanged", tab = tab.Id, url = tab.Url, title = browser.DocumentTitle, sleeping = false,
             canGoBack = browser.CanGoBack, canGoForward = browser.CanGoForward,
             loading = tab.Loading, error = tab.Error
         });
@@ -142,6 +145,7 @@ internal sealed partial class WorkbenchBrowser : IDisposable
         settings.HiddenPdfToolbarItems = CoreWebView2PdfToolbarItems.Print |
             CoreWebView2PdfToolbarItems.Save | CoreWebView2PdfToolbarItems.SaveAs;
         tab.View.AllowExternalDrop = false;
+        tab.View.GotKeyboardFocus += (_, _) => tab.Protected = true;
         tab.View.KeyDown += (_, e) =>
         {
             if (Keyboard.Modifiers != ModifierKeys.Control || e.Key is not (Key.T or Key.W or Key.L)) return;
@@ -237,6 +241,23 @@ internal sealed partial class WorkbenchBrowser : IDisposable
         if (player == tab) player = null;
     }
 
+    // Keep logical tabs in the inspector. Reclaim only idle automation
+    // views, never a manual page, an active task or a visible preview.
+    private void MakeRoom()
+    {
+        if (tabs.Count < maxTabs) return;
+        var tab = tabs.Values.Where(t => t.Automated && !t.Protected && !t.Human &&
+            t.Idle && t.InFlight == 0 && t.Ready.IsCompletedSuccessfully && !t.Loading &&
+            t.View.Visibility == Visibility.Hidden && t != selected && t != player)
+            .OrderBy(t => t.LastUsed).FirstOrDefault();
+        if (tab == null) throw new InvalidDataException("浏览器实例正在使用中，请先关闭不需要的标签。");
+        var url = tab.Url;
+        var title = tab.View.CoreWebView2.DocumentTitle;
+        Close(tab);
+        reply(new { type = "browserChanged", tab = tab.Id, url, title, sleeping = true,
+            loading = false, canGoBack = false, canGoForward = false });
+    }
+
     private void Close(Tab tab)
     {
         if (!Live(tab)) return;
@@ -274,15 +295,17 @@ internal sealed partial class WorkbenchBrowser : IDisposable
             var created = tab == null;
             if (tab == null)
             {
-                if (tabs.Count >= maxTabs) throw new InvalidDataException("请先关闭部分浏览器标签。");
+                MakeRoom();
                 var profile = Enumerable.Range(1, maxTabs).First(n => !tabs.Values.Any(t => t.Profile == n));
-                tab = new Tab(id!, Address(msg), profile);
+                tab = new Tab(id!, Address(msg), profile) { Automated = action == "prepare" };
                 tabs.Add(tab.Id, tab);
                 root.Children.Add(tab.View);
                 tab.Ready = StartAsync(tab);
             }
+            tab.LastUsed = Environment.TickCount64;
             if (action == "prepare")
             {
+                tab.Idle = false;
                 await PrepareAsync(tab, msg, created);
                 return;
             }
@@ -302,6 +325,7 @@ internal sealed partial class WorkbenchBrowser : IDisposable
             return;
         }
         if (tab == null || tab != selected) throw new InvalidDataException("当前浏览器标签页不可用。");
+        tab.Protected = true;
         await tab.Ready;
         if (!Live(tab) || selected != tab) return;
         var browser = tab.View.CoreWebView2;

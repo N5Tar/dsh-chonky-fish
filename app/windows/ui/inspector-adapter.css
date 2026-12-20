@@ -24,4 +24,15 @@ code[data-win-preview]:hover { color: var(--cf-accent); }
   border-radius: 10px 10px 0 0;
   box-shadow: 0 3px 16px #09264522;
 }
-.win-web-player strong { margin-right: auto; font-size: 12px }
+.win-web-player strong {
+  margin-right: auto; font-size: 12px; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; flex: 1; padding: 4px;
+}
+.win-web-player strong[role=button] { cursor: pointer; }
+.win-web-player strong[role=button]:hover { color: var(--cf-accent); }
+.win-web-player.is-covered { border-radius: 9px; background: var(--cf-surface-solid, Canvas); }
+.win-web-player.is-covered button { display: none; }
+.win-web-player.is-covered strong { padding-block: 1px; }
+.win-web-stack { position: fixed; z-index: 24; overflow: auto; }
+.win-web-stack .win-web-player { position: relative; width: 100%; }
+.win-web-stack .win-web-player + .win-web-player { margin-top: 2px; }

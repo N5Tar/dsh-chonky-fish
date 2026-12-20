@@ -8,6 +8,7 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { runTurn } from '../../../desktop/work/protocol/index.js'
 import { browserTool } from '../browser-tool.js'
 import { browserDecisions } from '../jev/index.js'
+import { browserPool } from '../../../desktop/work/browser-scheduler.js'
 
 const home = 'https://library.example.org/', tabId = 'library'
 const catalog = home + 'catalog', support = home + 'support'
@@ -43,7 +44,7 @@ function fixture(t) {
     leases.push(lease)
     return lease
   } }
-  const broker = { async request(scope, cmd, signal) {
+  const broker = { pool:browserPool(()=>1), async request(scope, cmd, signal) {
     signal.throwIfAborted()
     commands.push({ ...cmd })
     if (cmd.operation === 'open' || cmd.operation === 'navigate') {

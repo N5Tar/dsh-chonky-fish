@@ -21,12 +21,16 @@ internal sealed partial class WorkbenchBrowser
 
     private static void SetControl(Tab tab, JsonElement msg)
     {
+        if (msg.TryGetProperty("idle", out var idle)) tab.Idle = idle.ValueKind == JsonValueKind.True;
+        tab.LastUsed = Environment.TickCount64;
         if (Yes(msg, "release"))
         {
+            tab.Idle = true;
             tab.ThreadId = tab.TurnId = null;
             tab.Revision++;
         }
         bool human = Text(msg, "owner") == "human";
+        if (human) tab.Protected = true;
         if (tab.Human == human) return;
         tab.Human = human;
         tab.Generation++;
@@ -55,6 +59,7 @@ internal sealed partial class WorkbenchBrowser
         else EndLocalPointer(tab);
         tab.Generation = target.GetProperty("generation").GetInt32();
         tab.Human = Text(msg, "owner") == "human";
+        if (tab.Human) tab.Protected = true;
         try { await tab.Ready; }
         catch { Close(tab); throw; }
         bool Current() => Live(tab) && tab.ThreadId == thread && tab.TurnId == turn && !tab.Human;
@@ -173,7 +178,7 @@ internal sealed partial class WorkbenchBrowser
                 throw new InvalidDataException("Choose a local file.");
             await Protocol(tab, "DOM.setFileInputFiles", new { objectId, files = new[] { picker.FileName } });
             check();
-            return new { tabId = tab.Id, done = true };
+            return new { tabId = Text(command, "tabId") ?? tab.Id, done = true };
         }
         finally
         {
@@ -185,6 +190,16 @@ internal sealed partial class WorkbenchBrowser
 
     public async Task<object> AutomateAsync(JsonElement frame, JsonElement state, Func<bool> current)
     {
+        // Only the trusted inspector maps a page handle to a reusable WebView.
+        var key = state.ValueKind == JsonValueKind.Object ? Text(state, "slot") ?? Text(state, "tabId") : null;
+        var tab = key == null ? null : tabs.GetValueOrDefault(key);
+        if (tab != null) tab.InFlight++;
+        try { return await ExecuteAsync(frame, state, current); }
+        finally { if (tab != null) tab.InFlight--; }
+    }
+
+    private async Task<object> ExecuteAsync(JsonElement frame, JsonElement state, Func<bool> current)
+    {
         var command = frame.GetProperty("command");
         var operation = Text(command, "operation");
         if (state.ValueKind != JsonValueKind.Object || !Automation || !current())
@@ -192,7 +207,7 @@ internal sealed partial class WorkbenchBrowser
         if (state.TryGetProperty("error", out _) || Yes(state, "pending") || operation is "status" or "open" or
             "navigate" or "resize" or "set_appearance" or "close") return state;
         string? key = Text(state, "tabId");
-        if (key == null || !tabs.TryGetValue(key, out var tab) || !Live(tab) ||
+        if (key == null || !tabs.TryGetValue(Text(state, "slot") ?? key, out var tab) || !Live(tab) ||
             tab.ThreadId != Text(frame, "threadId") || tab.TurnId != Text(frame, "turnId") ||
             Text(command, "tabId") is string expected && expected != key)
             throw new InvalidDataException("Browser tab or work turn changed.");
@@ -209,6 +224,10 @@ internal sealed partial class WorkbenchBrowser
         }
         Check();
         if (tab.Loading) return new { tabId = key, pending = true };
+        tab.Idle = false;
+        tab.LastUsed = Environment.TickCount64;
+        if (operation == "evaluate" || (operation == "act" && !Yes(command, "localSearch") &&
+            Text(command,"action") is "type" or "select" or "upload" or "drag")) tab.Protected = true;
         var view = tab.View.CoreWebView2;
         if (operation == "act")
         {
@@ -255,7 +274,28 @@ internal sealed partial class WorkbenchBrowser
         var args = new Dictionary<string, object> { ["expression"] = expression, ["awaitPromise"] = true,
             ["returnByValue"] = true, ["timeout"] = control.GetProperty("actionMs").GetInt32() };
         if (!evaluate) args["contextId"] = tab.World.Value;
-        var result = await Protocol(tab, "Runtime.evaluate", args);
+        // Compact floating previews can collapse a site's navigation. One
+        // read-only observation may borrow desktop metrics. Never retain the
+        // override or use its element references after restoring the preview.
+        bool desktop = operation == "snapshot" && Yes(command, "localControls") && Yes(command, "localDesktop") &&
+            !tab.Human && Text(state.GetProperty("viewportSetting"), "mode") == "fill";
+        JsonElement result;
+        try
+        {
+            if (desktop)
+            {
+                await Protocol(tab, "Emulation.setDeviceMetricsOverride",
+                    new { width = 1280, height = 900, deviceScaleFactor = 1, mobile = false });
+                await Task.Delay(100);
+                Check();
+                if (tab.Human) throw new InvalidDataException("User has control.");
+            }
+            result = await Protocol(tab, "Runtime.evaluate", args);
+        }
+        finally
+        {
+            if (desktop && Live(tab)) await Protocol(tab, "Emulation.clearDeviceMetricsOverride", new {});
+        }
         Check();
         if (result.TryGetProperty("exceptionDetails", out var details))
         {

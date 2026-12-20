@@ -71,6 +71,27 @@ function passages(body, words, links, space) {
   const content = pieces.filter(p=>!p.link)
   const rows = content.length ? content : pieces
   if (!rows.length) return ''
+  // A comparison may ask about multiple distinct entries. Keep the first
+  // explanation following each specific match, even when the rest of the
+  // document contains hundreds of occurrences of a common query word.
+  const specific = new Map()
+  for (const word of words) {
+    if (word.length < 3) continue
+    const matches = []
+    for (const [i,p] of rows.entries()) {
+      if (p.hits && key(body.slice(p.start,p.end)).includes(word)) matches.push(i)
+      if (matches.length > 8) break
+    }
+    if (!matches.length || matches.length > 8) continue
+    const i = matches[0]
+    specific.set(i,Math.max(specific.get(i) || 0,word.length))
+  }
+  for (const [i,size] of specific) {
+    const p=rows[i]
+    p.score=Math.max(p.score,76+Math.min(12,size))
+    const next=rows.slice(i+1,i+4).find(row=>/[\p{L}\p{N}]/u.test(body.slice(row.start,row.end)))
+    if (next) next.score=Math.max(next.score,p.score-1)
+  }
   rows[0].score = 100
   rows.at(-1).score = Math.max(rows.at(-1).score,85)
   const best = rows.reduce((a,b)=>a.hits>=b.hits?a:b)
@@ -110,7 +131,7 @@ export function evidenceFor(frame, focus, budget=3500) {
   const terms = new Set(target.filter(Boolean))
   for (const phrase of target) {
     for (const {segment,isWordLike} of tokenizer.segment(phrase)) {
-      if (isWordLike && segment.length>1) terms.add(segment)
+      if (isWordLike && segment.length>1 && !/^(?:and|of|the|or|to|for|an|in|on|is|from)$/i.test(segment)) terms.add(segment)
     }
   }
   const words = [...terms]

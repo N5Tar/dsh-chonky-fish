@@ -14,6 +14,8 @@ function main() {
     'FishBrowser <operation> [JSON object or - to read stdin]. Optional tabId, timeoutMs. Commands also accept the preview_ prefix.',
     'status   List tabs in the work thread and show control, viewport and loading state.',
     'Tabs remain usable in the background during this turn. Keep using the same tabId when visibility changes.',
+    'parallel (Windows) {"tasks":[{"id":"A","operation":"open","url":"https://a.example/"},{"id":"B","operation":"open","url":"https://b.example/"}]}',
+    'Parallel open reuses idle work tabs. Set keepTab:true for persistent pages. Use dependsOn for prerequisites and snapshot with the returned tabId to restore archived pages by URL. Use research only when local decisions are available.',
     'open     {"url":"https://example.org","reuseExistingTab":false} or {"target":{"kind":"environment-port","port":3000,"path":"/"}}',
     'navigate {"url":"https://example.org"}',
     'resize   {"mode":"preset","preset":"iphone-12-pro","orientation":"landscape"} | {"mode":"freeform","width":1280,"height":800} | {"mode":"fill"}',

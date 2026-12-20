@@ -38,6 +38,7 @@ export function trackBrowser(tab, area, changed, floating = false) {
 }
 
 export function toggleControl(tab, update) {
+  tab.pinned = true
   tab.human = !tab.human
   tab.generation = (tab.generation || 0) + 1
   update()

@@ -9,7 +9,7 @@ async function ask(worker, state, question, labels, signal) {
     return await new Promise((resolve, reject) => {
       abort = () => reject(signal.reason)
       signal?.addEventListener('abort', abort, { once: true })
-      Promise.resolve(worker.decide(state, question, labels)).then(resolve, reject)
+      Promise.resolve(worker.decide(state, question, labels, ...(signal ? [signal] : []))).then(resolve, reject)
     })
   } finally {
     signal?.removeEventListener('abort', abort)

@@ -7,7 +7,7 @@ export const commands = new Map([
   ['openScratch', []], ['pinProject', ['projectId', 'pinned']],
   ['loadRefs', ['projectId']],
   ['providerSettings', ['input']],
-  ['quickDecision', ['action','mode','idleMinutes']],
+  ['quickDecision', ['action','mode','idleMinutes','parallelism']],
   ['issues', ['input']],
   ['threadDetails', ['threadId', 'projectId', 'workspaceId', 'input']],
   ['listWorktrees', []], ['cleanWorktrees', ['worktreeIds']],

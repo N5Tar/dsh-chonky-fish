@@ -9,6 +9,7 @@
 .quick-info { flex: 1 1 220px; min-width: 0; }
 .quick-model small { display: block; font-size: 12px; color: var(--prefs-muted); }
 .quick-info > small { margin-top: 4px; }
+.quick-limit { margin-bottom: 10px; }
 .quick-compute { border-top: 1px solid var(--cf-ring); padding-top: 12px; }
 .quick-hardware { overflow-wrap: anywhere; }
 .quick-modes { display: flex; padding: 3px; background: var(--prefs-selection); border-radius: 10px; }

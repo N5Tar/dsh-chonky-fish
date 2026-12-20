@@ -56,6 +56,7 @@ function fixture(t) {
           f.crash = () => { live = false; lost() }
           return {
             backend,
+            async decide(value) { await f.wait?.promise; return {value,backend} },
             get alive() { return live && !signal.aborted },
             async close() { live = false; f.calls.push('close') },
           }
@@ -83,7 +84,7 @@ function warm(t, saved, gpu='Discrete GPU') {
   return {f, m:f.start()}
 }
 
-test('old enabled preference preloads GPU, reuses the context and defers a device change until release',async t=>{
+test('old enabled preference preloads GPU and switches only after concurrent inference drains',async t=>{
   const {f,m}=warm(t)
   await settle()
   assert.equal(m.status().backend,'gpu')
@@ -93,8 +94,16 @@ test('old enabled preference preloads GPU, reuses the context and defers a devic
   a.release()
   const b=await m.acquire()
   assert.equal(b.worker,a.worker)
+  f.wait=Promise.withResolvers()
+  const inFlight=Promise.all([a.worker.decide(1),b.worker.decide(2)])
+  await settle()
+  assert.equal(m.status().active,2)
   assert.equal((await configure(m,'cpu',5)).quickDecision.switching,true)
   assert.equal(b.signal.aborted,false)
+  const following=m.decide(3)
+  f.wait.resolve()
+  assert.deepEqual(await inFlight,[{value:1,backend:'gpu'},{value:2,backend:'gpu'}])
+  assert.deepEqual(await following,{value:3,backend:'cpu'})
   b.release()
   const c=await m.acquire()
   assert.equal(c.worker.backend,'cpu')
@@ -110,22 +119,24 @@ test('old enabled preference preloads GPU, reuses the context and defers a devic
   assert.deepEqual(f.backends,['gpu','cpu','cpu','gpu'])
 })
 
-test('idle eviction starts on release, survives status polling and shares one concurrent wake',async t=>{
+test('idle eviction starts after inference even with a tab open and shares one concurrent wake',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date']})
   const {f,m}=warm(t,{idleMinutes:1})
   const a=await m.acquire()
+  f.wait=Promise.withResolvers()
+  const pending=m.decide(1)
+  await settle()
   t.mock.timers.tick(120000)
   assert.ok(a.worker.alive)
-  a.release()
+  f.wait.resolve()
+  await pending
   t.mock.timers.tick(59999)
   assert.equal((await command(m,'status')).quickDecision.running,true)
   t.mock.timers.tick(1)
   assert.equal(m.status().phase,'sleeping')
   assert.ok(m.requested && m.status().enabled && !m.status().running)
-  const leases=(await Promise.all([m.acquire(),m.acquire()])).filter(Boolean)
-  assert.equal(leases.length,1)
-  assert.notEqual(leases[0].worker,a.worker)
-  leases[0].release()
+  assert.ok(!a.signal.aborted)
+  assert.deepEqual(await Promise.all([a.worker.decide(2),m.decide(3)]),[{value:2,backend:'gpu'},{value:3,backend:'gpu'}])
   await configure(m,'auto',0)
   t.mock.timers.tick(86400000)
   assert.equal(m.status().running,true)
@@ -175,11 +186,11 @@ test('install starts a single warm worker without turning on browser decisions',
   assert.deepEqual(f.calls, ['install','launch'])
   const first = await m.acquire()
   assert.ok(first.worker.alive)
-  assert.equal(await m.acquire(), undefined)
+  assert.equal((await m.acquire()).worker, first.worker)
   first.release()
   const next = await m.acquire()
   first.release()
-  assert.equal(await m.acquire(), undefined)
+  assert.equal((await m.acquire()).worker, next.worker)
   await command(m,'disable')
   assert.equal(next.signal.aborted, true)
   next.release()
@@ -202,7 +213,8 @@ test('restore verifies locally, waits for startup, and honors a persisted disabl
   const restored = f.start()
   assert.equal(restored.requested, true)
   const leases = await Promise.all([restored.acquire(), restored.acquire()])
-  assert.equal(leases.filter(Boolean).length, 1)
+  assert.equal(leases.filter(Boolean).length, 2)
+  assert.equal(leases[0].worker,leases[1].worker)
   assert.equal(restored.status().enabled, true)
   await command(restored,'disable')
   await restored.close()

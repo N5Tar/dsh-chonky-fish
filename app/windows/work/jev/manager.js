@@ -17,9 +17,9 @@ function preference(file) {
   return JSON.parse(readFileSync(file,'utf8'))
 }
 
-function persist(file,{mode,idleMinutes},enabled) {
+function persist(file,{mode,idleMinutes,parallelism},enabled) {
   const temp=file+'.'+randomUUID()
-  writeFileSync(temp,JSON.stringify({enabled,mode,idleMinutes}),{flag:'wx',mode:0o600})
+  writeFileSync(temp,JSON.stringify({enabled,mode,idleMinutes,parallelism}),{flag:'wx',mode:0o600})
   try { renameSync(temp,file) } finally { rmSync(temp,{force:true}) }
 }
 
@@ -28,8 +28,17 @@ function persist(file,{mode,idleMinutes},enabled) {
 export function quickDecisions(home,allowed,{install=installModel,verify=verifyModel,launch=openWorker,probe=probeGpu}={}) {
   const dir=join(home,config.directory), file=join(home,config.preference)
   const state={installed:false, enabled:false, phase:'absent', received:0, total:totalBytes, error:'',
-    mode:'auto',idleMinutes:config.defaultIdleMinutes,detecting:true,gpu:null,fallback:false}
-  let worker, lifetime, job, active, standby, closed=false
+    parallelism:DESKTOP.work.browserParallelism,mode:'auto',idleMinutes:config.defaultIdleMinutes,detecting:true,gpu:null,fallback:false}
+  let worker, lifetime, job, standby, closed=false, active=0, drainingSwitch
+  let access=new AbortController()
+  const validCount=n=>Number.isInteger(n) && n>=1 && n<=DESKTOP.work.browserMaxTabs
+  function revoke() {
+    access.abort()
+    access=new AbortController()
+    drainingSwitch?.resolve()
+    drainingSwitch=undefined
+    switching=false
+  }
   const hardware = new AbortController()
   const detected = probe(hardware.signal).catch(()=>null).then(name=>{
     state.gpu=name || null
@@ -39,11 +48,11 @@ export function quickDecisions(home,allowed,{install=installModel,verify=verifyM
   const target=()=>state.mode!=='cpu' && state.gpu ? 'gpu' : 'cpu'
   const running=()=>!!worker?.alive
   function fail(error) {
-    switching=false
+    revoke()
     const safe=error instanceof Error && !error.code && /^[\u4e00-\u9fff]/.test(error.message)
     Object.assign(state,{enabled:false,phase:'error',error:safe?error.message.slice(0,150):'本地模型无法启动，请重试或修复安装。'})
   }
-  // A lease spans all local decisions made during one browser operation.
+  // Count only live decisions, including queued work. Page loads hold no model slot.
   // Polling settings never changes the time of last use.
   function scheduleIdle(reset=true) {
     clearTimeout(standby)
@@ -140,6 +149,7 @@ export function quickDecisions(home,allowed,{install=installModel,verify=verifyM
   }
   try {
     const saved=preference(file)
+    if (validCount(saved.parallelism)) state.parallelism=saved.parallelism
     if (modes.includes(saved.mode)) state.mode=saved.mode
     if (validIdle(saved.idleMinutes)) state.idleMinutes=saved.idleMinutes
     if (saved.enabled===true && allowed()) start('restore')
@@ -149,20 +159,20 @@ export function quickDecisions(home,allowed,{install=installModel,verify=verifyM
   function status() {
     const authorized=!closed && allowed()
     if (!authorized && !closed && (state.enabled || running() || job && job.action!=='inspect')) {
-      switching=false
+      revoke()
       job?.controller.abort()
       state.enabled=false
       state.phase=state.installed?'idle':'absent'
       void unload()
     }
-    return {...state, idleOptions:config.idleMinutes, switching, backend:running()?worker.backend:null,
+    return {...state, maxTabs:DESKTOP.work.browserMaxTabs, active, capacity:worker?.capacity, idleOptions:config.idleMinutes, switching, backend:running()?worker.backend:null,
       cancellable:job?.action==='install',running:running(),allowed:authorized,enabled:authorized && state.enabled}
   }
 
-  function configure(mode,idleMinutes) {
+  function configure(mode,idleMinutes,parallelism=state.parallelism) {
     const changed=mode!==state.mode
-    persist(file,{mode,idleMinutes},state.enabled)
-    Object.assign(state,{mode,idleMinutes})
+    persist(file,{mode,idleMinutes,parallelism},state.enabled)
+    Object.assign(state,{mode,idleMinutes,parallelism})
     if (state.enabled && state.phase==='sleeping' && idleMinutes===0) {
       start('wake')
       return
@@ -170,6 +180,8 @@ export function quickDecisions(home,allowed,{install=installModel,verify=verifyM
     if (changed) {
       state.fallback=false
       switching=running() && worker.backend!==target()
+      if (switching && active) drainingSwitch ??= Promise.withResolvers()
+      if (!switching) { drainingSwitch?.resolve(); drainingSwitch=undefined }
       if (switching && !active) {
         switching=false
         start(state.enabled?'switch':'standby')
@@ -183,18 +195,19 @@ export function quickDecisions(home,allowed,{install=installModel,verify=verifyM
     const {requestId,action}=request
     const settings=action==='configure'
     const keys=['requestId','type','action']
-    if(settings) keys.push('mode','idleMinutes')
+    if(settings) keys.push('mode','idleMinutes','parallelism')
     if (closed || !actions.has(action) || Object.keys(request).some(k=>!keys.includes(k)) ||
-        (settings && (!modes.includes(request.mode) || !validIdle(request.idleMinutes))) ||
+        (settings && (!modes.includes(request.mode) || !validIdle(request.idleMinutes) || (request.parallelism!==undefined && !validCount(request.parallelism)))) ||
         typeof requestId!=='string' || !/^[\w.:-]+$/.test(requestId) || requestId.length>DESKTOP.work.maxRequestIdChars)
       return {requestId,ok:false,error:'快速决策请求无效。'}
     try {
       if(settings) {
         if(!allowed() || job || state.detecting) return {requestId,ok:false,error:'请在模型准备完成后再更改设置。'}
         if(request.mode==='gpu' && !state.gpu && state.mode!=='gpu') return {requestId,ok:false,error:'未检测到可用的 GPU。'}
-        configure(request.mode,request.idleMinutes)
+        configure(request.mode,request.idleMinutes,request.parallelism)
+        serviceManager.onCapacityChange?.()
       } else if(action==='disable') {
-        switching=false
+        revoke()
         state.enabled=false
         job?.controller.abort()
         lifetime?.abort()
@@ -222,32 +235,52 @@ export function quickDecisions(home,allowed,{install=installModel,verify=verifyM
       return {requestId,ok:false,error:'无法保存快速决策设置，请检查目录权限。'}
     }
   }
-  return {
-    handle,status,
+  async function ready() {
+    if (drainingSwitch) await drainingSwitch.promise
+    if (!job && status().enabled && state.phase==='sleeping') start('wake')
+    if (job && ['restore','enable','wake','switch'].includes(job.action)) await job.done
+    return status().enabled && running() && !job
+  }
+  // The service survives an idle unload or a device change. Neither a tab
+  // nor a conversation receives a reference to a native inference context.
+  async function decide(stateText, question, choices, caller) {
+    const permit=access.signal
+    if (!await ready()) throw Error('本地决策服务不可用。')
+    permit.throwIfAborted()
+    caller?.throwIfAborted()
+    clearTimeout(standby)
+    active++
+    try {
+      return await worker.decide(stateText,question,choices,caller)
+    } finally {
+      active--
+      if (!active && switching && !closed && status().enabled && !job) {
+        switching=false
+        start('switch')
+        drainingSwitch?.resolve()
+        drainingSwitch=undefined
+      } else scheduleIdle()
+    }
+  }
+  const service={decide,get alive(){return running()},get backend(){return worker?.backend}}
+  const serviceManager = {
+    handle,status,decide,
+    get parallelism(){return state.parallelism},
     async acquire() {
-      if (closed || active) return
-      if (!job && status().enabled && state.phase==='sleeping') start('wake')
-      if (job && ['restore','enable','wake','switch'].includes(job.action)) await job.done
-      if(!status().enabled || active || !running() || job) return
-      clearTimeout(standby)
-      active=Symbol()
-      const token=active
-      return { worker, signal:lifetime.signal, release() {
-        if (active!==token) return
-        active=undefined
-        if (switching && !closed && status().enabled && !job) {
-          switching=false
-          start('switch')
-        } else scheduleIdle()
-      } }
+      if(closed) return
+      const permit=access.signal
+      if (!await ready() || permit.aborted) return
+      return {worker:service, signal:permit, release() {}}
     },
     get requested() { return !closed && allowed() && (state.enabled || job?.action==='restore' || job?.action==='enable') },
     async close() {
       closed=true
+      revoke()
       hardware.abort()
       job?.controller.abort()
       await job?.done
       await unload()
     },
   }
+  return serviceManager
 }

@@ -126,6 +126,7 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     state.active = tab
     state.visible = true
     if (isWebTab(tab)) {
+      tab.pinned = true
       state.lastWeb = tab
       tab.dismissed = false
     }
@@ -140,7 +141,8 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     if (!removed.length) return
     const selected = removed.includes(owner.active)
     Object.assign(owner, afterClosing(owner.tabs, owner.active, removed))
-    if (removed.includes(owner.target)) owner.target = null
+    for (const tab of removed) owner.targets?.delete(tab)
+    if (removed.includes(owner.target)) owner.target = owner.targets?.values().next().value ?? null
     if (removed.includes(owner.lastWeb)) owner.lastWeb = owner.tabs.findLast(isWebTab)
     if (!owner.tabs.length) { owner.visible = false; owner.full = false }
     if (owner === state) {
@@ -167,7 +169,7 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     const existing = !duplicate && url && state.tabs.find(t => t.url === url)
     if (existing) return select(existing)
     // Never evict another thread's live page or unsent form.
-    if (state.tabs.filter(isWebTab).length >= __WORK_BROWSER_TABS__) {
+    if (!window.webkit?.messageHandlers?.workAutomation?.multiple && state.tabs.filter(isWebTab).length >= __WORK_BROWSER_TABS__) {
       select(state.lastWeb)
       get('inspectorNote').hidden = false
       return
@@ -196,7 +198,12 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
       const tab = saved.tabs.find(t => t.key === details.tab && isWebTab(t))
       if (!tab) continue
       Object.assign(tab, { error: '', ...details })
-      if (saved === state && (state.visible || state.target === tab)) show()
+      if (details.sleeping) {
+        tab.prepared=false
+        tab.mounted=false
+        tab.generation=(tab.generation||0)+1
+      }
+      if (saved === state && (state.visible || state.targets?.has(tab))) show()
       break
     }
   }

@@ -17,6 +17,9 @@ internal sealed class JevWorker : IDisposable
 {
     private const int Context = 2048, Threads = 4, LineLimit = 262144;
     private const string ModelFile = "turion-jev-0.8b-Q8_0.gguf";
+    private const int MaxSequences = 3;
+    private long batchId;
+    private int capacity;
     private readonly int[] tokens = new int[Context];
     private nint model, ctx, vocabulary, memory, devices;
     private int[] codes = [];
@@ -62,6 +65,9 @@ internal sealed class JevWorker : IDisposable
         [FieldOffset(0)] public int Size;
         [FieldOffset(4)] public int Batch;
         [FieldOffset(8)] public int MicroBatch;
+        [FieldOffset(12)] public int Sequences;
+        [FieldOffset(20)] public int Outputs;
+        [FieldOffset(24)] public int OutputsPerSequence;
         [FieldOffset(28)] public int Threads;
         [FieldOffset(32)] public int BatchThreads;
         [FieldOffset(145)] public byte OffloadKqv;
@@ -73,6 +79,10 @@ internal sealed class JevWorker : IDisposable
     {
         [FieldOffset(0)] public int Count;
         [FieldOffset(8)] public nint Tokens;
+        [FieldOffset(24)] public nint Positions;
+        [FieldOffset(32)] public nint SequenceCounts;
+        [FieldOffset(40)] public nint SequenceIds;
+        [FieldOffset(48)] public nint Logits;
     }
 
     private const string Engine = "FishJev.Local.Llama", Backend = "FishJev.Local.Ggml";
@@ -108,6 +118,8 @@ internal sealed class JevWorker : IDisposable
     [DllImport(Engine)] private static extern int llama_tokenize(nint vocabulary, byte[] text, int bytes,
         [Out] int[] result, int capacity, byte addSpecial, byte parseSpecial);
     [DllImport(Engine)] private static extern void llama_memory_clear(nint memory, byte data);
+    [DllImport(Engine)] private static extern Batch llama_batch_init(int size, int embeddings, int sequences);
+    [DllImport(Engine)] private static extern void llama_batch_free(Batch batch);
     [DllImport(Engine)] private static extern int llama_decode(nint context, Batch batch);
     [DllImport(Engine)] private static extern nint llama_get_logits_ith(nint context, int index);
     [DllImport(Engine)] private static extern void llama_free(nint context);
@@ -235,7 +247,10 @@ internal sealed class JevWorker : IDisposable
         finally { llama_log_set(IgnoreLog, 0); }
         if (model == 0 || (gpu && !offloaded)) throw new InvalidDataException();
         var options = llama_context_default_params();
-        options.Size = options.Batch = Context;
+        capacity = gpu ? MaxSequences : 1;
+        options.Size = options.Batch = Context * capacity;
+        options.Sequences = options.Outputs = capacity;
+        options.OutputsPerSequence = 1;
         options.MicroBatch = gpu ? 512 : 128;
         options.Threads = options.BatchThreads = Threads;
         options.OffloadOps = options.OffloadKqv = (byte)(gpu ? 1 : 0);
@@ -248,8 +263,11 @@ internal sealed class JevWorker : IDisposable
             if (Tokenize(((char)('A' + i)).ToString()) != 1 || tokens[0] != codes[i])
                 throw new InvalidDataException();
 
-        var probe = Decide("The color of this object is red.", "What color is the object?", ["Blue", "Red"]);
-        if (!(probe.Probabilities[1] > 0.5)) throw new InvalidDataException();
+        var probe = Enumerable.Range(0, capacity).Select(i => Encode(i, "The color of this object is red.",
+            "What color is the object?", i % 2 == 0 ? ["Blue", "Red"] : ["Red", "Blue"])).ToArray();
+        var scores = Decode(probe);
+        for (int i = 0; i < capacity; i++)
+            if (!(scores[i][1 - i % 2] > 0.5)) throw new InvalidDataException();
     }
 
     private int Tokenize(string text)
@@ -258,22 +276,51 @@ internal sealed class JevWorker : IDisposable
         return llama_tokenize(vocabulary, utf8, utf8.Length, tokens, Context, 0, 1);
     }
 
-    private (int Tokens, double[] Probabilities) Decide(string state, string question, string[] labels)
+    private sealed record Request(object Id, int[] Input, int Choices);
+
+    private Request Encode(object id, string state, string question, string[] labels)
     {
         int count = JevChoice.Encode(state, question, labels, Context, Tokenize);
-        llama_memory_clear(memory, 1);
-        var pinned = GCHandle.Alloc(tokens, GCHandleType.Pinned);
+        return new Request(id, tokens[..count], labels.Length);
+    }
+
+    // One decode per batch, with an independent sequence, zero-based positions
+    // and exactly one requested logit row per decision. No cross-request KV.
+    private double[][] Decode(IReadOnlyList<Request> requests)
+    {
+        var batch = llama_batch_init(requests.Sum(r => r.Input.Length), 0, 1);
         try
         {
-            if (llama_decode(ctx, new Batch { Count = count, Tokens = pinned.AddrOfPinnedObject() }) != 0)
-                throw new InvalidOperationException();
+            var ends = new int[requests.Count];
+            int cursor = 0;
+            for (int seq = 0; seq < requests.Count; seq++)
+            {
+                var input = requests[seq].Input;
+                Marshal.Copy(input, 0, batch.Tokens + cursor * sizeof(int), input.Length);
+                for (int p = 0; p < input.Length; p++, cursor++)
+                {
+                    Marshal.WriteInt32(batch.Positions, cursor * sizeof(int), p);
+                    Marshal.WriteInt32(batch.SequenceCounts, cursor * sizeof(int), 1);
+                    Marshal.WriteInt32(Marshal.ReadIntPtr(batch.SequenceIds, cursor * IntPtr.Size), seq);
+                    Marshal.WriteByte(batch.Logits, cursor, (byte)(p == input.Length - 1 ? 1 : 0));
+                }
+                ends[seq] = cursor - 1;
+            }
+            batch.Count = cursor;
+            llama_memory_clear(memory, 1);
+            if (llama_decode(ctx, batch) != 0) throw new InvalidOperationException();
+            var result = new double[requests.Count][];
+            for (int i = 0; i < requests.Count; i++)
+            {
+                nint data = llama_get_logits_ith(ctx, ends[i]);
+                if (data == 0) throw new InvalidOperationException();
+                var logits = codes.Take(requests[i].Choices).Select(code =>
+                    (double)BitConverter.Int32BitsToSingle(Marshal.ReadInt32(data, code * sizeof(float)))).ToArray();
+                result[i] = JevChoice.Probabilities(logits, temperature);
+            }
+            return result;
         }
-        finally { pinned.Free(); }
-        nint data = llama_get_logits_ith(ctx, -1);
-        if (data == 0) throw new InvalidOperationException();
-        var logits = codes.Take(labels.Length).Select(code =>
-            (double)BitConverter.Int32BitsToSingle(Marshal.ReadInt32(data, code * sizeof(float)))).ToArray();
-        return (count, JevChoice.Probabilities(logits, temperature));
+        finally { llama_batch_free(batch); }
     }
 
     private static double Peak()
@@ -282,13 +329,11 @@ internal sealed class JevWorker : IDisposable
         return Math.Round(self.PeakWorkingSet64 / 1048576.0, 2);
     }
 
-    private object Dispatch(ReadOnlySpan<byte> line)
+    private Request? Parse(JsonElement request, StreamWriter output)
     {
         object? id = null;
         try
         {
-            if (line.StartsWith(Encoding.UTF8.Preamble)) line = line[Encoding.UTF8.Preamble.Length..];
-            var request = JsonSerializer.Deserialize<JsonElement>(line);
             var key = request.GetProperty("id");
             if (key.ValueKind == JsonValueKind.String) id = key.GetString();
             else if (key.TryGetInt64(out long number)) id = number;
@@ -304,28 +349,46 @@ internal sealed class JevWorker : IDisposable
             var choices = request.GetProperty("options");
             if (choices.GetArrayLength() is < 2 or > 16) throw new InvalidDataException();
             var labels = choices.EnumerateArray().Select(v => v.GetString() ?? throw new InvalidDataException()).ToArray();
-            var watch = Stopwatch.StartNew();
-            var (tokens, probabilities) = Decide(text, question, labels);
-            int index = Array.IndexOf(probabilities, probabilities.Max());
-            return new { id, ok = true, index, probabilities, ms = Math.Round(watch.Elapsed.TotalMilliseconds, 2),
-                tokens, peak_mib = Peak() };
+            return Encode(id ?? throw new InvalidDataException(), text, question, labels);
         }
         catch (Exception e) when (e is InvalidDataException or JsonException or KeyNotFoundException or
             InvalidOperationException or ArithmeticException or ArgumentException)
         {
-            return new { id, ok = false, error = "Invalid decision request or inference failed" };
+            output.WriteLine(JsonSerializer.Serialize(new { id, ok = false, error = "Invalid input" }));
+            return null;
+        }
+    }
+
+    private void Dispatch(ReadOnlySpan<byte> line, StreamWriter output)
+    {
+        if (line.StartsWith(Encoding.UTF8.Preamble)) line = line[Encoding.UTF8.Preamble.Length..];
+        var root = JsonSerializer.Deserialize<JsonElement>(line);
+        JsonElement[] items = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().ToArray() : [root];
+        if (items.Length < 1 || items.Length > capacity) throw new InvalidDataException();
+        var watch = Stopwatch.StartNew();
+        var requests = items.Select(r => Parse(r, output)).OfType<Request>().ToArray();
+        if (requests.Length == 0) return;
+        var scores = Decode(requests);
+        double ms = Math.Round(watch.Elapsed.TotalMilliseconds, 2);
+        var batch = ++batchId;
+        var totalTokens = requests.Sum(r => r.Input.Length);
+        for (int i = 0; i < requests.Length; i++)
+        {
+            var probabilities = scores[i];
+            int index = Array.IndexOf(probabilities, probabilities.Max());
+            output.WriteLine(JsonSerializer.Serialize(new { id = requests[i].Id, ok = true, index, probabilities, ms,
+                batch, sequences = scores.Length, sequence = i, totalTokens,
+                tokens = requests[i].Input.Length, peak_mib = Peak() }));
         }
     }
 
     private void Serve(Stream input, StreamWriter output)
     {
-        byte[] chunk = new byte[8192], line = new byte[LineLimit];
+        byte[] chunk = new byte[8192], line = new byte[LineLimit * capacity + 8];
         int size = 0;
         void Reply()
         {
-            object result = size <= LineLimit ? Dispatch(line.AsSpan(0, size))
-                : new { id = (object?)null, ok = false, error = "Decision request too large" };
-            output.WriteLine(JsonSerializer.Serialize(result));
+            Dispatch(line.AsSpan(0, size), output);
             size = 0;
         }
         while (true)
@@ -335,8 +398,8 @@ internal sealed class JevWorker : IDisposable
             foreach (var b in chunk.AsSpan(0, length))
             {
                 if (b == '\n') Reply();
-                else if (size < LineLimit) line[size++] = b;
-                else size = LineLimit + 1;
+                else if (size < line.Length) line[size++] = b;
+                else throw new InvalidDataException();
             }
         }
         if (size > 0) Reply();
@@ -356,11 +419,11 @@ internal sealed class JevWorker : IDisposable
                 output.WriteLine(JsonSerializer.Serialize(new { ready = false, error = "Local model self-test failed" }));
                 return 1;
             }
-            output.WriteLine(JsonSerializer.Serialize(new { ready = true, device = worker.device, peak_mib = Peak() }));
+            output.WriteLine(JsonSerializer.Serialize(new { ready = true, device = worker.device, capacity = worker.capacity, peak_mib = Peak() }));
             worker.Serve(input, output);
             return 0;
         }
-        catch (IOException) { return 1; }
+        catch (Exception) { return 1; }
     }
 
     public void Dispose()

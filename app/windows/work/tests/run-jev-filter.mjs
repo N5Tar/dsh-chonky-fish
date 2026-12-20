@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { browserTool } from '../browser-tool.js'
 import { browserDecisions } from '../jev/index.js'
 import { decisionGoal } from '../../../desktop/work/algorithms/jev-search.js'
+import { browserPool } from '../../../desktop/work/browser-scheduler.js'
 
 test('search, ordered filtered records and a second web search use one local lease', async t=>{
   const text='在必应搜索“Forest atlas”，打开 forest.example.org 的页面。\n进入 Books，筛选 fiction 并按销量阅读前两本。\n搜索“forest atlas reviews”，阅读两份不同来源的评论。'
@@ -23,7 +24,7 @@ test('search, ordered filtered records and a second web search use one local lea
     }},signal,release(){release++}}
   }}
   const link=(href,name,i)=>({href,name,ordinal:i,kind:'link',ref:'a-'+i,featured:true})
-  const broker={async request(_,cmd){
+  const broker={pool:browserPool(()=>1),async request(_,cmd){
     if(cmd.operation==='open'||cmd.operation==='navigate'){url=cmd.url;value=''}
     if(cmd.action==='type'){value=cmd.text;entries.push(value)}
     if(cmd.action==='press')url=url===home?home+'search?q='+encodeURIComponent(value):catalogue+'?term='+encodeURIComponent(value)

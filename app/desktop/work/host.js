@@ -98,6 +98,12 @@ async function main() {
   const runner = workRunner(directory, enabled, process.env.CHONKYFISH_WORK_MUTE === '1',
     browser, mcpFile, cuaFile)
   const quick = windows?.createQuickDecisions(homeRoot, enabled)
+  if (browser && windows) {
+    const { browserPool } = await import('./browser-scheduler.js')
+    browser.pool = browserPool(() => quick.parallelism)
+    browser.reclaim = true
+    quick.onCapacityChange = browser.pool.drain
+  }
   if (windows) windows.withWindowsTools(runner, enabled, browser, quick)
   const details = enabled(workDetails) ? (await import('./details/index.js')).createDetails : null
   const workspace = openWorkspace({

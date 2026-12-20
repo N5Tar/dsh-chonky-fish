@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -33,6 +34,8 @@ internal sealed partial class Workspace : Grid, IDisposable
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TaskCompletionSource<bool>? flushed;
     private NativeProcess? worker;
+    private Channel<string>? outgoing;
+    private Task writer = Task.CompletedTask;
     private Task? shutdown;
     private bool stopped, disconnected, navigating, running;
     public event Action<string>? Notice;
@@ -78,6 +81,7 @@ internal sealed partial class Workspace : Grid, IDisposable
         visuals.Clear();
         connections?.Dispose();
         browser?.Dispose();
+        outgoing?.Writer.TryComplete();
         worker?.Dispose();
         view.Dispose();
     }
@@ -130,6 +134,7 @@ internal sealed partial class Workspace : Grid, IDisposable
     {
         var previous = worker;
         worker = null;
+        outgoing?.Writer.TryComplete();
         previous?.Dispose();
         disconnected = false;
         CancelBrowserRequests();
@@ -137,6 +142,11 @@ internal sealed partial class Workspace : Grid, IDisposable
         running = false;
         worker = new NativeProcess(home, "app/desktop/work/host.js",
             new() { ["CHONKYFISH_WORK_PLUGINS"] = string.Join(',', grants) });
+        outgoing = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
+        {
+            SingleReader = true, SingleWriter = true, AllowSynchronousContinuations = false
+        });
+        writer = WriteToWorkerAsync(worker, outgoing.Reader);
         _ = PumpAsync(worker);
     }
 
@@ -332,10 +342,32 @@ internal sealed partial class Workspace : Grid, IDisposable
         { if (smoke) Console.WriteLine(error); }
     }
 
+    // Windows redirected pipes can block while the child drains a large
+    // state update in the opposite direction. The dispatcher must remain
+    // free to consume stdout. A single background writer preserves framing
+    // and order, including chunked replies from several tabs at once.
+    private async Task WriteToWorkerAsync(NativeProcess child, ChannelReader<string> messages)
+    {
+        try
+        {
+            await Task.Run(async () =>
+            {
+                var input = child.Process.StandardInput;
+                await foreach (string line in messages.ReadAllAsync().ConfigureAwait(false))
+                    input.WriteLine(line);
+                input.Close();
+            });
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException)
+        {
+            if (worker == child) Fail(error);
+        }
+    }
+
     private void Write(string json)
     {
-        try { worker!.Process.StandardInput.WriteLine(json); }
-        catch (Exception error) when (error is IOException or InvalidOperationException) { Fail(error); }
+        if (!stopped && !disconnected && outgoing?.Writer.TryWrite(json) != true)
+            Fail(new IOException("工作进程输入已关闭。"));
     }
 
     private bool CanPrompt => !stopped && shutdown == null && !disconnected && IsVisible && Browser.Source == Page;
@@ -393,7 +425,8 @@ internal sealed partial class Workspace : Grid, IDisposable
         if (worker == null) return;
         try
         {
-            worker.Process.StandardInput.Close();
+            outgoing?.Writer.TryComplete();
+            await writer.WaitAsync(TimeSpan.FromMilliseconds(timeout));
             await worker.Process.WaitForExitAsync().WaitAsync(TimeSpan.FromMilliseconds(timeout));
         }
         catch (Exception error) when (error is TimeoutException or IOException or InvalidOperationException) { }
@@ -423,6 +456,16 @@ internal sealed partial class Workspace : Grid, IDisposable
         await Browser.ExecuteScriptAsync("document.querySelector('#companion').click()");
         await panel.ReturnToWorkspaceAsync();
         await VerifyAsync("document.querySelector('#draft').value === '整理项目中的待办事项'");
+        // Exercise both pipe directions at once. Unknown browser result IDs
+        // are ignored by the broker, just like a late reply after cancellation.
+        var largeReply = JsonSerializer.Serialize(new { type = "browserResult", id = "smoke-late", data = new string('A', 32768) });
+        for (int i = 0; i < 32; i++)
+        {
+            Write(JsonSerializer.Serialize(new { type = "snapshot", requestId = Guid.NewGuid().ToString() }));
+            Write(largeReply);
+        }
+        await VerifyAsync("document.querySelector('#draft').value === '整理项目中的待办事项'");
+        Console.WriteLine("Concurrent workspace updates and large browser replies OK");
         await VerifyAsync("document.querySelectorAll('#modelGroups [data-cli]').length === 5 && !!document.querySelector('#modelGroups [data-cli=codex]')");
         await Browser.ExecuteScriptAsync("document.querySelector('#choose').click();document.querySelector('#addProject').click()");
         await VerifyAsync("document.querySelector('#projectName').textContent.includes('示例 项目')");
@@ -476,7 +519,8 @@ internal sealed partial class Workspace : Grid, IDisposable
         await VerifyAsync("!!document.querySelector('dialog[open] input[aria-label=议题名称]')");
         await Browser.ExecuteScriptAsync("const n=document.querySelector('dialog[open] input[aria-label=议题名称]');n.value='界面验证';n.form.requestSubmit()");
         await VerifyAsync("!document.querySelector('#issuePage').hidden && document.querySelector('#issueList').innerText.includes('界面验证')");
-        worker!.Process.StandardInput.Close();
+        outgoing!.Writer.TryComplete();
+        await writer.WaitAsync(TimeSpan.FromMilliseconds(timeout));
         await VerifyAsync("!document.querySelector('#reconnect').hidden");
         await Browser.ExecuteScriptAsync("document.querySelector('#reconnect').click()");
         await VerifyAsync("document.querySelector('#reconnect').hidden && document.querySelector('#issueList').innerText.includes('界面验证')");

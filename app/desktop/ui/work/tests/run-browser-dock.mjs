@@ -12,16 +12,16 @@ const script = buildSync({
   define: { __WORK_BROWSER_TABS__: String(DESKTOP.work.browserMaxTabs) },
 }).outputFiles[0].text
 
-function fixture(onPrepare) {
+function fixture(onPrepare,multiple=false) {
   const owner = { turn: 'one', tabs: [], visible: false, provider: 'Codex' }
   const calls = [], module = {}
-  const port = { async postMessage(req) {
+  const port = { multiple, async postMessage(req) {
     calls.push(req)
     if (req.action === 'restore') return []
     if (req.action === 'prepare') await onPrepare?.(owner)
   } }
   const window = { webkit: { messageHandlers: { workBrowser: port, workAutomation: port } } }
-  runInNewContext(script, { module, window, document: { hidden: false }, require: createRequire(import.meta.url) })
+  runInNewContext(script, { module, window, crypto, document: { hidden: false }, require: createRequire(import.meta.url) })
   let current = owner
   const automation = module.exports.startBrowserAutomation({
     current: () => current, session: id => id === 'thread' ? owner : null, show() {},
@@ -44,6 +44,64 @@ function fixture(onPrepare) {
 }
 
 const open = { operation: 'open', dock: true, url: 'https://example.org/', readiness: 'none' }
+
+function pooled() {
+  const f=fixture(owner=>{ for (const t of owner.tabs) t.loading=false },true)
+  const work=(path,keepTab)=>f.run({...open,parallelTask:true,reuseExistingTab:false,url:open.url+path,keepTab})
+  const retire=tabId=>f.run({operation:'status',tabId,retire:true})
+  return {...f,work,retire}
+}
+
+test('reuses idle views, matches exact URLs and restores archived snapshots without redirecting actions',async()=>{
+  const {owner,run,work,retire,calls,automation}=pooled()
+  const root=await run(open)
+  await retire(root.tabId)
+  const a=await work('a'), b=await work('b')
+  await retire(a.tabId)
+  await retire(b.tabId)
+  const prepares=()=>calls.filter(c=>c.action==='prepare').length
+  const n=prepares()
+  assert.equal((await work('b')).tabId,b.tabId)
+  assert.equal(prepares(),n)
+  const c=await work('c')
+  assert.equal(owner.tabs.length,3)
+  assert.notEqual(c.tabId,a.tabId)
+  assert.match((await run({operation:'act',tabId:a.tabId,action:'click'})).error,/archived/)
+  await retire(c.tabId)
+  const r=await run({operation:'snapshot',tabId:a.tabId})
+  assert.equal(r.url,open.url+'a')
+  assert.equal(r.tabId,a.tabId)
+  assert.equal(owner.active.url,open.url)
+  const {tabPool}=await retire(r.tabId)
+  assert.equal(tabPool.matched,1)
+  assert.equal(tabPool.created,3)
+  assert.equal(tabPool.restored,1)
+  assert.equal(tabPool.reused,2)
+  automation.releaseTarget(owner)
+  assert.equal(owner.workSlots,null)
+})
+
+test('three readers never share a busy slot and protect keep, takeover and editable pages',async()=>{
+  const {owner,run,work,retire}=pooled()
+  await run(open)
+  for (let i=0;i<6;i++) {
+    const results=await Promise.all(['a','b','c'].map(x=>work(x+i)))
+    assert.equal(new Set(results.map(r=>r.tabId)).size,3)
+    await Promise.all(results.map(r=>retire(r.tabId)))
+    assert.equal(owner.tabs.length,4)
+  }
+  const pinned=await work('p',true)
+  await retire(pinned.tabId)
+  const edit=await work('edit')
+  await run({operation:'act',action:'type',tabId:edit.tabId})
+  await retire(edit.tabId)
+  const manual=await work('manual')
+  await run({operation:'handoff',tabId:manual.tabId})
+  await retire(manual.tabId)
+  for (let i=0;i<4;i++) await retire((await work('next'+i)).tabId)
+  for (const page of [pinned,edit,manual]) assert.equal((await run({operation:'status',tabId:page.tabId})).url,page.url)
+  assert.equal(owner.tabs.length,5)
+})
 
 test('JEV first open docks the visible tab and retains it on turn release', async () => {
   const { run, owner, automation, calls } = fixture()

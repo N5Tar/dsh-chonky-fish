@@ -38,13 +38,34 @@ export async function openWorker(directory, signal, lost, backend='cpu') {
   const done = once(proc,'close').catch(() => {})
   const input = createInterface({ input:proc.stdout })
   const startup = Promise.withResolvers()
-  let seq = 0, pending, stopped = false, ready = false
+  const pending = new Map(), waiting = []
+  let seq = 0, capacity = 1, stopped = false, ready = false, scheduled = false
+  // One native decode can serve several independent requests. Accumulate
+  // same-tick arrivals and requests that arrived during the previous decode.
+  function pump() {
+    if (scheduled || stopped || pending.size || !waiting.length) return
+    scheduled = true
+    setImmediate(() => {
+      scheduled = false
+      if (stopped) return
+      while (waiting.length && pending.size < capacity) {
+        const item = waiting.shift()
+        if (item.caller?.aborted) item.reject(item.caller.reason)
+        else pending.set(item.id, item)
+      }
+      if (!pending.size) return
+      for (const item of pending.values()) item.queueMs = performance.now() - item.start
+      proc.stdin.write('[' + [...pending.values()].map(r=>r.json).join(',') + ']\n')
+    })
+  }
   function halt() {
     if (stopped) return
     stopped = true
     const error = Error('本地决策服务已停止')
     startup.reject(error)
-    pending?.reject(error)
+    for (const r of pending.values()) r.reject(error)
+    pending.clear()
+    for (const r of waiting.splice(0)) r.reject(error)
     if (proc.exitCode == null) proc.kill()
     if (ready && !signal.aborted) lost?.()
   }
@@ -58,13 +79,19 @@ export async function openWorker(directory, signal, lost, backend='cpu') {
       const data = JSON.parse(line)
       if (!ready && data.ready === true) {
         if (backend==='gpu' && !data.device) return halt()
+        if (!Number.isInteger(data.capacity) || data.capacity<1 || data.capacity>limits.maxOptions) return halt()
+        capacity=data.capacity
         ready=true
         startup.resolve(data.device)
         return
       }
-      if (!pending || data.id !== seq) throw Error('Invalid reply')
-      if (data.ok !== true) pending.reject(Object.assign(Error('本地模型无法处理这次输入'),{code:'JEV_INPUT'}))
-      else pending.resolve(data)
+      const item = pending.get(data.id)
+      if (!item) throw Error('Invalid reply')
+      pending.delete(data.id)
+      if (item.caller?.aborted) item.reject(item.caller.reason)
+      else if (data.ok !== true) item.reject(Object.assign(Error('本地模型无法处理这次输入'),{code:'JEV_INPUT'}))
+      else item.resolve({...data,backend,queueMs:Math.round(item.queueMs*100)/100,workerId:proc.pid})
+      pump()
     } catch { halt() }
   })
   const startTimer = setTimeout(halt, DESKTOP.windows.startupTimeoutMs)
@@ -73,25 +100,24 @@ export async function openWorker(directory, signal, lost, backend='cpu') {
   catch(e) { signal.removeEventListener('abort',halt); halt(); await done; throw e }
   finally { clearTimeout(startTimer) }
   return {
-    backend, device,
+    backend, device, capacity,
     get alive() {return ready && !stopped},
-    async decide(state,question,options) {
+    async decide(state,question,options,caller) {
       signal.throwIfAborted()
-      // A cancelled task can leave one evaluation in flight. Drain its
-      // reply before reusing the context, without tying it to a wall clock.
-      if (pending) await pending.promise.catch(()=>{})
-      signal.throwIfAborted()
-      if (pending || stopped || options.length < 2 || options.length > limits.maxOptions) throw Error('本地决策请求不可用')
-      pending = Promise.withResolvers()
-      try {
-        proc.stdin.write(JSON.stringify({id:++seq,state,question,options})+'\n')
-        const r = await pending.promise
-        const p = r.probabilities
-        if (!Array.isArray(p) || p.length !== options.length ||
-          p.some(x=>!Number.isFinite(x) || x<0 || x>1) || Math.abs(p.reduce((x,y)=>x+y,0)-1)>.001 ||
-          !Number.isInteger(r.index) || p[r.index] !== Math.max(...p)) throw Error('无法核实本地决策分数')
-        return r
-      } finally { pending = null }
+      caller?.throwIfAborted()
+      if (stopped || options.length < 2 || options.length > limits.maxOptions) throw Error('本地决策请求不可用')
+      const id=++seq
+      const json=JSON.stringify({id,state,question,options})
+      if (Buffer.byteLength(json)>262144) throw Object.assign(Error('本地决策输入过长'),{code:'JEV_INPUT'})
+      const response=Promise.withResolvers()
+      waiting.push({...response,id,json,caller,start:performance.now()})
+      pump()
+      const r=await response.promise
+      const p=r.probabilities
+      if (!Array.isArray(p) || p.length !== options.length ||
+        p.some(x=>!Number.isFinite(x) || x<0 || x>1) || Math.abs(p.reduce((x,y)=>x+y,0)-1)>.001 ||
+        !Number.isInteger(r.index) || p[r.index] !== Math.max(...p)) throw Error('无法核实本地决策分数')
+      return r
     },
     async close() {
       signal.removeEventListener('abort',halt)

@@ -340,6 +340,7 @@ export const DESKTOP = Object.freeze({
     inspectorToolbarHeight: 52,
     terminal: Object.freeze({ maxSessions: 16, pendingBytes: 4 * 1024 * 1024, scrollbackBytes: 10_000_000 }),
     browserMaxTabs: 12,
+    browserParallelism: 3,
     browserMaxUrl: 8192,
     browserControl: Object.freeze({
       jev: Object.freeze({

@@ -7,6 +7,16 @@ const title = 'Intro – 入门'
 const date = {value:'2025-06-07T14:34:00Z',label:'7 juin',context:'Édition révisée, volume 2'}
 const filler = Array.from({length:100},(_,i)=>'第'+i+'段。随附的示意图记录了实验的各个阶段。').join('\n')
 
+test('retain each requested entry and its explanation amid frequent words and navigation', () => {
+  const noise=Array.from({length:120},(_,i)=>'Topic '+i+' | Read and compare names').join('\n')
+  const text=[noise,'Widget.first(value)','¶','Adds a single value.',filler,
+    'Widget.second(values)','Adds all the supplied values.',noise].join('\n')
+  const result=evidenceFor({url,title,text},'Widget.first and Widget.second comparison',750)
+  assert.ok(JSON.stringify(result).length<=750)
+  for (const phrase of ['Widget.first','Adds a single value.','Widget.second','Adds all the supplied values.'])
+    assert.ok(result.text.includes(phrase),phrase)
+})
+
 test('preserve original Unicode, commands, dates and headings as plain data', () => {
   const text = '开篇。 Άλφα.\n$ ./manual -f "a b"\n\\notes\\example\n\t26 °C\t正常\nFin.'
   const headings = ['Ångström','第三节']

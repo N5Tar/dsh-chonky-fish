@@ -9,6 +9,7 @@ export function mountQuickDecision(pane, request) {
   const progress = find('progress'), detail = find('.quick-progress small')
   const error = find('.quick-error'), download = find('.quick-download'), permission = find('.quick-permission')
   const routing = find('.quick-state')
+  const parallelism = find('.quick-parallelism')
   let timer, revision = 0, selected
 
   function devices(state, blocked) {
@@ -29,6 +30,11 @@ export function mountQuickDecision(pane, request) {
     }
     if (state.idleMinutes != null && idle.value !== String(state.idleMinutes)) idle.value = state.idleMinutes
     idle.disabled = blocked
+    if (!parallelism.options.length && state.maxTabs) {
+      for (let n=1; n<=state.maxTabs; n++) parallelism.add(new Option(n===1?'1 · 串行':String(n),n))
+    }
+    if (state.parallelism && parallelism.value !== String(state.parallelism)) parallelism.value=state.parallelism
+    parallelism.disabled=blocked
   }
 
   function showProgress({ phase, received, total }) {
@@ -79,14 +85,15 @@ export function mountQuickDecision(pane, request) {
 
   // Late polls must not overwrite a newer action or restart polling after navigation.
   function configure(mode) {
-    return send('configure', { mode, idleMinutes: Number(idle.value) })
+    return send('configure', { mode, idleMinutes: Number(idle.value), parallelism: Number(parallelism.value) })
   }
   idle.onchange = () => configure(selected)
+  parallelism.onchange = () => configure(selected)
   async function send(action, settings) {
     clearTimeout(timer)
     const ticket = ++revision
     if (action !== 'status') {
-      button.disabled = toggle.disabled = idle.disabled = true
+      button.disabled = toggle.disabled = idle.disabled = parallelism.disabled = true
       for (const b of modes) b.disabled = true
     }
     try {
