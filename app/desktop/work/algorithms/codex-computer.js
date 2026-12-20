@@ -1,5 +1,5 @@
 // Adapted from T3 Code's toolActivity, CodexToolPresentation and
-// CodexMcpElicitation. See app/macos/work/T3-LICENSE.txt.
+// CodexMcpElicitation. See app/desktop/ui/work/T3-LICENSE.txt.
 import { appIdentifier } from './step.js'
 import { cuaRegistry } from '../../../../core/modules/cua/registry.js'
 

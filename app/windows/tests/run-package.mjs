@@ -6,15 +6,16 @@ import { cp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { DESKTOP } from '../../../core/contracts/spec.js'
 import { shellConfig } from '../build.mjs'
 
 const root = fileURLToPath(new URL('../.build/', import.meta.url))
 const tmp = mkdtempSync(join(tmpdir(), 'ChonkyFish-package-'))
 const app = join(tmp, '大肥鱼 桌面版')
+const setup = join(tmp, 'Setup.exe')
 try {
   if (process.argv.includes('--installer')) {
     const { version } = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'))
-    const setup = join(tmp, 'Setup.exe')
     await cp(join(root, 'ChonkyFish-' + version + '-win-x64-Setup.exe'), setup)
     // NSIS requires /D as the last, unquoted argument, even for spaces.
     execFileSync(setup, ['/S', '/PORTABLE', '/D=' + app], {
@@ -23,13 +24,31 @@ try {
     assert(!existsSync(join(app, 'Uninstall.exe')), 'portable extraction should not register an installation')
   } else await cp(join(root, 'win-x64'), app, { recursive: true })
   const res = join(app, 'resources')
+  const icon = readFileSync(join(app, 'ChonkyFish.ico'))
+  assert.deepEqual(icon, readFileSync(join(root, 'pet.ico')))
+  const exe = readFileSync(join(app, 'ChonkyFish.exe'))
+  const installer = existsSync(setup) && readFileSync(setup)
+  const dimensions = []
+  for (let i = 0; i < icon.readUInt16LE(4); i++) {
+    const entry = 6 + 16 * i
+    const start = icon.readUInt32LE(entry + 12)
+    const png = icon.subarray(start, start + icon.readUInt32LE(entry + 8))
+    const size = icon[entry] || 256
+    assert.equal(png.readUInt32BE(16), size)
+    assert.equal(png.readUInt32BE(20), size)
+    assert.ok(exe.includes(png), '程序缺少应用图标尺寸 ' + size)
+    if (installer) assert.ok(installer.includes(png), '安装包缺少应用图标尺寸 ' + size)
+    dimensions.push(size)
+  }
+  assert.deepEqual(dimensions, [16,20,24,32,40,48,64,96,128,256])
+  console.log('Desktop icon and embedded application icons OK')
   assert.deepEqual(JSON.parse(readFileSync(join(app, 'shell.json'), 'utf8')), shellConfig(), 'rebuild Windows after configuration changes')
   for (const path of ['node.exe', 'ChonkyFish.exe', 'resources/app/windows/voice.js', 'resources/app/windows/ui/index.html'])
     assert(existsSync(join(app, path)), path)
   const html = readFileSync(join(res, 'app/windows/ui/index.html'), 'utf8')
   for (const id of ['findThread', 'draftHeading', 'startScratch', 'showBrowser', 'modelPicker'])
     assert.ok(html.includes('id="' + id + '"'), '缺少工作台组件 ' + id)
-  for (const path of ['app/macos', 'app/dsh/host', 'node_modules/esbuild', 'client.js', '.git']) assert(!existsSync(join(res, path)), path)
+  for (const path of ['app/macos', 'app/desktop/ui/work/client.js', 'app/desktop/ui/appearance', 'app/dsh/host', 'node_modules/esbuild', 'client.js', '.git']) assert(!existsSync(join(res, path)), path)
   assert(!readdirSync(res, { recursive: true }).some(file => /(^|[\\/])(\.env|tests|\.ai)([\\/]|$)|\.(sqlite|pem|key|pfx)$/i.test(file)))
   const env = { ...process.env, PATH: join(process.env.SystemRoot, 'System32'), TEMP: tmp, TMP: tmp, DSH_HOME: join(tmp, 'never-write') }
   for (const name of ['NODE_PATH', 'NODE_OPTIONS', 'DOTNET_ROOT', 'DOTNET_EXE', 'WEBVIEW2_USER_DATA_FOLDER']) delete env[name]
@@ -41,6 +60,16 @@ try {
   `], { stdio: 'inherit', cwd: res, windowsHide: true, env })
   execFileSync(process.execPath, [fileURLToPath(new URL('../host/tests/run-bundled-host.mjs', import.meta.url)), app],
     { stdio: 'inherit', cwd: tmp, timeout: 45_000, windowsHide: true, env })
+  const visualDir = mkdtempSync(join(tmp, 'fish-visual-'))
+  const visual = action => JSON.parse(execFileSync(join(app,'node.exe'), [join(res, DESKTOP.files.workVisual), action, '-'], {
+    cwd:res, windowsHide:true, input:'<!doctype html><html><body>离线看板<script>console.warn("preview-active")</script></body></html>',
+    env:{...env,CHONKYFISH_VISUAL_DIR:visualDir}, encoding:'utf8', timeout:30000,
+  }))
+  const preview = visual('preview')
+  assert(preview.height > 0 && preview.consoleMessages.includes('preview-active'))
+  assert.equal(readFileSync(preview.screenshotPath).subarray(0,8).toString('hex'),'89504e470d0a1a0a')
+  assert.equal(visual('render').published,true)
+  console.log('FishVisual preview, console diagnostics, screenshot and render OK')
   const log = execFileSync(join(app, 'ChonkyFish.exe'), ['--smoke-test'], {
     env, encoding: 'utf8', windowsHide: true, cwd: tmp, timeout: 90_000,
   })

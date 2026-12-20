@@ -30,7 +30,29 @@ internal sealed class NativeProcess : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetInformationJobObject(SafeFileHandle job, int kind, ref JobLimits limits, int length);
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool AssignProcessToJobObject(SafeFileHandle job, SafeProcessHandle process);
+    internal static extern bool AssignProcessToJobObject(SafeFileHandle job, SafeProcessHandle process);
+
+    internal static SortedDictionary<string,string> BaselineEnvironment()
+    {
+        var result = new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in new[] {
+            "SystemRoot", "WINDIR", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "PATH",
+            "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "ComSpec", "USERNAME", "USERDOMAIN", "PATHEXT",
+            "HOMEDRIVE", "HOMEPATH", "DSH_HOME", "CODEX_HOME", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"
+        })
+            if (Environment.GetEnvironmentVariable(name) is string value) result[name] = value;
+        return result;
+    }
+
+    internal static SafeFileHandle CreateJob()
+    {
+        var job = CreateJobObjectW(0, 0);
+        var limits = new JobLimits { Flags = 0x2000 }; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if (!job.IsInvalid && SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf<JobLimits>())) return job;
+        var error = new Win32Exception(Marshal.GetLastWin32Error());
+        job.Dispose();
+        throw error;
+    }
 
     private readonly SafeFileHandle job;
     public Process Process { get; }
@@ -47,23 +69,15 @@ internal sealed class NativeProcess : IDisposable
         };
         start.ArgumentList.Add(Path.Join(resources, entry));
         start.Environment.Clear();
-        foreach (var name in new[] {
-            "SystemRoot", "WINDIR", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "PATH",
-            "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "ComSpec", "USERNAME", "USERDOMAIN", "PATHEXT",
-            "HOMEDRIVE", "HOMEPATH", "DSH_HOME", "CODEX_HOME", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"
-        })
-            if (Environment.GetEnvironmentVariable(name) is string value) start.Environment[name] = value;
+        foreach (var pair in BaselineEnvironment()) start.Environment[pair.Key] = pair.Value;
         if (extra != null)
             foreach (var pair in extra) start.Environment[pair.Key] = pair.Value;
         start.Environment["CHONKYFISH_DESKTOP_HOME"] = home;
         start.Environment["CHONKYFISH_DESKTOP_PARENT"] = "1";
 
-        job = CreateJobObjectW(0, 0);
-        var limits = new JobLimits { Flags = 0x2000 }; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        job = CreateJob();
         try
         {
-            if (job.IsInvalid || !SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf<JobLimits>()))
-                throw new Win32Exception(Marshal.GetLastWin32Error());
             Process = Process.Start(start) ?? throw new InvalidOperationException("无法启动桌面服务。");
             if (!AssignProcessToJobObject(job, Process.SafeHandle))
                 throw new Win32Exception(Marshal.GetLastWin32Error());

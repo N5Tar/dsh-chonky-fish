@@ -62,7 +62,8 @@ function normalize(id, input, previous, stored) {
   config.color = input.color || ''
   const executableNames = config.driver === 'cursor' ? ['cursor-agent', 'agent'] : [config.driver]
   if (executableNames.includes(config.binaryPath)) config.binaryPath = ''
-  if ([config.binaryPath, config.homePath].some(p => p && !expand(p).startsWith('/'))) reject('请输入绝对路径或以 ~/ 开头的路径。')
+  if ([config.binaryPath, config.homePath].some(p => p && (process.platform === 'win32'
+      ? !/^[a-z]:[\\/][^:\0\r\n]+$/i.test(expand(p)) : !expand(p).startsWith('/')))) reject('请输入绝对路径或以 ~/ 开头的路径。')
   if (config.driver === 'dsh' && config.launchArgs) reject('DSH 使用固定的 ACP 启动参数。')
   if (!codex && config.homePath) reject('此提供方不支持 CODEX_HOME。')
   try { argumentsOf(config.launchArgs) } catch (error) { reject(error.message) }
@@ -83,10 +84,12 @@ function normalize(id, input, previous, stored) {
   if (!Array.isArray(input.environment) || input.environment.length > limits.variables) reject('环境变量过多。')
   for (const v of input.environment) {
     const name = v?.name
-    if (!string(name, work.maxRequestIdChars) || !/^[A-Za-z_]\w*$/.test(name) || reserved.test(name) || names.has(name)) {
+    if (!string(name, work.maxRequestIdChars) || !/^[A-Za-z_]\w*$/.test(name) || reserved.test(name) ||
+        (process.platform === 'win32' && /^(?:SystemRoot|WinDir|ComSpec|ProgramFiles.*|ProgramData|APPDATA|LocalAppData|UserProfile|PSModulePath|PathExt|Node_Path|TEMP|TMP)$/i.test(name)) ||
+        names.has(process.platform === 'win32' ? name.toUpperCase() : name)) {
       reject('环境变量名无效、重复或由工作台管理。')
     }
-    names.add(name)
+    names.add(process.platform === 'win32' ? name.toUpperCase() : name)
     const sensitive = !!v.sensitive || /(?:API_?KEY|PASSWORD|TOKEN|SECRET|CREDENTIAL)/i.test(name)
     if (sensitive && !stored) {
       config.environment.push({ name, sensitive: true })
@@ -125,10 +128,10 @@ function normalize(id, input, previous, stored) {
   return { config, secrets, changed }
 }
 
-export function providerSettings({ db, transaction, directory }, runner) {
-  const entries = new Map(Object.keys(providers).map(id => [id, defaults(id)]))
+export function providerSettings({ db, transaction, directory }, runner, drivers = Object.keys(providers)) {
+  const entries = new Map(drivers.map(id => [id, defaults(id)]))
   for (const row of db.prepare('SELECT id,config FROM workProvider ORDER BY rowid').all()) {
-    if (!providerId(row.id)) continue // Keep records owned by unavailable drivers intact.
+    if (!providerId(row.id) || !drivers.includes(driverOf(row.id))) continue // Keep records owned by unavailable drivers intact.
     try {
       const saved = JSON.parse(row.config)
       if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error()
@@ -185,7 +188,7 @@ export function providerSettings({ db, transaction, directory }, runner) {
       return read()
     }
     if (action === 'refresh') { runner.checkProviders(); return read() }
-    if (!providerId(id) || id.length > limits.name || /claude/i.test(id)) reject('实例 ID 只能使用字母、数字、短横线和下划线。')
+    if (!providerId(id) || !drivers.includes(driverOf(id)) || id.length > limits.name || /claude/i.test(id)) reject('实例 ID 只能使用字母、数字、短横线和下划线。')
     const current = entries.get(id)
     if (current?.invalid && !['reset', 'delete'].includes(action)) reject('提供方配置损坏，请重置此实例。')
     if (action === 'add') {

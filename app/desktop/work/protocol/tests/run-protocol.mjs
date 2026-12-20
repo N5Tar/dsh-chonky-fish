@@ -883,6 +883,29 @@ test('Protocol rejects invalid provider, session path, malformed UTF-8, oversize
   assert.equal((await f.done).status, 'unknown')
 })
 
+test('Codex model rejection offers a manual model change without leaking or replaying the prompt', async t => {
+  const body = JSON.stringify({ type: 'error', status: 400, error: {
+    type: 'invalid_request_error', code: 'model_not_found', subreason: 'model_not_in_accessible_catalog', message: 'secret',
+  } })
+  const first = await openCodex(t)
+  first.reply(first.prompt, { turn: { id: turnId } })
+  first.send(codexEvent('turn/completed', {
+    turn: { id: turnId, status: 'failed', error: { codexErrorInfo: 'other', message: body } },
+  }))
+  const resumed = await openCodex(t, { sessionId })
+  resumed.send({ id: resumed.prompt.id, error: { code: -32603, data: { code: 'model_not_found', message: 'secret' } } })
+  for (const f of [first, resumed]) {
+    const result = await f.done
+    assert.equal(result.status, 'failed')
+    assert.match(result.error, /模型.*重试/)
+    assert.doesNotMatch(result.error, /登录|secret/)
+    assert.equal(f.sent.filter(line => JSON.parse(line).method === 'turn/start').length, 1)
+  }
+  const malformed = await openCodex(t)
+  malformed.send({ id: malformed.prompt.id, error: { message: '{secret model_not_found' } })
+  assert.doesNotMatch((await malformed.done).error, /选择模型|secret/)
+})
+
 test('A confirmed authentication failure is actionable without forwarding the provider error body', async t => {
   const f = await openCodex(t)
   f.reply(f.prompt, { turn: { id: turnId } })
@@ -1084,7 +1107,8 @@ test('Codex 与 ACP 只发送显式引用的议题编号和工具用法，普通
     const ready = Promise.withResolvers()
     const options = { text, issueTool: true, checkIssue: id => assert.equal(id, 24), attachments: false, onSteerReady: ready.resolve }
     const expected = [block('比较'), block(issuePrompt(24))]
-    assert.match(expected[1].text, /"\$CHONKYFISH_ISSUE" read 24/)
+    assert.match(expected[1].text, process.platform === 'win32'
+      ? /& \$env:CHONKYFISH_NODE \$env:CHONKYFISH_ISSUE read 24/ : /"\$CHONKYFISH_ISSUE" read 24/)
     assert.doesNotMatch(expected[1].text, /搜索/)
     const f = codex ? await openCodex(t, options, codexThread, expected) : await openAgy(t, options, modernAgy, expected)
     if (codex) f.reply(f.prompt, { turn: { id: turnId } })

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { spawn } from 'node:child_process'
+import { spawn, execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { open } from 'node:fs/promises'
 import { constants } from 'node:fs'
@@ -63,7 +63,10 @@ export function projectScripts(db) {
     }
     if (manual) db.prepare('UPDATE projectAction SET lastUsed=? WHERE id=?').run(Date.now(),spec.id)
     const {cwd,threadId,base} = ctx
-    const child = spawn('/bin/zsh',['-lc',spec.command],{cwd,detached:true,stdio:'pipe',
+    const windows = process.platform === 'win32'
+    const shell = windows ? join(process.env.SystemRoot, 'System32', DESKTOP.windows.workTools.shell) : '/bin/zsh'
+    const args = windows ? ['-NoLogo','-NonInteractive','-NoProfile','-Command',spec.command] : ['-lc',spec.command]
+    const child = spawn(shell,args,{cwd,detached:!windows,windowsHide:true,stdio:'pipe',
       env:{...process.env,CHONKYFISH_WORK_THREAD:threadId,T3_ORIGINAL_PROJECT_ROOT:base,T3_WORKTREE_PATH:cwd,T3_PROJECT_ROOT:base,T3_THREAD_ID:threadId,TERM:'dumb'} })
     const job = {id:randomUUID(),threadId,spec,child,name:spec.name,log:'',finished:false,code:null}
     jobs.set(job.id,job)
@@ -84,6 +87,11 @@ export function projectScripts(db) {
   }
   function stop(job) {
     if (!job || job.finished || !job.child.pid || job.timeout) return
+    if (process.platform === 'win32') {
+      execFile(join(process.env.SystemRoot, 'System32', 'taskkill.exe'), ['/PID', String(job.child.pid), '/T', '/F'],
+        { windowsHide:true, timeout:limits.stopTimeoutMs }, error => { if (error && !job.finished) job.child.kill() })
+      return
+    }
     const kill = signal=>{ try {process.kill(-job.child.pid,signal)} catch {} }
     kill('SIGTERM')
     job.timeout = setTimeout(()=>kill('SIGKILL'),limits.stopTimeoutMs)
@@ -130,10 +138,13 @@ export function projectScripts(db) {
     }
   }
   function removed(ids) {
+    const stopped = []
     for (const job of jobs.values()) if (!ids || ids.includes(job.threadId)) {
       stop(job)
+      stopped.push(job.done)
       jobs.delete(job.id)
     }
+    if (!ids && process.platform === 'win32') return Promise.allSettled(stopped)
   }
   return {list,handle,hooks,removed,scoped,stop}
 }

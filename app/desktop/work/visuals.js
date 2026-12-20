@@ -1,4 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, realpathSync, rmSync } from 'node:fs'
+import { shellInstructions } from './tool-socket.js'
 import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { DESKTOP } from '../../../core/contracts/spec.js'
@@ -12,7 +13,7 @@ export function visualInstructions(withTool) {
 Use one self-contained HTML document with <!doctype html>, <html>, a descriptive <title>, inline CSS/JavaScript, and </html>. It runs offline in a sandbox. Use inline SVG, canvas, data images and built-in browser APIs. Use responsive layout (~360 to ${work.visualPreview.width}px), natural height, fixed chart heights, no vh or 100% page height. Theme CSS variables: --background, --foreground, --muted-foreground, --card, --border, --accent, --chart-1 to --chart-6, --radius, --font-sans. The viewer adds an 8px gutter.`
   const tool = `Use the shell to write the document to "$CHONKYFISH_VISUAL_DIR/page.html". Run "$CHONKYFISH_VISUAL" preview "$CHONKYFISH_VISUAL_DIR/page.html" first. Check the returned screenshot path, height and consoleMessages, fix issues, then run "$CHONKYFISH_VISUAL" render "$CHONKYFISH_VISUAL_DIR/page.html" once. Both commands also accept - for stdin. A published:true result embeds the page automatically. Do not repeat the HTML or paths in your reply. These variables are valid only during this turn.`
   const inline = 'Output the entire interactive HTML in a single fish-html fenced block. Never split a page between messages.'
-  return layout + '\n' + (withTool ? tool + '\nIf the command is unavailable, ' + inline : inline)
+  return layout + '\n' + (withTool ? shellInstructions(tool).replaceAll('"$CHONKYFISH_VISUAL_DIR/', process.platform === 'win32' ? '"$env:CHONKYFISH_VISUAL_DIR/' : '"$CHONKYFISH_VISUAL_DIR/') + '\nIf the command is unavailable, ' + inline : inline)
 }
 
 // Import only completed publications from the current turn. Never follow a
@@ -22,7 +23,8 @@ function readPage(path) {
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     const stat = fstatSync(fd)
-    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() ||
+    if (!stat.isFile() || stat.nlink !== 1 || (process.platform === 'win32'
+          ? !lstatSync(path).isFile() || lstatSync(path).ino !== stat.ino : stat.uid !== process.getuid()) ||
         stat.size <= 0 || stat.size > work.visualMaxBytes) return
     const data = Buffer.alloc(stat.size)
     if (readSync(fd, data, 0, stat.size, 0) !== stat.size || data.includes(0)) return
@@ -34,9 +36,7 @@ function readPage(path) {
 
 export function createVisualSession(tool, onEvent, signal, previous) {
   const fallback = { instructions: visualInstructions(false), onEvent }
-  // Windows displays inline sandboxed documents only. Its renderer never
-  // opens CLI-supplied scratch directories or launches the macOS helper.
-  if (process.platform === 'win32' || !tool || !isAbsolute(tool) || basename(tool) !== files.workVisual) return fallback
+  if (!tool || !isAbsolute(tool) || basename(tool) !== files.workVisual) return fallback
   let directory, owner
   try {
     if (!lstatSync(tool).isFile()) return fallback
@@ -52,7 +52,7 @@ export function createVisualSession(tool, onEvent, signal, previous) {
   function current() {
     try {
       const actual = lstatSync(directory)
-      return actual.isDirectory() && actual.dev === owner.dev && actual.ino === owner.ino && !(actual.mode & 0o077)
+      return actual.isDirectory() && actual.dev === owner.dev && actual.ino === owner.ino && (process.platform === 'win32' || !(actual.mode & 0o077))
     } catch { return false }
   }
   let bytes = 0

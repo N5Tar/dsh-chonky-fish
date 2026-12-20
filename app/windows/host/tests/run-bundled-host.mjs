@@ -54,9 +54,12 @@ try {
     return response
   }
   const views = catalog.plugins.filter(p => catalog.active.includes(p.id)).flatMap(p => p.views)
-  assert.deepEqual(views.sort(), Object.keys(shell.pages).sort())
+  const registered = catalog.plugins.flatMap(p => p.views)
+  assert.deepEqual(registered.sort(), Object.keys(shell.pages).sort())
+  assert.equal(views.includes('cua'), catalog.active.includes('connections.cua'))
   const scripts = new Set()
   for (const [view, path] of Object.entries(shell.pages)) {
+    if (!views.includes(view)) continue
     const response = await get(path)
     assert.match(response.headers.get('content-type'), /text\/html/)
     const html = await response.text()

@@ -3,7 +3,7 @@
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, rmdir } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep, parse, normalize } from 'node:path'
 import { promisify } from 'node:util'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { reject } from './database.js'
@@ -16,18 +16,28 @@ const config = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', 
 const invalid = '工作树目录已变化或未登记在当前项目中。'
 const blocked = 'Git 无法切换分支，请先检查未提交的改动和其他工作树。'
 
+export async function gitProgram(tool) {
+  if (process.platform !== 'win32') return tool
+  return (await import('../../windows/work/git.js')).windowsGitTool(tool)
+}
+
 async function git(cwd, args, { optional, signal, error } = {}) {
   signal?.throwIfAborted()
   if (!isAbsolute(cwd)) reject(invalid)
   const env = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin',
     HOME: process.env.HOME, SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK, LC_ALL: 'C',
     GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_SSH_COMMAND: '/usr/bin/ssh -oBatchMode=yes' }
+  if (process.platform === 'win32') {
+    const { SystemRoot, USERPROFILE, LOCALAPPDATA, APPDATA, TEMP, TMP, ProgramFiles } = process.env
+    Object.assign(env, { SystemRoot, USERPROFILE, LOCALAPPDATA, APPDATA, TEMP, TMP, ProgramFiles,
+      HOME:USERPROFILE, PATH:process.env.PATH, GIT_SSH_COMMAND:'ssh -oBatchMode=yes' })
+  }
   for (const key of ['HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'ALL_PROXY', 'https_proxy', 'http_proxy', 'no_proxy', 'all_proxy']) {
     if (process.env[key]) env[key] = process.env[key]
   }
   try {
-    const { stdout } = await run('/usr/bin/git', [...config, ...args], {
-      cwd, signal, env, timeout: limits.gitTimeoutMs, maxBuffer: limits.gitMaxBytes,
+    const { stdout } = await run(process.platform === 'win32' ? await gitProgram('git') : '/usr/bin/git', [...config, ...args], {
+      cwd, signal, env, windowsHide: true, timeout: limits.gitTimeoutMs, maxBuffer: limits.gitMaxBytes,
     })
     return stdout.replace(/\n$/, '')
   } catch (cause) {
@@ -43,7 +53,7 @@ export async function repository(cwd, requireLinked = false) {
     '--git-common-dir', '--absolute-git-dir'], { optional: true })
   if (!result) return null
   const [root, common, admin, extra] = result.split('\n')
-  if (!root || !common || !admin || extra !== undefined || !isAbsolute(common) || root !== await realpath(cwd)) return null
+  if (!root || !common || !admin || extra !== undefined || !isAbsolute(common) || normalize(root) !== await realpath(cwd)) return null
   const shared = await realpath(common)
   const gitDir = await realpath(admin)
   if (requireLinked && shared === gitDir) return null
@@ -67,7 +77,7 @@ async function worktrees(cwd, includeMissing = false) {
     if (!first.startsWith('worktree ') || fields.includes('bare')) return []
     const missing = fields.some(f => f.startsWith('prunable'))
     if (missing && !includeMissing) return []
-    const path = first.slice('worktree '.length)
+    const path = normalize(first.slice('worktree '.length))
     const branch = fields.find(f => f.startsWith('branch ' + local))?.slice(7 + local.length) ?? null
     return [{ path, branch, main: index === 0, missing, locked: fields.some(f => f.startsWith('locked')) }]
   })
@@ -124,7 +134,7 @@ async function linkedCheckout(path, common) {
 }
 
 function managedPath(projectPath, path, root) {
-  return isAbsolute(root) && resolve(root) !== '/' && path !== projectPath && !projectPath.startsWith(path + '/') &&
+  return isAbsolute(root) && resolve(root) !== parse(resolve(root)).root && path !== projectPath && !projectPath.startsWith(path + sep) &&
     resolve(path) === path && dirname(dirname(path)) === resolve(root)
 }
 
@@ -136,7 +146,7 @@ async function dirtyWorktree(path) {
 // A project can be renamed and a branch can change after checkout. Discover
 // trees from Git, never by guessing a repo folder or reading the storage root.
 export async function managedWorktrees(projectPath, root) {
-  if (!isAbsolute(root) || resolve(root) === '/') reject(invalid)
+  if (!isAbsolute(root) || resolve(root) === parse(resolve(root)).root) reject(invalid)
   const common = await repository(projectPath)
   if (!common) return []
   const trees = (await worktrees(projectPath, true)).filter(({ path, main }) =>
@@ -375,7 +385,7 @@ export async function removeWorktree(projectPath, path, beforeRemove) {
   await checkWorktree(projectPath, path)
   const trees = await worktrees(projectPath)
   const tree = trees.find(t => t.path === path)
-  if (!tree?.branch || tree.locked || tree.main || projectPath.startsWith(path + '/')) reject('无法移除当前工作树。')
+  if (!tree?.branch || tree.locked || tree.main || projectPath.startsWith(path + sep)) reject('无法移除当前工作树。')
   if (await dirtyWorktree(path)) reject('工作树还有未提交、未跟踪或被忽略的文件，已保留目录。')
   if (beforeRemove) {
     const latest = (await worktrees(projectPath)).find(item => item.path === path)

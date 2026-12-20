@@ -5,20 +5,20 @@ import { lstat, open, realpath, readdir } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
-import { repository } from '../git-worktrees.js'
+import { repository, gitProgram } from '../git-worktrees.js'
 import { reject } from '../database.js'
 import { parseChanges, quickAction } from '../algorithms/detail-git.js'
 
 const limits = DESKTOP.work.details
 const exec = promisify(execFile)
 const configuration = ['--literal-pathspecs','-c','core.fsmonitor=false','-c','submodule.recurse=false']
-const env = { ...process.env, PATH:process.env.PATH + ':/opt/homebrew/bin:/usr/local/bin',
+const env = { ...process.env, PATH:process.platform === 'win32' ? process.env.PATH : process.env.PATH + ':/opt/homebrew/bin:/usr/local/bin',
   GIT_OPTIONAL_LOCKS:'0', GIT_TERMINAL_PROMPT:'0', GH_PROMPT_DISABLED:'1', GIT_EDITOR:'true', LC_ALL:'C' }
 const stale = '分支或改动已更新，请刷新后重试。'
 const hash = (...values) => createHash('sha256').update(JSON.stringify(values)).digest('hex')
 async function command(cwd, tool, args, optional = false, writing = false) {
   try {
-    const {stdout} = await exec(tool,args,{ cwd,env,timeout:writing ? DESKTOP.work.gitTimeoutMs : limits.scanTimeoutMs,
+    const {stdout} = await exec(await gitProgram(tool),args,{ cwd,env,windowsHide:true,timeout:writing ? DESKTOP.work.gitTimeoutMs : limits.scanTimeoutMs,
       maxBuffer:limits.maxStatBytes,killSignal:'SIGKILL' })
     return stdout.replace(/\n$/,'')
   } catch (error) {
@@ -39,7 +39,9 @@ async function fileData(cwd,path,budget) {
   if (!stat.isFile()) return { text:'', binary:true }
   const handle = await open(target,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
-    if (!(await handle.stat()).isFile()) reject(stale)
+    const opened = await handle.stat()
+    if (!opened.isFile() || opened.ino !== stat.ino || opened.dev !== stat.dev ||
+        (process.platform === 'win32' && opened.nlink !== 1)) reject(stale)
     const buffer = Buffer.alloc(Math.min(stat.size,budget))
     const {bytesRead} = await handle.read(buffer)
     return { text:buffer.toString('utf8',0,bytesRead), binary:buffer.includes(0), truncated:stat.size > bytesRead }

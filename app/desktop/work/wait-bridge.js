@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { lstatSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
-import { createServer } from 'node:net'
+import { toolChannel, shellInstructions } from './tool-socket.js'
 import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { DESKTOP } from '../../../core/contracts/spec.js'
@@ -16,10 +16,9 @@ const instructions = `For a long finite command whose result you need (build, te
 export async function waitBridge(tool) {
   if (!isAbsolute(tool) || basename(tool) !== files.workWait || !lstatSync(tool).isFile()) return
   const directory = mkdtempSync(join(realpathSync(tmpdir()), files.waitTempPrefix))
-  const path = join(directory, files.waitSocket)
   const sockets = new Set(), jobs = new Map()
-  let current, retained
-  const server = createServer(socket => {
+  let path, current, retained
+  const { server, listen } = toolChannel({}, socket => {
     const owner = current
     if (!owner || owner.signal.aborted) return socket.destroy()
     const group = owner.background
@@ -106,9 +105,9 @@ export async function waitBridge(tool) {
     rmSync(directory, { recursive: true, force: true })
   }
   try {
-    server.listen(path)
+    path = listen(directory, files.waitSocket)
     await once(server, 'listening')
   } catch { close(); return }
-  return { environment: { CHONKYFISH_WAIT: tool, CHONKYFISH_WAIT_SOCKET: path }, instructions,
+  return { environment: { CHONKYFISH_WAIT: tool, CHONKYFISH_WAIT_SOCKET: path }, instructions: shellInstructions(instructions),
     bind(options, groups) { current = options; retained = groups }, close }
 }

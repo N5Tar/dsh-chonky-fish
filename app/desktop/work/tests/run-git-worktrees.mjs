@@ -1,6 +1,7 @@
+import { rm } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { unlinkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -9,11 +10,11 @@ import { checkWorktree, createWorktree, gitWorktrees, managedWorktrees, removeWo
 
 function fixture(t, initial = true) {
   const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'fish-git-')))
-  t.after(() => rmSync(base, { recursive: true, force: true }))
+  t.after(() => rm(base, { recursive: true, force: true }))
   const repo = join(base, '项目 含空格'), root = join(base, 'trees')
-  const git = (cwd, ...args) => execFileSync('/usr/bin/git', ['-c', 'core.hooksPath=/dev/null',
+  const git = (cwd, ...args) => execFileSync(process.platform === 'win32' ? join(process.env.ProgramFiles, ...DESKTOP.windows.gitBinary) : '/usr/bin/git', ['-c', 'core.hooksPath=/dev/null',
     '-c', 'user.name=Test', '-c', 'user.email=test@example.test', ...args], {
-    cwd, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: base, GIT_CONFIG_NOSYSTEM: '1' },
+    cwd, encoding: 'utf8', windowsHide:true, env: { ...(process.platform === 'win32' ? { SystemRoot:process.env.SystemRoot, PATH:process.env.PATH } : { PATH: '/usr/bin:/bin' }), HOME: base, GIT_CONFIG_NOSYSTEM: '1' },
   }).trim()
   git(base, 'init', '-q', '-b', 'main', repo)
   const commit = (cwd, text) => {
@@ -161,15 +162,15 @@ test('拒绝伪造路径、符号链接、非法分支和已取消的创建请�
     throw new Error('protected')
   } }), /protected/)
   assert(!existsSync(root))
-  symlinkSync(protectedDir, root)
+  symlinkSync(protectedDir, root, process.platform === 'win32' ? 'junction' : 'dir')
   await assert.rejects(create())
   assert(!existsSync(join(protectedDir, '项目 含空格')))
-  rmSync(root)
+  unlinkSync(root)
   await assert.rejects(create({ signal: AbortSignal.abort() }))
   for (const name of ['--force', 'HEAD', 'a..b', 'ref:x', 'a\nb']) await assert.rejects(create({ branch: name }))
   assert(!existsSync(root))
   const a = await create(), b = await create()
-  writeFileSync(join(a.path, '.git'), readFileSync(join(b.path, '.git')))
+  writeFileSync(join(a.path, '.git'), readFileSync(join(b.path, '.git')), {flag:'r+'})
   await assert.rejects(checkWorktree(repo, a.path))
   await assert.rejects(removeWorktree(repo, a.path))
   await assert.rejects(removeWorktree(repo, protectedDir))
@@ -188,7 +189,7 @@ test('分支切换遇到文件冲突不覆盖未提交或被忽略的内容', as
   writeFileSync(file, 'personal')
   await assert.rejects(switchBranch(repo, null, { branch: 'other' }))
   assert.equal(readFileSync(file, 'utf8'), 'personal')
-  rmSync(file)
+  await rm(file)
   writeFileSync(join(repo, 'report.md'), 'uncommitted')
   await assert.rejects(switchBranch(repo, null, { branch: 'other' }))
   assert.equal(readFileSync(join(repo, 'report.md'), 'utf8'), 'uncommitted')
@@ -223,10 +224,12 @@ test('缺失、被替换或指向符号链接的登记不可清理，不访问�
   const a = await create(), b = await create(), c = await create(), d = await create()
   renameSync(a.path, join(base, 'moved'))
   renameSync(b.path, join(base, 'symlink-target'))
-  symlinkSync(join(base, 'symlink-target'), b.path)
+  symlinkSync(join(base, 'symlink-target'), b.path, process.platform === 'win32' ? 'junction' : 'dir')
   const source = join(base, 'gitfile')
   renameSync(join(c.path, '.git'), source)
-  symlinkSync(source, join(c.path, '.git'))
+  if (process.platform === 'win32') mkdirSync(join(c.path, '.git'))
+  else symlinkSync(source, join(c.path, '.git'))
+  await rm(join(d.path,'.git'))
   writeFileSync(join(d.path, '.git'), 'gitdir: ' + join(repo, '.git') + '\n')
   const rows = await managedWorktrees(repo, root)
   assert.equal(rows.length, 4)
@@ -256,11 +259,11 @@ test('清理保留锁定、脏、未跟踪、忽略的内容及工作树分支',
   await assert.rejects(removeWorktree(repo, path))
   git(path, 'config', 'core.excludesFile', join(path, 'report.md'))
   writeFileSync(join(path, 'original'), 'ignored')
-  rmSync(file)
+  await rm(file)
   assert((await status()).dirty)
   await assert.rejects(removeWorktree(repo, path))
   assert.equal(readFileSync(join(path, 'original'), 'utf8'), 'ignored')
-  rmSync(join(path, 'original'))
+  await rm(join(path, 'original'))
   assert.deepEqual(await status(), { path, branch, locked: false, dirty: false, unavailable: false })
   await assert.rejects(removeWorktree(repo, path, async () => { throw new Error('stale registration') }), /stale registration/)
   assert(existsSync(path))
@@ -316,16 +319,17 @@ test('恢复拒绝未清理的登记、已检出的分支、已删除的分支�
   mkdirSync(path)
   await assert.rejects(restore())
   assert(!existsSync(join(path, '.git')))
-  rmSync(path, { recursive: true })
-  symlinkSync(held, path)
+  await rm(path, { recursive: true, force: true })
+  assert(!existsSync(path))
+  symlinkSync(held, path, process.platform === 'win32' ? 'junction' : 'dir')
   await assert.rejects(restore())
-  rmSync(path)
+  unlinkSync(path)
   const dir = dirname(path)
   renameSync(dir, held)
-  symlinkSync(held, dir)
+  symlinkSync(held, dir, process.platform === 'win32' ? 'junction' : 'dir')
   await assert.rejects(restore())
   assert(!existsSync(path))
-  rmSync(dir)
+  unlinkSync(dir)
   renameSync(held, dir)
   git(repo, 'branch', '-D', branch)
   await assert.rejects(restore())

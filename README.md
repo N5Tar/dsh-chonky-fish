@@ -2,7 +2,7 @@
 
 一个给 **DeepSeek Harness（DSH）** 的公开插件：把「大肥鱼 · 小鱼塘管理台」作为一个自带面板装进 DSH，并**同时注册一个 `chonkyfish` agent preset**。装完就能和一只蓝色大肥鱼聊天，她会用真实 DSH 会话、带通用工具，还会把整个 Harness 皮肤换成小鱼塘蓝白配色。
 
-桌面大肥鱼提供 [macOS 版](app/macos/README.md)和 [Windows x64 预览版](app/windows/README.md)。两端使用同一套工作台页面，通过插件分别加载宠物陪伴与工作台。Windows 执行器目前仅支持只读 Codex。DSH 插件不加载工作功能。
+桌面大肥鱼提供 [macOS 版](app/macos/README.md)和 [Windows x64 预览版](app/windows/README.md)。两端使用同一套工作台页面，通过插件分别加载宠物陪伴与工作台。Windows 工作台的 Codex 执行器可运行命令、联网并读写项目外文件，无需逐次确认。DSH 插件不加载工作功能。
 
 > 独立粉丝概念 UI · 非 DeepSeek 官方产品。
 >

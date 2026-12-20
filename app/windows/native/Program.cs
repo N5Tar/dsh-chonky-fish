@@ -11,7 +11,7 @@ using Forms = System.Windows.Forms;
 
 namespace ChonkyFish;
 
-internal sealed class Program : Application
+internal sealed partial class Program : Application
 {
     [DllImport("kernel32.dll")]
     private static extern uint SetThreadExecutionState(uint flags);
@@ -23,6 +23,7 @@ internal sealed class Program : Application
     private Forms.NotifyIcon? tray;
     private Companion? host;
     private Panel? panel;
+    private Appearance? appearance;
     private Workspace? workspace;
     private Pet? pet;
     private QuickChat? quick;
@@ -45,6 +46,11 @@ internal sealed class Program : Application
             ShutdownMode = ShutdownMode.OnExplicitShutdown,
             smoke = args is ["--smoke-test"]
         };
+        if (args is ["--visual-preview"])
+        {
+            app.Startup += async (_, _) => await app.PreviewVisual();
+            return app.Run();
+        }
         app.Startup += async (_, _) => await app.Start();
         app.Exit += (_, _) =>
         {
@@ -83,7 +89,8 @@ internal sealed class Program : Application
             await host.WaitUntilReady();
             var webData = Path.Join(home, config.WebDataDir);
             if (new DirectoryInfo(webData).LinkTarget != null) throw new InvalidDataException("浏览器资料目录不可用。");
-            panel = new Panel(host, OpenWorkspace);
+            if (host.Has("appearance")) appearance = new Appearance(config.Appearance, home, smoke);
+            panel = new Panel(host, OpenWorkspace, appearance);
             MainWindow = panel;
             await panel.Initialize(webData, smoke).WaitAsync(TimeSpan.FromMilliseconds(config.StartupTimeoutMs));
             if (exiting) return;
@@ -132,7 +139,7 @@ internal sealed class Program : Application
     private Workspace CreateWorkspace()
     {
         var active = host!.Activated.Where(id => id.StartsWith("work.", StringComparison.Ordinal)).ToArray();
-        var window = new Workspace(home, active, host.Origin, () => panel!.ShowCompanion(), smoke);
+        var window = new Workspace(home, active, host.Origin, () => panel!.ShowCompanion(), smoke, appearance);
         window.Notice += RequestNotice;
         return window;
     }

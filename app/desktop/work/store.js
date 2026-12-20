@@ -41,33 +41,7 @@ function localDeviceName(onChange) {
   return () => name
 }
 
-const commands = new Map([
-  ['snapshot', []], ['loadModels', []], ['refreshModels', []], ['history', ['threadId', 'before']],
-  ['historyIndex', ['threadId', 'before']],
-  ['stepOutput', ['threadId', 'messageId']], ['agentThread', ['threadId', 'messageId']],
-  ['openProject', ['path']], ['removeProject', ['projectId']],
-  ['openScratch', []], ['pinProject', ['projectId', 'pinned']],
-  ['loadRefs', ['projectId']],
-  ['providerSettings', ['input']],
-  ['issues', ['input']],
-  ['threadDetails', ['threadId', 'projectId', 'workspaceId', 'input']],
-  ['listWorktrees', []], ['cleanWorktrees', ['worktreeIds']],
-  ['setWorkspace', ['threadId','projectId','envMode','branch','isRemote','startFromOrigin','previousThreadId']],
-  ['switchBranch', ['threadId','projectId','branch','isRemote','create']],
-  ['forkThread', ['threadId', 'messageId']],
-  ['renameThread', ['threadId', 'title']],
-  ['markRead', ['threadId', 'turnId']],
-  ['createThread', ['projectId', 'provider']], ['deleteThread', ['threadId']], ['setSettled', ['threadId', 'settled']],
-  ['saveSessionDraft', ['threadId', 'projectId', 'provider', 'draft']],
-  ['moveSessionDraft', ['threadId', 'projectId', 'targetProjectId']],
-  ['saveDraft', ['threadId', 'draft']], ['startTurn', ['threadId', 'inputId', 'draft']],
-  ['retryTurn', ['threadId', 'turnId']],
-  ['setFollowUpMode', ['mode']], ['followUp', ['threadId', 'turnId', 'inputId', 'draft', 'mode']],
-  ['manageFollowUp', ['threadId', 'turnId', 'inputId', 'action']],
-  ['stopBackground', ['threadId', 'turnId']], ['cancel', ['threadId', 'turnId']], ['answer', ['threadId', 'turnId', 'approvalId', 'optionId']],
-  ['answerQuestions', ['threadId', 'turnId', 'approvalId', 'answers']],
-  ['setNotice', ['level']],
-])
+import { commands } from './commands.js'
 const identifier = value => typeof value === 'string' && value.length <= limits.maxRequestIdChars && /^[A-Za-z0-9_.:-]+$/.test(value)
 const size = value => Buffer.byteLength(JSON.stringify(value))
 const disabled = {
@@ -120,7 +94,7 @@ function validate(request) {
   }
 }
 
-export function openWorkspace({ directory, protectedRoots, runner = disabled, details, detailsEnabled, issuesEnabled = () => false, allowTextGeneration = true }) {
+export function openWorkspace({ directory, protectedRoots, runner = disabled, details, detailsEnabled, issuesEnabled = () => false, providerDrivers, allowTextGeneration = true }) {
   const database = openDatabase(directory)
   const { db, transaction } = database
   installHistoryViews(db)
@@ -154,7 +128,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       }
     } catch { /* Losing a bubble must never affect execution. */ }
   }
-  const settings = runner.configure && providerSettings({ ...database, directory }, runner)
+  const settings = runner.configure && providerSettings({ ...database, directory }, runner, providerDrivers)
   const inspect = (id, projectId) => settings ? settings.inspect(id, projectId) : runner.inspect(id)
   const generators = settings && allowTextGeneration ? textGeneration({ ...database, directory, runner, inspect, push }) : null
   const workspaces = checkouts({ ...database, directory, policy, scratch, available, push, runner, generators })
@@ -601,10 +575,10 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       // Cancel discovery and ongoing turns together within the native quit timeout.
       const stopping = turns.shutdown()
       generators?.close()
-      panel?.close()
+      const closingPanel = panel?.close()
       try { await runner.close?.() }
       finally {
-        await Promise.allSettled([stopping, workspaces.close()])
+        await Promise.allSettled([stopping, closingPanel, workspaces.close()])
         database.close()
       }
     },

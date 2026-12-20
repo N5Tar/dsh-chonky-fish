@@ -6,7 +6,7 @@ import { DESKTOP } from '../../core/contracts/spec.js'
 
 export function buildWorkVisual(directory) {
   const output = join(directory, DESKTOP.files.workVisual)
-  const theme = readFileSync(new URL('./work/markdown/' + DESKTOP.files.visualTheme, import.meta.url), 'utf8')
+  const theme = readFileSync(new URL('../desktop/ui/work/markdown/' + DESKTOP.files.visualTheme, import.meta.url), 'utf8')
   const preview = DESKTOP.work.visualPreview
   const settings = {
     MAX_BYTES: DESKTOP.work.visualMaxBytes,

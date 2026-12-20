@@ -1,10 +1,11 @@
+import { sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { locked, reject, WorkError } from './database.js'
 import { managedWorktrees, removeWorktree } from './git-worktrees.js'
 
 const stale = '工作树或关联会话已变化，请刷新后重新选择。'
-const within = (path, parent) => path === parent || path.startsWith(parent + '/')
+const within = (path, parent) => path === parent || path.startsWith(parent + sep)
 const eligible = status => status === 'clean' || status === 'linked'
 
 // The renderer can only select opaque IDs from the latest inspection. Paths,
@@ -34,7 +35,7 @@ export function worktreeManager({ db, transaction, root, available, bind, checkF
       (!owner && rows.some(row => row.active && !row.path && row.mode === 'worktree' && row.projectId === project.id))) status = 'running'
     else if (tree.locked) status = 'locked'
     else if (!tree.branch) status = 'detached'
-    else if (threadCount > 1 || rows.some(row => row.path && row.path.startsWith(tree.path + '/'))) status = 'shared'
+    else if (threadCount > 1 || rows.some(row => row.path && row.path.startsWith(tree.path + sep))) status = 'shared'
     else if (owner && (owner.cleaned || owner.branch !== tree.branch || owner.projectId !== project.id ||
       owner.device !== target.device || owner.inode !== target.inode)) status = 'changed'
     else if (owner && (!owner.turnId || owner.hasDraft)) status = 'draft'

@@ -1,7 +1,7 @@
 import { draftSummary } from './algorithms/composer.js'
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { locked, now, reject, WorkError } from './database.js'
 import { bindProject, checkDestinationPath, projectsOverlap } from './project.js'
@@ -14,7 +14,7 @@ const pendingTree = row => row?.mode === 'worktree' && !row.path
 const directoryOf = (project, row) => row?.path
   ? { ...project, name: basename(row.path), path: row.path, device: row.device, inode: row.inode }
   : project
-const inside = (path, root) => path === root || path.startsWith(root + '/')
+const inside = (path, root) => path === root || path.startsWith(root + sep)
 
 // Sessions can share a checkout. Only operations that replace or remove files need it idle.
 export function checkouts({ db, transaction, directory, policy, scratch, available, push, runner, generators }) {

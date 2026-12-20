@@ -1,5 +1,5 @@
-import { childHref } from '../../macos/work/algorithms/preview-content.js'
-import { copyText } from '../../macos/work/markdown/actions.js'
+import { installAutomation } from './browser-automation.js'
+import { copyText } from '../../desktop/ui/work/markdown/actions.js'
 
 const menuLabels = {
   browser: '浏览器', terminal: '终端', files: '文件', keep: '保持打开', copy: '复制路径',
@@ -70,98 +70,55 @@ function relativePath(root, href) {
   return relative
 }
 
-// Use the project's existing filtered listing, not a system file picker with
-// broader access. Choosing a directory is supported by the same preview pane.
-function chooseFile(project, list) {
-  return new Promise(resolve => {
-    const dialog = element('dialog', 'win-inspector-picker')
-    dialog.setAttribute('aria-label', '选择项目文件或文件夹')
-    const header = element('div', 'win-picker-header')
-    const title = element('strong', 'truncate')
-    const rows = element('div', 'file-tree')
-    const footer = element('div', 'win-picker-footer')
-    const up = element('button', 'cf-btn is-ghost is-sm', '上一级')
-    const cancel = element('button', 'cf-btn is-ghost is-sm', '取消')
-    const select = element('button', 'cf-btn is-sm', '选择当前文件夹')
-    cancel.onclick = () => dialog.close()
-    header.append(up, title)
-    footer.append(cancel, select)
-    dialog.append(header, rows, footer)
-    dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue) }
-    document.body.append(dialog)
-    dialog.showModal()
-    async function browse(path) {
-      const href = childHref(path, '')
-      title.textContent = title.title = nativePath(path)
-      up.disabled = select.disabled = true
-      rows.replaceChildren(element('div', 'tree-note', '读取中…'))
-      try {
-        const { entries } = await list(href)
-        if (!dialog.open) return
-        rows.replaceChildren()
-        for (const { name, directory } of entries) {
-          const row = element('div', 'file-tree-row')
-          const button = element('button', 'truncate', name)
-          button.title = name
-          button.onclick = () => directory ? browse(path + '/' + name) : dialog.close(childHref(path, name))
-          if (directory) button.classList.add('win-picker-folder')
-          row.append(button)
-          rows.append(row)
-        }
-        if (!entries.length) rows.append(element('div', 'tree-note', '空文件夹'))
-        rows.scrollTop = 0
-        select.disabled = false
-        select.onclick = () => dialog.close(href)
-      } catch (error) {
-        rows.replaceChildren(element('div', 'tree-note', error.message))
-      }
-      up.disabled = path === project.path
-      up.onclick = () => browse(path.slice(0, path.lastIndexOf('/')))
-    }
-    browse(project.path)
-  })
-}
-
 function fileHandler(request, getState) {
   function current() {
     // The original work page updates this with workspacePath(project, thread)
     // before mounting a new inspector. Never infer a project from a link.
     const cwd = document.getElementById('directory')?.title
-    const project = getState()?.projects?.find(item => item.path === cwd)
-    if (!project || project.unavailable || project.scratch) throw denied()
-    return project
+    const state = getState()
+    const project = state?.projects?.find(item => !item.scratch && !item.unavailable && item.path === cwd)
+    if (project) return project
+    const thread = state?.threads?.find(t => t.worktreePath === cwd && !t.worktreeUnavailable && !t.worktreeCleaned)
+    if (!thread) throw denied()
+    return { path:cwd, id:thread.id }
   }
-  return async function postMessage({ action, href }) {
-    const project = current()
-    const projectId = project.id
-    const list = async url => {
-      if (current().id !== projectId) throw denied()
-      const { entries } = await request('listFiles', { projectId, path: relativePath(project.path, url) })
-      if (current().id !== projectId) throw denied()
-      return { kind: 'directory', entries }
-    }
+  return async function postMessage({ action, href, page = 1 }) {
+    const local = async input => (await request('local', { input })).data
     if (action === 'chooseFile') {
-      const chosen = await chooseFile(project, list)
-      return current().id === projectId ? chosen : ''
+      const mode = await showInspectorMenu({ items:['file','folder'], x:window.innerWidth - 200, y:90 }, {file:'打开文件',folder:'打开文件夹'})
+      return mode ? local({action:'choose',folder:mode === 'folder'}) : ''
     }
-    if (action === 'list') return list(href)
-    if (action !== 'read') throw denied()
-    const path = relativePath(project.path, href)
-    if (!path || new URL(href).pathname.endsWith('/')) return list(href)
-    try {
-      const { text } = await request('readFile', { projectId, path })
-      if (current().id !== projectId) throw denied()
-      return { kind: 'text', text }
-    } catch (error) {
-      // Links to directories can omit the trailing slash.
-      return list(href).catch(() => { throw error })
+    if (!['list','read'].includes(action)) throw denied()
+    const preview = async () => {
+      const project = current()
+      const projectId = project.id
+      const list = async url => {
+        if (current().id !== projectId) throw denied()
+        const { entries } = await request('listFiles', { projectId, path: relativePath(project.path, url) })
+        if (current().id !== projectId) throw denied()
+        return { kind: 'directory', entries }
+      }
+      if (action === 'list') return list(href)
+      if (action !== 'read') throw denied()
+      const path = relativePath(project.path, href)
+      if (!path || new URL(href).pathname.endsWith('/')) return list(href)
+      try {
+        const { text, kind, data } = await request('readFile', { projectId, path })
+        if (current().id !== projectId) throw denied()
+        if (kind === 'document') return local({action:'document',data,page})
+        return kind ? { kind, data } : { kind: 'text', text }
+      } catch (error) {
+        // Links to directories can omit the trailing slash.
+        return list(href).catch(() => { throw error })
+      }
     }
+    return preview().catch(() => local({action:'selected',href,page}))
   }
 }
 
 const sources = '#messages,#agentFeed,#changes,#approvals,#issuePage .issue-note .chat-markdown,dialog.issue-dialog .chat-markdown'
 
-function installLinks(files, browser) {
+function installLinks(files, browser, request) {
   document.addEventListener('click', event => {
     const link = event.target.closest?.('a[href],button[data-preview-href],button[data-external-href],code[data-win-preview]')
     if (!link || link.target || link.hasAttribute('download')) return
@@ -173,12 +130,8 @@ function installLinks(files, browser) {
     event.preventDefault()
     if (!event.isTrusted || event.button !== 0 || !(file ? files : browser)) return
     if (external) {
-      // No shell execution or unrestricted external navigation from WebView2.
-      const value = file ? nativePath(decodeURIComponent(new URL(href).pathname)) : href
-      copyText(value).then(ok => {
-        link.title = ok ? '已复制' : '复制失败'
-        setTimeout(() => { link.title = file ? '复制文件路径' : '复制网页地址' }, 1200)
-      })
+      request('local', { input: file ? { action:'reveal', href } : { action:'external', url:href } })
+        .catch(error => { link.title = error.message })
     } else window.openWorkPreview?.(href, Number(link.dataset.line) || 0)
   }, true)
   if (!files) return
@@ -262,7 +215,7 @@ function installShortcuts() {
   })
 }
 
-export function createInspectorAdapter({ request: send, getState, grants }) {
+export function createInspectorAdapter({ request: send, getState, grants, webview }) {
   async function request(type, fields) {
     const reply = await send(type, fields)
     if (reply.ok === false) throw new Error(reply.error || '无法完成此操作。')
@@ -270,7 +223,7 @@ export function createInspectorAdapter({ request: send, getState, grants }) {
   }
   const files = grants.includes('work.files')
   const browser = grants.includes('work.browser')
-  installLinks(files, browser)
+  installLinks(files, browser, request)
   if (files || browser) installShortcuts()
   const handlers = {
     workTabMenu: { async postMessage(body) {
@@ -279,8 +232,17 @@ export function createInspectorAdapter({ request: send, getState, grants }) {
       return choice
     } },
   }
-  if (files) handlers.workFiles = { postMessage: fileHandler(request, getState) }
-  if (browser) handlers.workBrowser = { async postMessage({ action, tab, url, x, y, width, height, viewportWidth, viewportHeight }) {
+  if (files) {
+    const postMessage = fileHandler(request, getState)
+    handlers.workFiles = { postMessage, async thumbnail(href) {
+      const result = await postMessage({action:'read', href})
+      if (result.kind !== 'image') throw denied()
+      return result.data
+    } }
+  }
+  if (browser && grants.includes('work.browser.automation')) {
+    handlers.workBrowser = handlers.workAutomation = installAutomation(request, webview)
+  } else if (browser) handlers.workBrowser = { async postMessage({ action, tab, url, x, y, width, height, viewportWidth, viewportHeight }) {
     switch (action) {
       case 'show': return request('browser', { action, tab, url, x, y, width, height, viewportWidth, viewportHeight })
       case 'navigate': return request('browser', { action, tab, url })

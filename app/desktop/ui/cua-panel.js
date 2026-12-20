@@ -114,6 +114,7 @@ export function mountCuaPanel(root, request) {
       state.binary = res.binary || null
       state.doctor = res.doctor || null
       state.toolGroups = Array.isArray(res.toolGroups) ? res.toolGroups : []
+      state.windows = res.windows === true
       state.installCommand = res.installCommand || ''
       state.workActive = Boolean(res.workActive)
       state.companionActive = Boolean(res.companionActive)
@@ -149,7 +150,7 @@ export function mountCuaPanel(root, request) {
         state.error = res?.error || '无法启动权限授权引导'
         return
       }
-      state.notice = '已唤醒 CuaDriver.app 权限引导，授权完成后请点击「重新检测」'
+      state.notice = state.windows ? '已启动权限引导，请在完成后重新检测。' : '已唤醒 CuaDriver.app 权限引导，授权完成后请点击「重新检测」'
     })
   }
 
@@ -170,11 +171,11 @@ export function mountCuaPanel(root, request) {
     if (!cmd) return
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(cmd).then(
-        () => showStatus('已复制安装命令到剪贴板，请在终端执行'),
-        () => showStatus('复制失败，请手动选中命令复制', true),
+        () => showStatus(state.windows ? '已复制官方安装脚本地址' : '已复制安装命令到剪贴板，请在终端执行'),
+        () => showStatus(state.windows ? '复制失败，请手动复制地址' : '复制失败，请手动选中命令复制', true),
       )
     } else {
-      showStatus('当前环境不支持自动复制，请手动复制上方命令')
+      showStatus(state.windows ? '当前环境不支持自动复制，请手动复制地址' : '当前环境不支持自动复制，请手动复制上方命令')
     }
   }
 
@@ -188,7 +189,7 @@ export function mountCuaPanel(root, request) {
 
     const items = [
       ['cua-driver CLI', version, cliTone],
-      ['CuaDriver.app', daemonLabel, daemonTone],
+      [state.windows ? 'Cua 驱动' : 'CuaDriver.app', daemonLabel, daemonTone],
       ['辅助功能', axLabel, axTone],
       ['录屏权限', srLabel, srTone],
     ]
@@ -288,7 +289,7 @@ export function mountCuaPanel(root, request) {
         el('h1', { text: '桌面操控（Cua）' }),
         el('p', {
           class: 'cua-sub',
-          text: '通过本机签名守护进程 CuaDriver.app 与 macOS 无障碍树安全操控桌面应用，默认后台投递不抢光标。',
+          text: state.windows ? '通过本机 Cua 驱动操控 Windows 桌面。请仅向可信的智能体授权。' : '通过本机签名守护进程 CuaDriver.app 与 macOS 无障碍树安全操控桌面应用，默认后台投递不抢光标。',
         }),
       ]),
       el('span', {
@@ -319,7 +320,7 @@ export function mountCuaPanel(root, request) {
           el('h2', { text: '本机驱动与权限状态' }),
           el('p', {
             class: 'cua-sub',
-            text: state.binary?.path ? `当前路径：${state.binary.path}` : '未检测到本机 cua-driver，请按下方命令安装。',
+            text: state.binary?.path ? `当前路径：${state.binary.path}` : state.windows ? '未检测到本机 cua-driver.exe。安装后请重新检测，或指定驱动路径。' : '未检测到本机 cua-driver，请按下方命令安装。',
           }),
         ]),
         el('div', { class: 'cua-actions' }, [
@@ -345,11 +346,11 @@ export function mountCuaPanel(root, request) {
     if (state.installCommand) {
       driverCard.append(el('div', { class: 'cua-install' }, [
         el('div', { class: 'cua-install-head' }, [
-          el('span', { text: installed ? '官方安装 / 更新命令' : '官方安装命令（需在终端运行，大肥鱼不静默安装）' }),
+          el('span', { text: state.windows ? '官方安装脚本地址' : installed ? '官方安装 / 更新命令' : '官方安装命令（需在终端运行，大肥鱼不静默安装）' }),
           el('button', {
             type: 'button',
             class: 'cf-btn is-ghost is-sm',
-            text: '复制命令',
+            text: state.windows ? '复制地址' : '复制命令',
             onClick: copyInstallCommand,
           }),
         ]),
@@ -424,7 +425,7 @@ export function mountCuaPanel(root, request) {
       const pathInput = el('input', {
         type: 'text',
         class: 'cua-input',
-        placeholder: '留空自动探测（如 /opt/homebrew/bin/cua-driver）',
+        placeholder: state.windows ? '留空自动探测，或填写 cua-driver.exe 的完整路径' : '留空自动探测（如 /opt/homebrew/bin/cua-driver）',
         value: state.config.binaryPath || '',
         disabled: state.readOnly || Boolean(state.busyAction),
         'aria-label': '自定义 cua-driver 路径',

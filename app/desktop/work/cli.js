@@ -6,7 +6,7 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { drivers } from './drivers.js'
 import { promisify } from 'node:util'
 import { DESKTOP } from '../../../core/contracts/spec.js'
-import { windowsCodex, verifyWindowsCodex, verifyWindowsCodexAsync } from '../../shared/platform/windows-work-security.js'
+import { windowsExecutable, verifyWindowsExecutable, verifyWindowsExecutableAsync } from '../../shared/platform/windows-work-security.js'
 
 const { files, work } = DESKTOP
 const cache = new Map()
@@ -68,12 +68,12 @@ function cursorExecutable(home, binaryPath) {
 
 function invocation(provider, path, args) {
   if (provider === 'dsh') return [process.execPath, [path, ...args]]
-  if (provider === 'cursor') return [path, ['--disable-sigusr1', '--use-system-ca', join(dirname(path), files.cursorEntry), ...args]]
+  if (provider === 'cursor' && (process.platform !== 'win32' || path.toLowerCase().endsWith('\\' + DESKTOP.windows.workTools.cursorRuntime))) return [path, ['--disable-sigusr1', '--use-system-ca', join(dirname(path), files.cursorEntry), ...args]]
   return [path, args]
 }
 
 function executable(provider, binaryPath) {
-  if (process.platform === 'win32') return windowsCodex(provider, binaryPath)
+  if (process.platform === 'win32') return windowsExecutable(provider, binaryPath)
   if (process.platform !== 'darwin' || !Object.hasOwn(drivers, provider)) throw new Error()
   const home = realpathSync(homedir())
   if (provider === 'cursor') return cursorExecutable(home, binaryPath)
@@ -100,7 +100,7 @@ function requirements(path, provider) {
 }
 
 function verify(path, provider) {
-  if (process.platform === 'win32') return verifyWindowsCodex(path)
+  if (process.platform === 'win32') return verifyWindowsExecutable(provider, path)
   const check = spawnSync('/usr/bin/codesign', requirements(path, provider),
     { cwd: '/', env: {}, timeout: work.signatureTimeoutMs, stdio: 'ignore' })
   if (check.status !== 0) throw new Error()
@@ -111,7 +111,7 @@ const cacheKey = (provider, binaryPath) => binaryPath ? provider + ':' + binaryP
 function verifiedPath(provider, binaryPath) {
   const { path, key } = executable(provider, binaryPath)
   if (cache.get(cacheKey(provider, binaryPath)) !== key) {
-    if (provider !== 'dsh') verify(path, provider)
+    if (process.platform === 'win32' || provider !== 'dsh') verify(path, provider)
     if (executable(provider, binaryPath).key !== key) throw new Error()
     cache.set(cacheKey(provider, binaryPath), key)
   }
@@ -140,7 +140,7 @@ export function createInstallationMonitor() {
 
   async function check(provider, binaryPath, { path, key }) {
     try {
-      if (process.platform === 'win32') await verifyWindowsCodexAsync(path, signal)
+      if (process.platform === 'win32') await verifyWindowsExecutableAsync(provider, path, signal)
       else if (provider !== 'dsh') await promisify(execFile)('/usr/bin/codesign', requirements(path, provider), {
         cwd: '/', env: {}, timeout: work.signatureTimeoutMs, signal, killSignal: 'SIGKILL',
       })
@@ -204,7 +204,6 @@ function environment(provider, runtime) {
 }
 
 export async function providerCommand(provider, runtime, operation, signal) {
-  if (process.platform === 'win32') throw new Error()
   const args = { version: ['--version'], login: ['login'], logout: ['logout'], update: ['update'],
     status: provider === 'agy' ? ['login', '--status'] : ['login', 'status'] }
   if (provider === 'dsh' && operation !== 'version') throw new Error()
@@ -216,7 +215,7 @@ export async function providerCommand(provider, runtime, operation, signal) {
   const env = environment(provider, runtime)
   if (provider === 'agy' && operation !== 'update') env.AGY_CLI_DISABLE_AUTO_UPDATE = 'true'
   const [binary, argv] = invocation(provider, path, args[operation])
-  const result = await promisify(execFile)(binary, argv, { signal, cwd: '/', env,
+  const result = await promisify(execFile)(binary, argv, { signal, cwd: '/', env, windowsHide: true,
     killSignal: 'SIGKILL', maxBuffer: work.maxFrameBytes, timeout: work.providerSettings.authMs })
   if (operation === 'usage' || operation === 'models' || (provider === 'cursor' && operation === 'status')) return result.stdout
   return result.stdout + '\n' + result.stderr
@@ -228,7 +227,7 @@ export async function agyModelOutput(signal, runtime) {
   signal?.throwIfAborted()
   const { stdout } = await promisify(execFile)(verifiedPath('agy', runtime?.binaryPath), ['models'], {
     cwd: '/', env: { ...environment('agy', runtime), AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
-    signal, killSignal: 'SIGKILL',
+    signal, windowsHide: true, killSignal: 'SIGKILL',
     maxBuffer: work.maxFrameBytes, encoding: 'utf8',
   })
   return stdout
@@ -237,7 +236,6 @@ export async function agyModelOutput(signal, runtime) {
 // Text generation is separate from a full-access work turn. Pin every
 // capability probe and the final invocation to the same signed installation.
 export async function codexBranchNameOutput({ cwd, model, prompt, schema, output, signal, runtime, source }) {
-  if (process.platform === 'win32') throw new Error()
   if (!isAbsolute(cwd)) throw new Error()
   signal.throwIfAborted()
   const target = executable('codex', runtime?.binaryPath)
@@ -247,7 +245,7 @@ export async function codexBranchNameOutput({ cwd, model, prompt, schema, output
     signal.throwIfAborted()
     if (path !== target.path || executable('codex', runtime?.binaryPath).key !== target.key) throw new Error()
     return new Promise((resolve, reject) => {
-      const child = execFile(path, args, { cwd, env, signal, killSignal: 'SIGKILL',
+      const child = execFile(path, args, { cwd, env, signal, windowsHide: true, killSignal: 'SIGKILL',
         timeout: input ? work.branchNameTimeoutMs : work.branchListTimeoutMs,
         maxBuffer: work.maxFrameBytes, encoding: 'utf8' },
         (error, stdout) => error ? reject(new Error()) : resolve(stdout))
@@ -300,16 +298,6 @@ export function launchAgyText(cwd, signal, runtime) {
 }
 
 export function launchCli(provider, cwd, signal, tools, runtime) {
-  if (process.platform === 'win32') {
-    if (provider !== 'codex' || runtime?.windowsReadOnly !== true || runtime.args || runtime.env ||
-        runtime.homePath || runtime.binaryPath || Object.keys(tools || {}).length) throw new Error()
-    const overrides = ['sandbox_mode="read-only"', 'approval_policy="never"', 'web_search="disabled"',
-      'features.apps=false', 'features.plugins=false', 'features.connectors=false', 'features.hooks=false',
-      'features.codex_hooks=false', 'features.multi_agent=false', 'features.multi_agent_v2=false']
-    return spawnCli(provider, cwd, signal, undefined, undefined, [
-      ...drivers.codex.launch.args, ...overrides.flatMap(setting => ['--config', setting]),
-    ])
-  }
   return spawnCli(provider, cwd, signal, tools, runtime, [...drivers[provider].launch.args, ...(runtime?.args ?? [])])
 }
 
@@ -322,6 +310,7 @@ function spawnCli(provider, cwd, signal, tools, runtime, args) {
     'CHONKYFISH_WORK_THREAD', 'CHONKYFISH_WAIT', 'CHONKYFISH_WAIT_SOCKET', 'CHONKYFISH_ISSUE', 'CHONKYFISH_ISSUE_SOCKET']) {
     if (tools?.[key]) env[key] = tools[key]
   }
+  if (process.platform === 'win32' && tools) env.CHONKYFISH_NODE = process.execPath
   const [binary, argv] = invocation(provider, path, provider === 'dsh' ? drivers.dsh.launch.args : args)
   const child = spawn(binary, argv, { cwd, env, stdio: 'pipe', ...(process.platform === 'win32' && { windowsHide: true }) })
   const exited = new Promise(resolve => {

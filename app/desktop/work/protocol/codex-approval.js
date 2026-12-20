@@ -161,7 +161,7 @@ export function handleCodexApproval(rpc, msg, matches) {
   // must leave the user's decision unset.
   const denied = computer ? { action: 'cancel' } : fallback
   rpc.handle(msg, { result: denied }, async () => {
-    if (rpc.options.windowsReadOnly || !matches || !isRecord(p) || !isToken(p.threadId)) return denied
+    if (!matches || !isRecord(p) || !isToken(p.threadId)) return denied
     if (computer) return rpc.options.canApprove?.() === false ? denied : computerAccess(p) ?? denied
     if (!rpc.options.approve) return denied
     if (describe !== mcp && (!isToken(p.itemId) || !isToken(p.turnId))) return denied

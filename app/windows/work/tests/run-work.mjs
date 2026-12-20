@@ -13,15 +13,13 @@ import { fileURLToPath } from 'node:url'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { createPluginHost } from '../../../desktop/plugin-host.js'
 import { launchCli } from '../../../desktop/work/cli.js'
-import { threadParams, codex } from '../../../desktop/work/protocol/codex.js'
+import { workRunner } from '../../../desktop/work/runner.js'
 import { promptBlocks } from '../../../desktop/work/protocol/attachments.js'
-import { issueBudget, issueSnapshot } from '../issues.js'
-import { handleCodexApproval } from '../../../desktop/work/protocol/codex-approval.js'
-import { windowsRunner, windowsWorkspace, windowsWorkPlugins } from '../../../desktop/work/windows-session.js'
+import { windowsWorkspace, windowsWorkPlugins } from '../session.js'
 import { openWorkspace } from '../../../desktop/work/store.js'
 import { encodeDraft } from '../../../desktop/work/algorithms/composer.js'
 import { defaults } from '../../../desktop/work/algorithms/provider-settings.js'
-import { createWorkspace } from '../../../macos/work/workspace.js'
+import { createWorkspace } from '../../../desktop/ui/work/workspace.js'
 import { requireWindowsPrivateDirectory, requireWindowsPrivateFile, windowsCodex } from '../../../shared/platform/windows-work-security.js'
 import { windowsPlugins } from '../../host/plugins.js'
 
@@ -76,7 +74,7 @@ test('private Windows directory protects children and fails closed for junctions
     assert.throws(() => requireWindowsPrivateDirectory(junction))
     assert.throws(() => requireWindowsPrivateDirectory(join(junction, 'child'), { create: true }))
     assert.throws(() => windowsCodex('codex', key))
-    assert.throws(() => launchCli('codex', root, null, {}, { windowsReadOnly: true, args: ['--force'] }))
+    assert.throws(() => launchCli('codex', root, null, {}, { binaryPath: key }))
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
@@ -120,31 +118,63 @@ test('window and persisted grants, stdio, project, draft, history, revoke and pr
     mkdirSync(path)
     const definitions = windowsPlugins.filter(plugin => workIds.includes(plugin.id))
       .map(plugin => ({ ...plugin, start() {} }))
-    const parent = createPluginHost({ definitions, directory: dir })
+    let parent = createPluginHost({ definitions, directory: dir })
+    await parent.start({})
+    assert(parent.catalog.active.includes('work.codex'))
+    assert(parent.catalog.active.includes('work.browser.automation'))
+    // An explicit opt-out must survive both restart and a workbench toggle.
+    for (const [id, enabled] of [['work.codex', false], ['work.browser.automation', false], ['work.workspace', false], ['work.workspace', true]]) {
+      parent.setEnabled({ id, enabled, revision: parent.catalog.revision })
+    }
+    await parent.close()
+    parent = createPluginHost({ definitions, directory: dir })
     await parent.start({})
     assert(!parent.catalog.active.includes('work.codex'))
+    assert(!parent.catalog.active.includes('work.browser.automation'))
+    assert(parent.catalog.active.includes('work.browser'))
     const failed = spawnSync(process.execPath, [host], {
       env: { ...env(temp, data), CHONKYFISH_WORK_PLUGINS: 'work.workspace' },
       input: '{"type":"snapshot","requestId":"none"}\n', encoding: 'utf8', timeout: 12000,
     })
     assert.equal(failed.status, 1)
     assert.equal(failed.stdout, '')
+    parent.setEnabled({ revision: parent.catalog.revision, id:'work.details', enabled:false })
     worker = start(temp, data)
     const initial = (await worker.send('snapshot')).state
     assert.equal(initial.supportsWorktrees, false)
     assert.equal(initial.noticeEnabled, false)
     assert.equal(initial.noticeLevel, 'off')
     assert.equal(initial.providers.codex.available, false)
-    assert.match(initial.providers.codex.reason, /插件管理/)
+    assert.match(initial.providers.codex.reason, /插件/)
     assert.equal(initial.providerSettings, true)
-    assert.equal(initial.textGeneration, undefined)
+    assert.equal(initial.textGeneration.cleanup, false)
+    assert.equal(initial.usage, true)
+    const settings = input => worker.send('providerSettings', { input })
+    const { data: textSettings } = await settings({ action: 'textGenerators', op: 'read' })
+    assert.deepEqual(textSettings.generators, [])
+    assert.equal((await settings({ action: 'interval', seconds: 300 })).state.providerRefreshSeconds, 300)
+    assert.equal((await settings({ action: 'interval', seconds: 0 })).state.providerRefreshSeconds, 0)
+    const id = 'codex.second'
+    const config2 = { ...defaults(id), name: '第二个实例', usageAccess: true }
+    const added = await settings({ action: 'add', id, config: config2 })
+    assert.equal(added.state.providers[id].name, config2.name)
+    assert(!added.data.find(row => row.id === id).fixedRuntime)
+    const usage = await settings({ action: 'usage', mode: 'index', days: DESKTOP.work.usage.periods[0] })
+    assert.deepEqual(usage.data.providers.map(p => p.id).sort(), [...Object.keys(initial.providers), id].sort())
+    assert.equal(usage.data.providers.find(p => p.id === id).access, true)
+    assert.equal(usage.data.providers.find(p => p.id === id).plugin, false)
+    await settings({ action: 'delete', id })
+    for (const id of ['unknown.other', 'codex..invalid']) {
+      await worker.send('providerSettings', { input: { action: 'add', id, config: defaults(id) } }, false)
+    }
     assert.deepEqual(initial.issues, [])
-    assert.deepEqual(Object.keys(initial.providers), ['codex'])
-    assert.deepEqual((await worker.send('providerSettings', { input: { action: 'read' } })).data.map(row => row.id), ['codex'])
+    const expected = ['agy','codex','cursor','dsh','grok']
+    assert.deepEqual(Object.keys(initial.providers).sort(), expected)
+    assert.deepEqual((await worker.send('providerSettings', { input: { action: 'read' } })).data.map(row => row.id).sort(), expected)
     for (const action of ['login', 'add', 'textGenerators', 'usage', 'update']) {
       await worker.send('providerSettings', { input: { action, id: 'codex' } }, false)
     }
-    for (const setup of [{ binaryPath: 'other' }, { launchArgs: '--force' }, { environment: [{ name: 'KEY', value: 'secret' }] }]) {
+    for (const setup of [{ binaryPath: 'other' }, { launchArgs: '"unfinished' }, { environment: [{ name: 'SYSTEMROOT', value: 'secret' }] }]) {
       await worker.send('providerSettings', { input: { action: 'save', id: 'codex', config: { ...defaults('codex'), ...setup } } }, false)
     }
     const config = { ...defaults('codex'), favorites: ['local'], customModels: [{ id: 'local', name: '测试模型' }] }
@@ -177,7 +207,13 @@ test('window and persisted grants, stdio, project, draft, history, revoke and pr
     assert.deepEqual(list.entries, [{ name: '子 目录', directory: true }, { name: 'binary.txt', directory: false }])
     const file = await worker.send('readFile', { projectId, path: '子 目录/说明.md' })
     assert.equal(file.text, '示例文本\n<script>test</script>')
-    for (const value of ['.env', 'credentials.json', 'hidden.txt', 'large.txt', 'binary.txt', 'linked.txt',
+    const image = readFileSync(new URL('../../../desktop/ui/work/agy.png', import.meta.url))
+    writeFileSync(join(path, '照片.png'), image)
+    writeFileSync(join(path, '伪造.jpg'), image)
+    const picture = await worker.send('readFile', { projectId, path: '照片.png' })
+    assert.equal(picture.kind, 'image')
+    assert.equal(picture.data, 'data:image/png;base64,' + image.toString('base64'))
+    for (const value of ['伪造.jpg', '.env', 'credentials.json', 'hidden.txt', 'large.txt', 'binary.txt', 'linked.txt',
       'junction/outside.txt', 'x:alternate', '../outside.txt', 'x//y.txt', 'x\\y.txt', join(data, 'outside.txt')]) {
       const refusal = await worker.send('readFile', { projectId, path: value }, false)
       assert(!JSON.stringify(refusal).includes(value))
@@ -201,8 +237,21 @@ test('window and persisted grants, stdio, project, draft, history, revoke and pr
     assert(!noNotice.error.includes(draft) && !noNotice.error.includes(path))
     await worker.send('saveDraft', { threadId, draft: 'bad\x1efish-files:[]' }, false)
     await worker.send('startTurn', { threadId, draft, inputId: randomUUID() }, false)
-    await worker.send('createThread', { projectId, provider: 'agy' }, false)
-    await worker.send('saveDraft', { threadId, draft: encodeDraft('附件', [{ path, kind: 'folder' }]) }, false)
+    await worker.send('createThread', { projectId, provider: 'unregistered' }, false)
+    const skills = DESKTOP.files.workSkills
+    const label = 'test-' + randomUUID()
+    const folder = join(path, skills.roots[0], skills.directory, label)
+    mkdirSync(folder, { recursive: true })
+    const skill = join(folder, skills.entry)
+    writeFileSync(skill, 'example')
+    const query = { trigger: '$', query: label, projectId }
+    assert.deepEqual((await worker.send('suggestFiles', query)).data, [{ label, path: skill, kind: 'skill' }])
+    await worker.send('suggestFiles', { ...query, projectId: randomUUID() }, false)
+    const attached = encodeDraft('附件', [{ path, kind: 'folder' }])
+    await worker.send('saveDraft', { threadId, draft: attached })
+    await worker.send('saveDraft', { threadId, draft: encodeDraft('附件', [{ path: '/etc/file', kind: 'file' }]) }, false)
+    parent.setEnabled({ revision: parent.catalog.revision, id: 'work.attachments', enabled: false })
+    await worker.send('saveDraft', { threadId, draft: attached }, false)
     const issue = (await worker.send('issues', { threadId, input: { action: 'create', title: '本地议题' } })).data
     assert.deepEqual(issue.threadIds, [threadId])
     await worker.send('saveDraft', { threadId, draft: encodeDraft('引用', [], null, null, issue) })
@@ -222,6 +271,7 @@ test('window and persisted grants, stdio, project, draft, history, revoke and pr
     assert.equal(state.noticeLevel, 'off')
     assert.equal(state.providers.codex.models[0].id, 'local')
     assert.equal(state.details, true)
+    assert.equal(state.supportsWorktrees, true)
     assert.equal(state.issues[0].id, issue.id)
     parent.setEnabled({ revision: parent.catalog.revision, id: 'work.issues', enabled: false })
     await worker.send('issues', { input: { action: 'read', issueId: issue.id } }, false)
@@ -240,7 +290,7 @@ test('window and persisted grants, stdio, project, draft, history, revoke and pr
     const result = (await worker.send('threadDetails', details)).data
     if (trusted) assert.equal(result.git.branch, 'test-read-only')
     else assert.match(result.gitError, /Git for Windows/)
-    for (const action of ['read', 'git', 'run', 'imports', 'stopServer']) {
+    for (const action of ['read', 'git', 'run', 'stopServer']) {
       await worker.send('threadDetails', { ...details, input: { action } }, false)
     }
     await worker.send('threadDetails', { ...details, workspaceId: 'wrong' }, false)
@@ -260,12 +310,43 @@ test('window and persisted grants, stdio, project, draft, history, revoke and pr
   }
 })
 
+test('Windows passes Codex account actions and status through the desktop settings protocol', async t => {
+  const directory = base()
+  const runner = workRunner(directory, () => false, false)
+  // No real authentication, browser, user credentials or CLI update in this test.
+  let status = { plugin: true, available: true }
+  runner.status = id => id === 'codex' ? status : { plugin: false }
+  runner.manageProvider = (id, action) => {
+    assert.equal(id, 'codex')
+    status = { ...status, operation: action === 'cancel' ? undefined : action }
+  }
+  const store = openWorkspace({ directory, runner, protectedRoots: [], allowTextGeneration: false })
+  const host = windowsWorkspace(store, () => true)
+  t.after(async () => {
+    await host.close()
+    rmSync(directory, { recursive: true, force: true })
+  })
+  const send = input => host.handle({ requestId: randomUUID(), type: 'providerSettings', input })
+  for (const action of ['login', 'logout', 'update']) {
+    assert.equal((await send({ action, id: 'codex' })).data[0].operation, action)
+    assert.equal((await send({ action: 'cancel', id: 'codex' })).data[0].operation, undefined)
+  }
+  assert.equal((await send({ action: 'login', id: 'other' })).ok, false)
+  status = { plugin: true, available: true, authenticated: true, plan: 'ChatGPT', email: 'user@example.invalid',
+    version: '1.2.3', checkedAt: 100 }
+  const row = (await send({ action: 'read' })).data[0]
+  for (const key of Object.keys(status)) assert.equal(row[key], status[key])
+  assert(!JSON.stringify((await host.handle({ type: 'snapshot', requestId: randomUUID() })).state).includes(status.email))
+  status = { plugin: true, error: '检查失败', checkedAt: 200 }
+  assert.equal((await send({ action: 'read' })).data[0].error, status.error)
+})
+
 test('macOS workspace controller drives the Windows store through draft, follow-up, issues and fork', async t => {
   const temp = base()
   const directory = join(temp, 'data'), path = join(temp, '项目')
   mkdirSync(directory)
   mkdirSync(path)
-  const runner = windowsRunner(() => false, directory)
+  const runner = workRunner(directory, () => false, false)
   const calls = []
   // Only the CLI is simulated. Use real store transactions, request validation,
   // response projections and the unmodified macOS client state machine.
@@ -345,63 +426,16 @@ test('macOS workspace controller drives the Windows store through draft, follow-
   assert(await client.flush())
   await action('startTurn')
   const call = calls[1]
-  const options = { ...call, issueSnapshot: issueSnapshot(call) }
+  const options = { ...call, issueTool: true }
   const blocks = promptBlocks(call.text, 'codex', options)
   assert.equal(blocks[0].text, '看一下进展')
-  assert.match(blocks[1].text, /工作结果/)
-  assert.doesNotMatch(blocks[1].text, /仅供自己查看|CHONKYFISH_ISSUE/)
+  assert.match(blocks[1].text, /CHONKYFISH_ISSUE/)
+  assert.match(call.readIssue(issue.id).notes[0].text, /工作结果/)
+  assert.doesNotMatch(blocks[1].text, /仅供自己查看|工作结果/)
   assert.deepEqual(promptBlocks('普通追加', 'codex', options), [{ type: 'text', text: '普通追加' }])
-  assert.throws(() => options.issueSnapshot(issue.id + 1), /议题/)
+  assert.throws(() => call.readIssue(issue.id + 1))
   granted = false
   assert.throws(() => promptBlocks(call.text, 'codex', options), /停用/)
   call.finish('completed')
   await setImmediate()
-})
-
-test('issue references merge transport pages, charge the context budget and never truncate or read after revocation', () => {
-  const readIssue = (id, cursor) => ({ id, title: '示例', notes: [
-    { id: 2, text: cursor ? '末尾' : 'x'.repeat(DESKTOP.work.issues.toolPageChars), visuals: 'excluded' },
-  ], next: cursor ? undefined : '2:4000' })
-  const quoted = issueSnapshot({ canApprove: () => true, readIssue })(5)
-  const { notes } = JSON.parse(quoted.split('\n').at(-1))
-  assert.deepEqual(notes, [{ id: 2, text: 'x'.repeat(DESKTOP.work.issues.toolPageChars) + '末尾' }])
-  assert.equal(issueBudget(5, readIssue, 100), 0)
-  const budget = DESKTOP.work.handoff.tokenCap
-  assert.equal(issueBudget(5, readIssue, budget), budget - Buffer.byteLength(JSON.stringify({ type: 'text', text: quoted })))
-  let reads = 0
-  assert.throws(() => issueSnapshot({ canApprove: () => false, readIssue() { reads++ } })(5), /撤销/)
-  assert.equal(reads, 0)
-})
-
-test('Mac policy stays unchanged. Windows denies unsafe setup before passing any prompt', async () => {
-  assert.equal(threadParams({}).sandbox, 'danger-full-access')
-  for (const sessionId of [null, 'session']) {
-    const options = { sessionId, windowsReadOnly: true, cwd: process.cwd() }
-    assert.equal(threadParams(options).sandbox, 'read-only')
-    assert.equal(threadParams(options).approvalPolicy, 'never')
-    for (const unsafe of ['sandbox', 'mcp', 'network', 'revoke']) {
-      const requests = []
-      const rpc = {
-        options: { ...options, canApprove: () => unsafe !== 'revoke' }, notify() {},
-        async setup(method) {
-          requests.push(method)
-          if (method === 'initialize') return {}
-          if (method === 'mcpServerStatus/list') return { data: unsafe === 'mcp' ? [{ name: 'untrusted' }] : [] }
-          return { thread: { id: 'session' }, approvalPolicy: 'never',
-            sandbox: { type: unsafe === 'sandbox' ? 'dangerFullAccess' : 'readOnly', networkAccess: unsafe === 'network' } }
-        },
-      }
-      await assert.rejects(codex(rpc), /只读/)
-      assert(!requests.includes('turn/start'))
-    }
-    await assert.rejects(codex({
-      options: { ...options, transport: { session: { sessionId: 'parked' } }, canApprove: () => false },
-      setup: async () => ({ data: [] }),
-    }), /授权已变化/)
-    let result
-    handleCodexApproval({ options, handle(_, fallback, fn) { result = fn() } }, {
-      id: 1, method: 'mcpServer/elicitation/request', params: { threadId: 'session', serverName: 'cua_repl' },
-    }, true)
-    assert.deepEqual(await result, { action: 'cancel' })
-  }
 })

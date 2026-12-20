@@ -1,5 +1,5 @@
 import { execFileSync, execFile } from 'node:child_process'
-import { lstatSync, realpathSync } from 'node:fs'
+import { lstatSync, realpathSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, normalize, join, relative } from 'node:path'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
@@ -44,7 +44,7 @@ foreach ($path in $request.paths) {
 if ($request.publisher) {
   $signature = Get-AuthenticodeSignature -LiteralPath $request.paths[0]
   if ($signature.Status -ne 'Valid' -or
-      $signature.SignerCertificate.GetNameInfo('SimpleName',$false) -cne $request.publisher) { exit 1 }
+      $signature.SignerCertificate.GetNameInfo('SimpleName',$false) -cnotin @($request.publisher)) { exit 1 }
 }
 [Console]::Write('OK')
 `
@@ -119,9 +119,71 @@ function signed(path) {
   if (!publisher) throw new Error()
   return { paths: [path, dirname(path)], publisher }
 }
-export function verifyWindowsCodex(path) { authorize(signed(path)) }
-export async function verifyWindowsCodexAsync(path, signal) {
-  const [exe, args, options] = command(signed(path))
+const { workTools } = DESKTOP.windows
+const { files } = DESKTOP
+
+// Only global package roots may supply unsigned JS. The manifest, runtime,
+// entry point and directories are part of the cached identity.
+function installationFiles(provider, path) {
+  const folder = dirname(path)
+  if (provider === 'dsh') return [path, folder, dirname(folder), join(dirname(folder), 'package.json')]
+  if (provider === 'cursor' && path.toLowerCase().endsWith('\\' + workTools.cursorRuntime))
+    return [path, folder, join(folder, files.cursorEntry), join(folder, files.cursorManifest)]
+  return [path, folder]
+}
+
+export function windowsExecutable(provider, configured) {
+  if (provider === 'codex') return windowsCodex(provider, configured)
+  const { LOCALAPPDATA: localApp, APPDATA: roaming } = process.env
+  if (!localApp || !roaming || !['dsh','cursor','agy','grok'].includes(provider)) throw new Error()
+  const paths = []
+  if (provider === 'dsh') {
+    for (const [index, dir] of workTools.dsh.entries())
+      paths.push(join(index ? localApp : roaming, dir, files.dshPackage, files.dshEntry))
+  } else if (configured) paths.push(normalize(configured))
+  else if (provider === 'cursor') {
+    const versions = join(localApp, workTools.cursor)
+    const entries = readdirSync(versions, { withFileTypes: true })
+      .filter(e => e.isDirectory() && /^[0-9][\w.-]*$/.test(e.name))
+      .sort((a,b) => b.name.localeCompare(a.name, 'en', { numeric:true }))
+    for (const version of entries) paths.push(join(versions, version.name, workTools.cursorRuntime))
+  } else paths.push(join(provider === 'grok' ? homedir() : localApp, workTools[provider]))
+  for (const path of paths) {
+    try {
+      if (configured && path.toLowerCase() !== normalize(configured).toLowerCase()) continue
+      if (provider !== 'dsh' && !/\.exe$/i.test(path)) continue
+      if (provider === 'cursor' && path.toLowerCase().endsWith('\\' + workTools.cursorRuntime) &&
+          dirname(dirname(path)).toLowerCase() !== join(localApp,workTools.cursor).toLowerCase()) continue
+      const key = [path]
+      for (const file of installationFiles(provider, path)) {
+        local(file)
+        const stat = lstatSync(file, { bigint:true })
+        if ((file === dirname(path) || (provider === 'dsh' && file === dirname(dirname(path))))
+              ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1n) throw new Error()
+        key.push(stat.dev, stat.ino, stat.ctimeNs, stat.mtimeNs, stat.size)
+      }
+      if (provider === 'dsh' || (provider === 'cursor' && path.toLowerCase().endsWith('\\' + workTools.cursorRuntime))) {
+        const manifest = installationFiles(provider, path).at(-1)
+        if (lstatSync(manifest).size > DESKTOP.work.maxRequestBytes) continue
+        const meta = JSON.parse(readFileSync(manifest, 'utf8'))
+        if (provider === 'dsh' ? meta.name !== files.dshPackage || meta.bin?.dsh !== files.dshEntry :
+          meta.name !== '@anysphere/agent-cli-runtime') continue
+      }
+      return { path, key:key.join(':') }
+    } catch { /* Try the next known installation. */ }
+  }
+  throw new Error()
+}
+
+function installationRequest(provider, path) {
+  if (provider === 'codex') return signed(path)
+  const publisher = workTools.publishers[provider]
+  if (!Array.isArray(publisher) && provider !== 'dsh') throw new Error()
+  return { paths:installationFiles(provider, path), publisher }
+}
+export function verifyWindowsExecutable(provider, path) { authorize(installationRequest(provider, path)) }
+export async function verifyWindowsExecutableAsync(provider, path, signal) {
+  const [exe, args, options] = command(installationRequest(provider, path))
   const { stdout } = await promisify(execFile)(exe, args, { ...options, signal })
   if (stdout !== 'OK') throw new Error()
 }

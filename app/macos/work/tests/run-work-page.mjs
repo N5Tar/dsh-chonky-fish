@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildWorkPage } from '../build.mjs'
+import { buildWorkPage } from '../../../desktop/ui/work/build.mjs'
 import { petBuildConfig } from '../../native-plugin-config.mjs'
 
 if (process.platform !== 'darwin') {

@@ -1,4 +1,3 @@
-import { drivers } from '../../desktop/work/drivers.js'
 import { createInspectorAdapter, showInspectorMenu } from './inspector-adapter.js'
 import { installWindowsSettings } from './settings-adapter.js'
 
@@ -35,13 +34,43 @@ function postMessage(message) {
   webview.postMessage(message)
 }
 
-const ports = { work: { postMessage } }
+const ports = { ...window.webkit?.messageHandlers, work: { postMessage } }
 window.webkit = { messageHandlers: ports }
-Object.assign(ports, createInspectorAdapter({ request, getState: () => latest, grants }))
+Object.assign(ports, createInspectorAdapter({ request, getState: () => latest, grants, webview }))
 ports.workThreadMenu = {
   postMessage: ({ x, y }) => showInspectorMenu({ items: ['rename'], disabled: [], x, y }, { rename: '重命名' }),
 }
-const details = installWindowsSettings(grants)
+function nativePort(type) {
+  return { async postMessage(input) {
+    const reply = await request(type, { input })
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.data
+  } }
+}
+if (grants.includes('work.terminal')) ports.workTerminal = nativePort('terminal')
+if (grants.includes('work.visual')) ports.workVisual = nativePort('visual')
+if (grants.includes('work.attachments')) {
+  const picker = nativePort('attachment')
+  ports.workAttachments = { async postMessage(input) {
+    if (input.action === 'pick') {
+      const { left, bottom } = document.getElementById('attach').getBoundingClientRect()
+      const choice = await showInspectorMenu({ items: ['file', 'folder'], x: left, y: bottom },
+        { file: '添加文件', folder: '添加文件夹' })
+      return choice ? picker.postMessage({ action: 'pick', folder: choice === 'folder' }) : []
+    }
+    if (input.action !== 'suggest') return picker.postMessage(input)
+    const project = latest?.projects.find(p => !p.scratch && !p.unavailable && p.path === input.root)
+    const source = project || latest?.threads.find(t => t.worktreePath === input.root && !t.worktreeUnavailable && !t.worktreeCleaned)
+    if (!source) return []
+    const reply = await request('suggestFiles', { projectId: source.id, trigger: input.trigger, query: input.query })
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.data
+  } }
+}
+if (grants.includes('work.cua')) ports.workCua = nativePort('cua')
+if (grants.includes('work.dictation')) ports.workDictation = nativePort('dictation')
+if (grants.includes('work.mcp')) ports.workMcp = nativePort('mcp')
+const details = installWindowsSettings(grants, nativePort('local'))
 if (grants.includes('work.details')) ports.workDetails = details
 
 // The workbench resolves Markdown links as absolute POSIX paths. Keep drive
@@ -54,16 +83,13 @@ function prepare(state) {
   for (const thread of state.threads ?? []) {
     if (thread.worktreePath) thread.worktreePath = displayPath(thread.worktreePath)
   }
-  delete state.textGeneration
-  delete state.providerRefreshSeconds
-  state.providers ??= {}
-  for (const id of Object.keys(drivers)) {
-    if (id !== 'codex') state.providers[id] = { available: false, disabled: true, enabled: false }
-  }
   latest = state
 }
 
 webview.addEventListener('message', async ({ data }) => {
+  if (data.type === 'speech') return window.workSpeechEvent?.(data)
+  if (data.type === 'terminalOutput') return window.workTerminalOutput?.(data.tab, data.chunk)
+  if (data.type === 'browser' || data.type === 'appearance') return
   if (data.type === 'flush') {
     try {
       if (await window.flushWorkDrafts()) webview.postMessage({ type: 'flushed' })
@@ -114,7 +140,7 @@ window.addEventListener('keydown', e => {
     return
   }
   if (!e.ctrlKey) return
-  if (['KeyN', 'KeyS'].includes(e.code) || (e.shiftKey && ['KeyB', 'Enter'].includes(e.code))
+  if (['KeyN', 'KeyS'].includes(e.code) || (e.shiftKey && ['KeyB', 'KeyD', 'Enter'].includes(e.code))
     || (document.getElementById('newThreadPicker').open && /^(KeyP|Digit[1-9])$/.test(e.code))) {
     Object.defineProperties(e, { metaKey: { value: true }, ctrlKey: { value: false } })
   }
@@ -139,14 +165,7 @@ for (const button of document.querySelectorAll('#new,#quickNew,#draftScratch,#to
   if (button.hasAttribute('aria-keyshortcuts'))
     button.setAttribute('aria-keyshortcuts', button.getAttribute('aria-keyshortcuts').replaceAll('Meta+', 'Control+'))
 }
-const permission = document.getElementById('permission')
-const controls = new MutationObserver(() => {
-  if (permission.textContent.includes('全权限')) permission.textContent = '本机 CLI · 只读'
-  if (permission.title.includes('无需逐次确认')) permission.title = grants.includes('work.codex')
-    ? '使用本机 Codex 登录状态。只读模式可读取本机文件并联网，项目内容可能发送给模型。'
-    : '仅在本机保存草稿。可在插件管理中启用只读 Codex 执行器。'
-})
-controls.observe(permission, { childList: true, attributes: true, attributeFilter: ['title'] })
+// The workbench's own full-access label now describes the Windows CLI too.
 const picker = document.getElementById('newThreadPicker')
 new MutationObserver(() => {
   for (const label of picker.querySelectorAll('.new-thread-shortcut')) {
@@ -157,7 +176,7 @@ new MutationObserver(() => {
 
 const external = new MutationObserver(() => {
   for (const button of document.querySelectorAll('#inspector [data-external-href]')) {
-    for (const [mac, win] of [['在访达中显示', '复制文件路径'], ['在默认浏览器中打开', '复制网页地址']]) {
+    for (const [mac, win] of [['在访达中显示', '在资源管理器中显示']]) {
       if (button.title === mac) button.title = win
       if (button.getAttribute('aria-label') === mac) button.setAttribute('aria-label', win)
       if (button.textContent === mac) button.textContent = win

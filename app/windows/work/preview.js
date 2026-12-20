@@ -1,10 +1,19 @@
 import { execFile } from 'node:child_process'
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { imageType } from '../../desktop/work/algorithms/media.js'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 
 const limits = DESKTOP.work
-const textFile = /(?:\.(?:txt|md|mdx|rst|csv|tsv|log|json|jsonc|toml|yaml|yml|xml|html?|css|less|scss|svg|js|mjs|cjs|ts|tsx|jsx|vue|svelte|py|rs|go|java|kt|cs|cpp|cxx|cc|c|h|hpp|m|swift|sql|sh|ps1|rb|php|lua|dart|ini|properties|gradle|csproj|sln|xaml)|^(?:readme|license|makefile|dockerfile))$/i
+const textFile = /(?:\.(?:txt|md|mdx|markdown|mmd|mermaid|rst|csv|tsv|log|json|jsonc|toml|yaml|yml|xml|html?|css|less|scss|svg|js|mjs|cjs|ts|tsx|jsx|vue|svelte|py|rs|go|java|kt|cs|cpp|cxx|cc|c|h|hpp|m|swift|sql|sh|ps1|rb|php|lua|dart|ini|properties|gradle|csproj|sln|xaml)|^(?:readme|license|makefile|dockerfile))$/i
+const media = new Map(Object.entries({
+  '.pdf': 'document/pdf', '.docx': 'document/docx', '.pptx': 'document/pptx', '.xlsx': 'document/xlsx',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4',
+  '.mp4': 'video/mp4', '.webm': 'video/webm',
+}))
+// Leave room for the enclosing JSON response after base64 expansion.
+const mediaBytes = Math.min(limits.maxImageBytes, Math.floor((limits.maxResponseBytes - limits.maxRequestBytes) / 4) * 3)
 const sensitive = /^(?:node_modules|vendor|__pycache__|id_(?:rsa|dsa|ecdsa|ed25519))(?:[._-]|$)|(?:^|[._-])(?:credentials?|private[_-]?keys?|passwords?|secrets?|tokens?|auth|api[_-]?keys?|env|key|keystore|pfx|p12|pem|kdbx)(?:[._-]|$)/i
 function safeName(name) {
   return typeof name === 'string' && name.length > 0 && name.isWellFormed() &&
@@ -85,7 +94,7 @@ public static class ProjectPreview {
           using (Open(child, false, true, out info)) {
             bool dir = info.Flags.HasFlag(FileAttributes.Directory);
             if (dir || (info.BytesHi == 0 && info.BytesLo <= bytes))
-              entries.Add(new { name = Path.GetFileName(child), directory = dir });
+              entries.Add(new { name = Path.GetFileName(child), directory = dir, size = info.BytesLo });
           }
         } catch (IOException) { }
       }
@@ -100,15 +109,16 @@ $value = [ProjectPreview]::View($r.root, $r.path, $r.read, $r.device, $r.inode, 
 `
 
 export async function preview(project, path, read) {
+  const mime = typeof path === 'string' && media.get(extname(path).toLowerCase())
   if (process.platform !== 'win32' || typeof path !== 'string' || read && !path ||
       project.path.length + path.length + 1 > limits.maxPathChars ||
-      (path && !path.split('/').every(safeName)) || (read && !textFile.test(path.split('/').at(-1)))) throw new Error()
+      (path && !path.split('/').every(safeName)) || (read && !mime && !textFile.test(path.split('/').at(-1)))) throw new Error()
   const { SystemRoot, TEMP, TMP } = process.env
   if (!/^[A-Za-z]:[\\/]/.test(SystemRoot)) throw new Error()
   const system = join(SystemRoot, 'System32')
   const ps = join(system, 'WindowsPowerShell', 'v1.0')
   const input = { root: project.path, device: project.device, inode: project.inode, path, read,
-    bytes: limits.maxFileBytes, count: limits.maxEntries }
+    bytes: read && !mime ? limits.maxFileBytes : mediaBytes, count: limits.maxEntries }
   const { stdout } = await promisify(execFile)(join(ps, 'powershell.exe'),
     ['-NoProfile', '-NoLogo', '-NonInteractive', '-Command', helper], {
       windowsHide: true, cwd: system, timeout: limits.fileHelperTimeoutMs, maxBuffer: limits.maxResponseBytes,
@@ -117,12 +127,20 @@ export async function preview(project, path, read) {
     })
   const data = JSON.parse(stdout)
   if (read) {
-    const text = new TextDecoder('utf8', { fatal: true }).decode(Buffer.from(data, 'base64'))
+    const bytes = Buffer.from(data, 'base64')
+    if (mime) {
+      const kind = mime.split('/')[0]
+      if (!bytes.length || (kind === 'image' && imageType(bytes) !== mime)) throw new Error()
+      return { kind, data: 'data:' + mime + ';base64,' + data }
+    }
+    const text = new TextDecoder('utf8', { fatal: true }).decode(bytes)
     if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text)) throw new Error()
     return { text }
   }
   if (!Array.isArray(data) || data.length > limits.maxEntries) throw new Error()
-  const entries = data.filter(item => safeName(item?.name) && (item.directory === true || textFile.test(item.name)))
+  const entries = data.filter(item => safeName(item?.name) && (item.directory === true ||
+      media.has(extname(item.name).toLowerCase()) || (item.size <= limits.maxFileBytes && textFile.test(item.name))))
+    .map(({ name, directory }) => ({ name, directory }))
     .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name, 'zh-CN'))
   return { entries }
 }

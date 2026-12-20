@@ -9,8 +9,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { petBuildConfig } from '../native-plugin-config.mjs'
-import { buildWorkBrowser } from '../build-work-browser.mjs'
-import { buildWorkPage } from '../work/build.mjs'
+import { buildWorkBrowser } from '../../desktop/work/tools/build-work-browser.mjs'
+import { buildWorkPage } from '../../desktop/ui/work/build.mjs'
 
 if (process.platform !== 'darwin') {
   console.log('SKIP macOS sidebar browser')

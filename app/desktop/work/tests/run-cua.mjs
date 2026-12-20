@@ -1,8 +1,9 @@
+import { rm } from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { DESKTOP, ROUTES } from '../../../../core/contracts/spec.js'
@@ -14,10 +15,12 @@ import { projectComputer } from '../algorithms/codex-computer.js'
 import { agyStep } from '../protocol/agy-steps.js'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'cf-cua-e2e-')))
-const mockBin = join(root, 'cua-driver')
+const win = process.platform === 'win32'
+const mockBin = join(root, win ? 'cua-driver.exe' : 'cua-driver')
+const script = win ? join(root,'driver.cjs') : mockBin
 const logger = { warn: () => {}, info: () => {} }
 
-writeFileSync(mockBin, `#!/usr/bin/env node
+writeFileSync(script, `#!/usr/bin/env node
 const readline = require('node:readline')
 const args = process.argv.slice(2)
 if (args[0] === '--version') {
@@ -80,7 +83,21 @@ if (args[0] === 'mcp') {
   })
 }
 `, 'utf8')
-chmodSync(mockBin, 0o755)
+if (win) {
+  // Windows cannot exec a shebang file. Run the identical fixture through a
+  // local console launcher, without installing a driver or touching the desktop.
+  const src = join(root, 'fixture.cs')
+  writeFileSync(src, `using System.Diagnostics;
+class Fixture {
+  static int Main(string[] args) {
+    var info = new ProcessStartInfo(${JSON.stringify(process.execPath)}, ${JSON.stringify('"'+script+'" ')} + string.Join(" ",args));
+    info.UseShellExecute = false;
+    using (var p = Process.Start(info)) { p.WaitForExit(); return p.ExitCode; }
+  }
+}`)
+  execFileSync(join(process.env.SystemRoot,'Microsoft.NET','Framework64','v4.0.30319','csc.exe'),
+    ['/nologo','/out:'+mockBin,src],{windowsHide:true})
+} else chmodSync(mockBin, 0o755)
 
 async function testPluginsAndHttp() {
   const home = join(root, 'home-http')
@@ -206,7 +223,7 @@ async function testWorkPlanAndBridge() {
   assert.equal(codexPreferPlan.length, 1)
 
   // Spawn cua-bridge.js and verify filtering + delivery_mode injection + clean teardown
-  const child = spawn(agyPlan[0].command, agyPlan[0].args, { stdio: ['pipe', 'pipe', 'pipe'] })
+  const child = spawn(agyPlan[0].command, agyPlan[0].args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide:true })
   const rl = createInterface({ input: child.stdout })
   const queue = []
   let waiter = null
@@ -333,5 +350,5 @@ try {
   testStepProjections()
   console.log('ok app/desktop/work/tests/run-cua.mjs passed')
 } finally {
-  rmSync(root, { recursive: true, force: true })
+  await rm(root, { recursive: true, force: true, maxRetries:8 })
 }

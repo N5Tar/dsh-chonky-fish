@@ -10,12 +10,12 @@ import { DESKTOP } from '../../../core/contracts/spec.js'
 import { startPageServer } from '../../desktop/page-server.js'
 import { desktopPlugins } from '../../desktop/modules/index.js'
 import { petBuildConfig } from '../native-plugin-config.mjs'
-import { buildAppearance } from '../appearance/build.mjs'
-import { buildWorkPage } from '../work/build.mjs'
+import { buildAppearance } from '../../desktop/ui/appearance/build.mjs'
+import { buildWorkPage } from '../../desktop/ui/work/build.mjs'
 import { buildWorkVisual } from '../build-work-visual.mjs'
 import { buildWorkShell } from '../build-work-shell.mjs'
-import { buildWorkBrowser } from '../build-work-browser.mjs'
-import { buildWorkIssue } from '../build-work-issue.mjs'
+import { buildWorkBrowser } from '../../desktop/work/tools/build-work-browser.mjs'
+import { buildWorkIssue } from '../../desktop/work/tools/build-work-issue.mjs'
 
 if (process.platform !== 'darwin') {
   console.log('SKIP macOS work window')

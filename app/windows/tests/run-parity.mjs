@@ -5,8 +5,30 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Script } from 'node:vm'
 import { DESKTOP } from '../../../core/contracts/spec.js'
-import { buildWorkPage } from '../../macos/work/build.mjs'
+import { workPlugins, windowsWorkPlugins } from '../../desktop/work/manifest.js'
+import { windowsPlugins } from '../host/plugins.js'
+import { buildWorkPage } from '../../desktop/ui/work/build.mjs'
 import { buildWindowsWorkPage } from '../build-work.mjs'
+
+// Every desktop plugin needs an explicit Windows status, including omissions.
+const inventory = readFileSync(new URL('../../../docs/workbench-feature-parity.md', import.meta.url), 'utf8')
+const rows = [...inventory.matchAll(/^\| `(work\.[\w.]+)` \| [^|]+ \| (共用|部分|未接入) \|/gm)]
+const ids = plugins => plugins.map(p => p.id).sort()
+assert.deepEqual(ids(windowsWorkPlugins), ids(workPlugins), 'Windows 和 macOS 工作台插件必须一致')
+for (const item of workPlugins) {
+  const win = windowsWorkPlugins.find(entry => entry.id === item.id)
+  assert.deepEqual({ ...win, title:item.title }, item, item.id)
+}
+assert.deepEqual(rows.map(row => row[1]).sort(), ids(workPlugins))
+assert.deepEqual(rows.filter(row => row[2] !== '未接入').map(row => row[1]).sort(), ids(windowsWorkPlugins))
+assert.deepEqual(ids(windowsPlugins.filter(p => p.id.startsWith('work.'))), ids(windowsWorkPlugins))
+for (const entry of windowsWorkPlugins) {
+  const plugin = windowsPlugins.find(p => p.id === entry.id)
+  for (const field of ['native', 'requires', 'permissions', 'defaultEnabled', 'defaultWith', 'follows']) {
+    assert.deepEqual(plugin[field], entry[field], entry.id + ' ' + field)
+  }
+}
+console.log('PASS 工作台清单与插件登记一致，macOS ' + rows.length + ' 项，Windows ' + windowsWorkPlugins.length + ' 项')
 
 const root = mkdtempSync(join(tmpdir(), 'chonky-work-parity-'))
 const hash = text => "'sha256-" + createHash('sha256').update(text).digest('base64') + "'"

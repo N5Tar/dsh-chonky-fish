@@ -1,8 +1,9 @@
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { DESKTOP } from '../../core/contracts/spec.js'
+import { visualHead } from '../desktop/ui/work/visual-head.mjs'
 import { drivers } from '../desktop/work/drivers.js'
-import { mcpRoutes } from '../desktop/modules/mcp-routes.js'
+import { workMcpRoutes } from '../desktop/modules/mcp-routes.js'
 import { cuaRoutes } from '../desktop/modules/cua-routes.js'
 import { desktopPlugins } from '../desktop/modules/index.js'
 import { activationRequirements } from '../desktop/plugin-host.js'
@@ -67,7 +68,6 @@ export function nativePluginConfig(plugins) {
 }
 
 export function petBuildConfig() {
-  const visualSource = file => readFileSync(new URL('./work/markdown/' + file, import.meta.url), 'utf8')
   const routes = DESKTOP.routes
   // Only publish exact navigation targets. The shell persists a view ID, never a URL or a port.
   const paths = new Map([['home', routes.page]])
@@ -119,17 +119,14 @@ export function petBuildConfig() {
     WORK_WAIT_TOOL: DESKTOP.files.workWait,
     WORK_ISSUE_TOOL: DESKTOP.files.workIssue,
     WORK_BROWSER_TOOL: DESKTOP.files.workBrowser,
-    WORK_BROWSER_SCRIPT: readFileSync(new URL('./work/browser-page.js', import.meta.url), 'utf8'),
+    WORK_BROWSER_SCRIPT: readFileSync(new URL('../desktop/work/algorithms/browser-page.js', import.meta.url), 'utf8'),
     WORK_BROWSER_LIMITS: JSON.stringify(DESKTOP.work.browserControl),
     WORK_BROWSER_WIDTH: DESKTOP.work.browserControl.screenshotWidth,
     WORK_MAX_BROWSER_BYTES: DESKTOP.work.browserControl.maxBytes,
     WORK_VISUAL_SCHEME: DESKTOP.work.visualScheme,
     WORK_VISUAL_TOOL: DESKTOP.files.workVisual,
     VISUAL_MAX_BYTES: DESKTOP.work.visualMaxBytes,
-    VISUAL_HEAD: '<meta name="viewport" content="width=device-width,initial-scale=1">' +
-      '<style>' + visualSource(DESKTOP.files.visualTheme) + '</style>' +
-      "<script data-limits='" + JSON.stringify(DESKTOP.work.visualPreview) + "'>" +
-      visualSource('algorithms/visual-bootstrap.js') + '</script>',
+    VISUAL_HEAD: visualHead(),
     WORK_MAX_IMAGE_BYTES: DESKTOP.work.maxImageBytes,
     WORK_ATTACHMENT_DIR: DESKTOP.files.workAttachments,
     WORK_IMPORT_BYTES: DESKTOP.work.composer.maxImportBytes,
@@ -155,8 +152,8 @@ export function petBuildConfig() {
     ROUTE_CHAT_STREAM: routes.chatStream,
     ROUTE_CHAT_STOP: routes.chatStop,
   }
-  const mcp = Object.entries(mcpRoutes).map(([action, [method, path]]) =>
-    `@"${action}": @[@"${method}", @"${path}?scope=work"]`)
+  const mcp = Object.entries(workMcpRoutes()).map(([action, [method, path]]) =>
+    `@"${action}": @[@"${method}", @"${path}"]`)
   const cua = Object.entries(cuaRoutes).map(([action, [method, path]]) =>
     `@"${action}": @[@"${method}", @"${path}?scope=work"]`)
   return [nativePluginConfig(desktopPlugins),

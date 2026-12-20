@@ -11,6 +11,7 @@ import { DESKTOP } from '../../../core/contracts/spec.js'
 function isExecutableFile(filePath) {
   if (!filePath || typeof filePath !== 'string' || !isAbsolute(filePath)) return false
   try {
+    if (process.platform === 'win32' && !/^[a-z]:[\\/][^:]+\.exe$/i.test(filePath)) return false
     const stat = statSync(filePath)
     if (!stat.isFile()) return false
     accessSync(filePath, constants.X_OK)
@@ -29,7 +30,11 @@ export function resolveCuaBinary(config, { env = process.env, home = homedir(), 
     return { found: false, path: configured, source: 'config_invalid' }
   }
 
-  const binaryName = DESKTOP.cua.binaryName
+  if (process.platform === 'win32' && env.LOCALAPPDATA) {
+    const path = join(env.LOCALAPPDATA, DESKTOP.windows.workTools.cua)
+    if (checkExecutable(path)) return { found: true, path, source: 'fallback' }
+  }
+  const binaryName = DESKTOP.cua.binaryName + (process.platform === 'win32' ? '.exe' : '')
   const pathEnv = typeof env?.PATH === 'string' ? env.PATH : ''
   const seen = new Set()
   for (const dir of pathEnv.split(delimiter)) {

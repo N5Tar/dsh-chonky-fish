@@ -8,8 +8,16 @@ import { fileURLToPath } from 'node:url'
 import { ASSETS, DESKTOP } from '../../core/contracts/spec.js'
 import { MENUS } from '../desktop/nav.js'
 import { activationRequirements } from '../desktop/plugin-host.js'
+import { cuaRoutes } from '../desktop/modules/cua-routes.js'
+import { workMcpRoutes } from '../desktop/modules/mcp-routes.js'
 import { buildVoiceBundle } from '../desktop/voice-bundle.js'
 import { windowsPlugins } from './host/plugins.js'
+import { buildAppearance } from '../desktop/ui/appearance/build.mjs'
+import { visualHead } from '../desktop/ui/work/visual-head.mjs'
+import { commands } from '../desktop/work/commands.js'
+import { buildWorkIssue } from '../desktop/work/tools/build-work-issue.mjs'
+import { buildWorkBrowser } from '../desktop/work/tools/build-work-browser.mjs'
+import { buildWorkWait } from '../desktop/work/tools/build-work-wait.mjs'
 import { buildWindowsWorkPage } from './build-work.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -36,28 +44,65 @@ export function shellConfig() {
   }]))
   const avatar = read(join(root, 'assets/avatar/random/manifest.json'))
   return {
-    ...windows, pages, factories, avatar, chat, turn: routes.turn,
+    ...windows, pages, factories, avatar, chat, appearance: DESKTOP.appearance, turn: routes.turn,
     chatSend: routes.chatSend, chatStream: routes.chatStream, chatStop: routes.chatStop,
     noticeCooldownMs: work.noticeCooldownMs, availabilityTimeoutMs: work.availabilityTimeoutMs,
     work: { maxRequestBytes: work.maxRequestBytes, maxResponseBytes: work.maxResponseBytes, maxNoticeBytes: work.maxNoticeBytes,
+      commands: [...commands.keys()].filter(key => key !== 'openProject'),
+      providers: windowsPlugins.filter(p => p.id === 'work.' + p.native).map(p => p.id),
+      cuaRoutes: workMcpRoutes(cuaRoutes), cuaRequestBytes: DESKTOP.cua.requestBytes, cuaTimeout: DESKTOP.cua.settingsTimeoutSeconds,
+      mcpRoutes: workMcpRoutes(), mcpRequestBytes: DESKTOP.mcp.requestBytes, mcpTimeout: DESKTOP.mcp.settingsTimeoutSeconds,
+      maxFileBytes: work.maxFileBytes, shell: windows.workTools.shell,
+      terminal: work.terminal, composer: work.composer, attachments: DESKTOP.files.workAttachments,
+      visualPreview: work.visualPreview, visualScheme: work.visualScheme, visualMaxBytes: work.visualMaxBytes, visualHead: visualHead(),
+      maxEntries: work.maxEntries, maxPathChars: work.maxPathChars,
+      browserControl: work.browserControl, maxImageBytes: work.maxImageBytes,
+      browserScript: readFileSync(join(root, 'app/desktop/work/algorithms/browser-page.js'), 'utf8'),
       maxRequestIdChars: work.maxRequestIdChars, browserMaxTabs: work.browserMaxTabs,
       browserMaxUrl: work.browserMaxUrl, inspectorToolbarHeight: work.inspectorToolbarHeight },
   }
 }
 
-function icon(path, avatar) {
-  const frame = avatar.frames[avatar.idleFrame]
-  const png = readFileSync(join(root, 'assets/avatar/random', frame.file))
-  const header = Buffer.alloc(22)
+// Use the same square artwork as the Mac Dock, including its padding.
+// WPF decodes each requested size directly from the master PNG.
+export function buildAppIcon(path) {
+  const sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
+  const shell = join(process.env.SystemRoot, 'System32', DESKTOP.windows.workTools.shell)
+  const frames = execFileSync(shell, ['-NoProfile', '-NonInteractive', '-Command', `
+    $ErrorActionPreference = 'Stop'
+    Add-Type -AssemblyName PresentationCore
+    foreach ($size in @(${sizes.join(',')})) {
+      $image = [Windows.Media.Imaging.BitmapImage]::new()
+      $image.BeginInit()
+      $image.UriSource = [Uri]::new($env:CHONKYFISH_APP_ICON)
+      $image.DecodePixelWidth = $size
+      $image.EndInit()
+      $png = [Windows.Media.Imaging.PngBitmapEncoder]::new()
+      $png.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($image))
+      $stream = [IO.MemoryStream]::new()
+      $png.Save($stream)
+      [Console]::WriteLine([Convert]::ToBase64String($stream.ToArray()))
+      $stream.Dispose()
+    }
+  `], { encoding: 'utf8', windowsHide: true,
+    env: { ...process.env, CHONKYFISH_APP_ICON: join(root, 'app/desktop/ui/AppIcon.png') },
+  }).trim().split(/\r?\n/).map(data => Buffer.from(data, 'base64'))
+  const header = Buffer.alloc(6 + sizes.length * 16)
   header.writeUInt16LE(1, 2)
-  header.writeUInt16LE(1, 4)
-  header[6] = png.readUInt32BE(16)
-  header[7] = png.readUInt32BE(20)
-  header.writeUInt16LE(1, 10)
-  header.writeUInt16LE(32, 12)
-  header.writeUInt32LE(png.length, 14)
-  header.writeUInt32LE(header.length, 18)
-  writeFileSync(path, Buffer.concat([header, png]))
+  header.writeUInt16LE(sizes.length, 4)
+  let offset = header.length
+  for (const [i, size] of sizes.entries()) {
+    const png = frames[i]
+    if (png.readUInt32BE(16) !== size || png.readUInt32BE(20) !== size) throw new Error('应用图标尺寸不正确')
+    const entry = 6 + 16 * i
+    header[entry] = header[entry + 1] = size === 256 ? 0 : size
+    header.writeUInt16LE(1, entry + 4)
+    header.writeUInt16LE(32, entry + 6)
+    header.writeUInt32LE(png.length, entry + 8)
+    header.writeUInt32LE(offset, entry + 12)
+    offset += png.length
+  }
+  writeFileSync(path, Buffer.concat([header, ...frames]))
 }
 
 function copyRuntime(stage, config) {
@@ -65,6 +110,7 @@ function copyRuntime(stage, config) {
   const copy = (path, dest = path) => cpSync(join(root, path), join(res, dest), {
     recursive: true, filter(src) {
       const item = relative(root, src).replaceAll('\\', '/')
+      if (['app/desktop/ui/work', 'app/desktop/ui/appearance', 'app/desktop/ui/settings', 'app/desktop/work/tools', 'app/desktop/ui/AppIcon.png'].includes(item)) return false
       return !/(^|\/)(?:tests?|\.build|\.git|\.env.*|native|__snapshots__)(\/|$)/.test(item) &&
         !/\.(?:log|pem|key|sqlite|bak|pfx|zip|tgz)$/i.test(item)
     },
@@ -73,7 +119,11 @@ function copyRuntime(stage, config) {
   for (const path of ['core', 'app/shared', 'app/desktop', 'app/windows/host',
     'app/dsh/ui/original.html', 'app/dsh/ui/runtime.js', ASSETS.file, 'assets/avatar/random']) copy(path)
   if (existsSync(join(here, 'work'))) copy('app/windows/work')
-  copy('app/macos/work/T3-LICENSE.txt', 'notices/T3-LICENSE.txt')
+  copy('app/desktop/ui/work/folder.svg')
+  copy('app/desktop/ui/work/T3-LICENSE.txt', 'notices/T3-LICENSE.txt')
+  for (const build of [buildWorkIssue, buildWorkBrowser, buildWorkWait]) build(res)
+  writeFileSync(join(res, DESKTOP.files.workVisual), "import './app/windows/work/visual-cli.js'\n")
+  buildAppearance(res, readFileSync(join(here, 'ui/appearance.js'), 'utf8'))
   buildWindowsWorkPage(join(res, 'app/windows/ui/index.html'))
   // The workspace verifies selected issue excerpts using the same Markdown
   // engine as the page, including the vendored, lockfile-pinned words build.
@@ -106,12 +156,13 @@ async function publish() {
   const config = shellConfig()
   mkdirSync(buildDir, { recursive: true })
   const ico = join(buildDir, 'pet.ico')
-  icon(ico, config.avatar)
+  buildAppIcon(ico)
   const stage = mkdtempSync(join(buildDir, 'stage-'))
   try {
     execFileSync(dotnet, ['publish', join(here, 'native/ChonkyFish.csproj'), '-c', 'Release', '-r', 'win-x64',
       '--self-contained', 'true', '-p:DebugType=None', '-p:ApplicationIcon=' + ico, '-p:Version=' + pkg.version,
       '--nologo', '-o', stage], { stdio: 'inherit' })
+    cpSync(ico, join(stage, 'ChonkyFish.ico'))
     copyRuntime(stage, config)
     const old = join(buildDir, 'previous-' + Date.now())
     if (existsSync(target)) renameSync(target, old)

@@ -93,6 +93,6 @@ export function createDetails({db,workspaces,enabled}) {
       for (const id of ids) usage.delete(id)
       scripts.removed(ids)
     },
-    close() { closed=true; scripts.removed() }
+    close() { closed=true; return scripts.removed() }
   }
 }

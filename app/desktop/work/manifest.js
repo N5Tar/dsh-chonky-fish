@@ -34,10 +34,9 @@ export const providers = Object.freeze(Object.fromEntries(Object.entries(drivers
   id, entry('work.' + id, (id === 'agy' ? driver.label : driver.name) + ' 执行器', id, execution,
     [workWindow.id], driver.initial ? initial : newProvider),
 ])))
-// Independent Windows grant. Never migrate a write-capable executor's grant
-// or silently add this executor when its workbench is enabled.
-export const windowsCodexPlugin = entry(providers.codex.id, 'Codex 只读执行器', providers.codex.native,
-  ['work.read', 'network', 'process'], [workWindow.id], { defaultWith: undefined })
+// The grant fingerprint includes edit and execution. Existing read-only
+// grants cannot silently authorize the Windows executor after an upgrade.
+export const windowsCodexPlugin = Object.freeze({ ...providers.codex, title: 'Codex 执行器（全权限）' })
 const composer = { ...initial, introducedAfter: DESKTOP.plugins.preComposerSchema }
 export const workAttachments = entry('work.attachments', '附件与文件引用', 'workAttachments',
   ['work.read', 'work.drafts'], [workWindow.id], composer)
@@ -46,10 +45,12 @@ export const workDictation = entry('work.dictation', '工作台语音输入', 'w
 export const workDetails = entry('work.details', '会话详情与项目操作', 'workDetails',
   ['work.read', 'work.edit', 'work.execute', 'process', 'network'], [workWindow.id],
   { ...initial, introducedAfter: DESKTOP.plugins.preDetailsSchema })
-export const windowsDetailsPlugin = entry(workDetails.id, 'Git 状态与差异（只读）', workDetails.native,
-  ['work.read', 'process'], [workWindow.id], { defaultWith: undefined })
 export const workIssues = entry('work.issues', '议题', 'workIssues', ['work.issues'], [workWindow.id],
   { ...initial, introducedAfter: DESKTOP.plugins.preIssuesSchema })
 export const workNotice = entry('work.notice', '鱼鱼工作提醒', 'workNotice', ['work.notify'], [workWindow.id, 'pet.avatar'])
 export const workPlugins = Object.freeze([workWindow, workMcp, workCua, workVisual, workInspector, workFiles, workBrowser,
   workAutomation, workBackground, workUsage, ...Object.values(providers), workNotice, workAttachments, workDictation, workDetails, workTerminal, workIssues])
+
+// Reuse every desktop capability and its permission fingerprint on Windows.
+export const windowsWorkPlugins = Object.freeze(workPlugins.map(plugin =>
+  plugin === providers.codex ? windowsCodexPlugin : plugin))

@@ -32,7 +32,13 @@ async function bounded(path, max = work.gitMaxBytes, missing = false) {
   } finally { await file.close() }
 }
 
-async function executable() {
+export async function windowsGitTool(tool = 'git') {
+  if (tool !== 'git') {
+    if (!['gh','glab'].includes(tool)) invalid()
+    const cli = join(process.env.ProgramFiles, windows.workTools[tool])
+    if ((await realpath(cli)).toLowerCase() !== cli.toLowerCase() || !(await lstat(cli)).isFile()) invalid()
+    return cli
+  }
   // Use the installed, signed Git binary directly, not a cmd shim from PATH.
   // Pin reviewed releases offline. No certificate retrieval during a preview.
   const { ProgramFiles, SystemRoot } = process.env
@@ -142,7 +148,7 @@ function limitPreview(text) {
 async function readGit(projectPath, input) {
   if (process.platform !== 'win32') return untrusted
   let binary, temp
-  try { binary = await executable() } catch { return untrusted }
+  try { binary = await windowsGitTool() } catch { return untrusted }
   try {
     if (!/^[a-z]:\\/i.test(projectPath) || dirname(projectPath) === projectPath ||
         await realpath(projectPath) !== projectPath) invalid()

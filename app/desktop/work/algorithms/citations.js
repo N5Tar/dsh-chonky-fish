@@ -1,4 +1,4 @@
-// T3 Code assistantCitations (MIT, see app/macos/work/T3-LICENSE.txt).
+// T3 Code assistantCitations (MIT, see app/desktop/ui/work/T3-LICENSE.txt).
 // Store each inline atom as one UTF-16 position, just like ProseMirror.
 // Metadata travels in the draft envelope, never parsed from user Markdown.
 export const citationMark = '\uFFFC'

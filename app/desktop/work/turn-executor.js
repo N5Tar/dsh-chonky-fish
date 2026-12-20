@@ -120,10 +120,10 @@ export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile,
         const { createVisualSession } = await import('./visuals.js')
         visual = createVisualSession(process.env.CHONKYFISH_WORK_VISUAL, options.onEvent, signal, previous?.CHONKYFISH_VISUAL_DIR)
       }
-      if (broker && enabled(workAutomation)) {
+      if (broker && !turn.browserTool && enabled(workAutomation)) {
         const { createBrowserSession } = await import('./browser.js')
         const socket = previous?.CHONKYFISH_BROWSER_SOCKET
-        browser = await createBrowserSession(process.env.CHONKYFISH_WORK_BROWSER, broker, options, socket && dirname(socket))
+        browser = await createBrowserSession(process.env.CHONKYFISH_WORK_BROWSER, broker, options, process.platform === 'win32' ? undefined : socket && dirname(socket))
       }
       if (options.background && process.env.CHONKYFISH_WORK_WAIT) {
         const { waitBridge } = await import('./wait-bridge.js')
@@ -157,7 +157,8 @@ export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile,
       const emit = visual?.onEvent ?? options.onEvent
       issue?.bind({ readIssue, signal })
       const result = await runTurn({ ...turn, mcpServers, child: cli.child, transport, cwd, issueTool: !!issue, waitInstructions: wait?.instructions,
-        attachments: enabled(workAttachments), browserInstructions: browser?.instructions, visualInstructions: visual?.instructions,
+        attachments: enabled(workAttachments), visualInstructions: visual?.instructions,
+        browserInstructions: browser?.instructions ?? turn.browserTool?.instructions,
         onEvent(event) {
           emit(event)
           if (event.type === 'session') wait?.bind(options, transport.background)

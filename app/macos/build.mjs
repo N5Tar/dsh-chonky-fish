@@ -4,14 +4,14 @@ import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { buildSync } from 'esbuild'
 import { petBuildConfig } from './native-plugin-config.mjs'
-import { buildAppearance } from './appearance/build.mjs'
-import { buildWorkPage } from './work/build.mjs'
+import { buildAppearance } from '../desktop/ui/appearance/build.mjs'
+import { buildWorkPage } from '../desktop/ui/work/build.mjs'
 import { buildWorkShell } from './build-work-shell.mjs'
 import { buildWorkFiles } from './build-work-files.mjs'
 import { buildWorkVisual } from './build-work-visual.mjs'
-import { buildWorkWait } from './build-work-wait.mjs'
-import { buildWorkIssue } from './build-work-issue.mjs'
-import { buildWorkBrowser } from './build-work-browser.mjs'
+import { buildWorkWait } from '../desktop/work/tools/build-work-wait.mjs'
+import { buildWorkIssue } from '../desktop/work/tools/build-work-issue.mjs'
+import { buildWorkBrowser } from '../desktop/work/tools/build-work-browser.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -40,7 +40,7 @@ const mask = spawnSync('python3', ['-'], {
 from PIL import Image, ImageDraw
 from pathlib import Path
 # The Dock artwork already includes the rounded square, padding and shadow.
-app_icon = Image.open(${JSON.stringify(join(here, 'AppIcon.png'))}).convert('RGBA')
+app_icon = Image.open(${JSON.stringify(join(root, 'app/desktop/ui/AppIcon.png'))}).convert('RGBA')
 source = Image.open(${JSON.stringify(join(root, 'assets/avatar/portrait.png'))}).convert('RGBA')
 circle = Image.new('L', source.size, 0)
 ImageDraw.Draw(circle).ellipse((0, 0, source.width - 1, source.height - 1), fill=255)

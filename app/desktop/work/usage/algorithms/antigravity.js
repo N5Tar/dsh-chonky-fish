@@ -1,4 +1,4 @@
-// Adapted from T3 Code bc0f04d (MIT), see app/macos/work/T3-LICENSE.txt.
+// Adapted from T3 Code bc0f04d (MIT), see app/desktop/ui/work/T3-LICENSE.txt.
 function fields(bytes) {
   let offset = 0;
   const result = new Map();

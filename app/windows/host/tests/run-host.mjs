@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { DESKTOP, HOME_DIR, ROUTES } from '../../../../core/contracts/spec.js'
+import { createPluginHost, createPluginGrantReader } from '../../../desktop/plugin-host.js'
 import { desktopPlugins } from '../../../desktop/modules/index.js'
 import { startPageServer } from '../../../desktop/page-server.js'
 import { requireWindowsDesktopHome } from '../../../shared/platform/windows-desktop-home.js'
@@ -35,14 +36,14 @@ test('Windows registration leaves the default Mac grants and dependencies intact
   assert.equal(mac.defaultEnabled, true)
   assert.equal(mac.defaultWith, 'work.workspace')
   assert.ok(mac.permissions.includes('work.edit'))
-  assert.equal(pc.defaultEnabled, false)
-  assert.equal(pc.defaultWith, undefined)
-  assert.deepEqual(pc.permissions, ['work.read', 'network', 'process'])
+  assert.equal(pc.defaultEnabled, true)
+  assert.equal(pc.defaultWith, 'work.workspace')
+  assert.deepEqual(pc.permissions, ['work.execute', 'work.read', 'work.edit', 'network', 'process'])
   for (const id of ['work.visual', 'work.inspector']) {
     assert.equal(lookup(windowsPlugins, id).follows, 'work.workspace')
     assert.equal(lookup(windowsPlugins, id).required, true)
   }
-  for (const id of ['companion.pi', 'companion.tools', 'connections.cua', 'work.terminal', 'companion.perception']) {
+  for (const id of ['companion.pi', 'companion.tools', 'companion.perception']) {
     assert.ok(lookup(desktopPlugins, id))
     assert.equal(lookup(windowsPlugins, id), undefined)
   }
@@ -88,21 +89,36 @@ test('independent local host, panel registration, streaming chat, recovery and n
   try {
     host = await startPageServer(options)
     assert.equal(host.hostMode.sharedWithDsh, false)
-    assert.deepEqual(host.catalog.plugins.filter(p => p.status !== 'active').map(p => p.id).sort(), ['work.codex', 'work.details', 'work.notice'])
+    assert.deepEqual(host.catalog.plugins.filter(p => p.status !== 'active').map(p => p.id).sort(), ['connections.cua', 'work.cua', 'work.notice'])
     await assert.rejects(startPageServer(options), /另一桌面宿主/)
     assert.equal((await get(routes.page, { headers: { Origin: 'https://example.invalid' } })).status, 403)
     assert.equal((await get(routes.page, { headers: { Origin: 'null' } })).status, 403)
     const landing = await (await get(routes.page)).text()
     assert.match(landing, /window\.chrome\.webview\.postMessage\(\{ type: 'work\.open'/)
-    assert.doesNotMatch(landing, /macOS|\.webkit\.messageHandlers|全权限/)
+    assert.doesNotMatch(landing, /macOS|\.webkit\.messageHandlers/)
+    assert.match(landing, /Codex 执行器以全权限运行/)
     const plugins = await (await get(routes.plugins)).text()
     assert.match(plugins, /type: 'plugins\.set'/)
-    assert.doesNotMatch(plugins, /Computer Use|\.webkit\.messageHandlers|全权限/)
+    assert.doesNotMatch(plugins, /Computer Use|\.webkit\.messageHandlers/)
+    assert.match(plugins, /Codex 执行器（全权限）/)
+    assert.match(plugins, /无需逐次确认/)
     assert.equal((await send(routes.plugins, {})).status, 405)
     for (const path of [routes.page + '?view=chat', routes.settingsPage, ROUTES.modelsPage, ROUTES.voiceCapabilities]) {
       assert.equal((await get(path)).status, 200)
     }
     assert.equal((await get(ROUTES.cuaPage)).status, 404)
+    assert(host.catalog.active.includes('desktop.appearance'))
+    assert(host.catalog.active.includes('work.mcp'))
+    const workMcp = ROUTES.mcp + '?scope=work'
+    assert.equal((await get(ROUTES.mcpPage)).status, 200)
+    const config = { mcpServers: { isolated: { url: 'https://example.invalid/mcp', headers: { Authorization: 'PRIVATE_TEST' } } } }
+    assert.equal((await (await send(workMcp, { action: 'import', config })).json()).ok, true)
+    const connections = await (await get(workMcp)).json()
+    assert.equal(connections.scope, 'work')
+    assert(connections.servers.some(row => row.name === 'isolated' && row.enabled))
+    assert(!JSON.stringify(connections).includes('PRIVATE_TEST'))
+    assert(!(await (await get(ROUTES.mcp)).json()).servers.find(row => row.name === 'isolated')?.enabled)
+    assert.equal((await get(workMcp, { headers: { Origin: 'https://example.invalid' } })).status, 403)
     assert.equal((await send(ROUTES.proactive, {})).status, 409)
     assert.equal((await send(ROUTES.proactive, { sessionId: DESKTOP.sessionId })).status, 409)
     assert.equal((await send(ROUTES.session, { sessionId: 'wrong' })).status, 400)
@@ -174,4 +190,32 @@ test('Windows parent pipe, pet animation, approval, shutdown and EOF cleanup', w
       await closed
     }
   }
+})
+
+test('a Windows read-only grant requires a new decision before file writes', win, async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'cf-codex-upgrade-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const definitions = windowsPlugins.filter(p => p.id.startsWith('work.')).map(p => ({ ...p, start() {} }))
+  const old = definitions.map(p => ['work.codex','work.details'].includes(p.id)
+    ? { ...p, permissions: p.id === 'work.codex' ? ['work.read', 'network', 'process'] : ['work.read','process'] } : p)
+  const previous = createPluginHost({ definitions: old, directory })
+  await previous.start({})
+  assert(previous.active.has('work.codex'))
+  await previous.close()
+  const current = createPluginHost({ definitions, directory })
+  await current.start({})
+  const plugin = definitions.find(p => p.id === 'work.codex')
+  const reader = createPluginGrantReader(directory, definitions, new Set(definitions.map(p => p.id)))
+  assert(!current.active.has(plugin.id))
+  assert(!reader(plugin))
+  assert(!current.active.has('work.details'))
+  assert(!reader(definitions.find(p => p.id === 'work.details')))
+  assert(current.active.has('work.workspace'))
+  current.setEnabled({ id: plugin.id, enabled: true, revision: current.catalog.revision })
+  await current.close()
+  const restarted = createPluginHost({ definitions, directory })
+  await restarted.start({})
+  assert(restarted.active.has(plugin.id))
+  assert(reader(plugin))
+  await restarted.close()
 })

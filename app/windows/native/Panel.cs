@@ -19,16 +19,18 @@ internal sealed class Panel : Window
     private Workspace? workspace;
     private readonly Companion host;
     private readonly Action work;
+    private readonly Appearance? appearance;
     private bool pending;
     private bool exiting;
     private bool trusted;
     private CoreWebView2 Browser => view.CoreWebView2;
     private string DefaultView => host.Pages.ContainsKey("home") ? "home" : "plugins";
 
-    public Panel(Companion host, Action work)
+    public Panel(Companion host, Action work, Appearance? appearance)
     {
         this.host = host;
         this.work = work;
+        this.appearance = appearance;
         Title = "大肥鱼";
         Width = Math.Min(1160, SystemParameters.WorkArea.Width * .88);
         Height = Math.Min(810, SystemParameters.WorkArea.Height * .88);
@@ -51,7 +53,7 @@ internal sealed class Panel : Window
             Opacity = 0;
         }
         Show();
-        var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: dataDirectory);
+        var environment = await Appearance.Environment(dataDirectory, host.Origin, appearance);
         await view.EnsureCoreWebView2Async(environment);
         if (smoke) Program.TrackBrowser(environment);
         Browser.Settings.AreHostObjectsAllowed = false;
@@ -76,6 +78,7 @@ internal sealed class Panel : Window
                 !e.Uri.StartsWith(host.Origin + "/", StringComparison.Ordinal))
                 e.State = CoreWebView2PermissionState.Deny;
         };
+        if (appearance != null) await appearance.Attach(view, environment, host.Pages.Values.ToArray());
         Browser.WebMessageReceived += OnMessage;
         host.PluginResult += PluginResult;
         if (smoke) await VerifyPages();
@@ -181,8 +184,14 @@ internal sealed class Panel : Window
         {
             foreach (var child in plugin.Includes)
                 lines.Add($"同时启用「{child.Title}」 v{child.Version}　{Permissions(child.Permissions)}");
-            if (plugin.Id == "work.codex" || plugin.Includes.Any(p => p.Id == "work.codex"))
-                lines.Add("项目内容可能发送给本机 Codex 配置的模型。执行器将以只读模式运行，可以读取本机文件并联网。");
+            if (plugin.Permissions.Contains("work.execute") || plugin.Includes.Any(p => p.Permissions.Contains("work.execute")))
+                lines.Add("这项功能使用当前用户的完整权限，可执行命令、联网、读写或删除项目内外的文件，无需逐次确认。工作内容可能发送给模型。请只打开可信项目。");
+            if (plugin.Id is "work.cua" or "connections.cua")
+                lines.Add("桌面操控可读取屏幕、操作本机应用，工具结果可能发送给模型。请仅授权可信的驱动和工具。");
+            if (plugin.Id == "work.dictation")
+                lines.Add("开始听写时使用麦克风。启用文本整理后，转写内容可能发送给选定的模型。");
+            if (plugin.Id == "work.browser.automation")
+                lines.Add("执行器可读取和截图当前工作会话的内嵌网页、执行网页脚本、填写和提交表单。网页内容可能发送给模型，网页操作可能更改线上数据。登录时请先接管。");
         }
         else
         {

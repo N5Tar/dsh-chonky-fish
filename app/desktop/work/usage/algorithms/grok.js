@@ -1,4 +1,4 @@
-// Adapted from T3 Code bc0f04d (MIT), see app/macos/work/T3-LICENSE.txt.
+// Adapted from T3 Code bc0f04d (MIT), see app/desktop/ui/work/T3-LICENSE.txt.
 const tokenCount = (n) => Number.isSafeInteger(n) && n > 0 ? n : 0;
 const totalTokens = (t) => t.uncachedInputTokens + t.cachedInputTokens + t.cacheCreationTokens + t.outputTokens;
 export const GROK_COST_USD_TICKS_PER_DOLLAR = 1e10;

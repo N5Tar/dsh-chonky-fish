@@ -6,11 +6,11 @@
 
 | 范围 | 已验证 | 尚未完成 |
 | --- | --- | --- |
-| 原有桌面端 | [默认配置对照](../app/windows/tests/check-defaults.mjs)与独立基线的 54 项插件登记、授权、新装、升级、损坏恢复和原生构建配置一致。未修改 `app/macos/`。DSH 干跑清单未包含桌面应用 | Mac 原生编译、实际窗口及双宿主实机回归仍待 Mac 环境。此项通过前不合入主干或正式发布 |
+| 原有桌面端 | [默认配置对照](../app/windows/tests/check-defaults.mjs)与独立基线的 54 项插件登记、授权、新装、升级、损坏恢复和原生构建配置一致。macOS 从桌面公共目录构建工作台、设置和外观。DSH 干跑清单未包含桌面应用 | Mac 原生编译、实际窗口及双宿主实机回归仍待 Mac 环境。此项通过前不合入主干或正式发布 |
 | 阶段 1–2 | Windows 独立资料目录、ACL、插件授权、WPF 桌宠与托盘、WebView2 页面、快捷对话和本地模拟模型。启动、动画和退出通过成品测试 | 多显示器拖拽、真实语音、用户模型与外部服务尚未人工验收 |
-| 阶段 3–4 | [同源工作台](../app/windows/build-work.mjs)、绑定项目、会话搜索、文件侧栏、草稿、议题、模型设置、历史和只读 Git。真实签名 Codex CLI 在临时账号目录中连接本机模拟服务完成流式对话和历史回读 | 未验证真实云端。暂不开放项目写入、工作树管理、脚本或其他 CLI。只读执行器、Git 预览和工作提醒均须单独启用 |
-| 阶段 5 | 侧栏内嵌的手动隐私浏览器已验证私有端口隔离。已实现防休眠及不含正文的工作提醒 | 系统通知和电源行为待实机验收。终端、网页自动化、后台续跑、工作台附件与听写、系统活动采集、MCP 和桌面操控后续单独实施 |
-| 阶段 6 | 已生成自包含目录和 NSIS 安装包。已从安装包解压到仓外中文路径，移除开发工具搜索路径后验证 13 个面板、5 项静态资源、6 项语音资源、桌宠 41 帧、项目文本预览和隐私浏览器 | 安装包未签名。干净机器首次安装、系统卸载登记、升级与回退未验收 |
+| 阶段 3–4 | [同源工作台](../app/windows/build-work.mjs)、绑定项目、会话搜索、文件侧栏、草稿、议题、模型设置、历史、工作树、Git、脚本和会话服务。真实签名 Codex CLI 在临时账号目录中连接本机模拟服务完成流式对话和历史回读 | 未验证真实云端。已接入五种执行器，除 Codex 外的真实安装与登录待验证。新建资料默认启用全权限 Codex，旧版只读授权须重新确认。可执行命令、联网和读写项目外文件，无需逐次确认。新建资料默认开启网页自动化，旧版 Git 权限需重新确认，工作提醒须单独启用 |
+| 阶段 5 | 内嵌浏览器已验证私有端口隔离、网页自动化、浮窗和人工接管。已接入防休眠、工作提醒、Codex 后台续跑、附件、离线看板、外观、ConPTY 终端与工作台 MCP 管理面板 | 系统通知和电源行为待实机验收。听写与 Cua 已接入，真实设备和驱动待验收。系统活动采集不属于工作台 |
+| 阶段 6 | 已生成自包含目录和 NSIS 安装包。已从安装包解压到仓外中文路径，移除开发工具搜索路径后验证 14 个面板、5 项静态资源、6 项语音资源、桌宠 41 帧、项目文本预览和隐私浏览器 | 安装包未签名。干净机器首次安装、系统卸载登记、升级与回退未验收 |
 
 Windows 专项入口为 `npm run test:windows`。安装包验证使用 `node app/windows/tests/run-package.mjs --installer --codex`。原有跨平台测试另有 Pi 临时目录清理、全权限工具超时和 Mac 专属 FishIssue 助手在 Windows 不通过，相关功能未纳入 Windows 发布清单。以下勾选框按整项验收记录，部分完成的工作以上表为准。
 
@@ -42,11 +42,11 @@ Windows 专项入口为 `npm run test:windows`。安装包验证使用 `node app
 | `app/desktop/` | 复用现有陪伴与工作进程。只在必要的装配点增加可选参数，按功能逐个提交 | 未传 Windows 参数时沿用现有行为。保留 Mac 插件顺序、默认值、依赖、权限指纹、升级规则和协议 |
 | `app/shared/platform/` | 补充无 UI 的 Windows 路径、权限、进程等实现，按平台选择。仅在有调用方时新增 | 原 POSIX 逻辑及 Mac 采集器保持原样，避免顶层加载 Windows 专用库 |
 | `core/` 与 `assets/` | 复用业务逻辑、头像播放算法和素材。新增文件名、路径、限额、版本或路由统一进 [spec.js](../core/contracts/spec.js)，由资源层或构建配置投影 | 不放窗口、WebView、进程或系统判断。不改既有默认值及存储格式 |
-| `app/macos/` 与 `app/dsh/` | 本计划不改两端的源码、页面、构建脚本与依赖入口 | 不搬迁 `app/macos/work/`，不将页面放进 `app/shared/`。根 `npm run build` 仍只生成 DSH 的 `client.js` |
+| `app/macos/` 与 `app/dsh/` | macOS 保留 WKWebView 和系统接口，工作台、外观和设置页面放在 `app/desktop/ui/` | DSH 单独构建，不将页面放进 `app/shared/`。根 `npm run build` 仍只生成 DSH 的 `client.js` |
 
 **两个宿主继续分开。** Windows 壳先启动[陪伴进程](../app/desktop/page-server.js)，通过标准输入输出交换插件目录、端口、偏好和退出消息。面板只访问本次启动的 `127.0.0.1` 随机端口。工作台启用后按需启动[工作进程](../app/desktop/work/host.js)，通过独立的标准输入输出交换逐行 JSON。工作请求和插件授权变更不增加 HTTP 入口。
 
-**工作台页面一致性**　Windows 在构建时调用 [macOS 工作台页面构建器](../app/macos/work/build.mjs)，通过独立入口为生成页面加入 [WebView2 桥](../app/windows/ui/bridge.js) 和检查器样式。原页面、主脚本和原样式逐字节对照，内联内容各自使用 CSP 哈希，见[一致性测试](../app/windows/tests/run-parity.mjs)。两端沿用同一会话控制器和页面布局。Windows 只在工作台顶层文档提供已实现的消息接口，适配快捷键、路径及只读设置。陪伴面板与工作台在同一窗口切换，仍使用各自的 WebView2 和进程。外部网页只能在独立的隐私 WebView2 中加载，不能调用工作台接口。
+**工作台页面一致性**　Windows 在构建时调用 [桌面公共工作台页面构建器](../app/desktop/ui/work/build.mjs)，通过独立入口为生成页面加入 [WebView2 桥](../app/windows/ui/bridge.js) 和检查器样式。原页面、主脚本和原样式逐字节对照，内联内容各自使用 CSP 哈希，见[一致性测试](../app/windows/tests/run-parity.mjs)。两端沿用同一会话控制器和页面布局。Windows 只在工作台顶层文档提供已实现的消息接口，适配快捷键、路径和执行器权限提示。陪伴面板与工作台在同一窗口切换，仍使用各自的 WebView2 和进程。外部网页只能在独立的隐私 WebView2 中加载，不能调用工作台接口。
 
 ## 3. 分阶段实施
 
@@ -99,10 +99,10 @@ Windows 专项入口为 `npm run test:windows`。安装包验证使用 `node app
 | 功能 | Windows 实现与验收 |
 | --- | --- |
 | 陪伴扩展 | 按[回归指南](regression-testing-guide.md)逐项开放 ABS、事件、技能、社交、任务和导入导出。用假服务验证重启不重复投递、导入失败可恢复。全权限工具可按登录用户权限读写项目外文件、运行命令，且没有逐次确认。启用前明确告知权限，保留 Pi 单独授权 |
-| 终端、浏览器、议题和后台续跑 | [ConPTY](https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-session) 接入交互终端。网页在隔离的 WebView2 中运行。需要本地 socket 的辅助程序改用[受限命名管道](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)，验证跨用户拒绝、会话隔离、轮次结束后失效 |
+| 终端、浏览器、议题和后台续跑 | [ConPTY](https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-session) 接入交互终端。网页在隔离的 WebView2 中运行。网页自动化复用[浏览器命令调度](../app/desktop/work/browser.js)与[页面操作脚本](../app/desktop/work/algorithms/browser-page.js)。Windows 经 Codex 动态工具和现有工作管道传递命令，macOS 保留原有 FishBrowser 本地套接字。需要本地 socket 的辅助程序改用[受限命名管道](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)，验证跨用户拒绝、会话隔离、轮次结束后失效 |
 | 文件预览、附件、语音输入 | 原生选择器与预览按格式验证，超限或不支持时由用户选择外部打开。测试麦克风拒绝、录音取消、设备切换。复用现有 Windows x64 系统朗读，听写单独验收 |
 | 通知、休眠、活动感知 | 验证锁屏、睡眠恢复不重复提醒，关掉防休眠后释放系统请求。感知仅在主动开启后采集应用身份与空闲时长，不读取标题、内容或按键。没有采集器时如实显示不可用 |
-| MCP 与桌面操控 | 分开验证 MCP 连接、进程与授权。Windows 桌面操控驱动及权限链未验收前不开放对应插件，不沿用 Apple 应用标识或直接授予自动操作权限 |
+| MCP 与桌面操控 | Codex 原生 MCP 配置由 CLI 加载，Windows 与 macOS 复用同一执行器、会话和审批代码。共用桌面端 MCP 管理面板和作用域路由。Windows 桌面操控默认关闭，启用时使用 Cua 的驱动探测、授权与按工具控制，不沿用 Apple 应用标识或直接授予自动操作权限 |
 
 ### 阶段 6　独立打包、升级与回退
 

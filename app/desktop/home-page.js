@@ -18,7 +18,7 @@ function escapeHtml(text) {
 function pageChoices(menus, petSrc, shell) {
   const pet = menus.find(([id]) => ['chat', 'wallet', 'settings', 'sense', 'diary', 'social'].includes(id))
   const href = pet ? `${DESKTOP.routes.page}?view=${pet[0]}` : DESKTOP.routes.plugins
-  const art = shell?.workIcon ?? readFileSync(new URL('../macos/work/folder.svg', import.meta.url), 'utf8')
+  const art = readFileSync(new URL('./ui/work/folder.svg', import.meta.url), 'utf8')
   const bubbles = '<span class="sparkles" aria-hidden="true"><i></i><i></i><i></i><i></i><b>✦</b><b>✦</b></span>'
   return `<section class="doors" aria-label="选择页面">
     <a class="door cf-card is-interactive" href="${href}">

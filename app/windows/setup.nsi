@@ -10,8 +10,8 @@ Var Portable
 Name "${PRODUCT}"
 OutFile ".build\ChonkyFish-${VERSION}-win-x64-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\ChonkyFish"
-Icon ".build\pet.ico"
-UninstallIcon ".build\pet.ico"
+!define MUI_ICON ".build\pet.ico"
+!define MUI_UNICON ".build\pet.ico"
 SetCompressor zlib
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -59,7 +59,14 @@ Section "大肥鱼"
     Return
   ${EndIf}
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  CreateShortcut "$SMPROGRAMS\大肥鱼.lnk" "$INSTDIR\ChonkyFish.exe"
+  CreateShortcut "$SMPROGRAMS\大肥鱼.lnk" "$INSTDIR\ChonkyFish.exe" "" "$INSTDIR\ChonkyFish.ico"
+  ${IfNot} ${FileExists} "$DESKTOP\${PRODUCT}.lnk"
+    ClearErrors
+    CreateShortcut "$DESKTOP\${PRODUCT}.lnk" "$INSTDIR\ChonkyFish.exe" "" "$INSTDIR\ChonkyFish.ico"
+    ${IfNot} ${Errors}
+      WriteRegStr HKCU "${UNKEY}" "DesktopShortcut" "$DESKTOP\${PRODUCT}.lnk"
+    ${EndIf}
+  ${EndIf}
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "${PRODUCT}"
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\ChonkyFish.exe"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
@@ -70,6 +77,10 @@ SectionEnd
 Section "Uninstall"
   !include ".build\remove-files.nsh"
   Delete "$SMPROGRAMS\大肥鱼.lnk"
+  ReadRegStr $0 HKCU "${UNKEY}" "DesktopShortcut"
+  ${If} $0 == "$DESKTOP\${PRODUCT}.lnk"
+    Delete "$DESKTOP\${PRODUCT}.lnk"
+  ${EndIf}
   DeleteRegKey HKCU "${UNKEY}"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

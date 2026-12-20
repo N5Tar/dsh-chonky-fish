@@ -1,10 +1,11 @@
+import { rm } from 'node:fs/promises'
 // Exercise the real transport, workspace and worker executable with a local
 // JSONL peer. No model, login, network, or user's checkout is involved.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -12,7 +13,7 @@ import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { buildWorkWait } from '../../../macos/build-work-wait.mjs'
+import { buildWorkWait } from '../tools/build-work-wait.mjs'
 import { createTurnExecutor } from '../turn-executor.js'
 import { openWorkspace } from '../store.js'
 
@@ -24,12 +25,15 @@ async function until(test) {
   assert.fail('Timed out: ' + test)
 }
 
+const win = process.platform === 'win32'
+
 function fixture(t, provider = 'codex', enabled = true) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'fish-wait-test-')))
   const path = join(root, 'tree'), directory = join(root, 'private')
   mkdirSync(path)
   mkdirSync(directory)
-  const tool = process.env.CHONKYFISH_WORK_WAIT = buildWorkWait(root)
+  const tool = buildWorkWait(root)
+  if (tool) process.env.CHONKYFISH_WORK_WAIT = tool
   const codex = provider === 'codex'
   const prompts = [], children = [], requests = []
   const session = 'provider-session'
@@ -81,7 +85,7 @@ function fixture(t, provider = 'codex', enabled = true) {
   t.after(async () => {
     await workspace.close()
     delete process.env.CHONKYFISH_WORK_WAIT
-    rmSync(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true, maxRetries:8 })
   })
   const request = (type, body = {}, ok = true) => {
     const response = workspace.handle({ requestId: randomUUID(), type, ...body })
@@ -99,8 +103,8 @@ function fixture(t, provider = 'codex', enabled = true) {
     await until(() => prompts.length === n + 1)
     return turnId
   }
-  const run = async (...args) => JSON.parse((await promisify(execFile)(tool, args, {
-    cwd: path, env: { ...environment, PATH: process.env.PATH }, timeout: 12000,
+  const run = async (...args) => JSON.parse((await promisify(execFile)(win ? process.execPath : tool, win ? [tool,...args] : args, {
+    cwd: path, windowsHide:true, env: { ...environment, SystemRoot:process.env.SystemRoot, PATH: process.env.PATH }, timeout: 12000,
   })).stdout)
   return { readAgent: messageId => workspace.handle({ requestId: randomUUID(), type: 'agentThread', threadId, messageId }),
     threadId, thread, start, save, event, send, end, request, run, command, requests, session,
@@ -188,7 +192,7 @@ test('ACP 等待工具实际启动命令，退出结果只唤醒原会话，不�
   await f.start('测试')
   assert.ok(f.prompts[0].params.prompt[0].text.includes('CHONKYFISH_WAIT'))
   assert.deepEqual(f.requests.find(r => r.method === 'session/new').params.mcpServers, [])
-  const { taskId } = await f.run('run', '/bin/sh', '-c', 'echo phase1; sleep 0.6; echo proof; exit 4')
+  const { taskId } = await f.run('run', process.execPath, '-e', 'console.log("phase1"); setTimeout(()=>{console.log("proof");process.exitCode=4},600)')
   assert.ok(taskId)
   f.end()
   await until(() => f.thread().backgroundWaiting)
@@ -271,7 +275,7 @@ test('非原生 ACP 命令只接收原会话的终态并续跑一次', async t =
 test('解除等待保留命令输出，任务退出不再自动唤醒', async t => {
   const f = fixture(t)
   await f.start('保留')
-  const { taskId } = await f.run('run', '/bin/sh', '-c', 'sleep 1; echo retained')
+  const { taskId } = await f.run('run', process.execPath, '-e', 'setTimeout(()=>console.log("retained"),1000)')
   assert.deepEqual(await f.run('release', taskId), { matched:[taskId], unmatched:[] })
   f.end()
   await until(() => f.thread().status === 'background')
@@ -284,7 +288,7 @@ test('解除等待保留命令输出，任务退出不再自动唤醒', async t 
 test('停止实际的 FishWait 子进程，移除等待栏且不触发续跑', async t => {
   const f = fixture(t)
   const turnId = await f.start('取消')
-  await f.run('run', '/bin/sh', '-c', 'echo started; sleep 15')
+  await f.run('run', process.execPath, '-e', 'console.log("started"); setTimeout(()=>{},15000)')
   f.end()
   await until(() => f.thread().backgroundWaiting && f.thread().messages.at(-1).text.includes('started'))
   f.request('stopBackground', { threadId:f.threadId, turnId })

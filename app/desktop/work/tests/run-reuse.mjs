@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createTurnExecutor } from '../turn-executor.js'
 import { encodeDraft } from '../algorithms/composer.js'
-import { buildWorkIssue } from '../../../macos/build-work-issue.mjs'
+import { buildWorkIssue } from '../tools/build-work-issue.mjs'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 
 async function peer() {

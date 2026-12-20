@@ -25,9 +25,12 @@ function fixture(t) {
 }
 
 test('旧服务只供陪伴使用，两侧独立启停、工具开关、密钥遮盖和重启恢复', async t => {
+  // node:test runs after hooks in registration order. Release the SQLite lock
+  // before the fixture removes its private directory on Windows.
+  let active
+  t.after(async () => { await active?.close() })
   const { file, home, plan } = fixture(t)
-  const host = await startPageServer({ homeRoot: home, dshRunning: false, logger: {} })
-  t.after(() => host.close())
+  const host = active = await startPageServer({ homeRoot: home, dshRunning: false, logger: {} })
   const url = 'http://127.0.0.1:' + host.port + ROUTES.mcp
   const work = url + '?scope=work'
   const read = async path => (await fetch(path)).json()
@@ -58,14 +61,14 @@ test('旧服务只供陪伴使用，两侧独立启停、工具开关、密钥�
   assert.equal(JSON.parse(await configure({ action: 'remove' })).ok, false)
   assert(!JSON.stringify(await host.runtime.tools.execute('fish_mcp_list', {})).includes('SENSITIVE'))
   await host.close()
+  active = undefined
   const grants = join(home, DESKTOP.dataDir, DESKTOP.files.pluginState)
   const prev = JSON.parse(readFileSync(grants))
   prev.schema = DESKTOP.plugins.preMcpSchema
   delete prev.selection[workMcp.id]
   delete prev.selection['companion.mcp-manager']
   writeFileSync(grants, JSON.stringify(prev))
-  const reopened = await startPageServer({ homeRoot: home, dshRunning: false, logger: {} })
-  t.after(() => reopened.close())
+  const reopened = active = await startPageServer({ homeRoot: home, dshRunning: false, logger: {} })
   assert(reopened.catalog.active.includes(workMcp.id))
   assert(reopened.runtime.tools.has('fish_mcp_configure'))
   const restored = await read('http://127.0.0.1:' + reopened.port + ROUTES.mcp + '?scope=work')

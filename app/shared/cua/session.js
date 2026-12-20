@@ -143,7 +143,7 @@ export function createCuaSession({
     if (closed) throw new Error('Cua 会话管理器已停用')
     if (!binaryPath) throw new Error('未找到 cua-driver 可执行文件')
     const child = spawnImpl(binaryPath, args, {
-      env,
+      env, windowsHide:true,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     const conn = {

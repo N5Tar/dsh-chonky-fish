@@ -1,4 +1,4 @@
-// T3 Code ManagedProjectFolders.folderForThread (MIT, see app/macos/work/T3-LICENSE.txt).
+// T3 Code ManagedProjectFolders.folderForThread (MIT, see app/desktop/ui/work/T3-LICENSE.txt).
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 
 export function scratchNames(text, threadId, date) {

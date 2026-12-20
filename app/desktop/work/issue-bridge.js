@@ -1,6 +1,6 @@
 import { once } from 'node:events'
 import { lstatSync, mkdtempSync, realpathSync, rmdirSync } from 'node:fs'
-import { createServer } from 'node:net'
+import { toolChannel } from './tool-socket.js'
 import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join, normalize } from 'node:path'
 import { DESKTOP } from '../../../core/contracts/spec.js'
@@ -17,10 +17,10 @@ export async function issueBridge(tool) {
   function owned() {
     try {
       const stat = lstatSync(directory)
-      return stat.isDirectory() && stat.dev === owner.dev && stat.ino === owner.ino && !(stat.mode & 0o077)
+      return stat.isDirectory() && stat.dev === owner.dev && stat.ino === owner.ino && (process.platform === 'win32' || !(stat.mode & 0o077))
     } catch { return false }
   }
-  const server = createServer(socket => {
+  const { server, listen } = toolChannel({}, socket => {
     const turn = current
     clients.add(socket)
     socket.on('close', () => clients.delete(socket))
@@ -65,8 +65,7 @@ export async function issueBridge(tool) {
     if (!lstatSync(tool).isFile()) return
     directory = mkdtempSync(join(realpathSync(tmpdir()), files.issueTempPrefix))
     owner = lstatSync(directory)
-    const path = join(directory, files.issueSocket)
-    server.listen(path)
+    const path = listen(directory, files.issueSocket)
     await once(server, 'listening')
     return { environment: { CHONKYFISH_ISSUE: tool, CHONKYFISH_ISSUE_SOCKET: path }, bind, close }
   } catch { close() }

@@ -1,8 +1,9 @@
+import { rm } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, realpathSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, realpathSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -12,14 +13,17 @@ import { once } from 'node:events'
 import { createGit } from '../details/git.js'
 import { createDetails } from '../details/index.js'
 import { quickAction } from '../algorithms/detail-git.js'
-import { cardLayout } from '../../../macos/work/algorithms/details.js'
+import { cardLayout } from '../../ui/work/algorithms/details.js'
 
 async function fixture(t) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(),'fish-details-')))
   const repo = join(root,'项目'), directory = join(root,'store')
   mkdirSync(repo)
-  mkdirSync(directory)
-  const git = (...args)=>execFileSync('/usr/bin/git',args,{cwd:repo,encoding:'utf8',env:{PATH:'/usr/bin:/bin',HOME:root}}).trim()
+  const win = process.platform === 'win32'
+  if (win) (await import('../../../shared/platform/windows-work-security.js')).requireWindowsPrivateDirectory(directory,{create:true})
+  else mkdirSync(directory)
+  const git = (...args)=>execFileSync(win ? join(process.env.ProgramFiles, ...DESKTOP.windows.gitBinary) : '/usr/bin/git',args,{cwd:repo,encoding:'utf8',windowsHide:true,
+    env:{...(win ? {SystemRoot:process.env.SystemRoot, PATH:process.env.PATH} : {PATH:'/usr/bin:/bin'}),HOME:root}}).trim()
   git('init','-qb','main')
   git('config','user.name','Test')
   git('config','user.email','test@example.invalid')
@@ -34,7 +38,7 @@ async function fixture(t) {
   }}
   let enabled = true
   const host = openWorkspace({directory,protectedRoots:[],runner,details:createDetails,detailsEnabled:()=>enabled})
-  t.after(async()=>{await host.close();rmSync(root,{recursive:true,force:true})})
+  t.after(async()=>{await host.close();await rm(root,{recursive:true,force:true,maxRetries:6})})
   async function send(type,body={},ok=true) {
     const res = await host.handle({requestId:randomUUID(),type,...body})
     assert.equal(res.ok,ok,type+': '+(res.error||''))
@@ -80,7 +84,7 @@ test('details: exact literal partial commit, local remote, patches and invalidat
   git('push','-qu','origin','main')
   writeFileSync(join(repo,'file'),'line\nnext\n')
   git('add','file')
-  const name = ':(glob)* 你好'
+  const name = process.platform === 'win32' ? '[glob] 你好' : ':(glob)* 你好'
   writeFileSync(join(repo,name),'abc\n')
   const info = async()=> (await panel({action:'info'})).git
   const state = await info()
@@ -146,7 +150,7 @@ test('details: sending and committing can overlap, switching the active checkout
 
 test('details: reviewed import, isolated script output, lifecycle and bound checkout cwd',async t=>{
   const {repo,git,ctx,panel,send,runs} = await fixture(t)
-  const config = {scripts:[{name:'setup',command:'pwd > setup.txt',runOnWorktreeCreate:true,async:false}]}
+  const config = {scripts:[{name:'setup',command:process.platform==='win32' ? "[IO.File]::WriteAllText((Join-Path $pwd 'setup.txt'),$pwd.Path)" : 'pwd > setup.txt',runOnWorktreeCreate:true,async:false}]}
   writeFileSync(join(repo,DESKTOP.files.t3Project),JSON.stringify(config))
   git('add','.')
   git('commit','-qm','initial')
@@ -154,7 +158,7 @@ test('details: reviewed import, isolated script output, lifecycle and bound chec
   assert.equal(existsSync(join(repo,'setup.txt')),false)
   const {id} = await panel({action:'saveScript',script:scripts[0]})
   await panel({action:'saveScript',script:{name:'optional',command:'exit 1',runOnWorktreeCreate:true,async:false}})
-  await panel({action:'saveScript',script:{name:'finish',command:'touch done',runOnSettle:true}})
+  await panel({action:'saveScript',script:{name:'finish',command:process.platform==='win32' ? "New-Item -ItemType File done" : 'touch done',runOnSettle:true}})
   const {id:job} = await panel({action:'run',id})
   const runtime = await until(()=>panel({action:'runtime',id:job}),r=>r.jobs[0]?.finished)
   assert.equal(runtime.jobs[0].code,0)
@@ -180,9 +184,11 @@ test('details: reviewed import, isolated script output, lifecycle and bound chec
 })
 
 test('details: listener belongs to the launching thread, revalidate pid and port before stop',
-  {skip:process.platform!=='darwin'},async t=>{
-    const {panel} = await fixture(t)
-    const command = '"'+process.execPath+'" -e \'require("node:net").createServer().listen(0,"127.0.0.1")\''
+   {skip:!['darwin','win32'].includes(process.platform)},async t=>{
+    const {panel,repo} = await fixture(t)
+    if (process.platform === 'win32')
+      writeFileSync(join(repo,'listener.cjs'), 'require("node:net").createServer().listen(0,"127.0.0.1")')
+    const command = process.platform === 'win32' ? '& "' + process.execPath + '" listener.cjs' : '"'+process.execPath+'" -e \'require("node:net").createServer().listen(0,"127.0.0.1")\''
     const {id} = await panel({action:'saveScript',script:{name:'dev',command}})
     const {id:job} = await panel({action:'run',id})
     const status = await until(()=>panel({action:'runtime',id:job}),r=>r.servers.length>0 || r.jobs[0]?.finished)
@@ -214,7 +220,8 @@ test('details: nested repositories stay under the current working directory and 
 
 test('details: initialize a plain directory and commit a new branch without a remote',async t=>{
   const {repo,panel,git} = await fixture(t)
-  rmSync(join(repo,'.git'),{recursive:true,force:true})
+  await rm(join(repo,'.git'),{recursive:true,force:true})
+  assert(!existsSync(join(repo,'.git')))
   const initial = (await panel({action:'info'})).git
   assert.equal(initial.quick,'init')
   await panel({action:'git',op:'init',version:initial.version})

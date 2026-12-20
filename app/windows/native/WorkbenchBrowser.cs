@@ -16,7 +16,7 @@ namespace ChonkyFish;
 
 // The work page owns only the tab strip, address bar and viewport coordinates.
 // Remote pages have a separate WebView2 environment, no pipe or asset mappings.
-internal sealed class WorkbenchBrowser : IDisposable
+internal sealed partial class WorkbenchBrowser : IDisposable
 {
     private sealed class Tab(string id, string url, int profile)
     {
@@ -29,7 +29,10 @@ internal sealed class WorkbenchBrowser : IDisposable
         };
         internal string Url = url;
         internal Task Ready = Task.CompletedTask;
-        internal bool Loading;
+        internal bool Loading, Floating, Human;
+        internal string? ThreadId, TurnId;
+        internal int Generation, Revision;
+        internal int? World;
         internal string Error = "";
     }
 
@@ -56,7 +59,7 @@ internal sealed class WorkbenchBrowser : IDisposable
             throw new InvalidDataException("无法显示内嵌网页。");
     }
 
-    public WorkbenchBrowser(Grid root, string home, string companionOrigin, Action<object> reply)
+    public WorkbenchBrowser(Grid root, string home, string companionOrigin, Action<object> reply, bool automation)
     {
         this.root = root;
         this.reply = reply;
@@ -65,6 +68,10 @@ internal sealed class WorkbenchBrowser : IDisposable
         dataDir = Path.Join(home, config.GetProperty("browserWebDataDir").GetString()!);
         timeout = config.GetProperty("startupTimeoutMs").GetInt32();
         var limits = config.GetProperty("work");
+        Automation = automation;
+        control = limits.GetProperty("browserControl");
+        pageScript = limits.GetProperty("browserScript").GetString()!;
+        maxImageBytes = limits.GetProperty("maxImageBytes").GetInt32();
         maxTabs = limits.GetProperty("browserMaxTabs").GetInt32();
         maxUrl = limits.GetProperty("browserMaxUrl").GetInt32();
         toolbar = limits.GetProperty("inspectorToolbarHeight").GetInt32();
@@ -159,6 +166,8 @@ internal sealed class WorkbenchBrowser : IDisposable
         browser.ServerCertificateErrorDetected += (_, e) => e.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
         browser.NavigationStarting += (_, e) =>
         {
+            tab.World = null;
+            tab.Revision++;
             e.Cancel = !Allowed(e.Uri);
             tab.Error = e.Cancel ? "已阻止访问此地址。" : "";
             tab.Loading = !e.Cancel;
@@ -188,7 +197,8 @@ internal sealed class WorkbenchBrowser : IDisposable
             }
             else if (smoke != null)
             {
-                var html = $"<!doctype html><title>Isolation</title><img src='http://localhost:{privatePort}/'>";
+                var html = $"<!doctype html><meta charset=utf-8><title>Isolation</title><img src='http://localhost:{privatePort}/'>" +
+                    "<input aria-label='Input'><button onclick=\"this.textContent='Verified'\" >Test</button>";
                 e.Response = env.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)), 200, "OK", "Content-Type: text/html");
             }
         };
@@ -216,6 +226,7 @@ internal sealed class WorkbenchBrowser : IDisposable
     {
         tab.View.Visibility = Visibility.Hidden;
         if (selected == tab) selected = null;
+        if (player == tab) player = null;
     }
 
     private void Close(Tab tab)
@@ -233,16 +244,24 @@ internal sealed class WorkbenchBrowser : IDisposable
         if (disposed || !Guid.TryParseExact(id, "D", out _)) throw new InvalidOperationException();
         var action = msg.GetProperty("action").GetString();
         tabs.TryGetValue(id!, out var tab);
+        bool floating = msg.TryGetProperty("floating", out var surface) && surface.ValueKind == JsonValueKind.True;
+        if (!Automation && (floating || action is "control" or "prepare")) throw new InvalidOperationException();
+        if (action == "control")
+        {
+            if (tab != null) SetControl(tab, msg);
+            return;
+        }
         if (action is "hide" or "close")
         {
             if (tab == null) return;
-            if (action == "hide") Hide(tab);
+            if (action == "hide") { if (tab.Floating == floating) Hide(tab); }
             else Close(tab);
             return;
         }
-        if (action == "show")
+        if (action is "show" or "prepare")
         {
-            var rect = Bounds(msg);
+            var rect = action == "show" ? Bounds(msg) : Rect.Empty;
+            var created = tab == null;
             if (tab == null)
             {
                 if (tabs.Count >= maxTabs) throw new InvalidDataException("请先关闭部分浏览器标签。");
@@ -252,15 +271,24 @@ internal sealed class WorkbenchBrowser : IDisposable
                 root.Children.Add(tab.View);
                 tab.Ready = StartAsync(tab);
             }
-            if (selected != null && tab != selected) Hide(selected);
-            selected = tab;
+            if (action == "prepare")
+            {
+                await PrepareAsync(tab, msg, created);
+                return;
+            }
+            if (tab.Floating != floating) Hide(tab);
+            tab.Floating = floating;
+            var previous = floating ? player : selected;
+            if (previous != null && previous != tab) Hide(previous);
+            if (floating) player = tab;
+            else selected = tab;
             tab.View.Margin = new Thickness(rect.X, rect.Y, 0, 0);
             tab.View.Width = rect.Width;
             tab.View.Height = rect.Height;
             try { await tab.Ready; }
             catch { Close(tab); throw; }
             // A resize, modal or tab switch may arrive while WebView2 starts.
-            if (Live(tab) && selected == tab) Reveal(tab);
+            if (Live(tab) && (floating ? player : selected) == tab && tab.Floating == floating) Reveal(tab);
             return;
         }
         if (tab == null || tab != selected) throw new InvalidDataException("当前浏览器标签页不可用。");
@@ -291,7 +319,7 @@ internal sealed class WorkbenchBrowser : IDisposable
         if (!disposed) reply(new { requestId, ok = true });
     }
 
-    public async Task SmokeAsync()
+    public async Task SmokeAsync(Func<string, Task> check)
     {
         smoke = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var tab = Guid.NewGuid().ToString("D");
@@ -310,6 +338,8 @@ internal sealed class WorkbenchBrowser : IDisposable
                 throw new InvalidDataException("内嵌浏览器权限或地址限制失效。");
             await DispatchAsync(JsonSerializer.SerializeToElement(new { action = "hide", tab }));
             if (view.Visibility != Visibility.Hidden) throw new InvalidDataException("未隐藏内嵌网页。");
+            Console.WriteLine("Isolated browser OK");
+            await check(url);
         }
         finally
         {

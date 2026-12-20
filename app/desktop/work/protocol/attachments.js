@@ -1,6 +1,7 @@
 import { constants, closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { decodeDraft, issuePrompt, promptText, fileName } from '../algorithms/composer.js'
+import { imageType } from '../algorithms/media.js'
 import { ProtocolError } from './rpc.js'
 
 // ACP has no localImage type. Keep the path when the provider lacks image
@@ -13,17 +14,13 @@ function inlineImage(path, budget) {
     if (!stat.isFile() || !stat.size || stat.size > budget) return
     const bytes = Buffer.alloc(stat.size)
     if (readSync(fd, bytes) !== bytes.length) return
-    const signature = bytes.subarray(0, 12).toString('hex')
-    const mimeType = signature.startsWith('89504e470d0a1a0a') ? 'image/png'
-      : signature.startsWith('ffd8ff') ? 'image/jpeg'
-      : signature.startsWith('52494646') && signature.endsWith('57454250') ? 'image/webp'
-      : signature.startsWith('47494638') ? 'image/gif' : null
+    const mimeType = imageType(bytes)
     if (mimeType) return { type: 'image', mimeType, data: bytes.toString('base64') }
   } catch { /* The CLI can report inaccessible local paths. */ }
   finally { if (fd !== undefined) closeSync(fd) }
 }
 
-export function promptBlocks(draft, provider, { attachments = true, images = false, readReply, issueTool, checkIssue, issueSnapshot } = {}) {
+export function promptBlocks(draft, provider, { attachments = true, images = false, readReply, issueTool, checkIssue } = {}) {
   const { files, issue, invalidIssue } = decodeDraft(draft)
   if (invalidIssue) throw new ProtocolError('议题引用已失效，请重新选择。')
   if (files.length && (!attachments || files.length > DESKTOP.work.composer.maxFiles)) {
@@ -33,9 +30,9 @@ export function promptBlocks(draft, provider, { attachments = true, images = fal
   const blocks = []
   if (text) blocks.push({ type: 'text', text })
   if (issue) {
-    if (!issueTool && !issueSnapshot) throw new ProtocolError('议题查询工具不可用，本次引用未发送。')
+    if (!issueTool) throw new ProtocolError('议题查询工具不可用，本次引用未发送。')
     try { checkIssue(issue.id) } catch { throw new ProtocolError('议题已失效或插件已停用，本次引用未发送。') }
-    blocks.push({ type: 'text', text: issueSnapshot ? issueSnapshot(issue.id) : issuePrompt(issue.id) })
+    blocks.push({ type: 'text', text: issuePrompt(issue.id) })
   }
   let budget = DESKTOP.work.composer.maxInlineImageBytes
   for (const file of files) {

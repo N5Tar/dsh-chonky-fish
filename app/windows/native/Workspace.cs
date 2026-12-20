@@ -13,7 +13,7 @@ using Microsoft.Win32;
 
 namespace ChonkyFish;
 
-internal sealed class Workspace : Grid, IDisposable
+internal sealed partial class Workspace : Grid, IDisposable
 {
     private const string Domain = "workspace.chonkyfish.invalid";
     private const string Page = "https://" + Domain + "/index.html";
@@ -23,6 +23,7 @@ internal sealed class Workspace : Grid, IDisposable
     private readonly Action companion;
     private readonly WorkbenchBrowser? browser;
     private readonly bool smoke;
+    private readonly Appearance? appearance;
     private Exception? pageError;
     private readonly HashSet<string> starting = new();
     public bool IsActive => IsVisible && Window.GetWindow(this)?.IsActive == true;
@@ -37,22 +38,25 @@ internal sealed class Workspace : Grid, IDisposable
     public event Action<string>? Notice;
     private CoreWebView2 Browser => view.CoreWebView2;
 
-    public Workspace(string home, string[] activated, string companionOrigin, Action companion, bool smoke)
+    public Workspace(string home, string[] activated, string companionOrigin, Action companion, bool smoke, Appearance? appearance)
     {
         this.home = home;
         this.companion = companion;
         this.smoke = smoke;
-        grants = activated.Where(id => id is "work.workspace" or "work.visual" or "work.inspector" or "work.codex"
-            or "work.files" or "work.browser" or "work.details" or "work.issues" or "work.notice").Distinct().ToArray();
+        this.appearance = appearance;
+        IsVisibleChanged += OnSpeechVisibilityChanged;
+        // Program.CreateWorkspace supplies only active work plugins from the host catalog.
+        grants = activated.Distinct().ToArray();
         if (!new[] { "work.workspace", "work.visual", "work.inspector" }.All(grants.Contains))
             throw new InvalidOperationException("工作台尚未启用。");
         var config = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Join(AppContext.BaseDirectory, "shell.json")));
         limits = config.GetProperty("work");
         webData = Path.Join(home, config.GetProperty("workWebDataDir").GetString()!);
         timeout = config.GetProperty("shutdownTimeoutMs").GetInt32();
+        if (grants.Contains("work.mcp") || grants.Contains("work.cua")) connections = CreateSettingsClient(companionOrigin);
         Children.Add(view);
         if (grants.Contains("work.browser"))
-            browser = new WorkbenchBrowser(this, home, companionOrigin, Reply);
+            browser = new WorkbenchBrowser(this, home, companionOrigin, Reply, grants.Contains("work.browser.automation"));
         Loaded += OnLoaded;
     }
 
@@ -68,6 +72,11 @@ internal sealed class Workspace : Grid, IDisposable
     public void Dispose()
     {
         stopped = true;
+        CancelBrowserRequests();
+        EndSpeech();
+        CloseTerminals();
+        visuals.Clear();
+        connections?.Dispose();
         browser?.Dispose();
         worker?.Dispose();
         view.Dispose();
@@ -80,7 +89,7 @@ internal sealed class Workspace : Grid, IDisposable
     private async Task StartAsync()
     {
         if (new DirectoryInfo(webData).LinkTarget != null) throw new IOException("工作台浏览器目录不可用。");
-        var env = await CoreWebView2Environment.CreateAsync(userDataFolder: webData);
+        var env = await Appearance.Environment(webData, "https://" + Domain, appearance, VisualScheme);
         if (stopped) return;
         await view.EnsureCoreWebView2Async(env);
         if (smoke) Program.TrackBrowser(env);
@@ -99,7 +108,8 @@ internal sealed class Workspace : Grid, IDisposable
             e.Cancel = navigating || e.Uri != Page;
             if (!e.Cancel) navigating = true;
         };
-        Browser.FrameNavigationStarting += (_, e) => e.Cancel = true;
+        RegisterVisuals(env);
+        if (appearance != null) await appearance.Attach(view, env, new[] { Page });
         Browser.NewWindowRequested += (_, e) => e.Handled = true;
         Browser.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
         Browser.DownloadStarting += (_, e) => e.Cancel = true;
@@ -122,6 +132,7 @@ internal sealed class Workspace : Grid, IDisposable
         worker = null;
         previous?.Dispose();
         disconnected = false;
+        CancelBrowserRequests();
         starting.Clear();
         running = false;
         worker = new NativeProcess(home, "app/desktop/work/host.js",
@@ -133,6 +144,9 @@ internal sealed class Workspace : Grid, IDisposable
     {
         if (stopped || disconnected) return;
         disconnected = true;
+        EndSpeech();
+        CloseTerminals();
+        CancelBrowserRequests();
         ready.TrySetException(error);
         if (smoke && !ready.Task.IsCompletedSuccessfully) { Console.WriteLine("Workspace connection lost: " + error.GetType().Name); return; }
         if (view.CoreWebView2?.Source == Page)
@@ -166,13 +180,29 @@ internal sealed class Workspace : Grid, IDisposable
                         continue;
                     }
                 }
-                if (running || starting.Count != 0)
+                if (line.StartsWith("{\"type\":\"browserCancel\",", StringComparison.Ordinal))
+                {
+                    var key = JsonSerializer.Deserialize<JsonElement>(line).GetProperty("id").GetString()!;
+                    if (targets.Remove(key, out var pending)) pending.TrySetCanceled();
+                    continue;
+                }
+                if (line.StartsWith("{\"type\":\"browser\",", StringComparison.Ordinal))
+                {
+                    // Only the worker can initiate a command. A web message can
+                    // resolve its presentation, never provide a command.
+                    _ = ForwardBrowserCommand(child, JsonSerializer.Deserialize<JsonElement>(line));
+                    continue;
+                }
+                if (running || starting.Count != 0 || ((grants.Contains("work.terminal") || grants.Contains("work.details") || grants.Contains("work.files")) && line.Contains("\"state\":", StringComparison.Ordinal)))
                 {
                     using var doc = JsonDocument.Parse(line);
                     if (doc.RootElement.TryGetProperty("requestId", out var id) && id.GetString() is string key) starting.Remove(key);
                     if (doc.RootElement.TryGetProperty("state", out var state))
+                    {
+                        UpdateTerminalRoots(state);
                         running = state.GetProperty("threads").EnumerateArray().Any(t =>
                             t.GetProperty("status").GetString() is "starting" or "running" or "waiting" or "cancelling");
+                    }
                 }
                 if (Browser.Source == Page) Browser.PostWebMessageAsJson(line);
             }
@@ -196,6 +226,13 @@ internal sealed class Workspace : Grid, IDisposable
             if (json.Contains('\n') || json.Contains('\r')) return;
             var msg = JsonSerializer.Deserialize<JsonElement>(json);
             var type = msg.GetProperty("type").GetString();
+            if (type == "appearance") return;
+            if (type == "browserTarget")
+            {
+                if (msg.TryGetProperty("id", out var id) && id.GetString() is string key &&
+                    targets.TryGetValue(key, out var target)) target.TrySetResult(msg.GetProperty("state"));
+                return;
+            }
             if (type == "openCompanion") { Dispatcher.InvokeAsync(companion); return; }
             if (type == "loaded") { ready.TrySetResult(); return; }
             if (type == "pageError" && smoke)
@@ -210,6 +247,38 @@ internal sealed class Workspace : Grid, IDisposable
             var requestId = msg.GetProperty("requestId").GetString();
             if (string.IsNullOrEmpty(requestId) || requestId.Length > limits.GetProperty("maxRequestIdChars").GetInt32()
                 || requestId.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_' or ':' or '.'))) return;
+            if (type == "dictation" && grants.Contains("work.dictation"))
+            {
+                Dispatcher.InvokeAsync(() => Dictate(requestId, msg.GetProperty("input")));
+                return;
+            }
+            if (type == "terminal" && grants.Contains("work.terminal"))
+            {
+                var input = msg.GetProperty("input");
+                Dispatcher.InvokeAsync(() => TerminalRequest(requestId, input));
+                return;
+            }
+            if (type == "attachment" && grants.Contains("work.attachments"))
+            {
+                var input = msg.GetProperty("input");
+                Dispatcher.InvokeAsync(() => HandleAttachment(requestId, input));
+                return;
+            }
+            if (type is "mcp" or "cua" && connections != null && grants.Contains("work." + type))
+            {
+                _ = RequestConnectionAsync(type, requestId, msg.GetProperty("input"));
+                return;
+            }
+            if (type == "local" && (grants.Contains("work.files") || grants.Contains("work.details") || grants.Contains("work.browser")))
+            {
+                Dispatcher.InvokeAsync(() => LocalRequest(requestId, msg.GetProperty("input")));
+                return;
+            }
+            if (type == "visual")
+            {
+                VisualRequest(requestId, msg.GetProperty("input"));
+                return;
+            }
             if (Encoding.UTF8.GetByteCount(json) > limits.GetProperty("maxRequestBytes").GetInt32())
             {
                 Reply(new { requestId, ok = false, error = "请求过大，请缩短内容后重试。" });
@@ -235,17 +304,14 @@ internal sealed class Workspace : Grid, IDisposable
             }
             bool allowed = type switch
             {
-                "snapshot" or "history" or "historyIndex" or "stepOutput" or "agentThread" or "openScratch"
-                    or "createThread" or "saveSessionDraft" or "saveDraft" or "moveSessionDraft" or "renameThread"
-                    or "pinProject" or "removeProject" or "deleteThread" or "markRead" or "setSettled" or "forkThread"
-                    or "cancel" or "answer" or "answerQuestions" or "manageFollowUp" or "setFollowUpMode"
-                    or "refreshModels" or "loadModels" or "providerSettings" => true,
-                "startTurn" or "followUp" or "retryTurn" => shutdown == null && grants.Contains("work.codex"),
+                "startTurn" or "followUp" or "retryTurn" => shutdown == null && limits.GetProperty("providers").EnumerateArray().Any(p => grants.Contains(p.GetString())),
+                "stopBackground" => grants.Contains("work.background"),
                 "setNotice" => grants.Contains("work.notice"),
                 "issues" => grants.Contains("work.issues"),
+                "suggestFiles" => grants.Contains("work.attachments"),
                 "listFiles" or "readFile" => grants.Contains("work.files"),
-                "threadDetails" or "gitPreview" => grants.Contains("work.details"),
-                _ => false,
+                "loadRefs" or "listWorktrees" or "cleanWorktrees" or "setWorkspace" or "switchBranch" or "threadDetails" or "gitPreview" => grants.Contains("work.details"),
+                _ => limits.GetProperty("commands").EnumerateArray().Any(item => item.ValueEquals(type)),
             };
             if (!allowed)
             {
@@ -355,27 +421,54 @@ internal sealed class Workspace : Grid, IDisposable
         await Browser.ExecuteScriptAsync("document.querySelector('#companion').click()");
         await panel.ReturnToWorkspaceAsync();
         await VerifyAsync("document.querySelector('#draft').value === '整理项目中的待办事项'");
+        await VerifyAsync("document.querySelectorAll('#modelGroups [data-cli]').length === 5 && !!document.querySelector('#modelGroups [data-cli=codex]')");
         await Browser.ExecuteScriptAsync("document.querySelector('#choose').click();document.querySelector('#addProject').click()");
         await VerifyAsync("document.querySelector('#projectName').textContent.includes('示例 项目')");
         await VerifyAsync("document.querySelector('#projects').textContent.includes('整理项目中的待办事项')");
         await Browser.ExecuteScriptAsync("document.querySelector('#settings').click();document.querySelector('[data-setting=providers]').click()");
-        await VerifyAsync("!!document.querySelector('.pr-account [data-windows-permissions]') && document.querySelector('.pr-new').disabled");
+        await VerifyAsync("!!document.querySelector('.pr-refresh:enabled') && !document.querySelector('.pr-account .pr-actions button:disabled')");
+        await Browser.ExecuteScriptAsync("document.querySelector('.pr-new').click()");
+        await VerifyAsync("document.querySelectorAll('.pr-add button[aria-pressed]').length === 5 && !!document.querySelector('.pr-add input[name=name]:enabled') && !!document.querySelector('.pr-add input[name=path]')");
+        await VerifyAsync("!!window.webkit?.messageHandlers?.fishAppearance && !!window.webkit.messageHandlers.workDictation && !document.querySelector('#dictate').hidden");
+        await VerifyAsync("!!window.fishApplyAppearance");
+        await VerifyAsync("document.querySelector('[data-panel=appearance]').dataset.available === 'true'");
+        await Browser.ExecuteScriptAsync("document.querySelector('[data-setting=appearance]').click()");
+        await VerifyAsync("!!document.querySelector('[data-panel=appearance]').shadowRoot?.querySelector('[data-skin=dafeiyu-armor] .whole')");
+        await Browser.ExecuteScriptAsync("""
+            const skins = document.querySelector('[data-panel=appearance]').shadowRoot
+            skins.querySelectorAll('.mode')[2].click()
+            """);
+        await VerifyAsync("document.documentElement.dataset.fish === 'dark'");
+        await Browser.ExecuteScriptAsync("skins.querySelector('[data-skin=dafeiyu-armor] .whole').click()");
+        await VerifyAsync("document.documentElement.style.getPropertyValue('--fish-image').includes('dafeiyu-armor')");
+        await Browser.ExecuteScriptAsync("""
+            const assetTest = new Image()
+            assetTest.src = document.documentElement.style.getPropertyValue('--fish-image').split('"')[1]
+            window.webkit.messageHandlers.fishAppearance.postMessage({action:'load'}).then(x => window.testSkin = x.state)
+            """);
+        await VerifyAsync("assetTest.naturalWidth > 0 && window.testSkin?.dark === 'dafeiyu-armor' && testSkin.mode === 'dark'");
+        Console.WriteLine("Appearance settings, local assets and persistence OK");
+        await Browser.ExecuteScriptAsync("document.querySelector('[data-setting=mcp]').click()");
+        await VerifyAsync("document.querySelector('[data-panel=mcp] .mc-meta')?.textContent.includes('仅对工作台会话生效')");
+        Console.WriteLine("MCP settings and work scope OK");
         await Browser.ExecuteScriptAsync("document.querySelector('#workSettings').close()");
         await Browser.ExecuteScriptAsync("document.dispatchEvent(new KeyboardEvent('keydown',{key:'n',code:'KeyN',ctrlKey:true,bubbles:true,cancelable:true}))");
         await VerifyAsync("document.querySelector('#newThreadPicker').open");
         await Browser.ExecuteScriptAsync("document.querySelector('#newThreadPicker').close()");
         await VerifyAsync("document.querySelector('#draft').value === ''");
+        await SmokeAttachments();
         await Browser.ExecuteScriptAsync("document.querySelector('#showFiles').click()");
         await VerifyAsync("!!document.querySelector('#inspectorBody .file-tree-row>button')");
         await Browser.ExecuteScriptAsync("document.querySelector('#inspectorBody .file-tree-row>button').click()");
         await VerifyAsync("document.querySelector('#inspectorBody .preview-body')?.textContent.includes('throw 1') && !document.querySelector('#inspectorBody script')");
         Console.WriteLine("Workspace navigation, draft, project and inline file preview OK");
+        await SmokeDocuments();
+        await SmokeVisuals();
+        await SmokeTerminal();
         if (browser != null)
         {
             await Browser.ExecuteScriptAsync("document.querySelector('#showBrowser').click()");
             await VerifyAsync("!!document.querySelector('#inspector .web-address input')");
-            await browser.SmokeAsync();
-            Console.WriteLine("Isolated browser OK");
         }
         await Browser.ExecuteScriptAsync("document.querySelector('#issueList [aria-label=新建议题]').click()");
         await VerifyAsync("!!document.querySelector('dialog[open] input[aria-label=议题名称]')");
@@ -385,6 +478,7 @@ internal sealed class Workspace : Grid, IDisposable
         await VerifyAsync("!document.querySelector('#reconnect').hidden");
         await Browser.ExecuteScriptAsync("document.querySelector('#reconnect').click()");
         await VerifyAsync("document.querySelector('#reconnect').hidden && document.querySelector('#issueList').innerText.includes('界面验证')");
+        if (browser != null) await browser.SmokeAsync(SmokeBrowserCommands);
         if (pageError != null) throw pageError;
         Console.WriteLine("Workspace issues, reconnect and companion round trip OK");
     }

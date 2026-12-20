@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { openWorkspace } from '../store.js'
-import { contextMeter } from '../../../macos/work/algorithms/context.js'
+import { contextMeter } from '../../ui/work/algorithms/context.js'
 import { textReply } from '../agy-text-generation.js'
 
 function fixture(t) {
