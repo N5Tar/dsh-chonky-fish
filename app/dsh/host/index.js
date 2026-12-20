@@ -38,6 +38,7 @@ import { createConnectionHandler } from '../../shared/connections/http.js'
 import { installSocial } from '../adapters/social/index.js'
 import { installAbs } from '../adapters/abs/index.js'
 import { installSkills } from '../adapters/skills/index.js'
+import { installComputer } from '../adapters/computer/index.js'
 import { installPerception } from '../adapters/perception/index.js'
 import { installMemory } from '../adapters/memory/index.js'
 import { installMigration } from '../adapters/migration/index.js'
@@ -46,10 +47,10 @@ import { createDeliverer } from '../adapters/proactive/delivery.js'
 import { registerVoiceRoutes } from '../adapters/voice/http.js'
 import { createVoiceSourcePolicy } from '../adapters/voice/source-policy.js'
 import { createVoiceProviders } from '../../shared/voice/providers/index.js'
+import { createVoiceCredentials } from '../../shared/storage/voice/credentials.js'
 import { installManagedTasks } from '../adapters/tasks/host.js'
 import { createTaskNoticeBridge } from '../adapters/voice/task-notices.js'
 import { createPhoneTaskPolicy } from '../adapters/tasks/phone-policy.js'
-import { createNativeCompanionPolicy } from '../adapters/tasks/companion-policy.js'
 import { isSocialHeader } from '../../../core/modules/social/policy.js'
 
 const FULL_ACCESS = 'danger-full-access'
@@ -115,9 +116,6 @@ function readJsonBody(request, limit) {
 }
 
 export function apply(ctx, config = {}) {
-  if (Object.hasOwn(config, 'protectNativeCompanion') && typeof config.protectNativeCompanion !== 'boolean') {
-    throw new TypeError('protectNativeCompanion must be a boolean')
-  }
   const resources = createResources({ env: process.env })
   const { routes, limits, spec } = resources
   let writeChain = Promise.resolve()
@@ -140,26 +138,6 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  const nativeCompanionPolicy = createNativeCompanionPolicy({
-    protectNativeCompanion: config.protectNativeCompanion === true,
-    agents: ctx.agents,
-    isOwnerAgent: agent => Boolean(agent && !isSocialHeader(agent.session?.header)
-      && (agent.session?.header?.agentPreset === spec.PRESET || agent.ctx && isFishAgent(ctx, agent, spec.PRESET))),
-    definitionsFor: agent => ctx.tools.definitions(agent),
-    getSessionHeader: async id => (await service(ctx, 'sessionPersistence')?.stat(id))?.header,
-  })
-  // Install synchronously, independently of phone state and managed-task startup.
-  // Recovery and trusted task signals must pass the same capability boundary.
-  ctx.effect(() => {
-    const disposeGuard = ctx.tools.guard(nativeCompanionPolicy.guard)
-    let disposeCreated
-    try {
-      disposeCreated = ctx.on('agent/created', ({ agent }) => nativeCompanionPolicy.observeAgent(agent), { global: true })
-      for (const agent of ctx.agents.list?.() ?? []) nativeCompanionPolicy.observeAgent(agent)
-    } catch (error) { disposeGuard(); throw error }
-    return () => { disposeCreated?.(); disposeGuard() }
-  }, 'chonkyfish: native companion input isolation')
-
   // home 布局（目录 + 默认 config）；所有异步启动器都会 await 它。
   const installationReady = initializeHelloInstallation({ resources, syncDirectory: platform.syncDirectory })
   const layoutReady = installationReady.then(() => resources.ensureLayout({ logger: ctx.logger })).then(async (layout) => {
@@ -174,7 +152,8 @@ export function apply(ctx, config = {}) {
   // capabilities. The Client still owns microphone capture and playback.
   ctx.effect(() => {
     const windowsTts = voiceTtsTarget()
-    const providers = createVoiceProviders({ getConfig: () => resources.getConfig(), windowsTts })
+    const credentials = createVoiceCredentials({ path: resources.paths.voiceCredentials })
+    const providers = createVoiceProviders({ getConfig: () => resources.getConfig(), windowsTts, credentials })
     let archive = null
     const voicePolicyRepository = {
       modelHistoryProjectionVerified: false,
@@ -189,7 +168,7 @@ export function apply(ctx, config = {}) {
       const voice = registerVoiceRoutes(ctx, {
         resources,
         ready: layoutReady,
-        tts: windowsTts, providers, sourcePolicy,
+        tts: windowsTts, providers, sourcePolicy, credentials,
         sessionQuery: service(ctx, 'sessionQuery'),
         isClosed: () => false,
         assetRoot: fileURLToPath(new URL('../../shared/audio/web/assets/', import.meta.url)),
@@ -257,7 +236,7 @@ export function apply(ctx, config = {}) {
     })
     let disposeModules
     try {
-      disposeModules = ctx.systemPrompt.variable(modules.variableName, context => modules.provider(context) + phoneTaskPolicy(context) + nativeCompanionPolicy.prompt(context))
+      disposeModules = ctx.systemPrompt.variable(modules.variableName, context => modules.provider(context) + phoneTaskPolicy(context))
     } catch (error) {
       disposeSupplement()
       throw error
@@ -504,6 +483,11 @@ export function apply(ctx, config = {}) {
     const skills = installSkills(ctx, { resources, ready: layoutReady })
     return () => skills.close()
   }, 'chonkyfish: skills')
+
+  if (process.env.JEV_COMPUTER_HOME) ctx.effect(() => installComputer(ctx, {
+    resources,
+    isPhoneActive: agent => activeVoiceRoutes?.isConversationActive?.(agent.id) === true,
+  }), 'chonkyfish: local JEV computer use')
 
   // Perception shares the host runtime; collection starts only on explicit UI action.
   ctx.effect(() => {

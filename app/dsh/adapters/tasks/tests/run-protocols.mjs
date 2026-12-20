@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { createPollingRequestAdapter, discoverPollingRequestProtocols, createPwshJobsAdapter, isKnownPhoneReadTool } from '../protocols.js'
 
 const schema = properties => ({ type: 'object', properties })
@@ -35,27 +36,56 @@ const definitions = [
   { name: 'mcp__untrusted__stardew_travel_task', parameters: schema({ requestId: { type: 'string' } }) },
   { name: 'mcp__untrusted__stardew_travel_status', parameters: schema({ requestId: { type: 'string' } }) },
   { name: 'mcp__untrusted__stardew_travel_cancel', parameters: schema({ requestId: { type: 'string' } }) },
+  { name: 'mcp__stardew__stardew_options_task', parameters: schema({ action: { type: 'string' }, requestId: { type: 'string' } }) },
+  { name: 'mcp__stardew__stardew_options_status', parameters: schema({ requestId: { type: 'string' } }) },
+  { name: 'mcp__stardew__stardew_options_cancel', parameters: schema({ requestId: { type: 'string' } }) },
+  { name: 'mcp__stardew__stardew_options_state', parameters: schema({}) },
+  { name: 'mcp__stardew2__stardew_options_task', parameters: schema({ action: { type: 'string' }, requestId: { type: 'string' } }) },
+  { name: 'mcp__stardew2__stardew_options_status', parameters: schema({ requestId: { type: 'string' } }) },
+  { name: 'mcp__stardew2__stardew_options_cancel', parameters: schema({ requestId: { type: 'string' } }) },
+  { name: 'mcp__stardew2__stardew_options_state', parameters: schema({}) },
+  { name: 'mcp__untrusted__stardew_options_task', parameters: schema({ requestId: { type: 'string' } }) },
+  { name: 'mcp__untrusted__stardew_options_status', parameters: schema({ requestId: { type: 'string' } }) },
+  { name: 'mcp__untrusted__stardew_options_cancel', parameters: schema({ requestId: { type: 'string' } }) },
+  { name: 'mcp__stardew__stardew_sleep', parameters: schema({ requestId: { type: 'string' } }) },
+  { name: 'mcp__stardew__stardew_interaction_status', parameters: schema({ requestId: { type: 'string' } }) },
+  { name: 'mcp__stardew__stardew_sleep_cancel', parameters: schema({ requestId: { type: 'string' } }) },
+  { name: 'mcp__stardew2__stardew_sleep', parameters: schema({ requestId: { type: 'string' } }) },
+  { name: 'mcp__stardew2__stardew_interaction_status', parameters: schema({ requestId: { type: 'string' } }) },
+  { name: 'mcp__stardew2__stardew_sleep_cancel', parameters: schema({ requestId: { type: 'string' } }) },
 ]
 const protocols = discoverPollingRequestProtocols(definitions)
-assert.equal(protocols.length, 8, 'only complete same-namespace start/status/cancel tool sets are admitted')
+assert.equal(protocols.length, 12, 'only complete same-namespace start/status/cancel tool sets are admitted')
 assert.equal(protocols[0].resourceKey, protocols[1].resourceKey, 'potential aliases share one conservative actor lock')
 assert.equal(protocols[2].resourceKey, protocols[3].resourceKey, 'session aliases share one conservative session lock')
 assert.equal(protocols[2].resourceKey, 'mcp:stardew-world:session')
 assert.equal(protocols[4].resourceKey, 'mcp:stardew-world:task', 'native tools and farm jobs share one actor lock')
 assert.equal(protocols[5].resourceKey, 'mcp:stardew-world:task', 'native tools on the second alias share one actor lock')
 assert.equal(protocols.some(item => item.serverName === 'untrusted' && item.id === 'stardew-native-tool-v1'), false, 'explicit notApplied receipts are trusted only from Stardew bridge aliases')
-assert.deepEqual(protocols.slice(6).map(item => item.id), ['stardew-native-travel-v1', 'stardew-native-travel-v1'])
+assert.deepEqual(protocols.slice(6, 10).map(item => item.id), ['stardew-native-travel-v1', 'stardew-native-travel-v1', 'stardew-native-options-v1', 'stardew-native-options-v1'])
 assert.equal(protocols[6].resourceKey, 'mcp:stardew-world:task', 'native walking shares the conservative local-player task lock')
 assert.equal(protocols[7].resourceKey, 'mcp:stardew-world:task', 'native walking on the second alias shares the same task lock')
 assert.equal(protocols.some(item => item.serverName === 'untrusted' && item.id === 'stardew-native-travel-v1'), false, 'native travel lifecycle is restricted to the trusted game aliases')
+assert.equal(protocols[8].resourceKey, 'mcp:stardew-world:task', 'options tasks serialize with other local-player tasks')
+assert.equal(protocols[9].resourceKey, 'mcp:stardew-world:task', 'options tasks on the second alias share the same actor lock')
+assert.deepEqual(protocols.slice(10).map(item => item.id), ['stardew-native-sleep-v1', 'stardew-native-sleep-v1'])
+assert.equal(protocols[10].resourceKey, 'mcp:stardew-world:task', 'sleep serializes with movement and other local-player actions')
+assert.equal(protocols[11].resourceKey, protocols[10].resourceKey, 'both Stardew connections share the task lock')
+assert.equal(protocols[10].terminalStateMap.waiting_for_players, 'completed', 'a native ready dialog completes the DSH task while native sleep ownership remains active')
+assert.equal(protocols.some(item => item.serverName === 'untrusted' && item.id === 'stardew-native-options-v1'), false, 'options lifecycle is restricted to the trusted game aliases')
 assert.equal(discoverPollingRequestProtocols(definitions.filter(item => !item.name.endsWith('session_cancel'))).some(item => item.id === 'stardew-native-session-v1'), false, 'a partial session tool set does not activate the protocol')
 assert.equal(discoverPollingRequestProtocols(definitions.filter(item => !item.name.endsWith('cancel_tool_task'))).some(item => item.id === 'stardew-native-tool-v1'), false, 'a partial native tool lifecycle does not activate the protocol')
 assert.equal(discoverPollingRequestProtocols(definitions.filter(item => !item.name.endsWith('travel_cancel'))).some(item => item.id === 'stardew-native-travel-v1'), false, 'a partial travel lifecycle does not activate the protocol')
+assert.equal(discoverPollingRequestProtocols(definitions.filter(item => !item.name.endsWith('options_cancel'))).some(item => item.id === 'stardew-native-options-v1'), false, 'a partial options lifecycle does not activate the protocol')
+assert.equal(discoverPollingRequestProtocols(definitions.filter(item => !item.name.endsWith('sleep_cancel'))).some(item => item.id === 'stardew-native-sleep-v1'), false, 'sleep requires a native cancellation endpoint before DSH manages it')
 assert.equal(isKnownPhoneReadTool('mcp__stardew__stardew_get_state'), true)
+assert.equal(isKnownPhoneReadTool('mcp__stardew__stardew_coop_state'), true, 'compact co-op observation is safe to read in phone foreground')
 assert.equal(isKnownPhoneReadTool('mcp__stardew__stardew_session_state'), true)
 assert.equal(isKnownPhoneReadTool('mcp__stardew2__stardew_session_status'), true)
 assert.equal(isKnownPhoneReadTool('mcp__untrusted__stardew_session_state'), false, 'another MCP server cannot borrow the trusted session read names')
 assert.equal(isKnownPhoneReadTool('mcp__stardew2__stardew_get_state'), true, 'the explicitly supported second Stardew alias remains foreground safe')
+assert.equal(isKnownPhoneReadTool('mcp__stardew2__stardew_coop_state'), true, 'compact co-op observation is safe on the AI connection')
+assert.equal(isKnownPhoneReadTool('mcp__untrusted__stardew_coop_state'), false, 'another MCP server cannot borrow the co-op read name')
 assert.equal(isKnownPhoneReadTool('mcp__untrusted__stardew_get_state'), false, 'another MCP server cannot borrow a safe raw tool name')
 assert.equal(isKnownPhoneReadTool('mcp__stardew__stardew_tool_task_status'), true, 'native task status is an allowlisted read for the trusted game server')
 assert.equal(isKnownPhoneReadTool('mcp__stardew2__stardew_tool_task_status'), true, 'native task status is available on the explicitly supported alias')
@@ -65,6 +95,57 @@ assert.equal(isKnownPhoneReadTool('mcp__stardew__stardew_travel_status'), true, 
 assert.equal(isKnownPhoneReadTool('mcp__stardew2__stardew_travel_status'), true, 'native travel status is available on the supported alias')
 assert.equal(isKnownPhoneReadTool('mcp__untrusted__stardew_travel_status'), false, 'another MCP server cannot borrow native travel status trust')
 assert.equal(isKnownPhoneReadTool('mcp__stardew__stardew_travel_task'), false, 'native travel submission stays managed by the lifecycle adapter')
+assert.equal(isKnownPhoneReadTool('mcp__stardew__stardew_options_state'), true, 'options state is a safe observation')
+assert.equal(isKnownPhoneReadTool('mcp__stardew2__stardew_options_status'), true, 'options status is a safe observation on the AI connection')
+assert.equal(isKnownPhoneReadTool('mcp__stardew__stardew_options_task'), false, 'options task submission is never a phone read tool')
+assert.equal(isKnownPhoneReadTool('mcp__stardew__stardew_options_cancel'), false, 'options cancellation is never a phone read tool')
+assert.equal(isKnownPhoneReadTool('mcp__untrusted__stardew_options_state'), false, 'another MCP server cannot borrow the trusted options read names')
+assert.equal(isKnownPhoneReadTool('mcp__stardew2__stardew_interaction_status'), true, 'sleep lifecycle status is safe to poll on the same MCP connection')
+assert.equal(isKnownPhoneReadTool('mcp__stardew__stardew_sleep'), false, 'sleep starts only through managed task execution')
+
+const rejectedOptionsCalls = []
+const optionsAgent = { id: 'options-session', model: { current: () => ({ model: 'fixture' }) } }
+const rejectedOptionsTools = {
+  async resolve() { return { dispose() {} } },
+  async execute({ calls }) {
+    rejectedOptionsCalls.push(calls[0])
+    const args = JSON.parse(calls[0].arguments)
+    return { results: [{ callId: calls[0].id, result: { value: { status: 'rejected', requestId: args.requestId, notApplied: true, detail: 'stale_options_version' } } }] }
+  },
+}
+const optionsAdapter = createPollingRequestAdapter({ tools: rejectedOptionsTools, definitionsFor: () => definitions, trustedSignals: new WeakSet(), pollIntervalMs: 1 })
+await assert.rejects(optionsAdapter.execute({
+  taskId: 'host-task-options', operationId: 'host-options-op', owner: { conversationId: optionsAgent.id },
+  command: { name: 'mcp__stardew2__stardew_options_task', args: { action: 'open', optionsVersion: 1, worldId: 'world', actorId: 'actor', dateKey: '1|spring|1' } },
+  agent: optionsAgent, signal: new AbortController().signal,
+}), error => error.taskOutcome?.notApplied === true && error.code === 'MCP_REQUEST_REJECTED')
+assert.equal(rejectedOptionsCalls.length, 1, 'a native preflight rejection is a confirmed notApplied receipt, not an unknown queued task')
+assert.equal(rejectedOptionsCalls[0].name, 'mcp__stardew2__stardew_options_task')
+
+const optionsMcpStatusPath = process.env.STARDEW_OPTIONS_STATUS_FIXTURE
+if (optionsMcpStatusPath) {
+  assert.equal(fs.existsSync(optionsMcpStatusPath), true, 'configured Options status contract fixture must exist')
+  const nativeSerializedStatus = JSON.parse(fs.readFileSync(optionsMcpStatusPath, 'utf8'))
+  const observedOptionsStatusCalls = []
+  const observedOptionsTools = {
+    async resolve() { return { dispose() {} } },
+    async execute({ calls }) {
+      observedOptionsStatusCalls.push(calls[0])
+      return { results: [{ callId: calls[0].id, result: { value: { content: [{ type: 'text', text: JSON.stringify(nativeSerializedStatus) }] } } }] }
+    },
+  }
+  const observedOptionsAdapter = createPollingRequestAdapter({ tools: observedOptionsTools, definitionsFor: () => definitions, pollIntervalMs: 1 })
+  const observed = await observedOptionsAdapter.watch({
+    command: { name: 'mcp__stardew2__stardew_options_task', args: { action: 'open' } },
+    externalHandle: 'wire-options', operationId: 'wire-options-operation',
+    agent: optionsAgent, owner: { conversationId: optionsAgent.id }, signal: new AbortController().signal,
+  })
+  assert.equal(observed.status, 'completed', 'DSH recognizes status emitted by MCP for the actual C# System.Text.Json snapshot')
+  assert.equal(observed.result.receipt.payload.requestId, 'wire-options')
+  assert.equal(observedOptionsStatusCalls[0].name, 'mcp__stardew2__stardew_options_status')
+} else {
+  console.log('Options wire-to-DSH integration skipped; set STARDEW_OPTIONS_STATUS_FIXTURE to enable it')
+}
 
 const signals = new WeakSet()
 const seen = []

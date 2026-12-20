@@ -24,7 +24,8 @@ const routes = {
   'companion.perception': ['perception'],
   'companion.social': ['social'],
   'companion.voice': ['voiceBundle', 'voiceCapabilities', 'voiceSettings', 'voiceSources', 'voicePreview', 'voiceAudio',
-    'voiceCalls', 'voiceForeground', 'voiceSynthesis', 'voiceCancel', 'voiceAssets'],
+    'voiceCalls', 'voiceForeground', 'voiceSynthesis', 'voiceCancel', 'voiceAssets',
+    ...(ROUTES.voiceCredentials ? ['voiceCredentials'] : [])],
 }
 
 const layout = {

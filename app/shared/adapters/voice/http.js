@@ -7,8 +7,15 @@ import { DEFAULT_VOICE_CONFIG, validateVoiceConfig } from '../../../../core/modu
 import { VOICE_LIMITS, parseSpeechReply } from '../../../../core/modules/voice/index.js'
 import { messageText } from '../../../../core/modules/event-engine/domain/contracts.js'
 import { createVoiceRepository, createVoiceWavHeader } from '../../storage/voice/repository.js'
+import { createVoiceCredentials } from '../../storage/voice/credentials.js'
 import { createVoiceOperationManager } from '../../voice/operations.js'
 import { createVoiceProviders } from '../../voice/providers/index.js'
+
+const publicError = error => ({ code: error?.code || 'VOICE_FAILED',
+  ...(typeof error?.requestId === 'string' && /^[\w-]{1,128}$/.test(error.requestId) ? { requestId: error.requestId } : {}),
+  ...(typeof error?.providerCode === 'string' && /^[\w.:-]{1,100}$/.test(error.providerCode) ? { providerCode: error.providerCode } : {}),
+})
+const voiceErrorStatus = code => ({ VOICE_CREDENTIAL_INVALID: 400, VOICE_CREDENTIAL_STORE_UNAVAILABLE: 503, TTS_NETWORK_ERROR: 502, TTS_INVALID_RESPONSE: 502, TTS_RATE_LIMITED: 429, TTS_QUOTA_EXCEEDED: 402, TTS_ACCESS_DENIED: 403, TTS_INVALID_REQUEST: 400, VOICE_MODEL_UNSUPPORTED: 400 }[code] || errorCode(code))
 
 const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); res.end(JSON.stringify(body)) }
 const errorCode = code => ({ UNAUTHORIZED: 401, FORBIDDEN: 403, METHOD_NOT_ALLOWED: 405, UNSUPPORTED_MEDIA_TYPE: 415, LIMIT_EXCEEDED: 413, INVALID_ARGUMENT: 400, STALE_LEASE: 409, LEASE_REQUIRED: 409, VOICE_BUSY: 409, VOICE_OPERATION_IN_PROGRESS: 409, VOICE_OPERATION_CONFLICT: 409, VOICE_OPERATION_ALREADY_COMPLETED: 409, VOICE_SOURCE_CONFLICT: 409, VOICE_SOURCE_CAPACITY: 409, VOICE_SOURCE_UNAVAILABLE: 503, VOICE_SOURCE_STALE: 409, VOICE_SOURCE_REJECTED: 409, VOICE_SCOPE_DENIED: 403, VOICE_AUDIO_NOT_FOUND: 404, VOICE_AUDIO_CORRUPT: 404, VOICE_AUDIO_READ_TIMEOUT: 504, VOICE_STORE_UNAVAILABLE: 503, VOICE_PROVIDER_NOT_CONFIGURED: 409, UNSUPPORTED: 501, TTS_INVALID_TEXT: 400, TTS_INVALID_EXPRESSION: 400, TTS_CANCELLED: 409, TTS_TIMEOUT: 504, TTS_LIMIT_EXCEEDED: 413, TTS_PROVIDER_FAILED: 502, TTS_INCOMPLETE: 502, TTS_INVALID_WAV: 502, TTS_INVALID_AUDIO: 502, MISSING_CREDENTIAL: 409, INVALID_CREDENTIAL: 403, VOICE_BINDING_STALE: 409, MIGRATION_BUSY: 409 }[code] || 500)
@@ -36,11 +43,12 @@ function plainId(v) { return typeof v === 'string' && v.length > 0 && v.length <
 /** Host-only system synthesis, call ownership, capabilities, and fixed asset map. */
 export function registerVoiceRoutes({ connection, webServer }, {
   resources, namespaceId = resources.home || 'chonkyfish', ready, isClosed = () => false, assetRoot, tts, foreground, sourcePolicy, sessionQuery,
-  isVisibleOwnedSession, repository: suppliedRepository, providers: suppliedProviders, logger,
+  isVisibleOwnedSession, repository: suppliedRepository, providers: suppliedProviders, credentials: suppliedCredentials, logger,
 }) {
   if (typeof connection?.requestRejection !== 'function') throw new Error('Connection request authentication is required for voice routes')
   const serviceGeneration = randomUUID()
-  const providerRegistry = suppliedProviders || createVoiceProviders({ getConfig: () => resources.getConfig(), windowsTts: tts })
+  const credentials = suppliedCredentials || createVoiceCredentials({ path: resources.paths?.voiceCredentials })
+  const providerRegistry = suppliedProviders || createVoiceProviders({ getConfig: () => resources.getConfig(), windowsTts: tts, credentials })
   const operations = createVoiceOperationManager({ repository: null, logger })
   let repository = suppliedRepository || null, repositoryPromise = null
   const sourcePolicyRepository = Object.freeze({
@@ -98,7 +106,7 @@ export function registerVoiceRoutes({ connection, webServer }, {
         if (unavailable()) return json(res, 503, { ok: false, error: { code: 'UNAVAILABLE' } })
         if (resources.isMigrationBusy?.()) return json(res, 409, { ok: false, error: { code: 'MIGRATION_BUSY' } })
         await handler(req, res)
-      } catch (error) { json(res, errorCode(error?.code), { ok: false, error: { code: error?.code || 'VOICE_FAILED' } }) }
+      } catch (error) { json(res, voiceErrorStatus(error?.code), { ok: false, error: publicError(error) }) }
     } })
   }
 
@@ -152,7 +160,7 @@ export function registerVoiceRoutes({ connection, webServer }, {
         else if (event.type === 'complete') await writeSse(res, { type: 'complete', receipt: event.receipt || {} })
       }
     } catch (error) {
-      if (!res.destroyed && !res.writableEnded) { try { await writeSse(res, { type: 'error', code: error?.code || 'TTS_FAILED' }) } catch {} }
+      if (!res.destroyed && !res.writableEnded) { try { await writeSse(res, { type: 'error', ...publicError(error) }) } catch {} }
     } finally { ended = true; res.off?.('close', close); if (!res.writableEnded && !res.destroyed) res.end() }
   }
   registrations.push(register(routes.voiceCapabilities, async (req, res) => {
@@ -178,6 +186,15 @@ export function registerVoiceRoutes({ connection, webServer }, {
     catch (error) { throw Object.assign(error, { outcome: 'not_applied' }) }
     const result = await resources.updateConfig({ voice: next })
     json(res, 200, { ok: true, data: publicSettings(result?.voice) })
+  }))
+
+  if (routes.voiceCredentials) registrations.push(register(routes.voiceCredentials, async (req, res) => {
+    if (req.method === 'GET') return json(res, 200, { ok: true, data: { regions: { 'cn-beijing': credentials.inspect('cn-beijing'), 'ap-southeast-1': credentials.inspect('ap-southeast-1') } } })
+    if (req.method !== 'PUT') return json(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED' } })
+    const data = await readJson(req, resources.limits.voiceControlBodyBytes)
+    if (!data || Object.keys(data).some(key => !['region', 'apiKey'].includes(key))) throw Object.assign(new Error(), { code: 'INVALID_ARGUMENT' })
+    const status = credentials.save(data)
+    json(res, 200, { ok: true, data: status })
   }))
 
   registrations.push(register(routes.voiceSources, async (req, res) => {
@@ -208,7 +225,8 @@ export function registerVoiceRoutes({ connection, webServer }, {
       const capability = provider?.inspect(binding) || { supported: false, audioOutput: 'unknown', emotionSupported: false, emotionTags: [] }
       return json(res, 200, { ok: true, data: { providerId: binding.providerId, modelId: binding.modelId || null, voices, audioOutput: capability.audioOutput || 'unknown', emotionTags: capability.emotionTags || [], credentialConfigured: capability.credentialConfigured === true, workspaceConfigured: binding.providerId !== 'aliyun-qwen-tts' || Boolean(binding.workspaceId), officialSampleStatus: 'unverified' } })
     }
-    const keys = ['action', 'binding', 'operationId', 'text', 'voiceId', 'rate', 'emotionTag']
+    const keys = ['action', 'binding', 'operationId', 'text', 'voiceId', 'rate', 'emotionTag', 'fresh']
+    if (data?.fresh !== undefined && typeof data.fresh !== 'boolean') throw Object.assign(new Error(), { code: 'INVALID_ARGUMENT' })
     if (data?.action !== 'synthesize' || Object.keys(data || {}).some(key => !keys.includes(key)) || !plainId(data.operationId) || typeof data.text !== 'string' || !data.text.trim() || data.text.length > resources.limits.voicePreviewTextChars || typeof data.voiceId !== 'string' || data.voiceId.length > 200 || !Number.isInteger(data.rate ?? 0) || (data.rate ?? 0) < -10 || (data.rate ?? 0) > 10 || data.emotionTag != null && typeof data.emotionTag !== 'string') throw Object.assign(new Error(), { code: 'INVALID_ARGUMENT' })
     const binding = { ...previewBinding(data.binding), voiceId: data.voiceId, rate: data.rate ?? 0 }
     const provider = providerRegistry.providerFor(binding), capability = provider?.inspect(binding)
@@ -218,7 +236,7 @@ export function registerVoiceRoutes({ connection, webServer }, {
     if (data.emotionTag && (!capability.emotionSupported || !capability.emotionTags?.includes(data.emotionTag))) throw Object.assign(new Error(), { code: 'TTS_INVALID_EXPRESSION' })
     const archive = await getRepository()
     const cacheKey = createHash('sha256').update(JSON.stringify({ providerId: binding.providerId, modelId: binding.modelId || null, region: binding.region || null, workspaceId: binding.workspaceId || null, voiceId: binding.voiceId, rate: binding.rate, text: data.text, emotionTag: data.emotionTag || null })).digest('hex')
-    if (archive) {
+    if (archive && data.fresh !== true) {
       try {
         const cached = archive.getPreview({ cacheKey })
         if (cached) {

@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { ROUTES, LIMITS } from '../../../../../core/contracts/spec.js'
 import { encodePcm16Wav } from '../../../../shared/audio/wav.js'
 import { createVoiceRepository } from '../../../../shared/storage/voice/repository.js'
+import { createVoiceCredentials } from '../../../../shared/storage/voice/credentials.js'
 import { createVoiceProviders } from '../../../../shared/voice/providers/index.js'
 import { DEFAULT_VOICE_CONFIG, validateVoiceConfig } from '../../../../../core/modules/voice/config.js'
 import { registerVoiceRoutes } from '../http.js'
@@ -42,6 +43,7 @@ const foreground = {
 const assetRoot = fileURLToPath(new URL('../../../../shared/audio/web/assets/', import.meta.url))
 let synthStarted, resolveSynth, synthSignal
 const storageRoot = await mkdtemp(join(tmpdir(), 'chonkyfish-voice-http-store-'))
+const credentials = createVoiceCredentials({ path: join(storageRoot, 'credentials.json'), env: { DASHSCOPE_API_KEY: 'test-key' } })
 const archive = createVoiceRepository({ root: join(storageRoot, 'voice'), DatabaseSync })
 let ttsCalls = 0
 const windowsInputs = []
@@ -63,7 +65,7 @@ const windowsTts = {
   close() {},
 }
 const providers = createVoiceProviders({
-  getConfig: () => resources.getConfig(), windowsTts, env: { DASHSCOPE_API_KEY: 'test-key' },
+  getConfig: () => resources.getConfig(), windowsTts, credentials,
   fetcher: async (_url, options) => {
     aliyunRequests.push(JSON.parse(options.body))
     const data = Buffer.from([1, 0, 2, 0]).toString('base64')
@@ -71,7 +73,7 @@ const providers = createVoiceProviders({
   },
 })
 const voice = registerVoiceRoutes(ctx, {
-  resources, ready: Promise.resolve(), assetRoot, sourcePolicy, sessionQuery, repository: archive, providers,
+  resources, ready: Promise.resolve(), assetRoot, sourcePolicy, sessionQuery, repository: archive, providers, credentials,
   foreground,
 })
 
@@ -91,6 +93,17 @@ async function call(path, { method = 'GET', body, authorized = true, disconnectO
 
 const denied = await call(ROUTES.voiceCapabilities, { authorized: false })
 assert.equal(denied.status, 401)
+const keyBody = { region: 'cn-beijing', apiKey: 'sk-local-http-test-key' }
+assert.equal((await call(ROUTES.voiceCredentials, { method: 'PUT', body: keyBody, authorized: false })).status, 401)
+assert.equal((await call(ROUTES.voiceCredentials, { method: 'PUT', body: { ...keyBody, region: 'bad-region' } })).status, 400)
+const savedKey = await call(ROUTES.voiceCredentials, { method: 'PUT', body: keyBody })
+assert.deepEqual(savedKey.json.data, { configured: true, source: 'local' })
+const credentialStatus = await call(ROUTES.voiceCredentials)
+assert.equal(credentialStatus.json.data.regions['cn-beijing'].source, 'local')
+assert.equal(credentialStatus.json.data.regions['ap-southeast-1'].source, 'environment')
+assert(!savedKey.bytes.includes(Buffer.from(keyBody.apiKey)))
+assert(!credentialStatus.bytes.includes(Buffer.from(keyBody.apiKey)))
+assert(!JSON.stringify(resources.getConfig()).includes(keyBody.apiKey), 'credentials never enter general configuration')
 const caps = await call(ROUTES.voiceCapabilities)
 assert.equal(caps.status, 200)
 assert.equal(caps.json.synthesis.voices[0].id, 'Microsoft Huihui Desktop')
@@ -189,6 +202,9 @@ assert.equal(ttsCalls, callsAfterPreview, 'identical preview uses the bounded ho
 const previewFrames = previewSecond.bytes.toString('utf8').trim().split('\n\n').map(frame => JSON.parse(frame.replace(/^data: /, '')))
 assert.deepEqual(previewFrames.map(frame => frame.type), ['audio', 'complete'])
 assert.equal(previewFrames[0].format.codec, 'wav')
+const freshPreview = await call(ROUTES.voicePreview, { method: 'POST', body: { ...previewBody, operationId: 'preview-fresh', fresh: true } })
+assert.equal(freshPreview.status, 200)
+assert.equal(ttsCalls, callsAfterPreview + 1, 'connection tests bypass cached audio and always call the provider')
 
 let startedResolve
 synthStarted = () => startedResolve?.()

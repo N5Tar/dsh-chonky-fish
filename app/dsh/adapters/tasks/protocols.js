@@ -4,10 +4,10 @@ const TERMINAL = new Map([['completed', 'completed'], ['failed', 'failed'], ['ca
 const PUBLIC_PREFIX = /^mcp__(.+)__([^_].+)$/
 const PHONE_READ_MCP_SERVERS = new Set(['stardew', 'stardew2'])
 const PHONE_READ_MCP_TOOLS = new Set([
-  'stardew_get_state', 'stardew_get_surroundings', 'stardew_get_inventory', 'stardew_get_companion_state',
+  'stardew_get_state', 'stardew_coop_state', 'stardew_get_surroundings', 'stardew_get_inventory', 'stardew_get_companion_state',
   'stardew_self_state', 'stardew_interaction_status', 'stardew_menu_state', 'stardew_social_state',
   'stardew_fishing_state', 'stardew_shop_state', 'stardew_travel_state', 'stardew_self_surroundings', 'stardew_self_inventory',
-  'stardew_task_status', 'stardew_fishing_status', 'stardew_social_status', 'stardew_shop_status', 'stardew_travel_status',
+  'stardew_task_status', 'stardew_fishing_status', 'stardew_social_status', 'stardew_shop_status', 'stardew_travel_status', 'stardew_options_state', 'stardew_options_status',
   'stardew_session_state', 'stardew_session_status', 'stardew_tool_task_status',
 ])
 function notApplied(cause) {
@@ -23,6 +23,10 @@ export const DEFAULT_MCP_TASK_PROTOCOLS = Object.freeze([Object.freeze({
   id: 'stardew-native-tool-v1', startRawName: 'stardew_tool_task', statusRawName: 'stardew_tool_task_status', cancelRawName: 'stardew_cancel_tool_task', requestIdProperty: 'requestId', resourceKey: 'mcp:stardew-world:task', serverNames: ['stardew', 'stardew2'], statusPath: 'status', acceptNotAppliedReceipt: true, completionRequiresEffectVerified: true, effectVerifiedPath: 'receipt.effectVerified', unknownStatus: 'outcome-unknown', rejectedStatus: 'failed',
 }), Object.freeze({
   id: 'stardew-native-travel-v1', startRawName: 'stardew_travel_task', statusRawName: 'stardew_travel_status', cancelRawName: 'stardew_travel_cancel', requestIdProperty: 'requestId', resourceKey: 'mcp:stardew-world:task', serverNames: ['stardew', 'stardew2'], statusPath: 'state', acceptNotAppliedReceipt: true, rejectedStatus: 'failed', terminalStateMap: { interrupted: 'failed' }, activeStates: ['queued', 'walking', 'walking_to_exit', 'settling_staging', 'crossing_exit', 'waiting_for_transition', 'settling_movement', 'cancelling', 'stopping'],
+}), Object.freeze({
+  id: 'stardew-native-options-v1', startRawName: 'stardew_options_task', statusRawName: 'stardew_options_status', cancelRawName: 'stardew_options_cancel', requestIdProperty: 'requestId', resourceKey: 'mcp:stardew-world:task', serverNames: ['stardew', 'stardew2'], statusPath: 'status', acceptNotAppliedReceipt: true, rejectedStatus: 'failed', terminalStateMap: { interrupted: 'failed' }, activeStates: ['queued', 'waiting_for_release', 'menu_pulse', 'waiting_for_transition', 'settling', 'cancelling'],
+}), Object.freeze({
+  id: 'stardew-native-sleep-v1', startRawName: 'stardew_sleep', statusRawName: 'stardew_interaction_status', cancelRawName: 'stardew_sleep_cancel', requestIdProperty: 'requestId', resourceKey: 'mcp:stardew-world:task', serverNames: ['stardew', 'stardew2'], statusPath: 'state', acceptNotAppliedReceipt: true, rejectedStatus: 'failed', terminalStateMap: { waiting_for_players: 'completed', day_advanced: 'completed', day_advanced_unconfirmed_host: 'completed', saved_local_unconfirmed_host: 'completed', interrupted: 'failed' }, activeStates: ['accepted', 'walking_to_bed', 'sleep_accepted', 'saving', 'saved'],
 })])
 
 function parseToolName(name) {

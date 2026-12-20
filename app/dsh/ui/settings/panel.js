@@ -48,6 +48,34 @@ var VOICE_SETTINGS_EN = {
 }
 Object.assign(zh, VOICE_SETTINGS_ZH)
 Object.assign(en, VOICE_SETTINGS_EN)
+Object.assign(zh, {
+  voiceCredentialReady: '已配置 API Key；请测试连接并试听。', voiceCredentialMissing: '请在下方保存同地域的百炼 API Key。',
+  voiceWorkspaceHint: '使用同一地域的业务空间 ID 和 API Key。KEY 仅保存在本机插件凭证文件中，不随资料包导出。',
+  voiceApiKey: '百炼 API Key', voiceApiKeyPlaceholder: '输入所选地域的 sk-… KEY', voiceSaveKey: '保存 KEY', voiceKeySaved: 'KEY 已保存；点击测试连接并试听以验证。',
+  voiceKeyHint: '已保存的 KEY 不会回显；留空表示保留。也支持 Host 的 DASHSCOPE_API_KEY 环境变量。', voiceGetKey: '获取 API Key 和业务空间 ID',
+  voiceLocalCheck: '测试连接并试听', voiceLocalCheckMissing: '请先填写业务空间 ID、保存 API Key，并选择音色。',
+  voiceDefaultPreview: '你好呀，我是大肥鱼。现在测试一下百炼的真实语音，听得清楚吗？',
+  voiceErrorKey: 'API Key 无效，请核对 KEY 及服务地域。', voiceErrorAccess: '没有访问权限，请核对业务空间 ID、地域和模型开通状态。',
+  voiceErrorQuota: '百炼额度不足或账户欠费，请检查账户。', voiceErrorRate: '百炼请求过于频繁，请稍后重试。',
+  voiceErrorNetwork: '无法连接百炼，请检查网络后重试。', voiceErrorTimeout: '百炼语音请求超时，请重试。',
+  voiceErrorRequest: '百炼拒绝了合成参数，请核对模型和音色是否匹配。', voiceErrorMissing: '缺少 API Key，请先保存所选地域的 KEY。',
+  voiceErrorStore: '无法保存或读取本机凭证，请检查插件数据目录权限。', voiceErrorFormat: '百炼未返回完整的有效音频，请重试。',
+  voiceErrorGeneric: '语音请求失败，错误代码：', voiceReceipt: '百炼真实合成完成，音频已播放。请求 ID：',
+})
+Object.assign(en, {
+  voiceCredentialReady: 'API key configured. Test the connection and playback.', voiceCredentialMissing: 'Save a Model Studio API key for this region below.',
+  voiceWorkspaceHint: 'Use a workspace ID and API key from the same region. Keys stay in the local plugin credential file and are excluded from exports.',
+  voiceApiKey: 'Model Studio API key', voiceApiKeyPlaceholder: 'Enter the sk-… key for this region', voiceSaveKey: 'Save key', voiceKeySaved: 'Key saved. Test the connection and playback to verify it.',
+  voiceKeyHint: 'Saved keys are never shown. Leave blank to keep the existing key. The Host DASHSCOPE_API_KEY variable is also supported.', voiceGetKey: 'Get an API key and workspace ID',
+  voiceLocalCheck: 'Test connection and play', voiceLocalCheckMissing: 'Enter a workspace ID, save an API key, and choose a voice first.',
+  voiceDefaultPreview: 'Hello, I am ChonkyFish. This is a real Model Studio voice test. Can you hear me clearly?',
+  voiceErrorKey: 'Invalid API key. Check the key and region.', voiceErrorAccess: 'Access denied. Check the workspace, region, and model access.',
+  voiceErrorQuota: 'Insufficient Model Studio quota or account balance.', voiceErrorRate: 'Model Studio rate limit reached. Try again later.',
+  voiceErrorNetwork: 'Cannot connect to Model Studio. Check the network.', voiceErrorTimeout: 'The voice request timed out. Try again.',
+  voiceErrorRequest: 'Model Studio rejected the parameters. Check the model and voice pairing.', voiceErrorMissing: 'Save an API key for this region first.',
+  voiceErrorStore: 'Cannot save or read credentials. Check plugin data directory permissions.', voiceErrorFormat: 'Model Studio did not return complete, valid audio. Try again.',
+  voiceErrorGeneric: 'Voice request failed. Error code: ', voiceReceipt: 'Live synthesis completed and audio played. Request ID: ',
+})
 
 function createVoiceSettings(t) {
   return function VoiceSettings(props) {
@@ -56,7 +84,8 @@ function createVoiceSettings(t) {
     var draftPair = React.useState(null), draft = draftPair[0], setDraft = draftPair[1]
     var busyPair = React.useState(false), busy = busyPair[0], setBusy = busyPair[1]
     var notePair = React.useState(''), note = notePair[0], setNote = notePair[1]
-    var previewPair = React.useState({ active: false, text: '' }), preview = previewPair[0], setPreview = previewPair[1]
+    var previewPair = React.useState({ active: false, text: t('voiceDefaultPreview') }), preview = previewPair[0], setPreview = previewPair[1]
+    var apiKeyPair = React.useState(''), apiKey = apiKeyPair[0], setApiKey = apiKeyPair[1]
     var searchPair = React.useState(''), search = searchPair[0], setSearch = searchPair[1]
     var languagePair = React.useState('all'), language = languagePair[0], setLanguage = languagePair[1]
     var reloadPair = React.useState(0), catalogReload = reloadPair[0], setCatalogReload = reloadPair[1]
@@ -95,6 +124,7 @@ function createVoiceSettings(t) {
     }, [controller, draft?.providerId, draft?.modelId, draft?.region, draft?.workspaceId, data.settings, catalogReload])
     React.useEffect(function () {
       if (active) return
+      setApiKey('')
       if (preview.active) stopPreview()
       if (dialogRef.current?.open) dialogRef.current.close()
     }, [active, controller, preview.active])
@@ -107,7 +137,8 @@ function createVoiceSettings(t) {
     function chooseProvider(id) {
       if (id === providerId()) return
       if (preview.active) stopPreview()
-      if (id === 'aliyun-qwen-tts') patch({ providerId: id, voiceId: null, credentialRef: 'DASHSCOPE_API_KEY', modelId: draft?.modelId || 'qwen-audio-3.1-tts-flash', region: draft?.region || 'cn-beijing' })
+      setApiKey('')
+      if (id === 'aliyun-qwen-tts') patch({ providerId: id, voiceId: 'longanhuan_v3.1', credentialRef: 'DASHSCOPE_API_KEY', modelId: draft?.modelId || 'qwen-audio-3.1-tts-flash', region: draft?.region || 'cn-beijing' })
       else patch({ providerId: 'windows-system-speech', voiceId: null, credentialRef: null, workspaceId: '' })
     }
     function catalogKey(tts) { return [tts?.providerId || 'windows-system-speech', tts?.modelId || '', tts?.region || '', validWorkspace(tts) ? tts.workspaceId : ''].join('|') }
@@ -173,9 +204,29 @@ function createVoiceSettings(t) {
       var generation = ++generationRef.current
       setPreview(function (old) { return Object.assign({}, old, { active: true }) }); setNote(t('voicePreviewGenerating'))
       try {
-        await controller.playVoicePreview({ binding: makeBinding(draft), voiceId: draft.voiceId, text: preview.text.trim(), rate: preview.rate ?? draft.rate ?? 0, emotionTag: preview.emotionTag || undefined })
-        if (generation === generationRef.current) { setPreview(function (old) { return Object.assign({}, old, { active: false }) }); setNote(t('voicePreviewDone')) }
-      } catch (_) { if (generation === generationRef.current) { setPreview(function (old) { return Object.assign({}, old, { active: false }) }); setNote(t('voiceSettingsUnavailable')) } }
+        var result = await controller.playVoicePreview({ binding: makeBinding(draft), voiceId: draft.voiceId, text: preview.text.trim(), rate: preview.rate ?? draft.rate ?? 0, emotionTag: preview.emotionTag || undefined })
+        if (generation === generationRef.current) {
+          setPreview(function (old) { return Object.assign({}, old, { active: false }) })
+          setNote(result?.played && result?.receipt?.requestId ? t('voiceReceipt') + result.receipt.requestId + ' · ' + result.receipt.bytes + ' bytes' : t('voicePreviewDone'))
+        }
+      } catch (error) { if (generation === generationRef.current) { setPreview(function (old) { return Object.assign({}, old, { active: false }) }); setNote(voiceError(error)) } }
+    }
+    function voiceError(error) {
+      var labels = { INVALID_CREDENTIAL: 'voiceErrorKey', VOICE_CREDENTIAL_INVALID: 'voiceErrorKey', MISSING_CREDENTIAL: 'voiceErrorMissing', TTS_ACCESS_DENIED: 'voiceErrorAccess', TTS_QUOTA_EXCEEDED: 'voiceErrorQuota', TTS_RATE_LIMITED: 'voiceErrorRate', TTS_NETWORK_ERROR: 'voiceErrorNetwork', TTS_TIMEOUT: 'voiceErrorTimeout', TTS_INVALID_REQUEST: 'voiceErrorRequest', VOICE_MODEL_UNSUPPORTED: 'voiceErrorRequest', VOICE_CREDENTIAL_STORE_UNAVAILABLE: 'voiceErrorStore', TTS_INVALID_RESPONSE: 'voiceErrorFormat', TTS_INVALID_AUDIO: 'voiceErrorFormat', TTS_INCOMPLETE: 'voiceErrorFormat', TTS_EMPTY_AUDIO: 'voiceErrorFormat' }
+      return (labels[error?.code] ? t(labels[error.code]) : t('voiceErrorGeneric') + (error?.code || 'VOICE_FAILED')) + (error?.requestId ? ' · Request ID: ' + error.requestId : '')
+    }
+    async function saveKey() {
+      if (!apiKey.trim() || busy || !controller) return
+      setBusy(true); setNote('')
+      try {
+        await controller.saveVoiceCredential({ region: draft.region || 'cn-beijing', apiKey: apiKey.trim() })
+        setApiKey('')
+        var savedSettings = await controller.readVoiceSettings()
+        setData(function (old) { return Object.assign({}, old, { settings: savedSettings, catalogLoading: true }) })
+        setCatalogReload(function (old) { return old + 1 })
+        setNote(t('voiceKeySaved'))
+      } catch (error) { setNote(voiceError(error)) }
+      finally { setBusy(false) }
     }
     var settings = data.settings || {}, aliyun = providerId() === 'aliyun-qwen-tts'
     var voices = data.voices
@@ -391,11 +442,11 @@ function createVoiceSettings(t) {
                 aliyun && h('div', { className: 'voice-grid' },
                   h('label', null, t('voiceModel'), h('select', {
                     value: draft.modelId || 'qwen-audio-3.1-tts-flash',
-                    onChange: function (event) { if (preview.active) stopPreview(); patch({ modelId: event.target.value, voiceId: null }) },
-                  }, h('option', { value: 'qwen-audio-3.1-tts-flash' }, t('voiceModelFlash')), h('option', { value: 'qwen-audio-3.1-tts-plus' }, t('voiceModelPlus')))),
+                    onChange: function (event) { if (preview.active) stopPreview(); patch({ modelId: event.target.value, voiceId: 'longanhuan_v3.1' }) },
+                  }, h('option', { value: 'qwen-audio-3.1-tts-flash' }, t('voiceModelFlash') + ' · Qwen Audio 3.1 Flash'), h('option', { value: 'qwen-audio-3.1-tts-plus' }, t('voiceModelPlus') + ' · Qwen Audio 3.1 Plus'))),
                   h('label', null, t('voiceRegion'), h('select', {
                     value: draft.region || 'cn-beijing',
-                    onChange: function (event) { if (preview.active) stopPreview(); patch({ region: event.target.value, voiceId: null }) },
+                    onChange: function (event) { if (preview.active) stopPreview(); setApiKey(''); patch({ region: event.target.value, voiceId: 'longanhuan_v3.1' }) },
                   }, h('option', { value: 'cn-beijing' }, t('voiceRegionBeijing')), h('option', { value: 'ap-southeast-1' }, t('voiceRegionSingapore'))))),
                 aliyun && h('label', null, t('voiceWorkspaceId'), h('input', {
                   type: 'text', autoComplete: 'off', maxLength: 128, 'aria-invalid': workspaceInvalid,
@@ -403,6 +454,15 @@ function createVoiceSettings(t) {
                   onChange: function (event) { if (preview.active) stopPreview(); patch({ workspaceId: event.target.value, credentialRef: 'DASHSCOPE_API_KEY' }) },
                 })),
                 aliyun && h('p', { className: 'voice-help' }, t('voiceWorkspaceHint')),
+                aliyun && h('label', null, t('voiceApiKey'), h('input', {
+                  type: 'password', autoComplete: 'new-password', maxLength: 1024, spellCheck: false,
+                  value: apiKey, placeholder: t('voiceApiKeyPlaceholder'), disabled: busy,
+                  onChange: function (event) { setApiKey(event.target.value) },
+                })),
+                aliyun && h('div', { className: 'voice-actions' },
+                  h('button', { type: 'button', disabled: busy || !apiKey.trim(), onClick: saveKey }, t('voiceSaveKey')),
+                  h('a', { href: 'https://help.aliyun.com/zh/model-studio/get-api-key', target: '_blank', rel: 'noopener noreferrer' }, t('voiceGetKey'))),
+                aliyun && h('p', { className: 'voice-help' }, t('voiceKeyHint')),
                 workspaceInvalid && h('p', { className: 'voice-status', role: 'alert' }, t('voiceWorkspaceInvalid')),
                 h('div', { className: 'cf-voice-selection' },
                   h('div', { className: 'cf-voice-selected-summary' },
@@ -429,10 +489,7 @@ function createVoiceSettings(t) {
             h('div', { className: 'cf-voice-savebar' },
               h('p', null, dirty ? t('voiceSaveFirst') : t('voiceSaved')),
               h('div', { className: 'voice-actions' },
-                h('button', { type: 'button', disabled: busy || workspaceInvalid, onClick: function () {
-                  if (providerId() === 'aliyun-qwen-tts' && (workspaceInvalid || catalog.credentialConfigured !== true)) { setNote(t('voiceLocalCheckMissing')); return }
-                  setNote(t('voiceLocalCheckDone'))
-                } }, t('voiceLocalCheck')),
+                aliyun && h('button', { type: 'button', disabled: busy || previewDisabled || !catalogReady, onClick: generatePreview }, preview.active ? t('voicePreviewStop') : t('voiceLocalCheck')),
                 h('button', { type: 'button', className: 'primary', disabled: busy || workspaceInvalid, onClick: save }, t('voiceSave')))),
             voiceDialog))
   }

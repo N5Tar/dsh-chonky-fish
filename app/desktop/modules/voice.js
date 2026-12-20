@@ -446,10 +446,10 @@ export function install(runtime, context) {
   const { resources, hostMode, ready = Promise.resolve(), ctx, logger } = context
   const readOnly = Boolean(hostMode?.readOnly || runtime.readOnly)
   const tts = voiceTtsTarget()
-  const providers = createVoiceProviders({ getConfig: () => resources.getConfig(), windowsTts: tts })
   const assetRoot = fileURLToPath(new URL('../../shared/audio/web/assets/', import.meta.url))
 
   if (readOnly) {
+    const providers = createVoiceProviders({ getConfig: () => resources.getConfig(), windowsTts: tts })
     return installReadOnlyVoice(runtime, { resources, hostMode, tts, providers, assetRoot })
   }
 
@@ -464,7 +464,6 @@ export function install(runtime, context) {
     ready,
     assetRoot,
     tts,
-    providers,
     sourcePolicy,
     sessionQuery,
     foreground,

@@ -107,6 +107,7 @@ await test('paths: 所有文件都在 home 下，工作区在 home/小鱼塘', (
     perceptionPreferences: join(home, FILES.perception, FILES.perceptionPreferences),
     voice: join(home, FILES.voice),
     voiceDatabase: join(home, FILES.voice, FILES.voiceDatabase),
+    voiceCredentials: join(home, FILES.voice, FILES.voiceCredentials),
     diary: join(home, '日记'),
     memory: join(home, FILES.memory),
     schedule: join(home, FILES.schedule),

@@ -355,6 +355,11 @@ export function createDshVoiceController({ ctx, chat, routes }) {
     return voiceSettings
   }
   function getVoicePreviewCatalog(binding) { return host.getVoicePreviewCatalog(binding) }
+  async function saveVoiceCredential(value) {
+    if (service && ['connected', 'connecting', 'starting', 'reconnecting'].includes(service.getSnapshot()?.call?.status)) throw Object.assign(new Error('请先结束语音通话'), { code: 'VOICE_CONFIG_CALL_ACTIVE' })
+    stopVoicePreview()
+    return host.saveVoiceCredential(value)
+  }
   async function playVoicePreview({ binding, voiceId, text, rate = voiceSettings?.tts?.rate ?? 0, emotionTag } = {}) {
     const savedTts = voiceSettings?.tts
     const draftBinding = binding !== undefined
@@ -473,6 +478,7 @@ export function createDshVoiceController({ ctx, chat, routes }) {
     updateVoiceConfig,
     readVoiceSettings,
     updateVoiceSettings,
+    saveVoiceCredential,
     getVoicePreviewCatalog,
     playVoicePreview,
     stopVoicePreview,

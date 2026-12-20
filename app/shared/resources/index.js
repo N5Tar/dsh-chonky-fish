@@ -231,6 +231,7 @@ export function createResources({ env = process.env, homeRoot } = {}) {
     perceptionPreferences: join(home, FILES.perception, FILES.perceptionPreferences),
     voice: join(home, FILES.voice),
     voiceDatabase: join(home, FILES.voice, FILES.voiceDatabase),
+    voiceCredentials: join(home, FILES.voice, FILES.voiceCredentials),
     diary: join(home, DIARY_DIR),
     memory: join(home, FILES.memory),
     schedule: join(home, FILES.schedule),

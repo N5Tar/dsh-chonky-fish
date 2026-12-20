@@ -19,20 +19,9 @@
 
 新鲜状态中的 `runtime.backgroundExecution.physicalInputIsolation` 必须显示 `active=true`、`installed=true`、`installError=null`；本次支持的安装版本有 23 个设备及事件拦截入口。计数持续增加可证明拦截正在执行，但不能单凭计数代替真实手柄并行操作验收。不支持完整隔离的版本拒绝 AI 动作。
 
-专用陪玩环境在 dashboard 插件行显式启用保护，让 MCP 启动失败、断线或尚未发布工具时也不能退回 shell 控制游戏：
+插件不再通过 `protectNativeCompanion`、MCP 工具发现或历史游戏调用记录，改变聊天会话及其子代理的工具权限。游戏启动、关闭、MCP 断连和重新连接都不应锁住通用命令或文件工具；已有配置中的 `protectNativeCompanion` 应移除。鱼鱼原有 DSH 权限预设仍按宿主正常机制生效。
 
-```yaml
-- id: chonkyfish-dashboard
-  name: '@local/chonkyfish-dashboard'
-  config:
-    protectNativeCompanion: true
-```
-
-Host 同步安装执行门禁，覆盖 `chonkyfish` 主人会话、运行中的子代理和恢复的子会话。`stardew` 主机工具仅可读；AI 客户端只允许 `stardew2` 的已登记原生动作，`session_start` 仅可 `join_lan`。shell、任意代码/终端、任意文件写入、桌面控制、未知 MCP 动作及绕道后台任务均在执行前拒绝；不按脚本文本里的游戏名或 Windows API 关键字判断。原生动作和受支持的 `fish_task_start` 生命周期、文件读取/搜索、任务状态及日记等有界能力保留。与主人无关的其他 Agent 不受此门禁限制。
-
-未显式配置时，发现 `stardew2` 完整的原生 session/tool/travel 生命周期工具，或恢复到已有原生调用记录的主人会话，也会启用保护。保护在当前宿主生命周期内随会话身份保留，MCP 暂时消失或 Agent 被压缩替换不会重新开放 shell。独立的通用命令工作应使用未配置陪玩的其他 Agent；门禁不撤销安装前已经启动的外部进程，也不限制宿主外部的其他桌面软件。
-
-恢复子会话时，Host 通过 DSH `sessionPersistence.stat` 读取离线父会话的头部元数据来确认归属。配置了原生陪玩的环境中，父链尚未解析或读取失败时，先拒绝不安全能力；确认与主人无关后恢复通用工具。已有权限 `danger-full-access` 与后台任务的可信 signal 均不能豁免这层门禁。
+独立游戏进程的 `ExclusiveAiInput`、原生 farmhand 租约及任务资源锁仍由对应游戏桥接和任务生命周期管理。游戏内的陪玩动作使用原生 MCP，避免抢占主人的窗口与设备输入；进程启动与故障排查可以继续使用会话原有的通用工具。
 
 ## 通话调用示例
 
@@ -49,7 +38,7 @@ fish_task_start({
 })
 ```
 
-主人先在自己的游戏实例中开放真实 Co-op 主机，再让客户端加入。受保护的陪玩会话不能用主机 MCP 加载存档或把 AI 客户端改为 `host_existing_save`；没有可加入的主机时说明当前状态。空 peer 主机仍是有效 server；不能用其他已连接玩家数量判断是否主持成功。
+主人先在自己的游戏实例中开放真实 Co-op 主机，再让客户端加入。陪玩客户端使用 `join_lan` 加入主机；没有可加入的主机时说明当前状态。空 peer 主机仍是有效 server；不能用其他已连接玩家数量判断是否主持成功。
 
 加入完成后，读客户端新鲜 state 和 observed target，后台挥斧：
 

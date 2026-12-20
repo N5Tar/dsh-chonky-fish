@@ -17,7 +17,7 @@ async function readSse(endpoint, body, { fetcher, signal, onError } = {}) {
     let payload = null
     try { payload = await response.json() } catch {}
     const code = payload?.error?.code || `VOICE_HOST_REQUEST_${response.status}`
-    throw Object.assign(new Error(code), { code, status: response.status, outcome: payload?.error?.outcome || 'not_applied' })
+    throw Object.assign(new Error(code), { code, status: response.status, requestId: payload?.error?.requestId, providerCode: payload?.error?.providerCode, outcome: payload?.error?.outcome || 'not_applied' })
   }
   if (!response.body?.getReader) throw Object.assign(new Error('Host did not return a readable event stream'), { code: 'VOICE_STREAM_UNAVAILABLE', outcome: 'unknown' })
   const reader = response.body.getReader(), decoder = new TextDecoder()
@@ -35,7 +35,7 @@ async function readSse(endpoint, body, { fetcher, signal, onError } = {}) {
           if (!data) continue
           let item
           try { item = JSON.parse(data) } catch { throw Object.assign(new Error('Host returned an invalid audio event'), { code: 'VOICE_STREAM_EVENT_INVALID', outcome: 'unknown' }) }
-          if (item.type === 'error') throw Object.assign(new Error(item.code || 'VOICE_SYNTHESIS_FAILED'), { code: item.code || 'VOICE_SYNTHESIS_FAILED', outcome: 'unknown' })
+          if (item.type === 'error') throw Object.assign(new Error(item.code || 'VOICE_SYNTHESIS_FAILED'), { code: item.code || 'VOICE_SYNTHESIS_FAILED', requestId: item.requestId, providerCode: item.providerCode, outcome: 'unknown' })
           if (item.type === 'audio') {
             if (!['pcm_s16le', 'wav'].includes(item.format?.codec) || !Number.isInteger(item.format.sampleRate) || ![1, 2].includes(item.format.channels)) throw Object.assign(new Error('Host returned an unsupported audio format'), { code: 'VOICE_AUDIO_FORMAT', outcome: 'unknown' })
             yield { type: 'audio', data: decodeBase64(item.data), format: item.format }
@@ -96,6 +96,9 @@ export function createDshHostVoice({ routes, fetcher = globalThis.fetch?.bind(gl
     voiceSettings = await request(routes.voiceSettings, 'PUT', { tts })
     return voiceSettings
   }
+  async function saveVoiceCredential({ region, apiKey }) {
+    return request(routes.voiceCredentials, 'PUT', { region, apiKey })
+  }
   function previewBinding(binding) {
     if (binding === undefined) return undefined
     if (!binding || typeof binding !== 'object' || Array.isArray(binding)) throw Object.assign(new TypeError('Voice preview binding is invalid'), { code: 'VOICE_PREVIEW_BINDING_INVALID', outcome: 'not_applied' })
@@ -143,7 +146,7 @@ export function createDshHostVoice({ routes, fetcher = globalThis.fetch?.bind(gl
     const opId = suppliedOperationId || operationId(operation)
     const signal = operation?.signal
     const selected = previewBinding(binding)
-    const body = { action: 'synthesize', operationId: opId, text, voiceId, rate, ...(emotionTag ? { emotionTag } : {}), ...(selected === undefined ? {} : { binding: selected }) }
+    const body = { action: 'synthesize', operationId: opId, text, voiceId, rate, fresh: true, ...(emotionTag ? { emotionTag } : {}), ...(selected === undefined ? {} : { binding: selected }) }
     const stream = await readSse(routes.voicePreview, body, { fetcher, signal })
     yield* stream
   }
@@ -252,6 +255,7 @@ export function createDshHostVoice({ routes, fetcher = globalThis.fetch?.bind(gl
     foreground,
     readVoiceSettings,
     updateVoiceSettings,
+    saveVoiceCredential,
     registerVoiceSource,
     releaseVoiceSource,
     synthesizeReply,

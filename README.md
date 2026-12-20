@@ -132,6 +132,16 @@ Host 会把消息投到面板当前会话。事件回访计划器 `core/modules/
 - 面板：设置页「鱼鱼的日程」只读（`GET /chonkyfish/schedule`）；改日程请跟鱼鱼说
 - 设计见 [docs/fish-schedule-design-v1.md](docs/fish-schedule-design-v1.md) / [docs/fish-schedule-technical-v1.md](docs/fish-schedule-technical-v1.md)
 
+## 百炼回复语音（Qwen Audio TTS）
+
+在「设置 → 语音设置」选择「阿里云百炼」，选择北京或新加坡地域，填写该地域的业务空间 ID，在密码框输入并保存同地域的 API Key。选择音色后点击「测试连接并试听」；该按钮会实际请求百炼，成功播放后显示厂商请求 ID。保存 KEY 和浏览音色不会产生合成请求，试听会按百炼规则计费。试听通过后点击「保存语音设置」应用到后续回复。
+
+接口按[官方 HTTP API](https://help.aliyun.com/zh/model-studio/qwen-audio-tts-http-api)实现：完整文本一次提交，SSE 返回 Base64 PCM 音频，24 kHz、单声道、16 位，收到 `finish_reason=stop` 才算合成完成。系统音色来自[官方音色目录](https://help.aliyun.com/zh/model-studio/qwen-audio-tts-voice-list)，按模型与地域筛选；目录本身不代表账号权限已验证。也可输入自己创建且与模型匹配的音色 ID。
+
+KEY 按地域保存在本机 `$DSH_HOME/chonkyfish/voice/credentials.json`，不会经 GET 接口回显，不写入普通配置或资料迁移包；Host 的 `DASHSCOPE_API_KEY` 环境变量仍可作为后备。新增凭证文件是本机私密文件，不应分享或提交。Host 更新后需重启 DSH。
+
+离线回归：`npm run test:voice:aliyun`。真实联调（会请求百炼并计费）：先在插件中保存 KEY，再运行 `npm run test:voice:aliyun:live -- --workspace <业务空间ID> --region cn-beijing`。脚本复用同一合成适配器，检查厂商请求 ID、音频完整性与非静音数据，将 WAV 写入临时目录并打印请求回执、用量、耗时和文件路径；不会自动改配置。接口成功与实际听感应分别确认。
+
 ## chonkyFish home 与资源管理
 
 插件的 home 就是**大肥鱼的默认主目录**：所有数据都收在 `$DSH_HOME/chonkyfish/` 下（`$DSH_HOME` 默认 `~/.dsh`）。人格页的个人档案目录默认取 `个人资料` 子目录：

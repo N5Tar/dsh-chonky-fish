@@ -14,9 +14,9 @@ function createWindowsAdapter(tts) {
 }
 
 /** Single-provider binding resolver. Windows remains the legacy unconfigured default. */
-export function createVoiceProviders({ getConfig, windowsTts, env = process.env, fetcher } = {}) {
+export function createVoiceProviders({ getConfig, windowsTts, env = process.env, fetcher, credentials } = {}) {
   if (typeof getConfig !== 'function') throw new TypeError('getConfig is required')
-  const aliyun = createAliyunQwenTts({ env, ...(fetcher ? { fetcher } : {}) })
+  const aliyun = createAliyunQwenTts({ env, ...(credentials ? { getCredential: region => credentials.get(region) } : {}), ...(fetcher ? { fetcher } : {}) })
   const windows = createWindowsAdapter(windowsTts)
   function getBinding() {
     const tts = getConfig()?.voice?.tts || {}
