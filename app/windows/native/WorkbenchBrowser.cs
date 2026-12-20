@@ -33,6 +33,8 @@ internal sealed partial class WorkbenchBrowser : IDisposable
         internal string? ThreadId, TurnId;
         internal int Generation, Revision;
         internal int? World;
+        internal BrowserCursor? Cursor;
+        internal bool LocalPointer;
         internal string Error = "";
     }
 
@@ -57,6 +59,11 @@ internal sealed partial class WorkbenchBrowser : IDisposable
         const uint noSize = 1, noMove = 2, noActivate = 16;
         if (!SetWindowPos(tab.View.Handle, IntPtr.Zero, 0, 0, 0, 0, noSize | noMove | noActivate))
             throw new InvalidDataException("无法显示内嵌网页。");
+        if (tab.LocalPointer)
+        {
+            tab.Cursor ??= new BrowserCursor(tab.View);
+            tab.Cursor.Refresh();
+        }
     }
 
     public WorkbenchBrowser(Grid root, string home, string companionOrigin, Action<object> reply, bool automation)
@@ -180,6 +187,7 @@ internal sealed partial class WorkbenchBrowser : IDisposable
         browser.NavigationCompleted += (_, e) =>
         {
             tab.Loading = false;
+            tab.Cursor?.Refresh();
             if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
                 tab.Error = "网页未能打开，请检查网址或网络。";
             Changed(tab);
@@ -233,6 +241,8 @@ internal sealed partial class WorkbenchBrowser : IDisposable
     {
         if (!Live(tab)) return;
         Hide(tab);
+        tab.Cursor?.Dispose();
+        tab.Cursor = null;
         tabs.Remove(tab.Id);
         root.Children.Remove(tab.View);
         tab.View.Dispose();

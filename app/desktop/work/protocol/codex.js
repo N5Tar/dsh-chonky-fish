@@ -116,12 +116,67 @@ async function openThread(rpc) {
   return !!fork
 }
 
+// v2 uses two distinct identifiers: the transport request ID can be a
+// number or a string, whereas the dynamic tool's callId is its item ID.
+// Track only authorized browser requests. Approvals own their own lifetime.
+function browserCalls(rpc, threadId, tool) {
+  const pending = new Map()
+  const failed = text => ({ success: false, contentItems: [{ type: 'inputText', text }] })
+  const denied = failed('Browser tool unavailable for this request.')
+  const isBrowser = p => p?.namespace == null && p?.tool === tool.spec.name
+  const byItem = callId => [...pending.values()].find(r => r.callId === callId)
+  function withdraw(call) {
+    if (!call) return
+    pending.delete(call.id)
+    if (call.withdraw()) call.controller.abort()
+  }
+  function completed(item) {
+    if (item?.type !== 'dynamicToolCall' || !isBrowser(item)) return
+    if (item.success === false || ['failed', 'cancelled', 'completed'].includes(item.status))
+      withdraw(byItem(item.id))
+  }
+  return {
+    request(msg, turnId, matches) {
+      const { params: p, id } = msg
+      if (!turnId || !matches || p.threadId !== threadId || p.turnId !== turnId ||
+          !isBrowser(p) || !isToken(p.callId) || byItem(p.callId)) {
+        rpc.handle(msg, { result: denied }, () => denied)
+        return
+      }
+      const controller = new AbortController()
+      const caller = AbortSignal.any([rpc.signal, controller.signal])
+      const handle = rpc.handle(msg, { result: denied }, async () => {
+        try { return await tool.call(p.arguments, caller) }
+        catch (error) { return failed(error.message || 'Browser action failed.') }
+      })
+      if (!handle) return
+      pending.set(id, { id, callId: p.callId, controller, withdraw: handle.withdraw })
+      handle.done.then(() => pending.delete(id))
+    },
+    resolved(p, turnId) {
+      // serverRequest/resolved has threadId and requestId but no turnId in v2.
+      if (p?.threadId === threadId && (p.turnId == null || p.turnId === turnId))
+        withdraw(pending.get(p.requestId))
+    },
+    completed,
+    end(turn) {
+      if (Array.isArray(turn.items)) for (const item of turn.items) completed(item)
+      // The server no longer expects a response after a failed or interrupted
+      // turn. A successful turn without a terminal tool event still has to
+      // pass assertIdle, rather than hiding an unconfirmed browser action.
+      if (turn.status === 'interrupted' || turn.status === 'failed')
+        for (const call of pending.values()) withdraw(call)
+    },
+  }
+}
+
 export async function codex(rpc) {
   const { effort, text, handoff } = rpc.options
   if (effort != null && effort !== '' && !isEffort(effort)) throw new ProtocolError('Codex 思考强度无效。')
   const forked = await openThread(rpc)
   if (forked) rpc.options.onNativeFork?.()
   const threadId = rpc.identity.sessionId
+  const browser = rpc.options.browserTool && browserCalls(rpc, threadId, rpc.options.browserTool)
   const input = []
   if (handoff && !forked) input.push({ type: 'text', text: handoff + '\n\nUser message:\n' })
   input.push(...promptBlocks(text, 'codex', rpc.options))
@@ -202,28 +257,26 @@ export async function codex(rpc) {
       rpc.options.onUsage?.({primary:primary?.usedPercent,secondary:secondary?.usedPercent})
     }
     const matches = agents?.matches(msg)
-    if (msg.method === 'item/tool/call' && msg.id != null && rpc.options.browserTool) {
-      const tool = rpc.options.browserTool
-      const failed = text => ({ success: false, contentItems: [{ type: 'inputText', text }] })
-      const denied = failed('Browser tool unavailable for this request.')
-      rpc.handle(msg, { result: denied }, async () => {
-        if (!turnId || !matches || p.threadId !== threadId || p.turnId !== turnId ||
-            p.namespace != null || p.tool !== tool.spec.name) return denied
-        try { return await tool.call(p.arguments) }
-        catch (error) { return failed(error.message || 'Browser action failed.') }
-      })
+    if (browser && msg.method === 'serverRequest/resolved' && msg.id == null) {
+      browser.resolved(p, turnId)
+      continue
+    }
+    if (browser && msg.method === 'item/tool/call' && msg.id != null) {
+      browser.request(msg, turnId, matches)
       continue
     }
     if (handleCodexQuestion(rpc, msg, matches)) continue
     if (handleCodexApproval(rpc, msg, matches)) continue
     if (msg.id != null) { rpc.unsupported(msg); continue }
     if (!matches || p.threadId !== threadId) continue
+    if (msg.method === 'item/completed') browser?.completed(p.item)
     if (['item/started', 'item/completed'].includes(msg.method) && p.item?.type === 'userMessage') {
       if (steers.delete(p.item.clientId)) rpc.emit({ type: 'steered', id: p.item.clientId })
       continue
     }
     if (msg.method === 'item/completed' && p.item?.type === 'contextCompaction') compacted = true
     if (msg.method === 'turn/completed' && p.turn?.id === turnId) {
+      browser?.end(p.turn)
       steps(msg)
       // Codex drops developer messages on compaction and sends unchanged
       // additionalContext only once. Injecting mid-turn would sample again.

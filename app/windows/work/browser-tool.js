@@ -27,33 +27,58 @@ const spec = {
   },
 }
 
-export function browserTool(broker, { threadId, turnId, signal }, allowed) {
+const research = {
+  type:'array',
+  description:'Information goals for local read-only browsing. Supply together on the initial open. Each starts at the discovered main page unless search is provided. No URLs, selectors or actions.',
+  items:{
+    type:'object', additionalProperties:false, required:['focus'],
+    properties:{
+      focus:{type:'string',description:'Facts to gather as evidence, with useful short terms in the page language.'},
+      path:{type:'array',items:string,description:'Named sections to find from the main page in order. Use short link labels, optionally aliases separated by |. Omit for the main page itself.'},
+      search:{type:'string',description:'User-requested new public web query on the original search engine.'},
+      filter:{type:'string',description:'Literal read-only query for a visible list search box, including sort terms in its native query syntax if known.'},
+      count:{type:'integer',minimum:1,description:'Read this many linked detail pages in list order. Omit for information already on a section page.'},
+      distinctSources:{type:'boolean',description:'Gather relevant results from different publishers instead of following list order.'},
+    },
+  },
+}
+
+export function browserTool(broker, { threadId, turnId, signal, quickBrowser }, allowed) {
+  const exposed=quickBrowser ? {...spec,
+    description:spec.description+' For multi-page research use one open with research containing all information goals. Local JEV will navigate and gather the evidence.',
+    inputSchema:{...spec.inputSchema,properties:{...spec.inputSchema.properties,research}}} : spec
   const lifetime = new AbortController()
-  let busy = false
+  let busy
   const active = AbortSignal.any([signal, lifetime.signal])
   function check() {
     active.throwIfAborted()
     if (!threadId || !turnId || !allowed()) throw new Error('Browser not authorized')
   }
   const dispatch = browserDispatcher({
-    async request(...args) {
+    async request(scope, command, signal) {
       check()
-      const result = await broker.request(...args)
+      signal.throwIfAborted()
+      const result = await broker.request(scope, command, signal)
+      signal.throwIfAborted()
       check()
       return result
     },
-  }, { threadId, turnId }, active)
+  }, { threadId, turnId }, active, quickBrowser)
   return {
-    spec, close: () => lifetime.abort(),
-    instructions: `For requested browser work, use ${spec.name} for the embedded ChonkyFish browser unless the user names a different browser. Use the tabId returned by open for subsequent commands. Never silently substitute another browser. If ${spec.name} is missing in an older conversation, ask the user to start a new workbench conversation.`,
-    async call(command) {
+    spec:exposed, close: () => lifetime.abort(),
+    instructions: `For requested browser work, use ${spec.name} for the embedded ChonkyFish browser unless the user names a different browser. Use the tabId returned by open for subsequent commands. Never silently substitute another browser. If ${spec.name} is missing in an older conversation, ask the user to start a new workbench conversation.` + (quickBrowser?.instructions || ''),
+    async call(command, caller) {
       check()
-      if (busy || !command || typeof command !== 'object' ||
-          Object.keys(command).some(key => !Object.hasOwn(spec.inputSchema.properties, key)) ||
+      const operation = caller ? AbortSignal.any([active, caller]) : active
+      operation.throwIfAborted()
+      if ((busy && !busy.aborted) || !command || typeof command !== 'object' ||
+          Object.keys(command).some(key => !Object.hasOwn(exposed.inputSchema.properties, key)) ||
           Buffer.byteLength(JSON.stringify(command)) > DESKTOP.work.browserControl.maxBytes) {
         throw new Error('Browser busy or unsupported command')
       }
-      busy = true
+      // An aborted caller may still be unwinding in a provider callback.
+      // Its late finally must never unlock a newer tool call.
+      busy = operation
       try {
         const input = { ...command }
         if (command.action === 'upload') {
@@ -62,7 +87,8 @@ export function browserTool(broker, { threadId, turnId, signal }, allowed) {
           input.paths = []
           input.timeoutMs = DESKTOP.work.browserControl.timeoutMs
         }
-        const { png, ...result } = await dispatch(input)
+        const { png, ...result } = await dispatch(input, operation)
+        operation.throwIfAborted()
         const contentItems = [{ type: 'inputText', text: JSON.stringify(result) }]
         if (png && command.operation === 'snapshot' && command.includeImage === true) {
           const bytes = Buffer.from(png, 'base64')
@@ -73,7 +99,7 @@ export function browserTool(broker, { threadId, turnId, signal }, allowed) {
         if (Buffer.byteLength(JSON.stringify(contentItems)) > DESKTOP.work.maxFrameBytes - DESKTOP.work.browserControl.maxBytes)
           throw new Error('Browser result too large. Reduce the viewport or omit the image.')
         return { success: true, contentItems }
-      } finally { busy = false }
+      } finally { if (busy === operation) busy = undefined }
     },
   }
 }

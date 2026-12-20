@@ -317,8 +317,10 @@ export class Connection {
   }
 
   #respond(id, response) {
-    if (this.#pending.delete(id)) this.#write({ id, ...response })
+    if (!this.#pending.delete(id)) return false
+    if (response !== undefined) this.#write({ id, ...response })
     if (!this.waitingForInput) this.#resume?.resolve(null)
+    return true
   }
 
   unsupported(msg) {
@@ -331,10 +333,17 @@ export class Connection {
     this.#seen.add(id)
     if (this.#pending.size >= limits.maxPending) return this.#write({ id, ...denied })
     this.#pending.set(id, denied)
-    if (this.signal.aborted) return this.#respond(id, denied)
-    Promise.resolve().then(() => {
+    if (this.signal.aborted) {
+      this.#respond(id, denied)
+      return
+    }
+    const done = Promise.resolve().then(() => {
       this.signal.throwIfAborted()
+      if (!this.#pending.has(id)) return
       return action()
     }).then(result => this.#respond(id, { result }), () => this.#respond(id, denied)).catch(this.#fail)
+    // Only the handler for this exact request can withdraw it when the
+    // server independently resolves it. A late result cannot reply twice.
+    return { done, withdraw: () => this.#respond(id) }
   }
 }

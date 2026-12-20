@@ -19,6 +19,7 @@ import { buildWorkIssue } from '../desktop/work/tools/build-work-issue.mjs'
 import { buildWorkBrowser } from '../desktop/work/tools/build-work-browser.mjs'
 import { buildWorkWait } from '../desktop/work/tools/build-work-wait.mjs'
 import { buildWindowsWorkPage } from './build-work.mjs'
+import { copyJevRuntime } from './build-jev.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -105,7 +106,7 @@ export function buildAppIcon(path) {
   writeFileSync(path, Buffer.concat([header, ...frames]))
 }
 
-function copyRuntime(stage, config) {
+export function copyRuntime(stage, config) {
   const res = join(stage, 'resources')
   const copy = (path, dest = path) => cpSync(join(root, path), join(res, dest), {
     recursive: true, filter(src) {
@@ -121,6 +122,7 @@ function copyRuntime(stage, config) {
   if (existsSync(join(here, 'work'))) copy('app/windows/work')
   copy('app/desktop/ui/work/folder.svg')
   copy('app/desktop/ui/work/T3-LICENSE.txt', 'notices/T3-LICENSE.txt')
+  copyJevRuntime(res, cache)
   for (const build of [buildWorkIssue, buildWorkBrowser, buildWorkWait]) build(res)
   writeFileSync(join(res, DESKTOP.files.workVisual), "import './app/windows/work/visual-cli.js'\n")
   buildAppearance(res, readFileSync(join(here, 'ui/appearance.js'), 'utf8'))

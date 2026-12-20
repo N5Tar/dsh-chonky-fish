@@ -51,6 +51,8 @@ internal sealed partial class WorkbenchBrowser
             throw new InvalidDataException("Work turn changed.");
         tab.ThreadId = thread;
         tab.TurnId = turn;
+        if (Yes(target, "localPointer")) tab.LocalPointer = true;
+        else EndLocalPointer(tab);
         tab.Generation = target.GetProperty("generation").GetInt32();
         tab.Human = Text(msg, "owner") == "human";
         try { await tab.Ready; }
@@ -73,10 +75,20 @@ internal sealed partial class WorkbenchBrowser
         await Protocol(tab, "Emulation.setEmulatedMedia", new { features });
     }
 
+    // Retain JEV's pointer at rest. Restore ordinary action feedback as soon
+    // as the main Agent takes this tab for its own operations.
+    private static void EndLocalPointer(Tab tab)
+    {
+        if (!tab.LocalPointer) return;
+        tab.LocalPointer = false;
+        tab.Cursor?.Dispose();
+        tab.Cursor = null;
+    }
+
     // The separate world owns the snapshot map and pointer. Messages, host
     // objects, the companion origin and the workbench DOM remain unavailable.
     private const string Pointer = """
-        globalThis.webkit ??= {messageHandlers:{agentPointer:{postMessage({x,y,phase}){
+        globalThis.webkit = {messageHandlers:{agentPointer:{postMessage({x,y,phase}){
           const dot=document.createElement('span');
           dot.setAttribute('aria-hidden','true');
           dot.style.cssText='position:fixed!important;pointer-events:none!important;z-index:2147483647!important;'+
@@ -86,6 +98,44 @@ internal sealed partial class WorkbenchBrowser
           dot.animate([{opacity:1},{opacity:0}],{duration:750}).finished.then(()=>dot.remove(),()=>dot.remove());
         }}}};
         """;
+
+    // Resolve a ref inside the same isolated world used by the action. The child
+    // cursor stays on the WebView host across document and loading transitions.
+    private static async Task ShowTarget(Tab tab, JsonElement command, Action check)
+    {
+        string? locator = Text(command, "locator");
+        if (locator == null || !locator.StartsWith("aria-ref=", StringComparison.Ordinal) || !tab.World.HasValue)
+            throw new InvalidDataException("Missing target reference.");
+        const string locate = """
+        ref => {
+          const el = globalThis.fishReferences?.refs.get(ref);
+          if (!el?.isConnected || !el.getClientRects().length) return null;
+          el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+          const r = el.getBoundingClientRect();
+          let v = el.ownerDocument.defaultView;
+          let x = (Math.max(0,r.left)+Math.min(v.innerWidth,r.right))/2;
+          let y = (Math.max(0,r.top)+Math.min(v.innerHeight,r.bottom))/2;
+          for (let f=v.frameElement; f; f=f.ownerDocument.defaultView.frameElement) {
+            const b=f.getBoundingClientRect();
+            x=b.left+(f.clientLeft+x)*b.width/f.offsetWidth;
+            y=b.top+(f.clientTop+y)*b.height/f.offsetHeight;
+          }
+          return {x,y};
+        }
+        """;
+        var position = await Protocol(tab,"Runtime.evaluate",new {
+            expression = "(" + locate + ")(" + JsonSerializer.Serialize(locator[9..]) + ")",
+            contextId = tab.World.Value, returnByValue = true
+        });
+        check();
+        if (!position.GetProperty("result").TryGetProperty("value",out var point) ||
+            point.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Stale reference. Take a fresh snapshot.");
+        if (tab.Cursor == null) return;
+        tab.Cursor.Move(point.GetProperty("x").GetDouble(),point.GetProperty("y").GetDouble(),true);
+        await Task.Delay(210);
+        check();
+    }
 
     private async Task<object> ChooseUpload(Tab tab, JsonElement command, Action check)
     {
@@ -162,6 +212,7 @@ internal sealed partial class WorkbenchBrowser
         var view = tab.View.CoreWebView2;
         if (operation == "act")
         {
+            if (!Yes(command, "localSearch")) EndLocalPointer(tab);
             switch (Text(command, "action"))
             {
                 case "back" when view.CanGoBack: view.GoBack(); return new { tabId = key, done = true };
@@ -182,13 +233,25 @@ internal sealed partial class WorkbenchBrowser
             Check();
             tab.World = world.GetProperty("executionContextId").GetInt32();
         }
+        if (Yes(command,"localControls"))
+        {
+            tab.LocalPointer = true;
+            if (tab.View.IsVisible) { tab.Cursor ??= new BrowserCursor(tab.View); tab.Cursor.Refresh(); }
+        }
+        if (operation == "act" && Yes(command, "localSearch"))
+        {
+            await ShowTarget(tab, command, Check);
+            if (Text(command,"action") == "hover") return new { tabId = key, done = true };
+        }
         // An explicit evaluate runs only in the unprivileged website, never
         // in the isolated world that owns element references.
         bool evaluate = operation == "evaluate";
         var script = evaluate ? Text(command, "expression") : null;
         if (evaluate && string.IsNullOrWhiteSpace(script)) throw new InvalidDataException("Expected a page expression.");
         var expression = evaluate ? "(async()=>({value:await (\n" + script + "\n)??null}))()"
-            : Pointer + "\n(\n" + pageScript + "\n)(" + command.GetRawText() + "," + control.GetRawText() + "," + tab.Generation + ")";
+            : (tab.LocalPointer
+                ? "globalThis.webkit = {messageHandlers:{agentPointer:{postMessage(){}}}};"
+                : Pointer) + "\n(\n" + pageScript + "\n)(" + command.GetRawText() + "," + control.GetRawText() + "," + tab.Generation + ")";
         var args = new Dictionary<string, object> { ["expression"] = expression, ["awaitPromise"] = true,
             ["returnByValue"] = true, ["timeout"] = control.GetProperty("actionMs").GetInt32() };
         if (!evaluate) args["contextId"] = tab.World.Value;

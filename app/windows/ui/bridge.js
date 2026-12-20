@@ -70,6 +70,11 @@ if (grants.includes('work.attachments')) {
 if (grants.includes('work.cua')) ports.workCua = nativePort('cua')
 if (grants.includes('work.dictation')) ports.workDictation = nativePort('dictation')
 if (grants.includes('work.mcp')) ports.workMcp = nativePort('mcp')
+ports.workQuickDecision = { async postMessage({ action, mode, idleMinutes }) {
+  const reply = await request('quickDecision', { action, mode, idleMinutes })
+  if (!reply.ok || !reply.quickDecision) throw new Error(reply.error || '无法读取快速决策状态。')
+  return reply.quickDecision
+} }
 const details = installWindowsSettings(grants, nativePort('local'))
 if (grants.includes('work.details')) ports.workDetails = details
 

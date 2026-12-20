@@ -37,12 +37,20 @@ function main() {
   const { path: savePath, ...fields } = input
   const message = JSON.stringify({ ...fields, operation })
   if (Buffer.byteLength(message) > __BROWSER_LIMIT__) throw new Error('Browser command too large')
-  const socket = connect(path, () => process.platform === 'win32' ? socket.write(message + '\n') : socket.end(message))
+  // Keep the request side open. A host seeing EOF can immediately stop work.
+  const socket = connect(path, () => socket.write(message + '\n'))
   let response = ''
   socket.setEncoding('utf8')
   socket.setTimeout(__BROWSER_TIMEOUT__, () => socket.destroy(new Error('Browser timed out')))
   socket.on('error', fail)
-  socket.on('data', part => { response += part })
+  socket.on('data', part => {
+    // Only the authenticated host can acknowledge a multi-step delegation.
+    if (!response && part.startsWith('\n')) {
+      socket.setTimeout(0)
+      part = part.slice(1)
+    }
+    response += part
+  })
   socket.on('end', () => {
     try {
       if (!response) throw new Error('The browser session ended')

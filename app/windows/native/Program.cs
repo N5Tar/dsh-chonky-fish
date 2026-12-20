@@ -17,7 +17,7 @@ internal sealed partial class Program : Application
     private static extern uint SetThreadExecutionState(uint flags);
     private const uint Continuous = 0x80000000, SystemRequired = 1;
 
-    private bool smoke, exiting;
+    private bool smoke, exiting, startWorkbench;
     private string home = "";
     private DirectoryInfo? scratch;
     private Forms.NotifyIcon? tray;
@@ -41,10 +41,14 @@ internal sealed partial class Program : Application
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--jev-probe"]) return JevWorker.Probe();
+        if (args is ["--jev-worker", var directory]) return JevWorker.Run(directory, false);
+        if (args is ["--jev-worker", var gpuDir, "gpu"]) return JevWorker.Run(gpuDir, true);
         var app = new Program
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown,
-            smoke = args is ["--smoke-test"]
+            smoke = args is ["--smoke-test"],
+            startWorkbench = args is ["--workbench"]
         };
         if (args is ["--visual-preview"])
         {
@@ -103,7 +107,8 @@ internal sealed partial class Program : Application
             SetupTray();
             if (!smoke)
             {
-                pet?.Show();
+                if (startWorkbench && host.Has("work")) OpenWorkspace();
+                else pet?.Show();
                 return;
             }
             if (pet == null || quick == null || !host.Has("work")) throw new InvalidDataException("默认插件未完整激活。");

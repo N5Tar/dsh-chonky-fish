@@ -304,6 +304,8 @@ internal sealed partial class Workspace : Grid, IDisposable
             }
             bool allowed = type switch
             {
+                "quickDecision" => shutdown == null && msg.TryGetProperty("action", out var op) &&
+                    op.ValueKind == JsonValueKind.String && (op.GetString() == "status" || CanPrompt),
                 "startTurn" or "followUp" or "retryTurn" => shutdown == null && limits.GetProperty("providers").EnumerateArray().Any(p => grants.Contains(p.GetString())),
                 "stopBackground" => grants.Contains("work.background"),
                 "setNotice" => grants.Contains("work.notice"),

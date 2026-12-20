@@ -90,13 +90,13 @@ function normalize(command) {
 
 // The transport owns the caller's identity and the lifetime. Selection, polling
 // and command validation are the same for a local CLI and a host-provided tool.
-export function browserDispatcher(broker, scope, signal) {
+export function browserDispatcher(broker, scope, signal, quickBrowser) {
   let selected
-  return async function dispatch(input) {
+  async function dispatch(input, lifetime = signal) {
     const command = normalize(input)
     const timeout = Number.isInteger(command.timeoutMs) && command.timeoutMs > 0
       ? Math.min(command.timeoutMs, limits.timeoutMs) : limits.actionMs
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)])
+    const deadline = AbortSignal.any([lifetime, AbortSignal.timeout(timeout)])
     if (selected && !command.tabId && command.operation !== 'status' && command.reuseExistingTab !== false) command.tabId = selected
     let request = command
     let result = await broker.request(scope, request, deadline)
@@ -115,10 +115,24 @@ export function browserDispatcher(broker, scope, signal) {
     else if (result.tabId && (command.operation !== 'status' || !selected && !command.tabId)) selected = result.tabId
     return result
   }
+  return (input, caller, onStart) => {
+    const { dock, localSearch, localControls, localTarget, research, ...command } = input
+    const active = caller ? AbortSignal.any([signal, caller]) : signal
+    active.throwIfAborted()
+    if (!quickBrowser) return dispatch(command, active)
+    // Additional lease/step signals can narrow the lifetime, never replace the
+    // caller or turn. Every individual primitive still gets its own deadline.
+    const step = (input, lease) => {
+      const lifetime = lease ? AbortSignal.any([active, lease]) : active
+      lifetime.throwIfAborted()
+      return dispatch(input, lifetime)
+    }
+    return quickBrowser.run(normalize(command), step, active, onStart, research)
+  }
 }
 
 // Private local socket, unique per turn. One action in flight, no TCP listener.
-export async function createBrowserSession(tool, broker, { threadId, turnId, signal }, previous) {
+export async function createBrowserSession(tool, broker, { threadId, turnId, signal, quickBrowser }, previous) {
   if (!broker || !tool || !isAbsolute(tool) || basename(tool) !== files.workBrowser || !threadId || !turnId) return
   let directory, owner, busy = false
   const lifetime = new AbortController()
@@ -130,9 +144,10 @@ export async function createBrowserSession(tool, broker, { threadId, turnId, sig
       return stat.isDirectory() && stat.dev === owner.dev && stat.ino === owner.ino && (process.platform === 'win32' || !(stat.mode & 0o077))
     } catch { return false }
   }
-  const dispatch = browserDispatcher(broker, scope, AbortSignal.any([signal, lifetime.signal]))
-  async function run(input) {
-    const result = await dispatch(input)
+  const dispatch = browserDispatcher(broker, scope, AbortSignal.any([signal, lifetime.signal]), quickBrowser)
+  async function run(input, caller, onStart) {
+    const result = await dispatch(input, caller, onStart)
+    caller.throwIfAborted()
     if (result.png) {
       const bytes = Buffer.from(result.png, 'base64')
       delete result.png
@@ -147,30 +162,43 @@ export async function createBrowserSession(tool, broker, { threadId, turnId, sig
   }
   const { server, listen } = toolChannel({ allowHalfOpen: true }, socket => {
     clients.add(socket)
-    socket.on('error', () => socket.destroy())
-    socket.on('close', () => clients.delete(socket))
-    socket.setTimeout(limits.timeoutMs + work.cancelTimeoutMs, () => socket.destroy())
+    const caller = new AbortController()
+    function disconnect() {
+      caller.abort()
+      socket.destroy()
+    }
+    socket.on('error', disconnect)
+    socket.on('close', () => { caller.abort(); clients.delete(socket) })
+    socket.setTimeout(limits.timeoutMs + work.cancelTimeoutMs, disconnect)
     const chunks = []
     let bytes = 0
     let done = false
     socket.on('data', part => {
-      if (done || (bytes += part.length) > limits.maxBytes + 1) return socket.destroy()
+      if (done || (bytes += part.length) > limits.maxBytes + 1) return disconnect()
       chunks.push(part)
-      if (process.platform === 'win32' && part.at(-1) === 10) finish()
+      if (part.at(-1) === 10) finish(true)
     })
-    socket.on('end', finish)
-    async function finish() {
+    // New clients keep their write half open until the reply, so an EOF
+    // during delegation cancels it even on Unix sockets with allowHalfOpen.
+    socket.on('end', () => done ? disconnect() : finish(false))
+    async function finish(framed) {
       if (done) return
       done = true
-      if (bytes > limits.maxBytes + (process.platform === 'win32' ? 1 : 0)) return socket.destroy()
+      if (bytes > limits.maxBytes + (framed ? 1 : 0)) return disconnect()
       if (socket.destroyed || lifetime.signal.aborted) return
       if (busy) return socket.end(JSON.stringify({ error: 'Browser busy. Wait for the previous action.' }))
       busy = true
       try {
-        const answer = await run(JSON.parse(Buffer.concat(chunks)))
-        socket.end(JSON.stringify(answer))
-      } catch (e) { socket.end(JSON.stringify({ error: e.message })) }
-      finally { busy = false }
+        const answer = await run(JSON.parse(Buffer.concat(chunks)), caller.signal, () => {
+          if (!framed || socket.destroyed || socket.readableEnded) throw Error('Browser caller disconnected')
+          // A single leading newline is valid JSON whitespace. It acknowledges
+          // actual delegation, leaving ordinary commands on their old timeout.
+          socket.setTimeout(0)
+          socket.write('\n')
+        })
+        if (!socket.destroyed) socket.end(JSON.stringify(answer))
+      } catch (e) { if (!socket.destroyed) socket.end(JSON.stringify({ error: e.message })) }
+      finally { caller.abort(); busy = false }
     }
   })
   server.maxConnections = work.maxPending
@@ -197,7 +225,7 @@ export async function createBrowserSession(tool, broker, { threadId, turnId, sig
     signal.throwIfAborted()
     signal.addEventListener('abort', close, { once: true })
     return {
-      instructions: shellInstructions(browserInstructions), close,
+      instructions: shellInstructions(browserInstructions + (quickBrowser?.instructions || '')), close,
       environment: { CHONKYFISH_BROWSER: tool, CHONKYFISH_BROWSER_SOCKET: path },
     }
   } catch { close() }

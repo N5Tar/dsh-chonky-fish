@@ -97,6 +97,11 @@ export function startBrowserAutomation({ current, session, show, select, add, re
     } else if (owner.target !== tab && owner.lastWeb !== tab) {
       return { error: 'Selected tab changed. Check status or reopen the tab.' }
     }
+    // The local runner can request a persistent sidebar for its first open.
+    // Snapshot reads, polling and later actions must never reclaim focus.
+    const dock = op === 'open' && c.dock === true && !c.poll && !owner.target && owner.dockedTurn !== turnId
+    if (dock) owner.dockedTurn = turnId
+    const reveal = dock && foreground && owner === current() && !document.hidden
     if (owner.target !== tab) {
       releaseTarget(owner)
       owner.target = tab
@@ -104,7 +109,8 @@ export function startBrowserAutomation({ current, session, show, select, add, re
       if (!owner.visible) owner.active = tab
     }
     if (op === 'handoff') { tab.human = true; tab.generation = (tab.generation || 0) + 1 }
-    if (!tab.agent) tab.agent = owner.provider
+    if (!tab.agent) tab.agent = dock ? 'JEV' : owner.provider
+    const active = owner.active, visible = owner.visible
     if (op === 'resize') tab.viewport = c.viewport
     if (op === 'set_appearance') tab.colorScheme = c.colorScheme
     const destination = c.url || (op === 'open' && tab.error && tab.url)
@@ -118,7 +124,7 @@ export function startBrowserAutomation({ current, session, show, select, add, re
       try {
         await postBrowser({ action: 'prepare', tab: tab.key, url: tab.url, navigate: !!navigate,
           source: tab.viewport?.width ? tab.viewport : null, colorScheme: tab.colorScheme || 'system',
-          target: { threadId, turnId, generation: generation || 0, viewport: tab.viewport || null,
+          target: { threadId, turnId, ...(tab.agent === 'JEV' ? {localPointer:true} : {}), generation: generation || 0, viewport: tab.viewport || null,
             colorScheme: tab.colorScheme || 'system' }, owner: browserOwner(tab) })
       } catch (e) {
         if (navigate && tab.url === destination && tab.loading) Object.assign(tab, previous)
@@ -128,7 +134,12 @@ export function startBrowserAutomation({ current, session, show, select, add, re
         return { error: 'Work tab changed.' }
       tab.prepared = true
     }
-    if (current() === owner) show()
+    if (current() === owner) {
+      // Preparation is asynchronous. A new selection, takeover or dismissal wins.
+      if (reveal && !document.hidden && !tab.human && !tab.dismissed &&
+          owner.active === active && owner.visible === visible) select(tab)
+      else show()
+    }
     if (tab.error) return { error: tab.error }
     if (op === 'handoff' || !tab.url && op === 'open') return status()
     if (!tab.url) return { error: 'Navigate to a URL first.' }

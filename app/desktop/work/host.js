@@ -97,7 +97,8 @@ async function main() {
   }
   const runner = workRunner(directory, enabled, process.env.CHONKYFISH_WORK_MUTE === '1',
     browser, mcpFile, cuaFile)
-  if (windows) windows.withWindowsTools(runner, enabled, browser)
+  const quick = windows?.createQuickDecisions(homeRoot, enabled)
+  if (windows) windows.withWindowsTools(runner, enabled, browser, quick)
   const details = enabled(workDetails) ? (await import('./details/index.js')).createDetails : null
   const workspace = openWorkspace({
     details, detailsEnabled: () => (!windows || enabled(workWindow)) && enabled(workDetails),
@@ -109,15 +110,15 @@ async function main() {
       ...(windows ? [join(homedir(), DESKTOP.files.dshHome), resolve(resolveDefaultDshHome()),
         join(mode.homeRoot, DESKTOP.windows.webDataDir), join(mode.homeRoot, DESKTOP.windows.workWebDataDir),
         join(mode.homeRoot, DESKTOP.windows.browserWebDataDir), join(mode.homeRoot, DESKTOP.appearance.directory),
-        join(mode.homeRoot, DESKTOP.files.workAttachments)] : []),
+        join(mode.homeRoot, DESKTOP.files.workAttachments), join(homeRoot, DESKTOP.windows.jevModel.directory)] : []),
     ],
   })
   const stop = () => process.stdin.destroy()
   process.once('SIGTERM', stop)
   process.once('SIGINT', stop)
   process.stdout.on('error', stop)
-  try { await serveWorkspace(process.stdin, process.stdout, windows ? windows.windowsWorkspace(workspace, enabled) : workspace, browser) }
-  finally { await workspace.close() }
+  try { await serveWorkspace(process.stdin, process.stdout, windows ? windows.windowsWorkspace(workspace, enabled, quick) : workspace, browser) }
+  finally { await Promise.all([workspace.close(), quick?.close()]) }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

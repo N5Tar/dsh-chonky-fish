@@ -5,6 +5,8 @@ import { bindProject, validateProject } from '../../desktop/work/project.js'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { attachmentSuggestions } from '../../desktop/work/attachment-search.js'
 import { preview } from './preview.js'
+import { quickDecisions } from './jev/manager.js'
+import { browserDecisions } from './jev/index.js'
 
 export { windowsWorkPlugins }
 function safeDraft(draft, enabled) {
@@ -23,7 +25,7 @@ function safeDraft(draft, enabled) {
 
 // Settings, driver identity, approvals and workspace mutations are validated
 // by the same desktop services on both systems.
-export function windowsWorkspace(workspace, enabled) {
+export function windowsWorkspace(workspace, enabled, quick) {
   let reads = 0, closed = false, search
   async function inspectProject(request) {
     const { type, projectId, requestId, path } = request
@@ -84,6 +86,7 @@ export function windowsWorkspace(workspace, enabled) {
           (request.type === 'setNotice' && !enabled(workNotice))) {
         return { requestId: request.requestId, ok: false, error: '此功能在当前工作台不可用或未获授权。' }
       }
+      if (request.type === 'quickDecision' && quick) return quick.handle(request)
       const reply = workspace.handle(request)
       return reply instanceof Promise ? reply.then(value => project(value)) : project(reply)
     },
@@ -96,15 +99,22 @@ export function windowsWorkspace(workspace, enabled) {
 
 // Codex can call the WebView2 tool directly. Other drivers use the shared CLI.
 // Codex discovery, launch, session management and MCP stay in workRunner.
-export function withWindowsTools(runner, enabled, broker) {
+export function createQuickDecisions(home, enabled) {
+  return quickDecisions(home, () => enabled(workWindow) && enabled(workAutomation) && enabled(workBrowser))
+}
+
+export function withWindowsTools(runner, enabled, broker, quick) {
   const run = runner.run
   runner.run = async options => {
     const allowed = () => enabled(workAutomation) && enabled(workBrowser) &&
       enabled(windowsCodexPlugin) && options.canApprove()
+    const quickBrowser = broker && quick?.requested && !options.wake && options.canApprove?.()
+      ? browserDecisions(options, quick) : undefined
+    const turn = quickBrowser ? { ...options, quickBrowser } : options
     const browserTool = broker && options.provider === 'codex' && allowed()
-      ? (await import('./browser-tool.js')).browserTool(broker, options, allowed) : undefined
+      ? (await import('./browser-tool.js')).browserTool(broker, turn, allowed) : undefined
     try {
-      return await run({ ...options, browserTool })
+      return await run({ ...turn, browserTool })
     } finally { browserTool?.close() }
   }
   return runner

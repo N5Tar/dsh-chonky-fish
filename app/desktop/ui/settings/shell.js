@@ -9,6 +9,7 @@ const paths = {
   providers: '<rect x="3" y="7" width="18" height="14" rx="4"/><path d="M12 7V3H8M8 12v3m8-3v3M3 14H1m22 0h-2"/>',
   mcp: '<path d="M9 6v7m6-7v7M6 10h12v4a6 6 0 0 1-12 0v-4ZM12 20v2M9 2v4M15 2v4"/>',
   cua: '<rect x="3" y="4" width="18" height="12" rx="2.2"/><path d="M8 20h8M12 16v4"/><path d="m10.5 8 4.8 2.4-2.1.7-.7 2.1Z"/>',
+  quickDecision: '<path d="M13.5 2 4 14h7l-.5 8L20 10h-7Z"/>',
   worktrees: '<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M6 8v8M6 9c0 5 12 1 12 7"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
 }
@@ -20,6 +21,7 @@ const sections = [
   ['providers', '智能体提供方', '智能体 Codex Antigravity agy Cursor Grok DSH DeepSeek CLI 登录 认证 账号 模型 环境变量 启动参数 运行环境 用量 配额 后台检查 CODEX_HOME API 密钥'],
   ['mcp', 'MCP 服务', '工具 接入 外部连接 HTTP stdio Google 导入 JSON'],
   ['cua', '桌面操控', 'Cua cua-driver 桌面 辅助功能 录屏 无障碍 自动化'],
+  ['quickDecision', '快速决策', '内嵌浏览器 网页自动化 本地模型 Turion Jev CPU GPU Vulkan 显卡 推理设备 闲置 卸载 休眠 预加载 Hugging Face 下载 安装 开启 启用'],
   ['worktrees', '工作树', 'Git Worktree 清理 分支 项目 目录'],
 ]
 

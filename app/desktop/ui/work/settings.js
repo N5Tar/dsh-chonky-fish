@@ -2,6 +2,7 @@ import { mountMcpPanel } from '../mcp-panel.js'
 import { mountCuaPanel } from '../cua-panel.js'
 import { createSettingsShell } from '../settings/shell.js'
 import { providerPanel } from './provider-panel.jsx'
+import { mountQuickDecision } from './quick-decision.js'
 import { element, get } from './timeline.js'
 
 const labels = {
@@ -34,14 +35,20 @@ export function createWorkSettings(workspace, beforeOpen) {
     const refreshCua = mountCuaPanel(cua, (action, input) => cuaBridge.postMessage({ action, input }))
     cua.addEventListener('settings-selected', refreshCua)
   }
+  const quickBridge = window.webkit?.messageHandlers?.workQuickDecision
+  const quickPane = dialog.querySelector('[data-panel=quickDecision]')
+  const quick = quickBridge && mountQuickDecision(quickPane, input => quickBridge.postMessage(input))
+  if (!quickBridge) quickPane.remove()
   const shell = createSettingsShell({
     entry, dialog, beforeOpen,
     onSelect(id) {
       providers.show(id === 'providers')
+      quick?.show(id === 'quickDecision')
       if (id === 'worktrees') scan()
     },
     afterClose() {
       providers.show(false)
+      quick?.show(false)
       const target = entry.offsetWidth && !entry.disabled ? entry : get('menu').offsetWidth ? get('menu') : get('new')
       target.focus({ preventScroll: true })
     },
@@ -60,6 +67,7 @@ export function createWorkSettings(workspace, beforeOpen) {
     general.dataset.available = String(!!state.noticeEnabled)
     chat.dataset.available = String(!!state.followUpMode)
     trees.dataset.available = String(!!state.supportsWorktrees && ready)
+    if (quick) quickPane.dataset.available = String(!!ready)
     providers.sync(ready, state)
     shell.sync()
   }

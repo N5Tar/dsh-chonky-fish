@@ -48,6 +48,9 @@ export function openDatabase(directory) {
   }
   try {
     db = new DatabaseSync(join(data, DESKTOP.files.workStore))
+    // Let short-lived readers finish before COMMIT needs an exclusive lock.
+    // SQLite waits on the lock without replaying any transaction callbacks.
+    db.exec('PRAGMA busy_timeout = 1500')
     db.exec('PRAGMA trusted_schema = OFF; PRAGMA foreign_keys = OFF; PRAGMA secure_delete = ON; BEGIN IMMEDIATE')
     const version = db.prepare('PRAGMA user_version').get().user_version
     if (version > DESKTOP.work.schema || version < 0) reject('工作库版本不兼容。')

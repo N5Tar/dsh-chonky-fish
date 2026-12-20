@@ -313,6 +313,59 @@
   <section data-panel="providers" hidden></section>
   <section data-panel="mcp" hidden></section>
   <section data-panel="cua" hidden></section>
+  <section data-panel="quickDecision" hidden>
+    <div class="prefs-group">
+      <h2>本地模型</h2>
+      <div class="quick-model">
+        <div class="quick-row">
+          <div class="quick-info">
+            <div class="quick-name"><strong>Turion Jev 0.8B</strong><span class="cf-pill" role="status"></span></div>
+            <small class="quick-runtime">Q8 量化</small>
+          </div>
+          <button type="button" class="cf-btn is-sm is-primary" hidden></button>
+        </div>
+        <div class="quick-progress" hidden>
+          <progress aria-label="安装进度"></progress>
+          <small></small>
+        </div>
+        <small class="quick-download">首次从 Hugging Face 下载<span></span>，校验后自动加载。安装完成后可手动开启。</small>
+        <small class="quick-error" role="alert" hidden></small>
+        <div class="quick-row quick-compute">
+          <div class="quick-info">推理设备
+            <small class="quick-hardware"></small>
+          </div>
+          <div class="quick-modes" role="group" aria-label="推理设备">
+            <button type="button" class="cf-btn is-sm" data-mode="auto">自动</button>
+            <button type="button" class="cf-btn is-sm" data-mode="gpu">GPU</button>
+            <button type="button" class="cf-btn is-sm" data-mode="cpu">CPU</button>
+          </div>
+        </div>
+        <small class="quick-fallback" role="status" hidden></small>
+        <div class="quick-row quick-compute">
+          <div class="quick-info">闲置后卸载
+            <small>开启后随工作台预加载。闲置卸载后，下次使用时自动唤醒。</small>
+          </div>
+          <select class="quick-idle" aria-label="闲置后卸载"></select>
+        </div>
+      </div>
+    </div>
+    <div class="prefs-group">
+      <h2>内嵌浏览器</h2>
+      <label>
+        <span class="quick-info">启用快速决策
+          <small id="quickHelp">开启后，本地 JEV 可代为搜索和打开公开链接，内容判断交给智能体。关闭后，所有浏览器操作都由智能体决定。</small>
+        </span>
+        <span class="quick-toggle">
+          <span class="quick-state" aria-hidden="true"></span>
+          <span class="cf-switch">
+            <input type="checkbox" role="switch" aria-label="启用快速决策" aria-describedby="quickHelp" disabled>
+            <span class="cf-switch-track"><span class="cf-switch-knob"></span></span>
+          </span>
+        </span>
+      </label>
+      <p class="quick-permission" hidden>请先授权「内嵌浏览器」和「网页自动化」插件。</p>
+    </div>
+  </section>
   <section data-panel="worktrees" hidden>
     <div class="tree-heading">
       <h1 id="treesTitle">工作树</h1><span id="treeCount"></span>
