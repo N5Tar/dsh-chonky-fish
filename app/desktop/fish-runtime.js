@@ -375,6 +375,7 @@ export function createFishRuntime({
   sessionFile,
   getProvider,
   systemPrompt = () => '',
+  desktopName = 'macOS',
   fallbackSend,
   sendTurn,
   logger,
@@ -443,7 +444,7 @@ export function createFishRuntime({
     return [
       '## 桌面宿主',
       `现在是 ${now.toLocaleString('zh-CN', { hour12: false })}（${Intl.DateTimeFormat().resolvedOptions().timeZone}）。`,
-      '你运行在大肥鱼的 macOS 桌面版里，会话会一直保留。',
+      `你运行在大肥鱼的 ${desktopName} 桌面版里，会话会一直保留。`,
       names.length ? `可用工具：${names.join('、')}。需要时直接调用，不要假装调用过。` : '当前没有可用工具。',
       '带【系统旁白】前缀的消息是日程、主动搭话或内部驱动给你的提示，不是主人说的话；要不要行动、怎么跟主人说由你自己决定。',
     ].join('\n')

@@ -5,6 +5,7 @@ import { DESKTOP } from '../../../core/contracts/spec.js'
 import { scratchNames } from './algorithms/scratch.js'
 import { bindProject, checkDestinationPath } from './project.js'
 import { reject } from './database.js'
+import { requireWindowsPrivateDirectory } from '../../shared/platform/windows-work-security.js'
 
 // Keep user-created files next to worktrees, outside the private desktop store.
 export function scratchFolders(directory, policy) {
@@ -21,14 +22,18 @@ export function scratchFolders(directory, policy) {
 
   function open() {
     checkRoot()
-    mkdirSync(root, { recursive: true, mode: 0o700 })
-    const stat = lstatSync(root)
-    if (!stat.isDirectory() || stat.uid !== process.getuid()) reject('无项目会话目录不可用。')
+    if (process.platform === 'win32') requireWindowsPrivateDirectory(root, { create: true })
+    else {
+      mkdirSync(root, { recursive: true, mode: 0o700 })
+      const stat = lstatSync(root)
+      if (!stat.isDirectory() || stat.uid !== process.getuid()) reject('无项目会话目录不可用。')
+    }
     return bindProject(root, policy)
   }
 
   function claim(text, threadId) {
     checkRoot()
+    if (process.platform === 'win32') requireWindowsPrivateDirectory(root)
     const [short, full] = scratchNames(text, threadId, new Date())
     for (const name of [short, full, full + '-' + randomUUID().slice(0, DESKTOP.work.scratch.shortIdChars)]) {
       const path = join(root, name)

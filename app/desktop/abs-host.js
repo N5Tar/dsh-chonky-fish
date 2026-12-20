@@ -405,7 +405,17 @@ export function createDesktopAbsHost({ chat, sessionId = DESKTOP.sessionId, reso
             ? resultText
             : ''
       const effectiveCdpPath = resolveCdpPath(configuredCdpPath, recorded.args)
-      const evidenceKey = browseEvidenceKey(recorded.args, outputText, effectiveCdpPath)
+      // The evidence parser interprets backslashes as POSIX escapes. Normalize
+      // only the known Windows script argument, never the expression or output.
+      let evidenceArgs = recorded.args
+      if (platform.name === 'win32' && configuredCdpPath && typeof recorded.args?.command === 'string') {
+        const command = recorded.args.command.replace(/^(\s*python3?\s+)("[^"]+"|\S+)(?=\s)/, (raw, prefix, script) => {
+          if (script !== configuredCdpPath && script !== '"' + configuredCdpPath + '"') return raw
+          return prefix + script.replaceAll('\\', '/')
+        })
+        evidenceArgs = { ...recorded.args, command }
+      }
+      const evidenceKey = browseEvidenceKey(evidenceArgs, outputText, effectiveCdpPath)
       if (evidenceKey) {
         emitLocal(turn, {
           kind: 'exploration',

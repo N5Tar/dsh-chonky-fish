@@ -15,10 +15,10 @@ function escapeHtml(text) {
     .replace(/"/g, '&quot;')
 }
 
-function pageChoices(menus, petSrc) {
+function pageChoices(menus, petSrc, shell) {
   const pet = menus.find(([id]) => ['chat', 'wallet', 'settings', 'sense', 'diary', 'social'].includes(id))
   const href = pet ? `${DESKTOP.routes.page}?view=${pet[0]}` : DESKTOP.routes.plugins
-  const art = readFileSync(new URL('../macos/work/folder.svg', import.meta.url), 'utf8')
+  const art = shell?.workIcon ?? readFileSync(new URL('../macos/work/folder.svg', import.meta.url), 'utf8')
   const bubbles = '<span class="sparkles" aria-hidden="true"><i></i><i></i><i></i><i></i><b>✦</b><b>✦</b></span>'
   return `<section class="doors" aria-label="选择页面">
     <a class="door cf-card is-interactive" href="${href}">
@@ -31,7 +31,7 @@ function pageChoices(menus, petSrc) {
       <span class="art work">${bubbles}${art}</span>
       <span class="door-copy"><strong>工作台</strong>
         <small>按项目整理对话，交给已启用的智能体处理，逐项审阅改动。</small>
-        <span class="cf-btn is-primary" id="open-work-label">请从 macOS 应用打开</span></span>
+        <span class="cf-btn is-primary" id="open-work-label">请从 ${escapeHtml(shell?.name || 'macOS')} 应用打开</span></span>
     </button>
   </section>`
 }
@@ -407,7 +407,7 @@ ${renderDesktopWindow({
   hostMode,
   rightExtra: !work && visible.has('chat') ? `<a class="cf-btn is-primary is-sm" href="${DESKTOP.routes.page}?view=chat"><span>悄悄话</span></a>` : '',
   bodyHtml: `<div class="cf-main-scroll"><main>
-  ${work ? pageChoices(menus, petSrc || avatarSrc) : `<section class="hero" aria-label="欢迎与权限说明">
+  ${work ? pageChoices(menus, petSrc || avatarSrc, hostMode?.shell) : `<section class="hero" aria-label="欢迎与权限说明">
     <div class="hero-main">
       ${avatarImg}
       <div class="hero-copy">
@@ -446,11 +446,11 @@ ${renderDesktopWindow({
 <script>
 (function () {
   ${work ? `var openWork = document.getElementById('open-work')
-  if (typeof window.webkit?.messageHandlers?.openWork?.postMessage === 'function') {
+  if (typeof ${hostMode?.shell?.webview2 ? 'window.chrome?.webview' : 'window.webkit?.messageHandlers?.openWork'}?.postMessage === 'function') {
     openWork.disabled = false
     document.getElementById('open-work-label').textContent = '打开工作台'
     openWork.addEventListener('click', function () {
-      window.webkit.messageHandlers.openWork.postMessage({})
+      ${hostMode?.shell?.webview2 ? "window.chrome.webview.postMessage({ type: 'work.open' })" : 'window.webkit.messageHandlers.openWork.postMessage({})'}
     })
   }` : ''}
   var R = ${JSON.stringify(badgeRoutes)}

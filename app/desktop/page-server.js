@@ -47,6 +47,9 @@ function createTransport(registry, hostMode) {
       response.end(JSON.stringify(body))
     }
     try {
+      if (hostMode.shell?.allowRequest && !hostMode.shell.allowRequest(request)) {
+        return reply(403, { ok: false, error: 'forbidden' })
+      }
       const { pathname } = new URL(request.url || '/', 'http://127.0.0.1')
       if (pathname === DESKTOP.routes.hostStatus && ['GET', 'HEAD'].includes(request.method)) {
         return reply(200, { ok: true, hostMode })
@@ -73,13 +76,15 @@ function createTransport(registry, hostMode) {
   }
 }
 
-export async function startPageServer({ homeRoot, sendTurn, port = 0, dshRunning, logger = console, onPreferenceChange } = {}) {
+export async function startPageServer({ homeRoot, sendTurn, port = 0, dshRunning, logger = console, onPreferenceChange,
+  definitions = desktopPlugins, shell } = {}) {
   const hostMode = detectSharedHostMode({ homeRoot, dshRunning })
+  if (shell) Object.defineProperty(hostMode, 'shell', { value: shell })
   const { readOnly } = hostMode
   const desktopDir = desktopDataDirectory(hostMode)
   const release = acquireDesktopLock(desktopDir)
   const running = join(desktopDir, DESKTOP.files.running)
-  const registry = createDesktopRegistry({ logger, readOnly, notice: FULL_ACCESS_NOTICE })
+  const registry = createDesktopRegistry({ logger, readOnly, notice: shell?.notice || FULL_ACCESS_NOTICE })
   const { promise: ready, resolve: resume } = Promise.withResolvers()
   let plugins, transport, closing
   function close() {
@@ -93,12 +98,13 @@ export async function startPageServer({ homeRoot, sendTurn, port = 0, dshRunning
           await plugins?.close()
           await registry.close()
         }
-        rmSync(running, { force: true })
+        if (shell?.clearRunningMarker) shell.clearRunningMarker(running)
+        else rmSync(running, { force: true })
       } finally { release() }
     })()
   }
   try {
-    plugins = createPluginHost({ definitions: desktopPlugins, directory: desktopDir, readOnly, logger })
+    plugins = createPluginHost({ definitions, directory: desktopDir, readOnly, logger })
     const { active, catalog } = plugins
     catalog.readOnly = readOnly
     Object.defineProperty(hostMode, 'catalog', { value: catalog })
@@ -147,15 +153,17 @@ export async function startPageServer({ homeRoot, sendTurn, port = 0, dshRunning
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+export async function runDesktopParent(options = {}) {
   const output = (key, value) => process.stdout.write(`${key}=${typeof value === 'object' ? JSON.stringify(value) : value}\n`)
   const onPreferenceChange = prefs => output('PREF:preventIdleSleep', prefs.preventIdleSleep ? 1 : 0)
-  const host = await startPageServer({ onPreferenceChange })
+  const host = await startPageServer({ ...options, onPreferenceChange })
+  const extension = options.shell?.attach?.(host.catalog, output)
   const control = createInterface({ input: process.stdin })
   let stopping = false
   async function shutdown() {
     if (stopping) return
     stopping = true
+    extension?.close()
     control.close()
     process.stdin.pause()
     await host.close()
@@ -167,8 +175,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   control.on('line', line => {
     if (stopping) return
     try {
+      if (options.shell?.maxControlBytes && Buffer.byteLength(line) > options.shell.maxControlBytes) throw new Error('管理命令过长')
       const command = JSON.parse(line)
       if (command.type === 'shutdown') return void shutdown()
+      if (extension?.handle(command)) return
       if (command.type === 'pet.availability') {
         const { requestId } = command
         if (Object.keys(command).length === 2 && typeof requestId === 'string' &&
@@ -186,4 +196,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   output('PLUGINS', host.catalog)
   output('PORT', host.port)
   onPreferenceChange(host.preferences)
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await runDesktopParent()
 }

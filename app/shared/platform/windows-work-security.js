@@ -1,0 +1,127 @@
+import { execFileSync, execFile } from 'node:child_process'
+import { lstatSync, realpathSync } from 'node:fs'
+import { dirname, normalize, join, relative } from 'node:path'
+import { homedir } from 'node:os'
+import { promisify } from 'node:util'
+import { DESKTOP } from '../../../core/contracts/spec.js'
+
+// Never interpolate paths or user settings into PowerShell. Directory creation uses
+// a protected, inheritable DACL at creation time, never chmod on an existing tree.
+const check = String.raw`
+$ErrorActionPreference = 'Stop'
+$request = ConvertFrom-Json -InputObject $env:CHONKYFISH_FS_REQUEST
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$trusted = @($sid.Value, 'S-1-5-18', 'S-1-5-32-544')
+$kind = [System.Security.Principal.SecurityIdentifier]
+foreach ($path in $request.paths) {
+  $folder = $request.create -or [IO.Directory]::Exists($path)
+  if ($request.create -and ![IO.Directory]::Exists($path)) {
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    $acl.SetOwner($sid)
+    foreach ($id in $trusted) {
+      $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+        [Security.Principal.SecurityIdentifier]::new($id), 'FullControl',
+        'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+    }
+    [void][IO.Directory]::CreateDirectory($path, $acl)
+  }
+  $item = [IO.File]::GetAttributes($path)
+  if ($item -band [IO.FileAttributes]::ReparsePoint) { exit 1 }
+  if ($folder) { $acl = [IO.Directory]::GetAccessControl($path) }
+  else { $acl = [IO.File]::GetAccessControl($path) }
+  if ($trusted -notcontains $acl.GetOwner($kind).Value) { exit 1 }
+  $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+  if ($null -eq $descriptor.DiscretionaryAcl) { exit 1 }
+  $own = $false
+  foreach ($rule in $acl.GetAccessRules($true, $true, $kind)) {
+    if ($rule.AccessControlType -ne 'Allow') { continue }
+    if ($trusted -notcontains $rule.IdentityReference.Value) { exit 1 }
+    if ($rule.IdentityReference.Value -eq $sid.Value) { $own = $true }
+  }
+  if (!$own) { exit 1 }
+}
+if ($request.publisher) {
+  $signature = Get-AuthenticodeSignature -LiteralPath $request.paths[0]
+  if ($signature.Status -ne 'Valid' -or
+      $signature.SignerCertificate.GetNameInfo('SimpleName',$false) -cne $request.publisher) { exit 1 }
+}
+[Console]::Write('OK')
+`
+
+function command(request) {
+  const { SystemRoot, TEMP, TMP, USERPROFILE, LOCALAPPDATA, ProgramFiles } = process.env
+  if (process.platform !== 'win32' || !/^[A-Za-z]:[\\/]/.test(SystemRoot)) throw new Error()
+  const system = join(SystemRoot, 'System32')
+  const ps = join(system, 'WindowsPowerShell', 'v1.0')
+  return [join(ps, 'powershell.exe'), ['-NoLogo', '-NonInteractive', '-NoProfile', '-Command', check], {
+    cwd: system, windowsHide: true, encoding: 'utf8', timeout: DESKTOP.work.signatureTimeoutMs,
+    env: { SystemRoot, TEMP, TMP, USERPROFILE, LOCALAPPDATA, ProgramFiles, PATH: system,
+      PSModulePath: join(ps, 'Modules'), CHONKYFISH_FS_REQUEST: JSON.stringify(request) },
+  }]
+}
+
+function authorize(request) {
+  try {
+    const [exe, args, options] = command(request)
+    if (execFileSync(exe, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] }) === 'OK') return
+  } catch { /* Never expose an account name, filesystem path or shell diagnostic. */ }
+  throw new Error('Windows 私有目录或文件权限无法确认。')
+}
+
+function local(path, create) {
+  if (typeof path !== 'string' || !/^[A-Za-z]:[\\/]/.test(path) || path.slice(2).includes(':') ||
+      path.split(/[\\/]/).some(part => /[. ]$/.test(part)) || dirname(path) === path) throw new Error()
+  for (let dir = path; dir !== dirname(dir); dir = dirname(dir)) {
+    const stat = lstatSync(dir, { throwIfNoEntry: !create })
+    if (stat?.isSymbolicLink()) throw new Error()
+  }
+}
+
+export function requireWindowsPrivateDirectory(path, { create = false } = {}) {
+  local(path, create)
+  authorize({ paths: [path], create })
+  if (!lstatSync(path).isDirectory()) throw new Error()
+  return path
+}
+
+// Also compare an already-open handle to the named file. O_NOFOLLOW is not
+// available on Windows and a path controlled by a reparse point is unsafe.
+export function requireWindowsPrivateFile(path, opened) {
+  local(path)
+  authorize({ paths: [path] })
+  const stat = lstatSync(path)
+  if (!stat.isFile() || stat.nlink !== 1 || (opened && (stat.dev !== opened.dev || stat.ino !== opened.ino))) throw new Error()
+}
+
+export function windowsCodex(provider, configured) {
+  const base = process.env.LOCALAPPDATA
+  if (provider !== 'codex' || !base) throw new Error()
+  const launcher = join(base, ...DESKTOP.windows.codexBinary)
+  if (configured && normalize(configured).toLowerCase() !== launcher.toLowerCase()) throw new Error()
+  // The standalone installer publishes "bin" via a junction to its current
+  // version. Pin the real versioned binary and reject arbitrary redirections.
+  const path = realpathSync.native(launcher)
+  if (path.toLowerCase() !== launcher.toLowerCase()) {
+    const root = join(homedir(), ...DESKTOP.windows.codexReleases)
+    const [version, ...tail] = relative(root, path).split('\\')
+    if (!/^\d+\.\d+\.\d+-x86_64-pc-windows-msvc$/i.test(version) ||
+        tail.join('\\').toLowerCase() !== join(...DESKTOP.windows.codexBinary.slice(-2))) throw new Error()
+  }
+  local(path)
+  const stat = lstatSync(path, { bigint: true })
+  if (!stat.isFile() || stat.nlink !== 1n) throw new Error()
+  return { path, key: [path, stat.dev, stat.ino, stat.ctimeNs, stat.mtimeNs, stat.size].join(':') }
+}
+
+function signed(path) {
+  const publisher = DESKTOP.windows.codexPublisher
+  if (!publisher) throw new Error()
+  return { paths: [path, dirname(path)], publisher }
+}
+export function verifyWindowsCodex(path) { authorize(signed(path)) }
+export async function verifyWindowsCodexAsync(path, signal) {
+  const [exe, args, options] = command(signed(path))
+  const { stdout } = await promisify(execFile)(exe, args, { ...options, signal })
+  if (stdout !== 'OK') throw new Error()
+}

@@ -73,7 +73,7 @@ function affectedPlugins(plugins, id) {
   return plugins.filter(item => item.id !== id && affected.has(item.id))
 }
 
-function pluginRow(plugin, plugins, byId) {
+function pluginRow(plugin, plugins, byId, shell) {
   const name = escapeHtml(plugin.title)
   const names = keys => keys.map(key => escapeHtml(byId.get(key)?.title || key)).join('、')
   const affected = plugin.enabled && !plugin.required ? affectedPlugins(plugins, plugin.id) : []
@@ -92,10 +92,10 @@ function pluginRow(plugin, plugins, byId) {
         ${pending ? `<span class="cf-pill is-warn">${pending}</span>` : ''}
       </div>
       ${plugin.error ? `<div class="issue">${escapeHtml(plugin.error)}</div>` : ''}
-      <div>权限　${plugin.permissions.map(key => escapeHtml(permissionLabels[key] || key)).join('、') || '无额外权限'}</div>
+      <div>权限　${plugin.permissions.map(key => escapeHtml(shell?.permissionLabels?.[key] || permissionLabels[key] || key)).join('、') || '无额外权限'}</div>
       ${plugin.includes?.length ? `<div>同时启用　${names(plugin.includes.map(item => item.id))}</div>` : ''}
       ${plugin.permissions.includes('work.execute') ? '<div class="impact">执行器沿用本机登录，默认以当前用户的全权限运行，无需逐次确认即可执行命令、读写项目外的文件、联网并向云端服务发送工作内容。请只打开可信项目。</div>' : ''}
-      ${plugin.id === 'work.codex' ? '<div class="impact">本机 Codex 启用 Computer Use 后可直接查看和操作其他应用，工作台自动允许单次访问。屏幕内容可能发送给模型。</div>' : ''}
+      ${plugin.id === 'work.codex' ? `<div class="impact">${escapeHtml(shell?.codexNotice || '本机 Codex 启用 Computer Use 后可直接查看和操作其他应用，工作台自动允许单次访问。屏幕内容可能发送给模型。')}</div>` : ''}
       ${plugin.permissions.includes('work.notify') ? '<div>默认关闭，在工作台设置。示例「有一步需要你看看。」不含工作内容。</div>' : ''}
       ${plugin.permissions.includes('work.drafts') ? '<div>工作台与宠物陪伴在同一窗口切换，记录分开保存。发送任务需另行启用执行器。</div>' : ''}
       ${plugin.permissions.includes('full-access') ? '<div class="impact">可按当前用户权限直接读写文件和执行命令，无沙箱，执行前不会再请求确认。</div>' : ''}
@@ -123,7 +123,7 @@ export function pluginsPageHtml({ catalog, notice, hostMode }) {
   }
   const pending = plugins.filter(plugin => plugin.pendingRestart)
   const bodyHtml = `
-    <div id="plugin-bridge-note" class="info-banner" role="status">当前仅可查看。请从 macOS 桌面应用打开此页以更改插件。</div>
+    <div id="plugin-bridge-note" class="info-banner" role="status">当前仅可查看。请从 ${escapeHtml(hostMode?.shell?.name || 'macOS')} 桌面应用打开此页以更改插件。</div>
     ${catalog.interrupted ? '<div class="readonly-banner" role="status">上次桌面应用未正常退出。请检查插件状态，必要时停用相关插件并重启。</div>' : ''}
     ${pending.length ? `<div class="readonly-banner" role="status">已保存 ${pending.length} 项更改。退出并重新打开大肥鱼后生效。</div>` : ''}
     <div class="plugin-filters">
@@ -140,7 +140,7 @@ export function pluginsPageHtml({ catalog, notice, hostMode }) {
     </div>
     ${Array.from(groups, ([group, items]) => `<section class="plugin-list">
       <h2>${escapeHtml(groupLabels[group] || group)}<span>${items.length}</span></h2>
-      <div class="cf-group">${items.map(plugin => pluginRow(plugin, plugins, byId)).join('')}</div>
+      <div class="cf-group">${items.map(plugin => pluginRow(plugin, plugins, byId, hostMode?.shell)).join('')}</div>
     </section>`).join('')}
     <div class="empty-state" id="plugin-empty" hidden>没有符合条件的插件</div>`
 
@@ -167,7 +167,7 @@ export function pluginsPageHtml({ catalog, notice, hostMode }) {
     }
     search.addEventListener('input', updateList)
     filter.addEventListener('change', updateList)
-    if (typeof window.webkit?.messageHandlers?.desktopPlugins?.postMessage === 'function') {
+    if (typeof ${hostMode?.shell?.webview2 ? 'window.chrome?.webview' : 'window.webkit?.messageHandlers?.desktopPlugins'}?.postMessage === 'function') {
       document.getElementById('plugin-bridge-note').hidden = true
       const revision = ${safeJsonScript(revision)}
       for (const button of document.querySelectorAll('button[data-plugin]')) {
@@ -175,7 +175,7 @@ export function pluginsPageHtml({ catalog, notice, hostMode }) {
         button.addEventListener('click', () => {
           const id = button.dataset.plugin
           const enabled = button.dataset.enabled === 'true'
-          window.webkit.messageHandlers.desktopPlugins.postMessage({ id, enabled, revision })
+          ${hostMode?.shell?.webview2 ? "window.chrome.webview.postMessage({ type: 'plugins.set', id, enabled, revision })" : 'window.webkit.messageHandlers.desktopPlugins.postMessage({ id, enabled, revision })'}
         })
       }
     }
@@ -188,6 +188,6 @@ export function pluginsPageHtml({ catalog, notice, hostMode }) {
     lead: hostMode?.readOnly
       ? '共享资料只读。仍可在桌面应用中确认本机插件设置，重启后生效。'
       : '在桌面应用中确认更改，重启后生效。停用会保留已有资料。',
-    bodyHtml, inlineScript, extraCss, notice, hostMode: { ...hostMode, catalog },
+    bodyHtml, inlineScript, extraCss, notice, hostMode: hostMode?.catalog === catalog ? hostMode : { ...hostMode, catalog },
   })
 }

@@ -120,7 +120,7 @@ function validate(request) {
   }
 }
 
-export function openWorkspace({ directory, protectedRoots, runner = disabled, details, detailsEnabled, issuesEnabled = () => false }) {
+export function openWorkspace({ directory, protectedRoots, runner = disabled, details, detailsEnabled, issuesEnabled = () => false, allowTextGeneration = true }) {
   const database = openDatabase(directory)
   const { db, transaction } = database
   installHistoryViews(db)
@@ -156,7 +156,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
   }
   const settings = runner.configure && providerSettings({ ...database, directory }, runner)
   const inspect = (id, projectId) => settings ? settings.inspect(id, projectId) : runner.inspect(id)
-  const generators = settings && textGeneration({ ...database, directory, runner, inspect, push })
+  const generators = settings && allowTextGeneration ? textGeneration({ ...database, directory, runner, inspect, push }) : null
   const workspaces = checkouts({ ...database, directory, policy, scratch, available, push, runner, generators })
   workspaces.generators = generators
   const panel = details?.({ db, workspaces, enabled: detailsEnabled, runner })
@@ -276,7 +276,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     if (settings) {
       state.providerSettings = true
       if (runner.usage) state.usage = true
-      state.textGeneration = { cleanup: generators.voice() }
+      if (generators) state.textGeneration = { cleanup: generators.voice() }
     }
     // Page older rows instead of truncating diffs, losing a draft or overflowing the pipe.
     let bytes = Math.min(limits.maxTimelineBytes, limits.maxResponseBytes - size(state) - limits.maxRequestBytes)
@@ -511,7 +511,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
             return { requestId, ok: true, data }
           }).catch(error => ({ requestId, ok: false, error: error instanceof WorkError ? error.message : '读取用量失败，请刷新后重试。' }))
         }
-        if (request.input.action === 'textGenerators') {
+        if (request.input.action === 'textGenerators' && generators) {
           return generators.handle(request.input).then(data => ({ requestId, ok: true, data }))
             .catch(error => ({ requestId, ok: false, error: error instanceof WorkError ? error.message : '生成器连接失败，请检查网络和配置。' }))
         }

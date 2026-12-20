@@ -775,6 +775,12 @@
   var bodySelectObserver = null
   function initAll() {
     var work = global.webkit?.messageHandlers?.openWork
+    if (typeof global.chrome?.webview?.postMessage === 'function') {
+      document.querySelectorAll('.cf-toolbar [data-open-work][data-webview2]').forEach(function (button) {
+        button.hidden = false
+        button.addEventListener('click', function () { global.chrome.webview.postMessage({ type: 'work.open' }) })
+      })
+    }
     if (typeof work?.postMessage === 'function') {
       document.querySelectorAll('.cf-toolbar [data-open-work]').forEach(function (button) {
         button.hidden = false

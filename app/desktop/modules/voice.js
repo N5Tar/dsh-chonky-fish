@@ -14,7 +14,7 @@ import { registerVoiceRoutes } from '../../shared/adapters/voice/http.js'
 import { runtimeInfo, voiceTtsTarget } from '../../shared/platform/index.js'
 import { createVoiceProviders } from '../../shared/voice/providers/index.js'
 import { visibleAssistantText } from '../fish-runtime.js'
-import { buildVoiceBundle } from '../voice-bundle.js'
+import { DESKTOP } from '../../../core/contracts/spec.js'
 
 const digest = value => createHash('sha256').update(String(value || '')).digest('hex')
 
@@ -218,16 +218,18 @@ function createDesktopSessionQuery({ runtime } = {}) {
 }
 
 /** 注册 /desktop/voice-bundle.js，返回浏览器端 ChonkyFishVoiceBundle IIFE。 */
-function registerVoiceBundleRoute(runtime) {
+function registerVoiceBundleRoute(runtime, hostMode) {
   return runtime.routes.register({
     kind: 'exact',
-    path: '/desktop/voice-bundle.js',
-    handler: (request, response) => {
+    path: DESKTOP.routes.voiceBundle,
+    handler: async (request, response) => {
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         replyJson(response, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED' } })
         return
       }
-      const code = buildVoiceBundle()
+      const code = hostMode?.shell?.voiceBundle
+        ? await hostMode.shell.voiceBundle()
+        : (await import('../voice-bundle.js')).buildVoiceBundle()
       response.writeHead(200, {
         'content-type': 'text/javascript; charset=utf-8',
         'cache-control': 'no-cache',
@@ -301,7 +303,7 @@ function installReadOnlyVoice(runtime, { resources, hostMode, tts, providers, as
   }
 
   const disposers = []
-  disposers.push(registerVoiceBundleRoute(runtime))
+  disposers.push(registerVoiceBundleRoute(runtime, hostMode))
 
   disposers.push(runtime.routes.register({
     kind: 'exact',
@@ -469,7 +471,7 @@ export function install(runtime, context) {
     isClosed: () => closed,
     logger,
   })
-  const disposeBundle = registerVoiceBundleRoute(runtime)
+  const disposeBundle = registerVoiceBundleRoute(runtime, hostMode)
 
   return {
     repository: voice.repository,

@@ -430,7 +430,7 @@ ${renderDesktopWindow({
 <div id="abs-confirm" class="confirm-backdrop" hidden>
   <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="abs-confirm-title">
     <h3 id="abs-confirm-title">切换到投递模式？</h3>
-    <p>投递模式会在审查到期时，把内部状态提示交给桌面端全权限会话，由大肥鱼自主决定是否发起消息或调用工具。确认开启吗？</p>
+    <p>投递模式会在审查到期时，把内部状态提示交给桌面端${hostMode?.shell?.noticeLabel ? '陪伴' : '全权限'}会话，由大肥鱼自主决定是否发起消息或调用工具。确认开启吗？</p>
     <div class="confirm-actions">
       <button type="button" class="btn btn-ghost" id="abs-confirm-cancel">取消</button>
       <button type="button" class="btn btn-primary" id="abs-confirm-ok">确认开启</button>

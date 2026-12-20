@@ -4,7 +4,7 @@ import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { setImmediate, setTimeout } from 'node:timers/promises'
@@ -93,7 +93,8 @@ test('无项目首次发送才分配独立目录，重开和分叉沿用原目�
     return call.project.path
   }
   const path = await send(a)
-  assert.match(path.slice(base.length), /^\/\d{4}-\d\d-\d\d-review-files-in-my-workspace-[a-z0-9]{8}$/)
+  assert.equal(path[base.length], sep)
+  assert.match(path.slice(base.length + 1), /^\d{4}-\d\d-\d\d-review-files-in-my-workspace-[a-z0-9]{8}$/)
   writeFileSync(join(path, 'test'), 'saved')
   const other = await send(b)
   assert.notEqual(path, other)

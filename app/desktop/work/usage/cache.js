@@ -3,6 +3,7 @@ import { lstatSync, openSync, closeSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
+import { requireWindowsPrivateFile } from '../../../shared/platform/windows-work-security.js'
 
 const { cacheSchema, maxCacheEntryBytes } = DESKTOP.work.usage
 const digest = value => createHash('sha256').update(String(value)).digest('hex')
@@ -18,7 +19,8 @@ export function usageCache(path) {
   try {
     const file = lstatSync(path, { throwIfNoEntry:false })
     if (!file) closeSync(openSync(path, 'wx', 0o600))
-    else if (!file.isFile() || file.uid !== process.getuid() || file.nlink !== 1 || file.mode & 0o077) return
+    if (process.platform === 'win32') requireWindowsPrivateFile(path)
+    else if (file && (!file.isFile() || file.uid !== process.getuid() || file.nlink !== 1 || file.mode & 0o077)) return
     db = new DatabaseSync(path)
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON; PRAGMA synchronous=NORMAL')
     if (db.prepare('PRAGMA user_version').get().user_version !== cacheSchema) {

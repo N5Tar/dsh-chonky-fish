@@ -137,7 +137,7 @@ ${preferences ? `  <section class="card section-main" aria-label="桌面运行">
     <div class="switch-card" id="desktop-sleep-card">
       <div class="switch-copy">
         <strong>锁屏保持运行（不休眠）</strong>
-        <span>阻止 macOS 空闲系统睡眠，仅锁屏/熄屏时日程与陪伴照常运行；合盖仍正常休眠。</span>
+        <span>${hostMode?.shell?.sleepDescription ? escapeHtml(hostMode.shell.sleepDescription) : '阻止 macOS 空闲系统睡眠，仅锁屏/熄屏时日程与陪伴照常运行；合盖仍正常休眠。'}</span>
       </div>
       <button type="button" class="switch-btn" role="switch" id="desktop-sleep-switch" aria-checked="false" aria-label="锁屏保持运行（不休眠）" disabled></button>
     </div>

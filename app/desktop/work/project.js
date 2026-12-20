@@ -1,6 +1,9 @@
 /** 只检查用户所选目录和祖先的元数据，绑定不赋予执行或文件读取能力。 */
 import { lstatSync, realpathSync, statSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, normalize, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, relative, sep } from 'node:path'
+
+const windows = sep === '\\'
+const isRoot = path => dirname(path) === path
 
 function failure(code) {
   return Object.assign(new Error(code), { code })
@@ -8,15 +11,18 @@ function failure(code) {
 
 function absolute(value) {
   if (typeof value !== 'string' || !isAbsolute(value) || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(value)
-      || !value.isWellFormed() || value.split('/').some(part => part === '.' || part === '..')) {
+      || !value.isWellFormed() || value.split(windows ? /[\\/]/ : '/').some(part => part === '.' || part === '..')
+      || (windows && (!/^[A-Za-z]:[\\/]/.test(value) || /[<>:"|?*]/.test(value.slice(2)) ||
+          value.slice(3).split(/[\\/]/).some(part => /[. ]$/.test(part) || /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(part))))) {
     throw failure('WORK_PROJECT_INVALID')
   }
-  return normalize(value).replace(/\/$/, '') || '/'
+  const path = normalize(value)
+  return isRoot(path) || !path.endsWith(sep) ? path : path.slice(0, -1)
 }
 
 const identity = stat => `${stat.dev}:${stat.ino}`
 const folded = path => path.normalize('NFD').toUpperCase()
-const contains = (parent, child) => parent === '/' || child === parent || child.startsWith(parent + '/')
+const contains = (parent, child) => child === parent || child.startsWith(isRoot(parent) ? parent : parent + sep)
 
 function inspect(input, allowMissing) {
   const path = absolute(input)
@@ -27,7 +33,7 @@ function inspect(input, allowMissing) {
       stat = statSync(existing, { bigint: true })
       break
     } catch (error) {
-      if (!allowMissing || error.code !== 'ENOENT' || existing === '/') throw error
+      if (!allowMissing || error.code !== 'ENOENT' || isRoot(existing)) throw error
       // 尚未建库时保留缺失的后缀。断链或不可核实的祖先不能按普通缺失目录处理。
       if (lstatSync(existing, { throwIfNoEntry: false })) throw error
       existing = dirname(existing)
@@ -41,7 +47,7 @@ function inspect(input, allowMissing) {
   for (const start of new Set([existing, real])) {
     for (let dir = start; ; dir = dirname(dir)) {
       ancestors.add(identity(statSync(dir, { bigint: true })))
-      if (dir === '/') break
+      if (isRoot(dir)) break
     }
   }
   return {
@@ -76,7 +82,7 @@ export function bindProject(path, options) {
     const roots = options?.protectedRoots
     if (!Array.isArray(roots)) throw failure('WORK_PROJECT_INVALID')
     project = inspect(path, false)
-    if (project.canonical === '/') throw failure('WORK_PROJECT_INVALID')
+    if (isRoot(project.canonical)) throw failure('WORK_PROJECT_INVALID')
     for (const root of roots) {
       if (overlaps(project, inspect(root, true))) protectedPath = true
     }

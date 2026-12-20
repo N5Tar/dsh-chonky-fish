@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { join, isAbsolute } from 'node:path'
 import { readFileSync, openSync, fstatSync, constants, closeSync } from 'node:fs'
 import { DESKTOP } from '../../../core/contracts/spec.js'
+import { requireWindowsPrivateFile } from '../../shared/platform/windows-work-security.js'
 
 const { files, work: { usage } } = DESKTOP
 export const value = (runtime, key) => runtime.env?.[key] ?? process.env[key]
@@ -14,7 +15,9 @@ export function privateFile(path, strict = true) {
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     const stat = fstatSync(fd)
-    if (!stat.isFile() || stat.size > usage.maxLineBytes || stat.mode & 0o022 ||
+    if (!stat.isFile() || stat.size > usage.maxLineBytes) throw new Error()
+    if (process.platform === 'win32') requireWindowsPrivateFile(path, stat)
+    else if (stat.mode & 0o022 ||
         (strict ? stat.uid !== process.getuid() || stat.mode & 0o077 : ![0,process.getuid()].includes(stat.uid))) throw new Error()
     return readFileSync(fd, 'utf8')
   } catch (error) {

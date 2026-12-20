@@ -6,6 +6,7 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { drivers } from './drivers.js'
 import { promisify } from 'node:util'
 import { DESKTOP } from '../../../core/contracts/spec.js'
+import { windowsCodex, verifyWindowsCodex, verifyWindowsCodexAsync } from '../../shared/platform/windows-work-security.js'
 
 const { files, work } = DESKTOP
 const cache = new Map()
@@ -72,6 +73,7 @@ function invocation(provider, path, args) {
 }
 
 function executable(provider, binaryPath) {
+  if (process.platform === 'win32') return windowsCodex(provider, binaryPath)
   if (process.platform !== 'darwin' || !Object.hasOwn(drivers, provider)) throw new Error()
   const home = realpathSync(homedir())
   if (provider === 'cursor') return cursorExecutable(home, binaryPath)
@@ -98,6 +100,7 @@ function requirements(path, provider) {
 }
 
 function verify(path, provider) {
+  if (process.platform === 'win32') return verifyWindowsCodex(path)
   const check = spawnSync('/usr/bin/codesign', requirements(path, provider),
     { cwd: '/', env: {}, timeout: work.signatureTimeoutMs, stdio: 'ignore' })
   if (check.status !== 0) throw new Error()
@@ -137,7 +140,8 @@ export function createInstallationMonitor() {
 
   async function check(provider, binaryPath, { path, key }) {
     try {
-      if (provider !== 'dsh') await promisify(execFile)('/usr/bin/codesign', requirements(path, provider), {
+      if (process.platform === 'win32') await verifyWindowsCodexAsync(path, signal)
+      else if (provider !== 'dsh') await promisify(execFile)('/usr/bin/codesign', requirements(path, provider), {
         cwd: '/', env: {}, timeout: work.signatureTimeoutMs, signal, killSignal: 'SIGKILL',
       })
       if (!signal.aborted && executable(provider, binaryPath).key === key) cache.set(cacheKey(provider, binaryPath), key)
@@ -181,6 +185,11 @@ export function createInstallationMonitor() {
 function environment(provider, runtime) {
   // Inherit only the CLI baseline. Additional entries come from the selected instance.
   const env = { HOME: homedir() }
+  if (process.platform === 'win32') {
+    for (const key of ['USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'SystemRoot', 'TEMP', 'TMP', 'ProgramFiles', 'ProgramData']) {
+      if (process.env[key]) env[key] = process.env[key]
+    }
+  }
   for (const key of ['USER', 'LOGNAME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE',
     'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME',
     'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy']) {
@@ -195,6 +204,7 @@ function environment(provider, runtime) {
 }
 
 export async function providerCommand(provider, runtime, operation, signal) {
+  if (process.platform === 'win32') throw new Error()
   const args = { version: ['--version'], login: ['login'], logout: ['logout'], update: ['update'],
     status: provider === 'agy' ? ['login', '--status'] : ['login', 'status'] }
   if (provider === 'dsh' && operation !== 'version') throw new Error()
@@ -227,6 +237,7 @@ export async function agyModelOutput(signal, runtime) {
 // Text generation is separate from a full-access work turn. Pin every
 // capability probe and the final invocation to the same signed installation.
 export async function codexBranchNameOutput({ cwd, model, prompt, schema, output, signal, runtime, source }) {
+  if (process.platform === 'win32') throw new Error()
   if (!isAbsolute(cwd)) throw new Error()
   signal.throwIfAborted()
   const target = executable('codex', runtime?.binaryPath)
@@ -289,6 +300,16 @@ export function launchAgyText(cwd, signal, runtime) {
 }
 
 export function launchCli(provider, cwd, signal, tools, runtime) {
+  if (process.platform === 'win32') {
+    if (provider !== 'codex' || runtime?.windowsReadOnly !== true || runtime.args || runtime.env ||
+        runtime.homePath || runtime.binaryPath || Object.keys(tools || {}).length) throw new Error()
+    const overrides = ['sandbox_mode="read-only"', 'approval_policy="never"', 'web_search="disabled"',
+      'features.apps=false', 'features.plugins=false', 'features.connectors=false', 'features.hooks=false',
+      'features.codex_hooks=false', 'features.multi_agent=false', 'features.multi_agent_v2=false']
+    return spawnCli(provider, cwd, signal, undefined, undefined, [
+      ...drivers.codex.launch.args, ...overrides.flatMap(setting => ['--config', setting]),
+    ])
+  }
   return spawnCli(provider, cwd, signal, tools, runtime, [...drivers[provider].launch.args, ...(runtime?.args ?? [])])
 }
 
@@ -302,7 +323,7 @@ function spawnCli(provider, cwd, signal, tools, runtime, args) {
     if (tools?.[key]) env[key] = tools[key]
   }
   const [binary, argv] = invocation(provider, path, provider === 'dsh' ? drivers.dsh.launch.args : args)
-  const child = spawn(binary, argv, { cwd, env, stdio: 'pipe' })
+  const child = spawn(binary, argv, { cwd, env, stdio: 'pipe', ...(process.platform === 'win32' && { windowsHide: true }) })
   const exited = new Promise(resolve => {
     child.once('error', () => { if (!child.pid) resolve() })
     child.once('exit', resolve)

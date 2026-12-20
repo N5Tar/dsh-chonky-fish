@@ -76,11 +76,15 @@ export function install(runtime, context = {}) {
   const sessionPath = routes.session || ROUTES.session
   const proactivePath = routes.proactive || ROUTES.proactive
   const clearPath = routes.proactiveUnreadClear || ROUTES.proactiveUnreadClear
+  const requirePanelSession = context.hostMode?.shell?.requirePanelSession === true
 
   const deliverer = readOnly
     ? { async deliver() { return { ok: false, error: 'PROACTIVE_HOSTED_BY_DSH' } } }
     : {
         async deliver(sessionId, text, options = {}) {
+          if (requirePanelSession && (sessionId !== runtime.sessionId || sessionId !== proactive.activeSessionId())) {
+            return { ok: false, error: 'no-panel-session' }
+          }
           if (typeof runtime?.deliver !== 'function') {
             return { ok: false, error: 'no-deliverer' }
           }
@@ -101,7 +105,7 @@ export function install(runtime, context = {}) {
     logger: context.logger,
   })
 
-  if (!readOnly && context.autoRegisterActiveSession !== false && typeof runtime?.sessionId === 'string' && runtime.sessionId.trim()) {
+  if (!readOnly && !requirePanelSession && context.autoRegisterActiveSession !== false && typeof runtime?.sessionId === 'string' && runtime.sessionId.trim()) {
     proactive.registerActiveSession(runtime.sessionId)
   }
 
@@ -130,6 +134,10 @@ export function install(runtime, context = {}) {
           : undefined
         if (hasFocus && panelFocused === undefined) {
           replyJson(response, request, 400, { ok: false, error: 'invalid-panel-focused' })
+          return
+        }
+        if (requirePanelSession && body?.sessionId !== runtime.sessionId) {
+          replyJson(response, request, 400, { ok: false, error: 'invalid-session' })
           return
         }
         const result = proactive.registerActiveSession(body && body.sessionId, hasFocus ? { panelFocused } : {})

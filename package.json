@@ -27,6 +27,9 @@
   ],
   "scripts": {
     "build": "node app/dsh/build.mjs",
+    "build:windows": "node app/windows/build.mjs",
+    "package:windows": "node app/windows/build.mjs --package",
+    "test:windows": "node app/windows/tests/run.mjs",
     "build:perception": "node app/shared/platform/perception/build-native.mjs --all",
     "test:perception:native": "node core/modules/perception/tests/run-collector.mjs --native",
     "test:perception:soak": "node core/modules/perception/tests/run-soak.mjs",

@@ -1,7 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { requireWindowsPrivateDirectory, requireWindowsPrivateFile } from '../../shared/platform/windows-work-security.js'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { argumentsOf, authMethods, defaults, driverOf, providerId, runtimeEnvironment } from './algorithms/provider-settings.js'
 import { isModelId, isEffort } from './models.js'
@@ -15,6 +16,7 @@ const string = (s, length) => typeof s === 'string' && s.length <= length && s.i
 const expand = path => path.startsWith('~/') ? join(homedir(), path.slice(2)) : path
 function key(directory, create) {
   const path = join(directory, files.workDirectory, files.workProviderKey)
+  if (process.platform === 'win32') requireWindowsPrivateDirectory(dirname(path))
   if (create) {
     try { writeFileSync(path, randomBytes(32), { flag: 'wx', mode: 0o600 }) }
     catch (error) { if (error.code !== 'EEXIST') throw error }
@@ -22,7 +24,9 @@ function key(directory, create) {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const stat = fstatSync(fd)
-    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.mode & 0o077 || stat.size !== 32) throw new Error()
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size !== 32) throw new Error()
+    if (process.platform === 'win32') requireWindowsPrivateFile(path, stat)
+    else if (stat.uid !== process.getuid() || stat.mode & 0o077) throw new Error()
     return readFileSync(fd)
   } finally { closeSync(fd) }
 }

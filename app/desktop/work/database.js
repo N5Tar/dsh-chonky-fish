@@ -6,6 +6,7 @@ import { DESKTOP } from '../../../core/contracts/spec.js'
 import { viewedImagePath } from './algorithms/step.js'
 import { issueVisuals } from './issue-visuals.js'
 import { acquireDesktopLock } from '../plugin-host.js'
+import { requireWindowsPrivateDirectory, requireWindowsPrivateFile } from '../../shared/platform/windows-work-security.js'
 
 export class WorkError extends Error {}
 export function reject(message) { throw new WorkError(message) }
@@ -15,12 +16,19 @@ export const now = () => new Date().toISOString()
 export function openDatabase(directory) {
   if (!lstatSync(directory).isDirectory()) reject('工作目录不可用。')
   const data = join(directory, DESKTOP.files.workDirectory)
-  mkdirSync(data, { recursive: true, mode: 0o700 })
-  const folder = lstatSync(data)
-  if (!folder.isDirectory() || folder.uid !== process.getuid() || folder.mode & 0o077) reject('工作目录不可用。')
+  if (process.platform === 'win32') requireWindowsPrivateDirectory(data, { create: true })
+  else {
+    mkdirSync(data, { recursive: true, mode: 0o700 })
+    const folder = lstatSync(data)
+    if (!folder.isDirectory() || folder.uid !== process.getuid() || folder.mode & 0o077) reject('工作目录不可用。')
+  }
   for (const name of [DESKTOP.files.workStore, DESKTOP.files.pluginLock]) {
     const path = join(data, name)
-    if (existsSync(path)) {
+    if (process.platform === 'win32') {
+      for (const suffix of ['', '-journal', '-wal', '-shm']) {
+        if (lstatSync(path + suffix, { throwIfNoEntry: false })) requireWindowsPrivateFile(path + suffix)
+      }
+    } else if (existsSync(path)) {
       const stat = lstatSync(path)
       if (!stat.isFile() || stat.nlink !== 1) reject('工作记录不可用。')
     }

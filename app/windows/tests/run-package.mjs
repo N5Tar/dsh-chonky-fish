@@ -1,0 +1,57 @@
+/** Exercise the actual payload outside the repo, with no global Node or SDK on PATH. */
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { cp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
+import { shellConfig } from '../build.mjs'
+
+const root = fileURLToPath(new URL('../.build/', import.meta.url))
+const tmp = mkdtempSync(join(tmpdir(), 'ChonkyFish-package-'))
+const app = join(tmp, '大肥鱼 桌面版')
+try {
+  if (process.argv.includes('--installer')) {
+    const { version } = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'))
+    const setup = join(tmp, 'Setup.exe')
+    await cp(join(root, 'ChonkyFish-' + version + '-win-x64-Setup.exe'), setup)
+    // NSIS requires /D as the last, unquoted argument, even for spaces.
+    execFileSync(setup, ['/S', '/PORTABLE', '/D=' + app], {
+      cwd: tmp, windowsVerbatimArguments: true, windowsHide: true, timeout: 90_000,
+    })
+    assert(!existsSync(join(app, 'Uninstall.exe')), 'portable extraction should not register an installation')
+  } else await cp(join(root, 'win-x64'), app, { recursive: true })
+  const res = join(app, 'resources')
+  assert.deepEqual(JSON.parse(readFileSync(join(app, 'shell.json'), 'utf8')), shellConfig(), 'rebuild Windows after configuration changes')
+  for (const path of ['node.exe', 'ChonkyFish.exe', 'resources/app/windows/voice.js', 'resources/app/windows/ui/index.html'])
+    assert(existsSync(join(app, path)), path)
+  const html = readFileSync(join(res, 'app/windows/ui/index.html'), 'utf8')
+  for (const id of ['findThread', 'draftHeading', 'startScratch', 'showBrowser', 'modelPicker'])
+    assert.ok(html.includes('id="' + id + '"'), '缺少工作台组件 ' + id)
+  for (const path of ['app/macos', 'app/dsh/host', 'node_modules/esbuild', 'client.js', '.git']) assert(!existsSync(join(res, path)), path)
+  assert(!readdirSync(res, { recursive: true }).some(file => /(^|[\\/])(\.env|tests|\.ai)([\\/]|$)|\.(sqlite|pem|key|pfx)$/i.test(file)))
+  const env = { ...process.env, PATH: join(process.env.SystemRoot, 'System32'), TEMP: tmp, TMP: tmp, DSH_HOME: join(tmp, 'never-write') }
+  for (const name of ['NODE_PATH', 'NODE_OPTIONS', 'DOTNET_ROOT', 'DOTNET_EXE', 'WEBVIEW2_USER_DATA_FOLDER']) delete env[name]
+  execFileSync(join(app, 'node.exe'), ['--input-type=module', '-e', `
+    import { matchesIssueSelection } from './app/desktop/work/algorithms/issue-selection.js'
+    const markdown = '**选段** &amp; [链接](https://example.invalid)'
+    if (!matchesIssueSelection(markdown, { text: '选段 & 链接' }) ||
+        matchesIssueSelection(markdown, { text: 'example.invalid' })) throw new Error('议题选段校验失败')
+  `], { stdio: 'inherit', cwd: res, windowsHide: true, env })
+  execFileSync(process.execPath, [fileURLToPath(new URL('../host/tests/run-bundled-host.mjs', import.meta.url)), app],
+    { stdio: 'inherit', cwd: tmp, timeout: 45_000, windowsHide: true, env })
+  const log = execFileSync(join(app, 'ChonkyFish.exe'), ['--smoke-test'], {
+    env, encoding: 'utf8', windowsHide: true, cwd: tmp, timeout: 90_000,
+  })
+  console.log(log)
+  assert.match(log, /Windows smoke test OK/)
+  if (process.argv.includes('--codex')) {
+    execFileSync(process.execPath, [fileURLToPath(new URL('../work/tests/run-installed-codex.mjs', import.meta.url)), app],
+      { stdio: 'inherit', cwd: tmp, timeout: 90_000, windowsHide: true })
+  }
+  assert(!existsSync(env.DSH_HOME))
+  assert(!readdirSync(tmp).some(name => name.startsWith('ChonkyFish-smoke-')))
+} finally {
+  await rm(tmp, { recursive: true, force: true, maxRetries: 6 })
+}

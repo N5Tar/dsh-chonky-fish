@@ -138,6 +138,21 @@ export const ROUTES = Object.freeze({
 export const DESKTOP = Object.freeze({
   sessionId: 'desktop',
   sharedDataDir: Object.freeze(['.chonkyfish', 'desktop']),
+  windows: Object.freeze({
+    dataDir: 'ChonkyFish',
+    webDataDir: 'WebView2',
+    workWebDataDir: 'WorkspaceWebView2',
+    browserWebDataDir: 'BrowserWebView2',
+    codexBinary: Object.freeze(['Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe']),
+    codexReleases: Object.freeze(['.codex', 'packages', 'standalone', 'releases']),
+    codexPublisher: 'OpenAI OpCo, LLC',
+    gitBinary: Object.freeze(['Git', 'mingw64', 'bin', 'git.exe']),
+    gitSha256: Object.freeze(['fe0e064c8283dc50b1ce11a8b90d2ec1b68b5dc714ff0b8a8534bb9c43d1d02e']),
+    gitTempPrefix: 'cf-git-preview-',
+    startupTimeoutMs: 30_000,
+    shutdownTimeoutMs: 8_000,
+    maxControlBytes: 1024 * 1024,
+  }),
   mcp: Object.freeze({
     requestBytes: 256 * 1024, maxConfigBytes: 2 * 1024 * 1024, probeMs: 15_000,
     settingsTimeoutSeconds: 200, refreshBeforeMs: 30_000,

@@ -1,0 +1,26 @@
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('需要在 Windows x64 执行')
+const options = { cwd: fileURLToPath(new URL('../../../', import.meta.url)), stdio: 'inherit', windowsHide: true }
+for (const test of [
+  'app/windows/tests/run-parity.mjs',
+  'app/shared/platform/tests/run-platform.mjs',
+  'app/shared/resources/tests/run-resources.mjs',
+  'app/windows/host/tests/run-host.mjs',
+  'app/windows/work/tests/run-work.mjs',
+  'app/windows/work/tests/run-git.mjs',
+  'app/desktop/work/protocol/tests/run-codex-approval.mjs',
+  'app/desktop/tests/run-plugins.mjs',
+  'app/desktop/tests/run-page.mjs',
+  'app/desktop/tests/run-runtime.mjs',
+  'app/desktop/tests/run-settings-voice-tasks.mjs',
+  'app/desktop/tests/run-abs-proactive.mjs',
+]) {
+  console.log('\n' + test)
+  execFileSync(process.execPath, [test], { ...options, timeout: 120_000 })
+}
+if (process.argv.includes('--smoke')) {
+  const flags = process.argv.slice(2).filter(s => ['--installer', '--codex'].includes(s))
+  execFileSync(process.execPath, ['app/windows/tests/run-package.mjs', ...flags], { ...options, timeout: 330_000 })
+}

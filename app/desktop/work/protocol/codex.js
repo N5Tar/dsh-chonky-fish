@@ -48,11 +48,11 @@ export async function initializeCodex(rpc) {
 
 // Apply workbench permissions to both fresh and resumed threads. Keep local
 // provider, tools, MCP servers, hooks and agent settings untouched.
-export function threadParams({ sessionId, model, changeModel, cwd }) {
+export function threadParams({ sessionId, model, changeModel, cwd, windowsReadOnly }) {
   return {
-    cwd, sandbox: 'danger-full-access',
+    cwd, sandbox: windowsReadOnly ? 'read-only' : 'danger-full-access',
     // "never" rejects app and browser access requests before they reach the user.
-    approvalPolicy: { granular: { mcp_elicitations: true, request_permissions: false,
+    approvalPolicy: windowsReadOnly ? 'never' : { granular: { mcp_elicitations: true, request_permissions: false,
       rules: false, sandbox_approval: false, skill_approval: false } },
     approvalsReviewer: 'user',
     ...(model && (!sessionId || changeModel) && { model }), ...(sessionId && { threadId: sessionId, excludeTurns: true }),
@@ -79,10 +79,22 @@ async function nativeFork(rpc, params) {
   }
 }
 
+// A parked CLI can survive a plugin change. Re-check the actual thread and
+// the on-disk grant immediately before submitting each Windows prompt.
+async function checkReadOnlyThread(rpc, threadId) {
+  if (!isReference(threadId)) throw new ProtocolError('Codex 会话不可用，未发送任务。')
+  const mcp = await rpc.setup('mcpServerStatus/list', { threadId, limit: 1 })
+  if (!Array.isArray(mcp?.data) || mcp.data.length || mcp.nextCursor) {
+    throw new ProtocolError('Windows 只读工作台不启用 MCP，请使用未配置 MCP 的 Codex 环境。')
+  }
+  if (rpc.options.canApprove?.() !== true) throw new ProtocolError('只读执行器授权已变化，未发送任务。')
+}
+
 async function openThread(rpc) {
   const { sessionId, model } = rpc.options
   if (rpc.options.transport?.session) {
     const previous = rpc.options.transport.session
+    if (rpc.options.windowsReadOnly) await checkReadOnlyThread(rpc, previous.sessionId)
     rpc.session(previous.sessionId, previous.model)
     return
   }
@@ -91,6 +103,12 @@ async function openThread(rpc) {
   const fork = await nativeFork(rpc, params)
   if (!fork && rpc.options.handoffError) throw new ProtocolError(rpc.options.handoffError)
   const result = fork ?? await rpc.setup(sessionId ? 'thread/resume' : 'thread/start', params)
+  if (rpc.options.windowsReadOnly) {
+    if (result.sandbox?.type !== 'readOnly' || result.approvalPolicy !== 'never' || result.sandbox.networkAccess !== false) {
+      throw new ProtocolError('Codex 未确认只读权限，未发送任务。')
+    }
+    await checkReadOnlyThread(rpc, result.thread?.id)
+  }
   if (rpc.options.fork && result.thread?.id === rpc.options.fork.sessionId) throw new ProtocolError('Codex 未创建独立会话。')
   if ([result.cwd, result.thread?.cwd].some(path => path != null && !sameDirectory(path, params.cwd))) {
     throw new ProtocolError('Codex 返回的工作目录与所选项目不一致，未发送任务。')
@@ -115,6 +133,7 @@ export async function codex(rpc) {
   if (rpc.options.browserInstructions) context.fish_browser = { kind: 'application', value: rpc.options.browserInstructions }
   const compact = text.trim() === '/compact'
   const id = compact ? rpc.start('thread/compact/start', { threadId }) : rpc.start('turn/start', { threadId, input, ...(effort && { effort }),
+    ...(rpc.options.windowsReadOnly && { sandboxPolicy: { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' }),
     ...(Object.keys(context).length && { additionalContext: context }) })
   if (!compact && handoff && !forked) rpc.options.onHandoff?.()
   rpc.deadline(DESKTOP.work.cliStartTimeoutMs, 'Codex 未能确认开始本轮。')

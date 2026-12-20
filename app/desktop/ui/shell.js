@@ -40,10 +40,10 @@ export function renderDesktopToolbar({ activeId, hostMode, title = '', notice = 
   const safeNotice = escapeHtml(notice)
   const navItems = renderNavItems(activeId, hostMode)
   const work = activeId && activeId !== 'home' && hostMode?.catalog?.active.includes(workWindow.id)
-    ? `<button type="button" class="cf-btn is-secondary is-sm" data-open-work="${escapeHtml(activeId)}" hidden>工作台</button>`
+    ? `<button type="button" class="cf-btn is-secondary is-sm" data-open-work="${escapeHtml(activeId)}"${hostMode.shell?.webview2 ? ' data-webview2' : ''} hidden>工作台</button>`
     : ''
   const safeTitle = escapeHtml(title)
-  return `<header id="desktop-access-notice" class="cf-toolbar"><div class="cf-toolbar-left">${isViewActive(hostMode, 'home') ? `<a class="desktop-back" href="${DESKTOP.routes.page}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg><span>主页</span></a>` : ''}${safeTitle ? `<span class="cf-toolbar-title">${safeTitle}</span>` : ''}<nav class="desktop-nav" aria-label="快捷切换">${navItems}</nav></div><div class="desktop-right">${rightExtra}${work}<details class="desktop-notice-wrap"><summary title="${safeNotice}"><span class="desktop-notice-dot" aria-hidden="true"></span><span>全权限</span></summary><div class="desktop-notice-pop" role="note">${safeNotice}</div></details></div></header>`
+  return `<header id="desktop-access-notice" class="cf-toolbar"><div class="cf-toolbar-left">${isViewActive(hostMode, 'home') ? `<a class="desktop-back" href="${DESKTOP.routes.page}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg><span>主页</span></a>` : ''}${safeTitle ? `<span class="cf-toolbar-title">${safeTitle}</span>` : ''}<nav class="desktop-nav" aria-label="快捷切换">${navItems}</nav></div><div class="desktop-right">${rightExtra}${work}<details class="desktop-notice-wrap"><summary title="${safeNotice}"><span class="desktop-notice-dot" aria-hidden="true"></span><span>${escapeHtml(hostMode?.shell?.noticeLabel || '全权限')}</span></summary><div class="desktop-notice-pop" role="note">${safeNotice}</div></details></div></header>`
 }
 
 export function renderDesktopSidebar({ activeId, hostMode } = {}) {

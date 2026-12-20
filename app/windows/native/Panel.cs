@@ -1,0 +1,247 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+
+namespace ChonkyFish;
+
+internal sealed class Panel : Window
+{
+    private readonly System.Windows.Controls.Grid pages = new();
+    private readonly WebView2 view = new();
+    private Workspace? workspace;
+    private readonly Companion host;
+    private readonly Action work;
+    private bool pending;
+    private bool exiting;
+    private bool trusted;
+    private CoreWebView2 Browser => view.CoreWebView2;
+    private string DefaultView => host.Pages.ContainsKey("home") ? "home" : "plugins";
+
+    public Panel(Companion host, Action work)
+    {
+        this.host = host;
+        this.work = work;
+        Title = "大肥鱼";
+        Width = Math.Min(1160, SystemParameters.WorkArea.Width * .88);
+        Height = Math.Min(810, SystemParameters.WorkArea.Height * .88);
+        MinWidth = 720;
+        MinHeight = 520;
+        Background = new SolidColorBrush(Color.FromRgb(248, 251, 254));
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        pages.Children.Add(view);
+        Content = pages;
+        Closing += (_, e) => { if (!exiting) { e.Cancel = true; Hide(); } };
+        Closed += (_, _) => { host.PluginResult -= PluginResult; view.Dispose(); };
+    }
+
+    public async Task Initialize(string dataDirectory, bool smoke)
+    {
+        if (smoke)
+        {
+            ShowActivated = false;
+            ShowInTaskbar = false;
+            Opacity = 0;
+        }
+        Show();
+        var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: dataDirectory);
+        await view.EnsureCoreWebView2Async(environment);
+        if (smoke) Program.TrackBrowser(environment);
+        Browser.Settings.AreHostObjectsAllowed = false;
+        Browser.Settings.AreDevToolsEnabled = false;
+        Browser.Settings.IsPasswordAutosaveEnabled = false;
+        Browser.Settings.IsGeneralAutofillEnabled = false;
+        Browser.Settings.IsStatusBarEnabled = false;
+        Browser.NavigationStarting += (_, e) =>
+        {
+            e.Cancel = !Allowed(e.Uri);
+            if (!e.Cancel) trusted = false;
+        };
+        Browser.NavigationCompleted += (_, e) => trusted = e.IsSuccess && Allowed(Browser.Source);
+        Browser.FrameNavigationStarting += (_, e) => e.Cancel = true;
+        Browser.NewWindowRequested += (_, e) => e.Handled = true;
+        Browser.PermissionRequested += (_, e) =>
+        {
+            // Only the chat surface can ask the user for a microphone. The
+            // platform's dialog still decides whether to grant access.
+            if (e.PermissionKind != CoreWebView2PermissionKind.Microphone || !trusted ||
+                !host.Activated.Contains("companion.voice") || !Is("chat", Browser.Source) ||
+                !e.Uri.StartsWith(host.Origin + "/", StringComparison.Ordinal))
+                e.State = CoreWebView2PermissionState.Deny;
+        };
+        Browser.WebMessageReceived += OnMessage;
+        host.PluginResult += PluginResult;
+        if (smoke) await VerifyPages();
+        else Browser.Navigate(host.Pages[DefaultView]);
+    }
+
+    public void ShowWorkspace(Workspace page)
+    {
+        if (exiting) return;
+        if (workspace == null)
+        {
+            workspace = page;
+            pages.Children.Add(page);
+        }
+        view.Visibility = Visibility.Hidden;
+        page.Visibility = Visibility.Visible;
+        Title = "工作台 · 大肥鱼";
+        Open();
+    }
+
+    public void ShowCompanion() => Open(view.Source == null ? DefaultView : null, true);
+
+    public void Open(string? target = null, bool companion = false)
+    {
+        if (exiting) return;
+        if (target != null || companion)
+        {
+            if (workspace != null) workspace.Visibility = Visibility.Hidden;
+            view.Visibility = Visibility.Visible;
+            Title = "大肥鱼";
+        }
+        if (target != null && host.Pages.TryGetValue(target, out var url) && Browser.Source != url)
+            Browser.Navigate(url);
+        if (!IsVisible) Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        if (ShowActivated) Activate();
+        if (workspace is { IsVisible: true }) workspace.FocusPage();
+        else view.Focus();
+    }
+
+    public async Task ReturnToWorkspaceAsync()
+    {
+        for (int i = 0; !view.IsVisible && i < 50; i++) await Task.Delay(50);
+        if (!view.IsVisible || workspace?.IsVisible != false || !Is("chat", Browser.Source))
+            throw new InvalidDataException("工作台未切回原聊天页。");
+        await Browser.ExecuteScriptAsync("document.querySelector('[data-open-work]').click()");
+        for (int i = 0; !workspace.IsVisible && i < 50; i++) await Task.Delay(50);
+        if (view.IsVisible || !workspace.IsVisible) throw new InvalidDataException("未能从聊天页返回工作台。");
+    }
+
+    public void Shutdown()
+    {
+        exiting = true;
+        Close();
+    }
+
+    private bool Is(string viewId, string uri) => host.Pages.GetValueOrDefault(viewId) == uri;
+    private bool Allowed(string uri) => !exiting && host.Running && host.Pages.ContainsValue(uri);
+
+    private void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if (view.Visibility != Visibility.Visible || !trusted || !Allowed(e.Source) || Browser.Source != e.Source) return;
+        string json = e.WebMessageAsJson;
+        if (Encoding.UTF8.GetByteCount(json) > host.Config.MaxControlBytes) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var value = doc.RootElement;
+            if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("type", out var type)) return;
+            if (type.ValueEquals("work.open") && value.EnumerateObject().Count() == 1 && host.Has("work"))
+            {
+                Dispatcher.InvokeAsync(work);
+                return;
+            }
+            if (pending || !Is("plugins", e.Source) || !type.ValueEquals("plugins.set") ||
+                value.EnumerateObject().Count() != 4 || !value.TryGetProperty("id", out var id) ||
+                !value.TryGetProperty("enabled", out var enabled) || !value.TryGetProperty("revision", out var revision) ||
+                !revision.ValueEquals(host.Catalog.Revision)) return;
+            var plugin = host.Catalog.Plugins.FirstOrDefault(p => id.ValueEquals(p.Id));
+            bool enable = enabled.GetBoolean();
+            if (plugin == null || plugin.Required || plugin.Enabled == enable) return;
+            pending = true;
+            var expected = host.Catalog.Revision;
+            // Leave WebView2's callback before starting a modal native dialog.
+            Dispatcher.InvokeAsync(() => Confirm(plugin, enable, expected));
+        }
+        catch (JsonException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    private void Confirm(Plugin plugin, bool enabled, string revision)
+    {
+        bool Current() => !exiting && trusted && view.IsVisible && Is("plugins", Browser.Source)
+            && host.Catalog.Revision == revision && host.Running;
+        pending = false;
+        if (!Current()) return;
+        var lines = new List<string>
+        {
+            $"{(enabled ? "启用" : "停用")}「{plugin.Title}」  v{plugin.Version}？",
+            $"权限　{Permissions(plugin.Permissions)}"
+        };
+        if (enabled)
+        {
+            foreach (var child in plugin.Includes)
+                lines.Add($"同时启用「{child.Title}」 v{child.Version}　{Permissions(child.Permissions)}");
+            if (plugin.Id == "work.codex" || plugin.Includes.Any(p => p.Id == "work.codex"))
+                lines.Add("项目内容可能发送给本机 Codex 配置的模型。执行器将以只读模式运行，可以读取本机文件并联网。");
+        }
+        else
+        {
+            var affected = new HashSet<string> { plugin.Id };
+            int before;
+            do
+            {
+                before = affected.Count;
+                foreach (var item in host.Catalog.Plugins)
+                    if (item.Enabled && item.Requires.Any(affected.Contains) && affected.Add(item.Id))
+                        lines.Add($"受影响　{item.Title}");
+            } while (before != affected.Count);
+        }
+        lines.Add("更改将在退出并重新打开大肥鱼后生效。已有资料会保留。");
+        pending = true;
+        var result = MessageBox.Show(this, string.Join("\n\n", lines), "确认插件权限",
+            MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+        if (result == MessageBoxResult.OK && Current())
+        {
+            if (!host.Send(new { type = "plugins.set", id = plugin.Id, enabled, revision })) PluginResult(false);
+        }
+        else pending = false;
+    }
+
+    private static string Permissions(string[] permissions) => permissions.Length > 0 ? string.Join("、", permissions) : "无额外权限";
+
+    private void PluginResult(bool success)
+    {
+        if (!pending || exiting) return;
+        pending = false;
+        if (!success) MessageBox.Show(this, "无法保存更改，请检查依赖项后重试。", "插件管理");
+        if (Is("plugins", Browser.Source)) Browser.Reload();
+    }
+
+    private async Task VerifyPages()
+    {
+        if (Allowed(host.Origin + "/") || Allowed(host.Pages["plugins"] + "?extra") ||
+            Allowed("https://example.invalid/")) throw new InvalidDataException("导航限制失效。");
+        foreach (var page in new[] { "plugins", "home", "chat" })
+        {
+            var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void LoadedPage(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+                => done.TrySetResult(e.IsSuccess && e.HttpStatusCode == 200 && Is(page, Browser.Source));
+            Browser.NavigationCompleted += LoadedPage;
+            try
+            {
+                Browser.Navigate(host.Pages[page]);
+                string check = page switch
+                {
+                    "plugins" => "document.querySelector('#plugin-bridge-note')?.hidden && !!document.querySelector('button[data-plugin]:enabled')",
+                    "home" => "!!document.querySelector('#open-work:enabled')",
+                    _ => "!!document.querySelector('#chat-input') && !!document.querySelector('#messages')"
+                };
+                if (!await done.Task || await Browser.ExecuteScriptAsync(check) != "true")
+                    throw new InvalidDataException($"页面未正常载入 {page}");
+                Console.WriteLine($"WebView2 {page} OK");
+            }
+            finally { Browser.NavigationCompleted -= LoadedPage; }
+        }
+        Hide();
+    }
+}

@@ -1,0 +1,36 @@
+/* The native file picker and contextual menus stay inside the trusted page. */
+.win-inspector-menu .cf-dropdown-option:is(:hover, :focus-visible):enabled {
+  background: var(--cf-accent);
+  color: white;
+  outline: none;
+}
+.win-inspector-picker {
+  width: min(480px, 85vw);
+  max-height: 80vh;
+  padding: 0;
+  border: 1px solid var(--cf-ring);
+  border-radius: 14px;
+  background: var(--cf-surface-solid);
+  color: var(--cf-ink);
+  box-shadow: var(--cf-shadow-floating);
+}
+.win-inspector-picker::backdrop { background: rgb(0 0 0 / 20%); }
+.win-picker-header, .win-picker-footer {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 12px;
+  font-size: 13px;
+}
+.win-picker-footer { justify-content: flex-end; }
+.win-inspector-picker .file-tree {
+  height: min(340px, 50vh);
+  border-block: 1px solid var(--cf-ring);
+}
+.win-picker-folder::after { content: '›'; margin-left: auto; color: var(--cf-ink-secondary); }
+code[data-win-preview] {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--cf-ring-strong);
+}
+code[data-win-preview]:hover { color: var(--cf-accent); }

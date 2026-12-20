@@ -71,10 +71,12 @@ async function main() {
   if (process.stdin.isTTY || process.argv.length !== 2) throw new Error()
   process.umask(0o077)
   // 只解析目录。共享只读策略由陪伴宿主负责，工作进程不探测运行中的应用。
-  const mode = detectSharedHostMode({ dshRunning: false })
+  const windows = process.platform === 'win32' ? await import('./windows-session.js') : null
+  const homeRoot = windows ? (await import('../../shared/platform/windows-desktop-home.js')).requireWindowsDesktopHome() : undefined
+  const mode = detectSharedHostMode({ dshRunning: false, homeRoot })
   const directory = desktopDataDirectory(mode)
   const activated = new Set((process.env.CHONKYFISH_WORK_PLUGINS || '').split(','))
-  const enabled = createPluginGrantReader(directory, workPlugins, activated)
+  const enabled = createPluginGrantReader(directory, windows?.windowsWorkPlugins ?? workPlugins, activated)
   if (!enabled(workWindow)) throw new Error()
   const browser = enabled(workAutomation)
     ? (await import('./browser.js')).browserBroker(request => process.stdout.write(JSON.stringify(request) + '\n'))
@@ -84,22 +86,28 @@ async function main() {
     : null
   const mcpFile = enabled(workMcp) ? sharedResources.mcp : null
   const cuaFile = enabled(workCua) ? sharedResources.cua : null
-  const runner = workRunner(directory, enabled, process.env.CHONKYFISH_WORK_MUTE === '1', browser, mcpFile, cuaFile)
-  const details = enabled(workDetails) ? (await import('./details/index.js')).createDetails : null
+  const runner = windows ? windows.windowsRunner(enabled, directory)
+    : workRunner(directory, enabled, process.env.CHONKYFISH_WORK_MUTE === '1', browser, mcpFile, cuaFile)
+  const details = enabled(workDetails) ? (windows
+    ? (await import('../../windows/work/details.js')).createDetails
+    : (await import('./details/index.js')).createDetails) : null
   const workspace = openWorkspace({
-    details, detailsEnabled: () => enabled(workDetails),
+    details, detailsEnabled: () => (!windows || enabled(workWindow)) && enabled(workDetails), allowTextGeneration: !windows,
     issuesEnabled: () => enabled(workIssues),
     directory, runner,
     protectedRoots: [
       join(mode.homeRoot, HOME_DIR), join(resolve(resolveDefaultDshHome()), HOME_DIR),
       join(homedir(), ...DESKTOP.sharedDataDir),
+      ...(windows ? [join(homedir(), DESKTOP.files.dshHome), resolve(resolveDefaultDshHome()),
+        join(mode.homeRoot, DESKTOP.windows.webDataDir), join(mode.homeRoot, DESKTOP.windows.workWebDataDir),
+        join(mode.homeRoot, DESKTOP.windows.browserWebDataDir)] : []),
     ],
   })
   const stop = () => process.stdin.destroy()
   process.once('SIGTERM', stop)
   process.once('SIGINT', stop)
   process.stdout.on('error', stop)
-  try { await serveWorkspace(process.stdin, process.stdout, workspace, browser) }
+  try { await serveWorkspace(process.stdin, process.stdout, windows ? windows.windowsWorkspace(workspace, enabled) : workspace, browser) }
   finally { await workspace.close() }
 }
 

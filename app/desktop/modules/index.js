@@ -110,10 +110,11 @@ function persona({ resources, isActive }) {
   }
 }
 
-async function chatPlugin({ runtime, logger, notice }, { registry, active, desktopDir, sendTurn }) {
+async function chatPlugin({ runtime, logger, notice }, { registry, active, desktopDir, sendTurn, hostMode }) {
   const driver = active.get('companion.pi')
   const chat = createFishRuntime({
     registry, logger, notice, readOnly: registry.readOnly, sendTurn,
+    desktopName: hostMode?.shell?.name,
     sessionFile: join(desktopDir, DESKTOP.files.session),
     getProvider: () => active.get('connections.models')?.getProvider(),
     systemPrompt: () => personaPrompt(active.get('companion.persona')),

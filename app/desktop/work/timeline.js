@@ -53,7 +53,8 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
   }
 
   function inputBudget(threadId, draft, issueId, usage, nativeBytes) {
-    const budget = handoffBudget(draft, id => responseSource(db, threadId, id), usage, nativeBytes)
+    let budget = handoffBudget(draft, id => responseSource(db, threadId, id), usage, nativeBytes)
+    if (issueId && runner.issueBudget) budget = runner.issueBudget(issueId, issues.readIssue, budget)
     if (issueId && !budget) reject('剩余上下文不足以发送本次提问和议题引用，请精简输入。')
     return budget
   }

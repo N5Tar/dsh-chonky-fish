@@ -5,13 +5,15 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameS
 import { join } from 'node:path'
 import { providerId } from './algorithms/provider-settings.js'
 import { DESKTOP } from '../../../core/contracts/spec.js'
+import { requireWindowsPrivateDirectory, requireWindowsPrivateFile } from '../../shared/platform/windows-work-security.js'
 
 const { files, work } = DESKTOP
 
 function cachePath(directory, provider) {
   const parent = join(directory, files.workDirectory)
   const stat = lstatSync(parent)
-  if (!stat.isDirectory() || stat.uid !== process.getuid() || stat.mode & 0o077) throw new Error()
+  if (process.platform === 'win32') requireWindowsPrivateDirectory(parent)
+  else if (!stat.isDirectory() || stat.uid !== process.getuid() || stat.mode & 0o077) throw new Error()
   const [driver, instance] = provider.split('.')
   if (!providerId(provider)) throw new Error()
   return join(parent, driver + files.workModelCacheSuffix + (instance ? '.' + Buffer.from(instance).toString('hex') : ''))
@@ -24,8 +26,9 @@ export function readModelCache(directory, provider, generation) {
     const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       const stat = fstatSync(fd)
-      if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.mode & 0o077 ||
-          !stat.size || stat.size > work.maxModelCacheBytes) return
+      if (!stat.isFile() || stat.nlink !== 1 || !stat.size || stat.size > work.maxModelCacheBytes) return
+      if (process.platform === 'win32') requireWindowsPrivateFile(path, stat)
+      else if (stat.uid !== process.getuid() || stat.mode & 0o077) return
       const data = Buffer.alloc(stat.size + 1)
       if (readSync(fd, data) !== stat.size) return
       const record = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data.subarray(0, stat.size)))

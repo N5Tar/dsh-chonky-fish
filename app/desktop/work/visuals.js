@@ -34,7 +34,9 @@ function readPage(path) {
 
 export function createVisualSession(tool, onEvent, signal, previous) {
   const fallback = { instructions: visualInstructions(false), onEvent }
-  if (!tool || !isAbsolute(tool) || basename(tool) !== files.workVisual) return fallback
+  // Windows displays inline sandboxed documents only. Its renderer never
+  // opens CLI-supplied scratch directories or launches the macOS helper.
+  if (process.platform === 'win32' || !tool || !isAbsolute(tool) || basename(tool) !== files.workVisual) return fallback
   let directory, owner
   try {
     if (!lstatSync(tool).isFile()) return fallback
