@@ -337,6 +337,8 @@ export async function agy(rpc) {
     holding(false)
   }
   rpc.options.onSteerReady?.(supportsSteer && !compact ? steer : null)
+  let handedOff = false
+  try {
   for (;;) {
     // The second reply has no matching JSON-RPC response. Mirror T3's
     // post-settle quiet periods and keep permissions and steering live.
@@ -352,6 +354,7 @@ export async function agy(rpc) {
         title: '执行命令', summary: task.label, detail: task.output, status: 'unknown', discard: true })
       holding(false)
       stream.close()
+      agents.close('completed')
       if (plan?.status === 'running') rpc.emit({ ...plan, status: 'completed' })
       return { status: 'completed' }
     }
@@ -391,6 +394,12 @@ export async function agy(rpc) {
       }
       holding(false)
       if (result.status === 'completed' && group?.items.size) {
+        handedOff = true
+        const prevDispose = group.dispose
+        group.dispose = () => {
+          prevDispose?.()
+          agents.close(group.stopping ? 'cancelled' : group.lost ? 'failed' : 'completed')
+        }
         group.receive = ({ method, params }) => {
           if (method !== 'session/update') return false
           const event = params?.update
@@ -405,6 +414,8 @@ export async function agy(rpc) {
           updateTool(rpc, event, tools, agents)
           return true
         }
+      } else {
+        agents.close(result.status)
       }
       if (result.status === 'completed') release()
       if (plan?.status === 'running') rpc.emit({ ...plan, status: result.status === 'completed' ? 'completed' : 'failed' })
@@ -468,5 +479,8 @@ export async function agy(rpc) {
       } else updateTool(rpc, event, tools, agents)
       if (waiting) holding(nativeWaits().length > 0)
     }
+  }
+  } finally {
+    if (!handedOff) agents.close(rpc.signal?.aborted ? 'cancelled' : 'failed')
   }
 }

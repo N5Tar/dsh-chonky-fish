@@ -13,20 +13,33 @@ export function recordAgents(db, insert, threadId, turnId) {
   const children = new Map()
   const save = db.prepare(`INSERT INTO agentItem(messageId,itemKey,body) VALUES(?,?,?)
     ON CONFLICT(messageId,itemKey) DO UPDATE SET body=excluded.body`)
+  const findNameBySession = db.prepare(`SELECT m.title FROM message m JOIN agentThread a ON a.messageId=m.id
+    WHERE m.threadId=? AND a.nativeSessionId=? AND m.title<>'' AND m.title<>'子智能体'
+    ORDER BY m.seq DESC LIMIT 1`)
   return (event, account) => {
-    const { agentId, nativeTurnId, status, message } = event
+    const { agentId, invocationId, nativeTurnId, status, message } = event
     if (!agentId) return false
-    const prior = children.get(agentId)
+    const key = invocationId ? agentId + ':' + invocationId : agentId
+    const prior = children.get(key)
     const child = prior ?? { id: randomUUID(), sizes: new Map() }
-    const name = title(event.name || child.name)
+    let rawName = event.name || child.name
+    if ((!rawName || rawName === '子智能体') && event.nativeSessionId) {
+      rawName = findNameBySession.get(threadId, event.nativeSessionId)?.title || rawName
+    }
+    const name = title(rawName)
     if (!prior) {
       insert.run(child.id, threadId, turnId, 'agent', name, '', status)
-      db.prepare('INSERT INTO agentThread(messageId,nativeTurnId,childId,revision) VALUES(?,?,?,1)')
-        .run(child.id, nativeTurnId || null, agentId)
-      children.set(agentId, child)
+      db.prepare('INSERT INTO agentThread(messageId,nativeTurnId,childId,revision,nativeSessionId) VALUES(?,?,?,1,?)')
+        .run(child.id, nativeTurnId || null, agentId, event.nativeSessionId || null)
+      children.set(key, child)
     } else {
       db.prepare('UPDATE message SET title=?,status=? WHERE id=?').run(name, status, child.id)
-      db.prepare('UPDATE agentThread SET revision=revision+1 WHERE messageId=?').run(child.id)
+      if ('nativeSessionId' in event) {
+        db.prepare('UPDATE agentThread SET revision=revision+1,nativeSessionId=? WHERE messageId=?')
+          .run(event.nativeSessionId || null, child.id)
+      } else {
+        db.prepare('UPDATE agentThread SET revision=revision+1 WHERE messageId=?').run(child.id)
+      }
     }
     child.name = name
     if (message?.id && ['user','assistant','step'].includes(message.role)) {
@@ -35,7 +48,7 @@ export function recordAgents(db, insert, threadId, turnId) {
       save.run(child.id, message.id, body)
       child.sizes.set(message.id, body.length)
     }
-    return { id: child.id, created: !prior }
+    return { id: child.id, name, created: !prior }
   }
 }
 
@@ -60,9 +73,13 @@ function visibleAgent(agent, budget) {
 
 export function agentReader(db, runner, active) {
   const find = db.prepare(`SELECT m.threadId,m.title,m.status,m.turnId,t.provider,t.status turnStatus,
-    a.nativeTurnId,a.childId,t.instanceId FROM visibleMessage m JOIN turn t ON t.id=m.turnId
+    a.nativeTurnId,a.childId,a.nativeSessionId,t.instanceId FROM visibleMessage m JOIN turn t ON t.id=m.turnId
     LEFT JOIN stepInfo s ON s.messageId=m.id LEFT JOIN agentThread a ON a.messageId=m.id
     WHERE m.viewId=? AND m.id=? AND (m.role='agent' OR (${legacyAgent}))`)
+  const agyBinding = db.prepare(`SELECT t.instanceId,coalesce(c.path,j.path) cwd
+    FROM turn t JOIN thread h ON h.id=t.threadId JOIN project j ON j.id=h.projectId
+    LEFT JOIN checkout c ON c.threadId=t.threadId
+    WHERE t.id=? AND t.provider='agy'`)
   const binding = db.prepare(`SELECT p.sessionId,t.updatedAt,t.instanceId,coalesce(c.path,j.path) cwd
     FROM turn t JOIN thread h ON h.id=t.threadId JOIN project j ON j.id=h.projectId
     LEFT JOIN checkout c ON c.threadId=t.threadId
@@ -92,6 +109,29 @@ export function agentReader(db, runner, active) {
       local = reply([{ name: row.title, status: row.status,
         messages: messages.slice(0, limits.historyRows).reverse().map(item => JSON.parse(item.body)) }])
       if (messages.length > limits.historyRows) local.agents[0].truncated = true
+      if (row.provider === 'agy' && row.nativeSessionId && runner.agentThreads) {
+        const info = agyBinding.get(row.turnId)
+        if (info?.cwd) {
+          const agents = await runner.agentThreads({
+            provider: 'agy', instanceId: info.instanceId || 'agy', turnId: row.turnId,
+            childSessionId: row.nativeSessionId, childId: row.childId, cwd: info.cwd,
+            name: row.title, status: row.status, turnStatus: row.turnStatus,
+          }).catch(() => null)
+          if (!active() || find.get(threadId, messageId)?.nativeSessionId !== row.nativeSessionId) return unavailable
+          const remote = agents?.[0]
+          if (remote) {
+            const merged = [...remote.messages]
+            const prompt = local.agents[0].messages[0]
+            if (prompt?.role === 'user' && merged[0]?.role !== 'user') merged.unshift(prompt)
+            if ((merged.length >= local.agents[0].messages.length && merged.length > 0) || remote.status !== local.agents[0].status) {
+              const out = reply([{ ...remote, name: row.title, messages: merged }])
+              if (remote.truncated) out.agents[0].truncated = true
+              return out
+            }
+          }
+        }
+        return local
+      }
       if (!row.nativeTurnId || row.turnStatus !== 'completed' ||
           (messages[0]?.messageId === messageId && !legacy.get(threadId, messageId, row.title))) return local
     }

@@ -98,7 +98,7 @@ export async function runBrowserTasks(tasks, validate, run, signal) {
       try {
         const result = await run(command, () => {startMs=elapsed()})
         const status = result.quickDecision?.status || (result.control?.owner==='human' ? 'needs_user'
-          : command.research ? 'needs_agent' : 'completed')
+          : command.steps ? 'needs_agent' : 'completed')
         return {...result,id,status,startMs,endMs:elapsed()}
       } catch (e) {
         signal.throwIfAborted()

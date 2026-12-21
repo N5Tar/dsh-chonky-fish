@@ -145,7 +145,18 @@ internal sealed partial class WorkbenchBrowser : IDisposable
         settings.HiddenPdfToolbarItems = CoreWebView2PdfToolbarItems.Print |
             CoreWebView2PdfToolbarItems.Save | CoreWebView2PdfToolbarItems.SaveAs;
         tab.View.AllowExternalDrop = false;
-        tab.View.GotKeyboardFocus += (_, _) => tab.Protected = true;
+        long lastFocusNotice = 0;
+        void NotifyFocus()
+        {
+            if (tab.Floating || selected != tab || !Live(tab)) return;
+            var now = Environment.TickCount64;
+            if (now - lastFocusNotice < 120) return;
+            lastFocusNotice = now;
+            reply(new { type = "browserChanged", tab = tab.Id, focused = true });
+        }
+        tab.View.GotKeyboardFocus += (_, _) => { tab.Protected = true; NotifyFocus(); };
+        tab.View.PreviewMouseDown += (_, _) => NotifyFocus();
+        tab.View.PreviewMouseWheel += (_, _) => NotifyFocus();
         tab.View.KeyDown += (_, e) =>
         {
             if (Keyboard.Modifiers != ModifierKeys.Control || e.Key is not (Key.T or Key.W or Key.L)) return;

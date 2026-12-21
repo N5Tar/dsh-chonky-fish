@@ -162,3 +162,26 @@ test('按插件登记、卸载精确路由，管理页拒绝 HTTP 写操作，�
   assert.throws(() => installUiAssets(runtime), /重复注册/)
   assert.deepEqual([...routes.keys()], [DESKTOP.routes.uiComponentsJs])
 })
+
+test('宠物陪伴侧栏顶部与工作台切换器一致，点击宠物陪伴默认指向对话页', () => {
+  const work = entry('work.workspace', '工作台', [])
+  const home = entry('desktop.home', '概览主页', ['home'])
+  const hostMode = { catalog: catalog(management, home, chat, work) }
+  const homeHtml = homePageHtml({ hostMode })
+  assert.match(homeHtml, /<nav class="cf-segmented page-switch" aria-label="切换页面">/)
+  assert.match(homeHtml, /class="cf-seg-btn is-active" aria-current="page" href="\/page\?view=chat"[^>]*>.*宠物陪伴<\/a>/)
+  assert.match(homeHtml, /class="cf-seg-btn" data-open-work="home" hidden>.*工作台<\/button>/)
+  assert.doesNotMatch(homeHtml, /Desktop Studio/)
+
+  const templateHtml = readFileSync(new URL('../../../dsh/ui/original.html', import.meta.url), 'utf8')
+  const chatHtml = embeddedPageHtml({
+    view: 'chat', hostMode, templateHtml, resources: { routes: ROUTES },
+    stateBridge: { hostMode, routes: ROUTES, sessionEndpoint: ROUTES.session },
+  })
+  assert.match(chatHtml, /<span class="cf-seg-btn is-active" aria-current="page">.*宠物陪伴<\/span>/)
+  assert.match(chatHtml, /class="cf-seg-btn" data-open-work="chat" hidden>.*工作台<\/button>/)
+
+  const withoutWork = pluginsPageHtml({ catalog: catalog(management, chat), hostMode: { catalog: catalog(management, chat) } })
+  assert.match(withoutWork, /href="\/page\?view=chat"[^>]*>.*宠物陪伴<\/a>/)
+  assert.doesNotMatch(withoutWork, /data-open-work/)
+})

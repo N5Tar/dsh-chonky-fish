@@ -1,4 +1,4 @@
-// Executed by WebKit in a separate content world of the website only.
+// Executed by WebKit / WebView2 in an isolated content world of the page.
 // Element identities live in that document, never in page attributes.
 async (command, limits, generation) => {
   const { operation, action } = command
@@ -25,46 +25,16 @@ async (command, limits, generation) => {
       search: 'searchbox', password: 'password' })[el.type] || 'textbox',
   })[el.localName] || el.localName
   const state = globalThis.fishReferences
-  // Opt-in structured data for the local reader.
-  const searchField = el => {
-    if (!el.matches('textarea,input[type=search],input[type=text],input:not([type])') ||
-        el.disabled || el.readOnly || el.getAttribute('aria-disabled') === 'true') return false
-    const f = el.form
-    if (f) {
-      const method = clean(f.getAttribute?.('method') || 'get').toLowerCase()
-      let actionOrigin = location.origin
-      try { actionOrigin = new URL(f.getAttribute?.('action') || location.href, location.href).origin } catch { return false }
-      const fields = typeof f.querySelectorAll === 'function' ? [...f.querySelectorAll('input,textarea,select')] : []
-      if (typeof f.elements?.[Symbol.iterator] === 'function') fields.push(...f.elements)
-      if (method !== 'get' || actionOrigin !== location.origin ||
-        fields.some(field => field.type === 'password' || field.autocomplete === 'one-time-code' ||
-          (field.type === 'file' && field.files?.length))) return false
-    }
-    return el.type === 'search' || role(el) === 'searchbox' || !!el.closest('[role=search]') ||
-      /^(q|query|search|keyword|wd|kw)$/i.test(el.name) || /搜索|查询|检索|search/i.test(label(el))
-  }
   const pageText = () => roots.map(root => root.body?.innerText || root.host?.innerText || '').join('\n')
   const headings = 'h1,h2,h3,h4,h5,h6,[role=heading]'
-  const navigation = el => Boolean(el.closest('nav,[role=navigation],[role=menu],[role=menubar],[role=banner],[role=contentinfo]') ||
-    (el.closest('header,footer') && !el.closest('article,[role=article]')))
-  // Only calendar dates supplied by the element itself. Never infer a date
-  // from adjacent prose, relative labels, titles or another item's timestamp.
+
   function calendarValue(el) {
     if (!el.matches('time,[datetime]') || el.matches('input,textarea,select') || el.closest(hidden)) return ''
     const value = clean(el.getAttribute('datetime') ?? (el.localName === 'time' ? el.innerText : ''))
     if (!/^\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?$/i.test(value) ||
         value.length > 64 || !Number.isFinite(Date.parse(value))) return ''
-    const day = value.slice(0,10)
+    const day = value.slice(0, 10)
     return new Date(day).toISOString().startsWith(day) ? value : ''
-  }
-
-  function visibleCitation(el) {
-    const inside = [...el.querySelectorAll('cite')].find(node => visible(node) && !node.closest(hidden))
-    if (inside) return clean(inside.innerText).slice(0, 160)
-    const card = el.closest('li,article,tr,[role=listitem],[role=article],[role=row]')
-    if (!card || navigation(card)) return ''
-    const cites = [...card.querySelectorAll('cite')].filter(node => visible(node) && !node.closest(hidden))
-    return cites.length === 1 ? clean(cites[0].innerText).slice(0, 160) : ''
   }
 
   // Single unified snapshot extractor shared by the main Agent and local JEV.
@@ -74,17 +44,23 @@ async (command, limits, generation) => {
     globalThis.fishReferences = { refs, generation }
     const prefix = crypto.getRandomValues(new Uint32Array(1))[0].toString(36)
     const interactive = query('a[href],button,input,textarea,select,summary,[role],[contenteditable=true],[tabindex],[onclick],time,[datetime],' + headings)
-    const lines = [], nodes = [], headingTexts = [], dates = []
+    const lines = [], nodes = []
     const encoder = new TextEncoder()
     let length = 0, nodeBytes = 0
     const maxNodeBytes = Math.floor(limits.maxBytes * 0.75)
     for (const el of interactive) {
       if (command.localControls && (el.disabled || el.matches(':disabled') || el.closest(hidden))) continue
       const isLink = el.matches('a[href]')
-      const isSearch = searchField(el) && !/(?:^|\s)(?:one-time-code|current-password|new-password)(?:\s|$)/i.test(el.autocomplete)
-      const isClickable = isLink || el.matches('button,summary,[role=button],[role=tab],[role=link],[role=menuitem],[role=option]')
+      const isCheckable = el.matches('input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[role=switch],[role=menuitemcheckbox],[role=menuitemradio]')
+      const isClickable = isLink || isCheckable ||
+        el.matches('button,summary,[role=button],[role=tab],[role=link],[role=menuitem],[role=option],[role=combobox],[role=treeitem],input[type=submit],input[type=button]')
+      const isEditable = !el.readOnly && (
+        el.isContentEditable || el.matches('textarea,[contenteditable=true]') ||
+        (el.localName === 'input' && !['hidden', 'file', 'checkbox', 'radio', 'submit', 'button', 'reset', 'image'].includes(el.type))
+      )
+      const isSelectable = el.localName === 'select'
       if (command.localControls && isLink &&
-          (el.hasAttribute('download') || el.protocol !== 'https:' || el.username || el.password || el.href.length > 2048)) continue
+          (el.hasAttribute('download') || !/^https?:$/.test(el.protocol) || el.username || el.password || el.href.length > 2048)) continue
       const ref = prefix + '-' + refs.size
       const elRole = role(el)
       const name = label(el)
@@ -92,27 +68,28 @@ async (command, limits, generation) => {
         el.readOnly && 'readonly'].filter(Boolean)
       const sensitiveInput = el.type === 'password' || el.type === 'file' ||
         /(?:^|\s)(?:one-time-code|current-password|new-password)(?:\s|$)/i.test(el.autocomplete)
-      const value = sensitiveInput || (command.localControls && !isSearch) ? '' : clean(el.value).slice(0, 160)
+      const value = sensitiveInput ? '' : clean(el.value).slice(0, 160)
       const datetime = calendarValue(el)
       const line = [elRole, JSON.stringify(name), value && 'value=' + JSON.stringify(value),
         datetime && 'datetime=' + JSON.stringify(datetime), ...flags, '[ref=' + ref + ']'].filter(Boolean).join(' ')
       if (!command.localControls && (length + line.length > limits.snapshotChars || refs.size >= limits.maxControls)) break
       if (command.localControls) {
-        if (el.matches(headings) && name && headingTexts.length < 60) headingTexts.push(name)
-        if (datetime && dates.length < 60) dates.push({ value: datetime, label: name })
-        if (!isSearch && !isClickable) continue
+        if (!isClickable && !isEditable && !isSelectable) continue
         if (refs.size >= limits.maxControls) break
-        const item = { ref, role: isSearch ? 'searchbox' : elRole, name }
-        if (isLink) {
-          item.href = el.href
-          const cite = visibleCitation(el)
-          if (cite) item.citation = cite
+        const item = { ref, role: elRole, name }
+        if (isLink) item.href = el.href
+        if (isClickable) item.clickable = true
+        if (isEditable) item.editable = true
+        if (isSelectable) {
+          item.selectable = true
+          const opts = [...(el.options || [])].filter(o => !o.disabled).map(o => clean(o.label || o.value)).filter(Boolean).slice(0, 20)
+          if (opts.length) item.options = opts
         }
-        if (isSearch) {
-          item.search = true
-          item.value = value
+        if (isCheckable) {
+          item.checkable = true
+          item.checked = Boolean(el.checked || el.getAttribute('aria-checked') === 'true')
         }
-        if (navigation(el)) item.inNav = true
+        if (value && (isEditable || isSelectable)) item.value = value
         const cost = encoder.encode(JSON.stringify(item)).length + 1
         if (nodeBytes + cost > maxNodeBytes) continue
         nodeBytes += cost
@@ -138,8 +115,6 @@ async (command, limits, generation) => {
     return {
       ...base,
       nodes,
-      headings: headingTexts,
-      dates,
       readyState: document.readyState,
       pageUrl: location.href,
     }
@@ -169,13 +144,12 @@ async (command, limits, generation) => {
     if (point) return { x: command.x, y: command.y }
     const b = node.getBoundingClientRect()
     const view = node.ownerDocument.defaultView
-    // Use the visible part of a target larger than its viewport.
     const left = Math.max(0, b.left), right = Math.min(view.innerWidth, b.right)
     const top = Math.max(0, b.top), bottom = Math.min(view.innerHeight, b.bottom)
     return { x: (left + right) / 2, y: (top + bottom) / 2 }
   }
   async function pointer(node, phase = 'move', { x, y } = position(node)) {
-    for (let frame = node.ownerDocument.defaultView.frameElement; frame; frame = frame.ownerDocument.defaultView.frameElement) {
+    for (let frame = node.ownerDocument.defaultView.frameElement; frame; frame = node.ownerDocument.defaultView.frameElement) {
       const b = frame.getBoundingClientRect()
       x = b.x + (frame.clientLeft + x) * b.width / frame.offsetWidth
       y = b.y + (frame.clientTop + y) * b.height / frame.offsetHeight
@@ -202,7 +176,6 @@ async (command, limits, generation) => {
     throw Error('A locator, selector or coordinates are required')
   }
   if (el.disabled || el.getAttribute('aria-disabled') === 'true') throw Error('Element is disabled')
-  if (command.localSearch && ['type', 'press'].includes(action) && !searchField(el)) throw Error('Search field is no longer available.')
   if (!point) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
   const view = el.ownerDocument.defaultView
   const event = (name, init = {}) => el.dispatchEvent(new view.Event(name, { bubbles: true, ...init }))
@@ -214,15 +187,15 @@ async (command, limits, generation) => {
   }
   function edit(text, clear) {
     if (el.readOnly || typeof text !== 'string' || el.type === 'file') throw Error('Expected an editable field and text')
+    const proto = el.localName === 'textarea' ? view.HTMLTextAreaElement.prototype :
+      el.localName === 'input' ? view.HTMLInputElement.prototype : null
+    if (!el.isContentEditable && !proto) throw Error('Target is not editable')
     el.focus()
     const detail = { bubbles: true, composed: true, data: text, inputType: 'insertText' }
     if (!el.dispatchEvent(new view.InputEvent('beforeinput', { ...detail, cancelable: true }))) throw Error('Input prevented')
     if (el.isContentEditable) {
       el.textContent = (clear ? '' : el.textContent) + text
     } else {
-      const proto = el.localName === 'textarea' ? view.HTMLTextAreaElement.prototype :
-        el.localName === 'input' ? view.HTMLInputElement.prototype : null
-      if (!proto) throw Error('Target is not editable')
       const start = clear ? 0 : el.selectionStart ?? el.value.length
       const end = clear ? el.value.length : el.selectionEnd ?? start
       Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, el.value.slice(0, start) + text + el.value.slice(end))
@@ -234,8 +207,6 @@ async (command, limits, generation) => {
   if (action === 'upload') {
     if (!el.matches('input[type=file]') || (!el.multiple && command.paths.length > 1)) throw Error('Expected a compatible file input')
     if (command.paths.length) {
-      // WebKit requires synchronous activation. The site can remove this
-      // input on change, so a late animation result cannot fail the upload.
       if (visible(el)) pointer(el, 'click', at).catch(() => {})
       el.click()
     } else { el.value = ''; event('input'); event('change') }
@@ -272,11 +243,7 @@ async (command, limits, generation) => {
       ctrlKey: modifiers.includes('Control'), metaKey: modifiers.includes('Meta'), shiftKey: modifiers.includes('Shift'),
     }))
     if (keyboard('keydown')) {
-      if (key === 'Enter' && command.localSearch && el.form) {
-        if (!searchField(el)) throw Error('Search form changed.')
-        el.form.requestSubmit()
-      }
-      else if (key === 'Enter' && el.localName === 'input') el.form?.requestSubmit()
+      if (key === 'Enter' && el.localName === 'input') el.form?.requestSubmit()
       else if (key === 'Enter' && (el.localName === 'textarea' || el.isContentEditable)) edit('\n')
       else if (['Enter', ' '].includes(key) && el.matches('button,a,input[type=checkbox]')) el.click()
       else if (key === 'Tab') {

@@ -3,7 +3,7 @@ import { projectMark, threadItem, updateClock } from './thread-item.js'
 import { threadRename } from './thread-rename.js'
 import { sidebarFilter, sidebarSections } from './algorithms/sidebar.js'
 
-const headings = { running: '运行中', settled: '已收尾' }
+const headings = { attention: '待处理', running: '运行中', active: '最近会话', settled: '已收尾' }
 
 function projectAction(className, title, icon, disabled, click) {
   const button = element('button', '', className + ' tool-icon')

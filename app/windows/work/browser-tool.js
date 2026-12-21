@@ -28,27 +28,26 @@ const spec = {
   },
 }
 
-const research = {
-  type:'array',
-  description:'Supply ALL read-only information goals on open or snapshot for any public HTTPS website. The browser automatically runs independent queries, section paths and list details concurrently. No URLs, selectors or actions.',
-  items:{
-    type:'object', additionalProperties:false, required:['focus'],
-    properties:{
-      focus:{type:'string',description:'Facts to gather as evidence, with useful short terms in the page language.'},
-      path:{type:'array',items:string,description:'Named same-origin sections to follow from the landed page in order. Use short link labels, optionally aliases separated by |. Omit for the landed page itself.'},
-      search:{type:'string',description:'Read-only query to submit in a visible search box on the starting page.'},
-      domain:{type:'string',description:'Optional public destination hostname (e.g. github.com) to land on from search or directory results before following path.'},
-      filter:{type:'string',description:'Literal read-only query for a visible list search box, including sort terms in its native query syntax if known.'},
-      count:{type:'integer',minimum:1,description:'Read this many linked detail pages in list order. Omit for information already on a section page.'},
-      distinctSources:{type:'boolean',description:'Gather relevant results from different publishers instead of following list order.'},
+const steps = {
+  type: 'array',
+  description: 'Run a sequence of UI interactions on open or act with local JEV semantic control matching (supports click, type, select, press, hover, scroll, wait_for, navigate, back, forward, reload). Prefer this for forms, logins, modals, navigation and E2E flows to execute multiple steps in one call.',
+  items: {
+    type: 'object', additionalProperties: false, required: ['action'],
+    properties: {
+      action: { type: 'string', enum: ['click','type','select','press','hover','scroll','wait_for','navigate','back','forward','reload'] },
+      target: { type: 'string', description: 'Short description or visible label of the control to match locally via JEV.' },
+      locator: string, selector: string, url: string, text: string, clear: { type: 'boolean' },
+      values: { type: 'array', items: string }, key: string, modifiers: { type: 'array', items: string },
+      clickCount: number, button: string, x: number, y: number, deltaX: number, deltaY: number,
+      urlIncludes: string, timeoutMs: number,
     },
   },
 }
 
 function browserSpec(quick) {
-  const properties={...spec.inputSchema.properties,...(quick && {research})}
+  const properties={...spec.inputSchema.properties,...(quick && {steps})}
   const step={id:string,dependsOn:{type:'array',items:string}}
-  for(const name of ['url','text','tabId','locator','key','action','clear','values','timeoutMs','urlIncludes','research','keepTab'])
+  for(const name of ['url','text','tabId','locator','target','key','action','clear','values','timeoutMs','urlIncludes','steps','keepTab'])
     if(properties[name]) step[name]=properties[name]
   step.operation={type:'string',enum:['open','navigate','snapshot','act','wait_for']}
   const tasks={type:'array',description:'Independent objectives. One unique id per task. Open uses an idle work tab where possible. Other operations require tabId.',

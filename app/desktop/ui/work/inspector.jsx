@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { Tabs, Launcher } from './inspector-tabs.jsx'
 import { afterClosing, isWebTab, moveTabs, nextTerminalNumber } from './algorithms/inspector-tabs.js'
 import { destination } from './markdown/algorithms/destination.js'
-import { inspectorWidth } from './algorithms/inspector.js'
+import { inspectorFocusWidth, inspectorWidth, resolveWorkZone, stepInspectorSpring } from './algorithms/inspector.js'
 import { startTerminals } from './terminal/session.js'
 import { FileExplorer, FileTools, mountFile } from './file-panel.jsx'
 import { Browser, postBrowser } from './browser-panel.jsx'
@@ -42,14 +42,111 @@ const liveTurn = thread => ['starting','running','waiting'].includes(thread?.sta
 function startInspector({ key, withFiles, withBrowser, withAutomation, withTerminal }) {
   const panel = get('inspector'), body = get('inspectorBody'), grip = get('inspectorGrip')
   const toggle = get('toggleInspector'), files = get('showFiles'), web = get('showBrowser')
+  const inspectButtons = get('inspectButtons'), threadArea = document.querySelector('.thread-area'), issuePage = get('issuePage')
   const tabs = createRoot(get('inspectorTabs'))
   const sessions = new Map()
   let state, current, root, viewer
+  let focusZone = null, manualPinned = false, manualZone = null, lastPointer = null
+  const spring = { value: null, velocity: 0, target: null, raf: 0, fallback: 0, lastTime: 0 }
   const lifetime = new AbortController()
   const terminals = withTerminal ? startTerminals(open) : null
   const automation = withAutomation ? startBrowserAutomation({ current: () => state, session: id => sessions.get(id), show, select, add, remove }) : null
   files.hidden = !withFiles
   web.hidden = !withBrowser
+  function applyWidth(w) {
+    const available = panel.parentElement?.clientWidth || 0
+    if (available <= 0) return null
+    const width = inspectorWidth(w, available)
+    panel.style.setProperty('--inspector-width', width + 'px')
+    grip.setAttribute('aria-valuenow', String(width))
+    return width
+  }
+  function stopAnimation() {
+    if (spring.raf) {
+      cancelAnimationFrame(spring.raf)
+      spring.raf = 0
+    }
+    if (spring.fallback) {
+      clearTimeout(spring.fallback)
+      spring.fallback = 0
+    }
+    spring.velocity = 0
+    spring.lastTime = 0
+    delete panel.dataset.resizing
+  }
+  function canAutoSize() {
+    if (!state?.visible || state.full || panel.hidden || window.innerWidth <= 1040) return false
+    const available = panel.parentElement?.clientWidth || 0
+    if (available <= 650) return false
+    if (panel.querySelector('[data-dragging=true]')) return false
+    return true
+  }
+  function animateTo(targetWidth) {
+    const available = panel.parentElement?.clientWidth || 0
+    const clampedTarget = inspectorWidth(targetWidth, available)
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      stopAnimation()
+      spring.value = clampedTarget
+      spring.target = clampedTarget
+      applyWidth(clampedTarget)
+      return
+    }
+    const measured = panel.getBoundingClientRect().width
+    const startValue = spring.raf && Number.isFinite(spring.value) ? spring.value : (measured > 0 ? measured : clampedTarget)
+    if (Math.abs(startValue - clampedTarget) < 1 && Math.abs(spring.velocity) < 8) {
+      stopAnimation()
+      spring.value = clampedTarget
+      spring.target = clampedTarget
+      applyWidth(clampedTarget)
+      return
+    }
+    spring.value = startValue
+    spring.target = clampedTarget
+    panel.dataset.resizing = 'true'
+    if (spring.raf || spring.fallback) return
+    spring.lastTime = performance.now()
+    const schedule = () => {
+      spring.raf = requestAnimationFrame(() => tick())
+      // Offscreen or background WebViews throttle rAF; advance safely if a frame stalls.
+      spring.fallback = setTimeout(() => tick(), 40)
+    }
+    const tick = () => {
+      if (spring.raf) { cancelAnimationFrame(spring.raf); spring.raf = 0 }
+      if (spring.fallback) { clearTimeout(spring.fallback); spring.fallback = 0 }
+      if (!canAutoSize()) { stopAnimation(); return }
+      const now = performance.now()
+      const dt = (now - spring.lastTime) / 1000
+      spring.lastTime = now
+      const next = stepInspectorSpring({ value: spring.value, velocity: spring.velocity, target: spring.target, dt })
+      spring.value = next.value
+      spring.velocity = next.velocity
+      applyWidth(next.value)
+      if (next.done) {
+        delete panel.dataset.resizing
+        return
+      }
+      schedule()
+    }
+    schedule()
+  }
+  function focusZoneTo(zone, { animate = true, force = false } = {}) {
+    if (!zone) return
+    if (manualPinned && !force && zone === manualZone) return
+    if (manualPinned && (force || zone !== manualZone)) {
+      manualPinned = false
+      manualZone = null
+    }
+    focusZone = zone
+    if (!canAutoSize()) return
+    const target = inspectorFocusWidth(zone, panel.parentElement.clientWidth)
+    if (animate) animateTo(target)
+    else {
+      stopAnimation()
+      spring.value = target
+      spring.target = target
+      applyWidth(target)
+    }
+  }
   function clear() {
     viewer?.dispose()
     root?.unmount()
@@ -66,7 +163,8 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     web.setAttribute('aria-pressed', String(isWebTab(active)))
     const docking = active && automation?.isFloating(active)
     if (!docking) automation?.sync(active)
-    if (panel.hidden) { clear(); tabs.render(null); return }
+    if (panel.hidden) { stopAnimation(); clear(); tabs.render(null); return }
+    if (state?.full) stopAnimation()
     const actions = {
       browser: withBrowser && (() => openBrowser('')),
       files: withFiles && !state.issue && !state.unavailable && openFiles,
@@ -131,6 +229,7 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
       tab.dismissed = false
     }
     show()
+    focusZoneTo('inspector', { force: true })
   }
   function release(tab) {
     if (tab.terminal) terminals.close(tab)
@@ -194,6 +293,10 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
   }
   window.openWorkPreview = open
   const browserChanged = details => {
+    if (details?.focused) {
+      if (state?.visible && state.active?.key === details.tab) focusZoneTo('inspector', { force: true })
+      if (Object.keys(details).every(k => k === 'tab' || k === 'focused' || k === 'type')) return
+    }
     for (const saved of sessions.values()) {
       const tab = saved.tabs.find(t => t.key === details.tab && isWebTab(t))
       if (!tab) continue
@@ -224,6 +327,7 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
       if (!state.issue && !get('review').hidden && get('conversation').hidden) get('return').click()
       state.visible = true
       show()
+      focusZoneTo('inspector', { force: true })
     }
   }
   document.addEventListener('keydown', event => {
@@ -234,13 +338,55 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     close()
   }, { signal: lifetime.signal })
   function resize(w) {
-    const available = panel.parentElement.clientWidth
-    const width = inspectorWidth(w, available)
-    panel.style.setProperty('--inspector-width', width + 'px')
-    grip.setAttribute('aria-valuenow', String(width))
+    stopAnimation()
+    manualPinned = true
+    manualZone = focusZone
+    const width = applyWidth(w)
+    if (width != null) {
+      spring.value = width
+      spring.target = width
+    }
   }
+  const zoneContext = { panel, threadArea, issuePage, grip, inspectButtons }
+  const handleActivity = event => {
+    if (panel.hidden || state?.full) return
+    if (event.pointerId != null && grip.hasPointerCapture?.(event.pointerId)) return
+    const zone = resolveWorkZone(event.target, zoneContext)
+    if (zone) focusZoneTo(zone)
+  }
+  document.addEventListener('pointerdown', handleActivity, { capture: true, signal: lifetime.signal })
+  document.addEventListener('focusin', handleActivity, { capture: true, signal: lifetime.signal })
+  document.addEventListener('wheel', handleActivity, { capture: true, passive: true, signal: lifetime.signal })
+  document.addEventListener('keydown', event => {
+    if (panel.hidden || state?.full || event.metaKey || event.ctrlKey || event.altKey) return
+    const zone = resolveWorkZone(event.target, zoneContext)
+    if (zone) focusZoneTo(zone)
+  }, { capture: true, signal: lifetime.signal })
+  document.addEventListener('pointermove', event => {
+    lastPointer = { x: event.clientX, y: event.clientY }
+  }, { passive: true, signal: lifetime.signal })
+  window.addEventListener('blur', () => {
+    if (panel.hidden || state?.full || !isWebTab(state?.active) || !lastPointer) return
+    const rect = panel.getBoundingClientRect()
+    if (lastPointer.x >= rect.left && lastPointer.x <= rect.right &&
+        lastPointer.y >= rect.top && lastPointer.y <= rect.bottom) {
+      focusZoneTo('inspector')
+    }
+  }, { signal: lifetime.signal })
+  window.addEventListener('resize', () => {
+    if (!manualPinned && focusZone && canAutoSize()) {
+      const target = inspectorFocusWidth(focusZone, panel.parentElement.clientWidth)
+      stopAnimation()
+      spring.value = target
+      spring.target = target
+      applyWidth(target)
+    }
+  }, { signal: lifetime.signal })
   grip.onpointerdown = e => {
-    if (e.button === 0) grip.setPointerCapture(e.pointerId)
+    if (e.button === 0) {
+      stopAnimation()
+      grip.setPointerCapture(e.pointerId)
+    }
   }
   grip.onpointermove = e => {
     if (grip.hasPointerCapture(e.pointerId)) resize(panel.parentElement.getBoundingClientRect().right - e.clientX)
@@ -251,8 +397,15 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
       resize(panel.clientWidth + (e.key === 'ArrowLeft' ? 24 : -24))
     }
   }
-  grip.ondblclick = () => panel.style.removeProperty('--inspector-width')
+  grip.ondblclick = () => {
+    stopAnimation()
+    manualPinned = false
+    manualZone = null
+    focusZone = null
+    panel.style.removeProperty('--inspector-width')
+  }
   function dispose() {
+    stopAnimation()
     lifetime.abort()
     automation?.dispose()
     clear()

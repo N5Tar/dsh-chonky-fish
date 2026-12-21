@@ -69,12 +69,16 @@ function page(elements, innerText = 'page') {
   }
 }
 
-test('single unified snapshot shares accessibilityTree refs with links, buttons, tabs and searchboxes', async () => {
+test('single unified snapshot shares accessibilityTree refs with links, buttons, tabs, ARIA controls and inputs', async () => {
   const navLink = link('Home', '/home')
   const tabBtn = button('Releases', { role: 'tab' })
   const field = search('metal', { 'aria-label': 'Filter issues' })
-  const card = block('article', link('Metal guide', '/metal'), { localName: 'cite', innerText: 'example.org › metal' }, stamp('2026-12-21', 'Dec 21'))
-  const doc = page([block('nav', navLink), tabBtn, field, card])
+  const combo = { localName: 'div', innerText: 'Select status', attrs: { role: 'combobox' } }
+  const treeItem = { localName: 'div', innerText: 'Domain A', attrs: { role: 'treeitem' } }
+  const nonEditableWrapper = { localName: 'div', innerText: '', attrs: { role: 'textbox', 'aria-label': 'Wrapper' } }
+  const richBox = { localName: 'div', innerText: '', isContentEditable: true, attrs: { contenteditable: 'true', role: 'textbox', 'aria-label': 'Summary' } }
+  const card = block('article', link('Metal guide', '/metal'), stamp('2026-12-21', 'Dec 21'))
+  const doc = page([block('nav', navLink), tabBtn, field, combo, treeItem, nonEditableWrapper, richBox, card])
 
   const ordinary = await doc.snapshot(false)
   assert.equal(ordinary.nodes, undefined)
@@ -83,37 +87,53 @@ test('single unified snapshot shares accessibilityTree refs with links, buttons,
 
   const local = await doc.snapshot(true)
   assert.match(local.accessibilityTree, /tab "Releases"/)
-  assert.equal(local.nodes.length, 4)
-  assert.equal(local.nodes[0].inNav, true)
+  assert.equal(local.nodes.length, 7)
   assert.equal(local.nodes[1].role, 'tab')
   assert.equal(local.nodes[1].name, 'Releases')
   assert.equal(doc.node(local.nodes[1].ref), tabBtn)
-  assert.equal(local.nodes[2].search, true)
+  assert.equal(local.nodes[2].editable, true)
   assert.equal(local.nodes[2].value, 'metal')
-  assert.equal(local.nodes[3].citation, 'example.org › metal')
-  assert.equal(local.dates[0].value, '2026-12-21')
+  assert.equal(local.nodes[3].role, 'combobox')
+  assert.equal(local.nodes[3].clickable, true)
+  assert.equal(local.nodes[4].role, 'treeitem')
+  assert.equal(local.nodes[4].clickable, true)
+  assert.equal(local.nodes[5].name, 'Summary')
+  assert.equal(local.nodes[5].editable, true)
+  assert.ok(!local.nodes.some(n => n.name === 'Wrapper'))
   assert.equal((await doc.wait(local.nodes[1].ref)).pending, false)
   await assert.rejects(doc.wait(local.nodes[1].ref, 2), /Stale reference/)
 })
 
-test('sensitive, hidden, disabled, download and non-HTTPS candidates never get local nodes or leak values', async () => {
+test('sensitive values are masked while hidden, disabled, download and credentialed links stay excluded, and http/form controls are exposed', async () => {
   const doc = page([
     { ...search('secret'), type: 'password' },
     { ...search('secret'), type: 'file' },
     { ...search('secret'), autocomplete: 'one-time-code' },
-    { ...search('secret'), form: { method: 'get', action: location.href, elements: [{ type: 'password' }] } },
+    { ...search('plain-query'), type: 'text', name: 'username' },
     { ...search('secret'), readOnly: true },
     { ...search('secret'), disabled: true },
     link('secret', '/download', { download: '' }),
     link('secret', 'https://x:y@example.org/'),
-    link('secret', 'http://example.org/'),
+    link('Local Link', 'http://localhost:15173/app'),
     { ...link('secret', '/hidden'), visibility: 'hidden' },
     { ...link('secret', '/hidden'), ancestor: '[aria-hidden=true]' },
     { ...link('secret', '/disabled'), ancestor: '[aria-disabled=true]' },
     link('Public', '/public'),
+    { localName: 'input', type: 'checkbox', checked: true, attrs: { 'aria-label': 'Agree' } },
+    { localName: 'select', options: [{ label: 'Alpha', value: 'a' }, { label: 'Beta', value: 'b' }], attrs: { 'aria-label': 'Category' } },
   ])
   const result = await doc.snapshot(true)
-  assert.deepEqual(result.nodes.map(n => n.name), ['Public'])
+  assert.deepEqual(result.nodes.map(n => n.name), ['q', 'q', 'username', 'Local Link', 'Public', 'Agree', 'Category'])
+  assert.equal(result.nodes[0].role, 'password')
+  assert.equal(result.nodes[0].editable, true)
+  assert.equal(result.nodes[0].value, undefined)
+  assert.equal(result.nodes[2].editable, true)
+  assert.equal(result.nodes[2].value, 'plain-query')
+  assert.equal(result.nodes[3].href, 'http://localhost:15173/app')
+  assert.equal(result.nodes[5].checkable, true)
+  assert.equal(result.nodes[5].checked, true)
+  assert.equal(result.nodes[6].selectable, true)
+  assert.deepEqual(result.nodes[6].options, ['Alpha', 'Beta'])
   assert.doesNotMatch(JSON.stringify(result), /secret/)
 })
 
@@ -128,7 +148,7 @@ test('large documents stay within maxControls and maxBytes without dropping non-
   assert.equal(new Set(result.nodes.map(n => n.ref)).size, result.nodes.length)
 })
 
-test('shadowed or malformed form attributes never crash snapshot and localSearch hover works on links', async () => {
+test('shadowed or malformed form attributes never crash snapshot and typing into non-editable link still fails safely', async () => {
   const shadowedForm = {
     method: { localName: 'input' },
     action: { localName: 'input' },
@@ -140,11 +160,11 @@ test('shadowed or malformed form attributes never crash snapshot and localSearch
     link('Catalog', '/catalog'),
   ])
   const result = await doc.snapshot(true)
-  assert.deepEqual(result.nodes.map(n => n.name), ['Catalog'])
-  const ref = result.nodes[0].ref
+  assert.deepEqual(result.nodes.map(n => n.name), ['q', 'Catalog'])
+  const ref = result.nodes[1].ref
   await doc.act({ action: 'hover', locator: 'aria-ref=' + ref, localSearch: true })
   await assert.rejects(
-    doc.act({ action: 'type', locator: 'aria-ref=' + ref, text: 'x', localSearch: true }),
-    /Search field is no longer available/,
+    doc.act({ action: 'type', locator: 'aria-ref=' + ref, text: 'x' }),
+    /Target is not editable/,
   )
 })

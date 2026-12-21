@@ -12,9 +12,12 @@
   position:absolute; z-index:1; inset:0 auto 0 -4px; width:8px;
   touch-action:none; cursor:col-resize; outline:none;
 }
-#inspectorGrip:is(:hover,:active,:focus-visible)::before {
+#inspectorGrip::before {
   content:""; position:absolute; inset:0 3px; background:var(--cf-accent);
+  opacity:0; transition:opacity 180ms var(--cf-ease-out);
 }
+#inspectorGrip:is(:hover,:active,:focus-visible)::before { opacity:1; }
+#inspector[data-resizing=true] #inspectorGrip::before { opacity:.42; }
 #inspector.is-wide { flex:1; }
 main:has(#inspector:not([hidden])) :is(#review,#agentPane),
 main:has(#inspector.is-wide:not([hidden])) .thread-area, #inspector.is-wide #inspectorGrip { display:none; }

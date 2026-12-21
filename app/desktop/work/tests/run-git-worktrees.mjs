@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
-import { checkWorktree, createWorktree, gitWorktrees, managedWorktrees, removeWorktree, renameWorktreeBranch, restoreWorktree, switchBranch } from '../git-worktrees.js'
+import { checkWorktree, createWorktree, gitWorktrees, managedWorktrees, removeUnavailableWorktree, removeWorktree, renameWorktreeBranch, restoreWorktree, switchBranch } from '../git-worktrees.js'
 
 function fixture(t, initial = true) {
   const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'fish-git-')))
@@ -239,6 +239,25 @@ test('缺失、被替换或指向符号链接的登记不可清理，不访问�
   }
   assert(existsSync(source))
   assert(existsSync(join(base, 'symlink-target', 'report.md')))
+
+  // removeUnavailableWorktree cleans missing, symlinked and corrupted managed worktrees
+  // without touching symlink targets or the main repository.
+  for (const tree of [a, b, c, d]) {
+    await removeUnavailableWorktree(repo, tree.path, root)
+    assert(!existsSync(tree.path))
+  }
+  assert.deepEqual(await managedWorktrees(repo, root), [])
+  assert(existsSync(source))
+  assert(existsSync(join(base, 'symlink-target', 'report.md')))
+  assert(existsSync(join(base, 'moved', 'report.md')))
+  assert(existsSync(join(repo, '.git')))
+
+  // Still refuses out-of-root paths and dirty healthy worktrees.
+  const healthy = await create()
+  writeFileSync(join(healthy.path, 'dirty.txt'), 'keep')
+  await assert.rejects(removeUnavailableWorktree(repo, healthy.path, root), /保留/)
+  assert(existsSync(join(healthy.path, 'dirty.txt')))
+  await assert.rejects(removeUnavailableWorktree(repo, repo, root))
 })
 
 test('清理保留锁定、脏、未跟踪、忽略的内容及工作树分支', async t => {

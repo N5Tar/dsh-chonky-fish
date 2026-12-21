@@ -1,3 +1,4 @@
+import { driverOf } from '../../work/algorithms/provider-settings.js'
 import { element } from './elements.js'
 import { icon } from './activity.js'
 
@@ -7,14 +8,37 @@ const nameOf = item => item.agentHistory ? item.summary || '子智能体' : item
 const display = name => name.replace(/^\/root\//, '') || name
 const statusOf = item => label[item.status] || ''
 
-function line(button, name, status, count) {
+function logoOf(provider, compact = false) {
+  const driver = driverOf(provider || '')
+  const wrap = element('span', '', compact ? 'agent-logo is-compact' : 'agent-logo')
+  if (driver) wrap.dataset.driver = driver
+  wrap.setAttribute('aria-hidden', 'true')
+  const tpl = driver && byId('sidebar-' + driver)
+  const img = tpl?.content?.firstElementChild?.cloneNode(true)
+  if (img) {
+    img.alt = ''
+    img.width = compact ? 15 : 18
+    img.height = compact ? 15 : 18
+    wrap.append(img)
+  } else {
+    wrap.append(icon('agent'))
+  }
+  return wrap
+}
+
+function line(button, { name, subtitle, status, count, provider, compact = false }) {
   const subject = element('span', display(name), 'work-subject')
   subject.title = name
+  const body = compact ? subject : element('span', '', 'agent-copy')
+  if (!compact) {
+    body.append(subject)
+    if (subtitle) body.append(element('span', subtitle, 'agent-meta'))
+  }
   const state = element('span', count || statusOf({ status }), 'agent-status')
-  state.dataset.status = status
+  state.dataset.status = status || ''
   button.type = 'button'
-  button.className = 'work-line agent-link'
-  button.replaceChildren(icon('agent'), subject, state, icon('arrow'))
+  button.className = compact ? 'work-line agent-link is-child' : 'work-line agent-link is-head'
+  button.replaceChildren(logoOf(provider, compact), body, state, icon('arrow'))
 }
 
 // One local parent message authorizes a read. No child id, composer or
@@ -27,7 +51,10 @@ export function createAgentView(read, renderChild, providers, onOpen) {
   function close(restore = true) {
     const trigger = active?.trigger
     trigger?.removeAttribute('aria-current')
-    if (active) for (const entry of active.entries.values()) entry.dispose?.()
+    if (active) {
+      clearTimeout(active.poll)
+      for (const entry of active.entries.values()) entry.dispose?.()
+    }
     active = null
     pane.hidden = true
     feed.replaceChildren()
@@ -55,6 +82,7 @@ export function createAgentView(read, renderChild, providers, onOpen) {
 
   async function refresh(view) {
     if (view.loading) return
+    clearTimeout(view.poll)
     view.loading = true
     const item = view.item
     const agents = await read(item.id)
@@ -66,7 +94,11 @@ export function createAgentView(read, renderChild, providers, onOpen) {
       view.resolveHistory(agents)
       if (agents.length > 1) return
     }
-    paint(view, agents === null ? null : agents[0] ?? { status: item.status, messages: [] })
+    const resolved = agents === null ? null : agents[0] ?? { status: item.status, messages: [] }
+    paint(view, resolved)
+    if (resolved?.status === 'running' && item.provider?.split('.')[0] === 'agy') {
+      view.poll = setTimeout(() => { if (active === view) refresh(view) }, 5000)
+    }
   }
 
   function open(trigger, item, resolveHistory, cached) {
@@ -75,7 +107,7 @@ export function createAgentView(read, renderChild, providers, onOpen) {
     onOpen()
     const view = active = { item, trigger, resolveHistory, cached, entries: new Map(), open: new Map() }
     trigger.setAttribute('aria-current', 'true')
-    byId('agentProvider').textContent = providers[item.provider]
+    byId('agentProvider').textContent = providers[item.provider] || providers[driverOf(item.provider || '')] || ''
     pane.hidden = false
     paint(view, cached)
     closeButton.focus({ preventScroll: true })
@@ -93,11 +125,21 @@ export function createAgentView(read, renderChild, providers, onOpen) {
       button.setAttribute('aria-expanded', String(value))
       list.hidden = !value
     }
+    function providerName(provider) {
+      return providers[provider] || providers[driverOf(provider || '')] || ''
+    }
     function draw() {
       const count = known?.length ?? items.length
       const first = items[0]
+      const provider = first?.provider
+      const pName = providerName(provider)
       if (count === 1) {
-        line(button, known?.[0].name || nameOf(first), known?.[0].status || first.status)
+        line(button, {
+          name: known?.[0].name || nameOf(first),
+          subtitle: pName ? pName + ' · 子智能体' : '子智能体',
+          status: known?.[0].status || first.status,
+          provider,
+        })
         button.setAttribute('aria-controls', 'agentPane')
         button.removeAttribute('aria-expanded')
         list.hidden = true
@@ -106,8 +148,20 @@ export function createAgentView(read, renderChild, providers, onOpen) {
       const agents = known || items
       const live = agents.filter(a => a.status === 'running').length
       const done = agents.filter(a => a.status === 'completed').length
-      line(button, count + ' 个子智能体', live ? 'running' : done === count ? 'completed' : '',
-        live ? live + ' 个执行中' : done + ' 个已完成')
+      const failed = agents.filter(a => a.status === 'failed').length
+      const groupStatus = live ? 'running' : failed ? 'failed' : done === count ? 'completed' : ''
+      const badge = live ? live + ' 个执行中' : failed ? failed + ' 个未完成' : done + ' 个已完成'
+      const summaryParts = [
+        pName,
+        live && done ? done + ' 个已完成' : live ? '并行执行中' : failed && done ? done + ' 个已完成' : '多子智能体',
+      ].filter(Boolean)
+      line(button, {
+        name: count + ' 个子智能体',
+        subtitle: summaryParts.join(' · '),
+        status: groupStatus,
+        count: badge,
+        provider,
+      })
       button.removeAttribute('aria-controls')
       if (active?.trigger === button) {
         button.removeAttribute('aria-current')
@@ -122,7 +176,12 @@ export function createAgentView(read, renderChild, providers, onOpen) {
           entry.addEventListener('click', () => open(entry, known ? items[0] : items[i], null, known?.[i]))
           list.append(entry)
         }
-        line(entry, known ? agent.name || '子智能体' : nameOf(agent), agent.status)
+        line(entry, {
+          name: known ? agent.name || '子智能体' : nameOf(agent),
+          status: agent.status,
+          provider: agent.provider || provider,
+          compact: true,
+        })
         if (active && !known && active.item.id === agent.id) {
           active.trigger = entry
           entry.setAttribute('aria-current', 'true')
@@ -142,7 +201,7 @@ export function createAgentView(read, renderChild, providers, onOpen) {
     return { row, update(group) {
       items = group.agents
       key = 'agents:' + group.id
-      const next = JSON.stringify(items.map(item => [item.id, item.status, nameOf(item)]))
+      const next = JSON.stringify(items.map(item => [item.id, item.status, item.provider, nameOf(item)]))
       if (signature !== next) { signature = next; draw() }
     } }
   }

@@ -732,8 +732,8 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK([defaults boolForKey:LastPanelOpen] && PetShouldRestorePanelOnLaunch());
     CHECK(HomeWindow == panel && panel.contentView == work && [script(work,@"field.value") isEqual:@"本机草稿"]);
     CHECK([script(work,@"document.getElementById('companion').click();true") boolValue]);
-    CHECK(waitUntil(^BOOL {return panel.contentView == home;}, 2));
-    CHECK(![defaults boolForKey:LastPageIsWork] && !home.loading);
+    CHECK(waitUntil(^BOOL {return panel.contentView == home && !home.loading && [home.URL isEqual:PageURL(port,@CHONKYFISH_ROUTE_CHAT_PAGE)];}, 5));
+    CHECK(![defaults boolForKey:LastPageIsWork]);
     CHECK([request(work,@{@"type":@"chooseProject"})[@"ok"] isEqual:@NO]);
     CHECK([script(home,@"typeof window.initialWorkSelection==='undefined'") boolValue]);
     PetOpenPlugins();

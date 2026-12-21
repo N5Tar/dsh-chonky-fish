@@ -105,7 +105,7 @@ export function withWindowsTools(runner, enabled, broker, quick) {
   runner.run = async options => {
     const allowed = () => enabled(workAutomation) && enabled(workBrowser) &&
       enabled(windowsCodexPlugin) && options.canApprove()
-    const quickBrowser = options.quickBrowser ?? (broker && quick?.requested && !options.wake && options.canApprove?.()
+    const quickBrowser = options.quickBrowser ?? (broker && quick?.requested && options.canApprove?.()
       ? browserDecisions(options, quick) : undefined)
     const turn = quickBrowser ? { ...options, quickBrowser } : options
     const browserTool = broker && options.provider === 'codex' && allowed()

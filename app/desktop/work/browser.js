@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { parallelInstructions, runBrowserTasks } from './browser-scheduler.js'
 import { browserViewport } from './algorithms/browser.js'
+import { actionSteps, hasSemanticTarget } from './algorithms/jev-policy.js'
 
 const { files, work } = DESKTOP
 const limits = work.browserControl
@@ -58,9 +59,11 @@ export function browserBroker(write, onCancel) {
   return { request, receive }
 }
 
-function normalize(command) {
+function normalize(command, allowBatchedAct = false) {
+  const batchedAct = allowBatchedAct && command?.operation === 'act' && !command.action &&
+    Array.isArray(command.steps) && command.steps.length > 0
   if (!operations.has(command?.operation) ||
-    (command.operation === 'act' && !actions.has(command.action)) ||
+    (command.operation === 'act' && !batchedAct && !actions.has(command.action)) ||
     (command.tabId != null && typeof command.tabId !== 'string')) throw new Error('Invalid browser command')
   if (command.operation === 'resize') command.viewport = browserViewport(command, limits)
   if (command.operation === 'act' && command.action === 'upload' && (!Array.isArray(command.paths) ||
@@ -130,8 +133,24 @@ export function browserDispatcher(broker, scope, signal, quickBrowser) {
     return result
   }
   function validate(input) {
-    if (input.research && !quickBrowser) throw Error('Local research unavailable. Use ordinary browser actions.')
-    normalize({...input})
+    if (input?.research !== undefined) throw Error('Unsupported browser parameter: research')
+    if (input?.steps !== undefined) {
+      if (!['act', 'open'].includes(input.operation)) throw Error('steps is only supported on act or open')
+      if (!Array.isArray(input.steps) || !input.steps.length) throw Error('Expected 1 or more interaction steps')
+    }
+    const hasSteps = Array.isArray(input?.steps) && input.steps.length > 0
+    const semanticTarget = !hasSteps && hasSemanticTarget(input)
+    const semanticAct = (input?.operation === 'act' && (hasSteps || semanticTarget)) ||
+      (input?.operation === 'open' && hasSteps)
+    if (semanticAct && !quickBrowser) {
+      throw Error('Local quick decision unavailable. Use ordinary browser actions with locator.')
+    }
+    if (hasSteps) actionSteps(input.steps)
+    else if (semanticTarget) {
+      const { operation, tabId, ...rest } = input
+      actionSteps([rest])
+    }
+    normalize({ ...input }, true)
   }
   return async (input, caller, onStart) => {
     const active = caller ? AbortSignal.any([signal, caller]) : signal
@@ -146,7 +165,7 @@ export function browserDispatcher(broker, scope, signal, quickBrowser) {
     let announced=false
     const started=()=>{ if (!announced) { announced=true; onStart?.() } }
     function submit(raw, mark) {
-      const { dock, localSearch, localControls, localTarget, localDesktop, parallelTask, retire, poll, research, ...command } = raw
+      const { dock, localSearch, localControls, localTarget, localDesktop, parallelTask, retire, poll, research, steps, ...command } = raw
       validate(raw)
       const independent=pool && !mark && command.operation==='open' && command.url && !command.tabId &&
         command.reuseExistingTab===undefined && selected.size>1
@@ -182,7 +201,7 @@ export function browserDispatcher(broker, scope, signal, quickBrowser) {
       const execute=lane=>{
         mark?.()
         return withTab(lane,!!mark || !!independent,step=>quickBrowser ?
-          quickBrowser.run(normalize(command),step,active,started,research) : step(command))
+          quickBrowser.run(normalize(steps ? { ...command, steps } : command, true),step,active,started,steps) : step(command))
       }
       if (pool && (fresh || command.tabId || command.operation==='open'))
         return pool.schedule(command.tabId || Symbol(),active,execute,stats)

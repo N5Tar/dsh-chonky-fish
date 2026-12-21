@@ -99,7 +99,7 @@ export function createWorkSettings(workspace, beforeOpen) {
     const path = element('span', tree.path, 'tree-path')
     details.append(branch, path)
     const state = element('div', '', 'tree-state')
-    const tone = tree.canClean ? 'is-ok' : tree.status === 'dirty' ? 'is-warn' : ''
+    const tone = tree.status === 'dirty' || tree.status === 'unavailable' ? 'is-warn' : tree.canClean ? 'is-ok' : ''
     state.append(element('span', labels[tree.status] || '不可清理', 'cf-pill ' + tone),
       element('small', tree.threadCount ? tree.threadCount + ' 个会话' : '无关联会话'))
     const button = element('button', '清理', 'cf-btn is-ghost is-sm')

@@ -17,6 +17,7 @@ import { activityRows, liveStepLabel, workingTime } from '../algorithms/activity
 import { resolveTimelineMinimapCurrentIndex, isTimelineMinimapTurnVisible,
   resolveTimelineMinimapIndexFromPointer, resolveTimelineMinimapHitStrip } from '../algorithms/timeline-minimap.ts'
 import { isWebTab, nextTerminalNumber, tabRange, moveTabs, groupSorting, afterClosing, scrollStep, wheelDistance } from '../algorithms/inspector-tabs.js'
+import { inspectorFocusWidth, resolveWorkZone, stepInspectorSpring } from '../algorithms/inspector.js'
 import { extractIssueHeadings, summarizeIssueNote } from '../algorithms/issue-digest.js'
 import { foldTurns } from '../algorithms/turn-fold.js'
 
@@ -162,12 +163,14 @@ test('项目缩写稳定，运行时长与最近活动时间分开显示', () =>
   assert.equal(sidebarTime(null, true, Date.parse(time)), '')
 })
 
-test('跨项目会话列表保留待审批和已完成项，运行按开始时间、收尾按标记时间排序，支持项目范围和组合搜索', () => {
+test('跨项目会话列表按待处理、运行中、最近会话、已收尾排序，支持项目范围和组合搜索', () => {
   const early = '2026-12-14T01:00:00Z', late = '2026-12-14T02:00:00Z'
   const draft = { ...thread('d'), isDraft: true }
   const view = { drafts: [draft], state: { projects: [project, secondProject], deviceName: 'My Mac', threads: [
     draft, { ...thread('done'), status: 'completed', title: '整理 CLI 报告', branch: 'fix/sidebar' },
     { ...thread('ask'), projectId: 'q', status: 'waiting' },
+    { ...thread('unread'), status: 'completed', unread: 1 },
+    { ...thread('fail'), status: 'failed' },
     { ...thread('r1'), status: 'running', startedAt: early, updatedAt: late },
     { ...thread('r2'), status: 'starting', startedAt: late, updatedAt: early },
     { ...thread('s1'), status: 'completed', settledAt: early, updatedAt: late },
@@ -175,9 +178,11 @@ test('跨项目会话列表保留待审批和已完成项，运行按开始时�
   ] } }
   const ids = list => list.map(row => row.item.id)
   const all = sidebarSections(view, new Set(), '')
+  assert.deepEqual(Object.keys(all), ['drafts', 'attention', 'running', 'active', 'settled'])
   assert.deepEqual(ids(all.drafts), ['d'])
-  assert.deepEqual(ids(all.active), ['done', 'ask'])
+  assert.deepEqual(ids(all.attention), ['ask', 'unread', 'fail'])
   assert.deepEqual(ids(all.running), ['r2', 'r1'])
+  assert.deepEqual(ids(all.active), ['done'])
   assert.deepEqual(ids(all.settled), ['s2', 's1'])
   const search = scope => sidebarSections(view, new Set(scope), '"ＣＬＩ 报告" SIDEBAR mac').active
   assert.deepEqual(ids(search(['p'])), ['done'])
@@ -920,6 +925,25 @@ test('实时计时向下取整，插话后保留整轮起点，只有本轮最�
   messages[4].status = 'completed'
   assert.deepEqual(liveStepLabel(activityRows(messages, thread).at(-1).live), { action: '正在读取', subject: 'file.txt' })
   assert.equal(activityRows(messages, { ...thread, status: 'completed' }).some(row => row.role === 'working' || row.live), false)
+
+  // 运行中的子智能体即使之后有进度播报或已完成工具步骤，底部仍展示等待状态。
+  const withAssistant = [
+    { role: 'user', turnId: 't' },
+    { role: 'agent', id: 'ag1', turnId: 't', title: 'Frontend Coder', status: 'running' },
+    { role: 'assistant', id: 'as1', turnId: 't', text: '现已派发修复，完成后审查。' },
+  ]
+  const waitingAfterReply = activityRows(withAssistant, thread)
+  assert.deepEqual(waitingAfterReply.at(-1), { role: 'thinking', id: 'thinking/t', text: '正在等待 1 个子智能体' })
+  const withCompletedStep = [
+    { role: 'user', turnId: 't' },
+    { role: 'agent', id: 'ag1', turnId: 't', title: 'Frontend Coder', status: 'running' },
+    { role: 'agent', id: 'ag2', turnId: 't', title: 'Backend Coder', status: 'running' },
+    { role: 'step', id: 'st1', kind: 'tool', summary: 'Run update_steps', turnId: 't', status: 'completed' },
+  ]
+  const waitingAfterStep = activityRows(withCompletedStep, thread)
+  assert.deepEqual(waitingAfterStep.at(-1), { role: 'thinking', id: 'thinking/t', text: '正在等待 2 个子智能体' })
+  withAssistant[1].status = 'completed'
+  assert.equal(activityRows(withAssistant, thread).some(row => row.role === 'thinking'), false)
 })
 
 test('索引按可见轮次高亮，长回答沿用提问位置，窄边栏不会挡住正文', () => {
@@ -984,4 +1008,71 @@ test('议题摘要卡片提取可读标题与要点，章节速览跳过代码�
     { index: 0, level: 3, title: '一、核心实测对比 (636 轮)' },
     { index: 1, level: 2, title: '二、失败与翻盘' },
   ])
+})
+
+test('子智能体仅合并紧邻派发，后续经过步骤或回复后新启动或复用独立展示在新位置', () => {
+  const messages = [
+    { role: 'user', id: 'u1', turnId: 't1', text: '分阶段执行' },
+    { role: 'agent', id: 'a1', turnId: 't1', provider: 'agy', title: 'Ops Config Coder', status: 'completed' },
+    { role: 'agent', id: 'a2', turnId: 't1', provider: 'agy', title: 'WebUI Coder', status: 'completed' },
+    { role: 'assistant', id: 'as1', turnId: 't1', provider: 'agy', text: '已并行启动第一阶段开发' },
+    { role: 'step', id: 's1', turnId: 't1', provider: 'agy', kind: 'reasoning', title: '分析', status: 'completed' },
+    { role: 'step', id: 's2', turnId: 't1', provider: 'agy', kind: 'tool', title: '调用工具', status: 'completed' },
+    { role: 'assistant', id: 'as2', turnId: 't1', provider: 'agy', text: '现已启动后端重构。' },
+    { role: 'agent', id: 'a3', turnId: 't1', provider: 'agy', title: 'Gateway Coder', status: 'running' },
+  ]
+  const rows = activityRows(messages, { turnId: 't1', status: 'running', startedAt: new Date().toISOString() })
+  const agentGroups = rows.filter(row => row.role === 'agents')
+  assert.equal(agentGroups.length, 2)
+  assert.deepEqual(agentGroups[0].agents.map(a => a.id), ['a1', 'a2'])
+  assert.deepEqual(agentGroups[1].agents.map(a => a.id), ['a3'])
+  assert.equal(rows.indexOf(agentGroups[0]) < rows.findIndex(r => r.id === 'as1'), true)
+  assert.equal(rows.indexOf(agentGroups[1]) > rows.findIndex(r => r.id === 'as2'), true)
+  assert.deepEqual(rows.at(-1), { role: 'thinking', id: 'thinking/t1', text: '正在等待 1 个子智能体' })
+})
+
+test('右侧边栏焦点自适应宽度算法计算精确，弹簧临界阻尼平滑收敛无过冲且支持中途折返', () => {
+  assert.equal(inspectorFocusWidth('thread', 1000), 300)
+  assert.equal(inspectorFocusWidth('inspector', 1000), 650)
+  assert.equal(inspectorFocusWidth(null, 1000), 470)
+
+  // Critically damped spring progresses monotonically without overshoot.
+  let state = { value: 300, velocity: 0, target: 650, done: false }
+  const samples = []
+  for (let i = 0; i < 60 && !state.done; i++) {
+    state = { ...state, ...stepInspectorSpring({ ...state, dt: 1 / 60 }) }
+    samples.push(state.value)
+    assert.ok(state.value <= 650, 'should not overshoot target')
+  }
+  assert.equal(state.done, true)
+  assert.equal(state.value, 650)
+  assert.ok(samples.length > 8 && samples.length < 55, 'expected smooth multi-frame transition')
+  assert.ok(samples[0] > 300 && samples[0] < 360, 'should not snap instantaneously')
+
+  // Mid-flight interruption inherits velocity and smoothly reverses.
+  const mid = stepInspectorSpring({ value: 420, velocity: 1200, target: 300, dt: 1 / 60 })
+  assert.equal(mid.done, false)
+  assert.ok(mid.velocity < 1200)
+
+  const node = (within = new Set(), match = '') => ({
+    contains: target => target === node || within.has(target),
+    closest: sel => (match && sel.split(',').some(part => part.trim() === match)) ? {} : null,
+  })
+  const grip = node(), panel = node(), threadArea = node(), inspectButtons = node()
+  const linkInThread = node(new Set(), 'a[href]')
+  const draftInThread = node()
+  const modalNode = node(new Set(), 'dialog')
+  const threadCtx = {
+    panel: { contains: t => t === panel },
+    threadArea: { contains: t => t === threadArea || t === linkInThread || t === draftInThread },
+    issuePage: { contains: () => false },
+    grip: { contains: t => t === grip },
+    inspectButtons: { contains: t => t === inspectButtons },
+  }
+  assert.equal(resolveWorkZone(draftInThread, threadCtx), 'thread')
+  assert.equal(resolveWorkZone(linkInThread, threadCtx), 'inspector')
+  assert.equal(resolveWorkZone(panel, threadCtx), 'inspector')
+  assert.equal(resolveWorkZone(inspectButtons, threadCtx), 'inspector')
+  assert.equal(resolveWorkZone(grip, threadCtx), null)
+  assert.equal(resolveWorkZone(modalNode, threadCtx), null)
 })

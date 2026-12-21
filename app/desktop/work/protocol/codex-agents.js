@@ -7,8 +7,9 @@ import { publicChildItem } from './codex-steps.js'
 
 const limits = DESKTOP.work
 const list = value => Array.isArray(value) ? value : []
+let nextInvocation = 0
 const create = id => ({
-  id, status: 'running', messages: new Map(), streams: new Map(), completed: new Set(),
+  id, invocation: id + '#' + (++nextInvocation), status: 'running', messages: new Map(), streams: new Map(), completed: new Set(),
 })
 
 function terminal(status) {
@@ -28,7 +29,7 @@ export function codexAgents(rpc, root, rootTurn) {
     if (!message && run.sentStatus === run.status && run.sentName === name) return
     run.sentName = name
     run.sentStatus = run.status
-    rpc.emit({ type: 'agent', agentId: run.id, nativeTurnId: rootTurn, name, status: run.status,
+    rpc.emit({ type: 'agent', agentId: run.id, invocationId: run.invocation, nativeTurnId: rootTurn, name, status: run.status,
       ...(message && { message }) })
   }
 

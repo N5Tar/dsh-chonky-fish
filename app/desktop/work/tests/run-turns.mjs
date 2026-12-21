@@ -1441,6 +1441,54 @@ test('父会话只推送子会话链接，正文分开保存、去重、重连�
   assert.equal((await read(first.id)).ok, false)
 })
 
+test('agy 子智能体保存原生会话 ID，运行中即可按需回源读取步骤并保留初始任务提示，v29 升级兼容', async t => {
+  const { request, handle, thread, create, draft, calls, runner, close, open, directory } = fixture(t)
+  const threadId = create(undefined, 'agy')
+  let remoteQueries = 0
+  runner.agentThreads = async options => {
+    remoteQueries++
+    assert.equal(options.provider, 'agy')
+    assert.equal(options.childSessionId, '9821bf5d-6a30-47f4-a922-534b7472ab80')
+    assert.equal(options.turnStatus, 'running')
+    return [{
+      id: options.childId,
+      name: options.name,
+      status: 'running',
+      messages: [
+        { role: 'step', kind: 'read', title: '读取文件', summary: 'AGENTS.md', text: '', status: 'completed' },
+        { role: 'step', kind: 'command', title: '执行命令', summary: 'cargo test', text: 'running...', status: 'running' },
+      ],
+    }]
+  }
+  request('startTurn', draft(threadId, '按方案开发'))
+  await setImmediate()
+  calls[0].onEvent({
+    type: 'agent', agentId: 'agy-child-1', nativeSessionId: '9821bf5d-6a30-47f4-a922-534b7472ab80',
+    name: 'Backend Coder', status: 'completed',
+    message: { id: 'task', role: 'user', text: '实现存储层' },
+  })
+  const [agentMsg] = thread(threadId).messages.filter(m => m.role === 'agent')
+  const live = await handle({ type: 'agentThread', threadId, messageId: agentMsg.id })
+  assert.equal(live.ok, true)
+  assert.equal(remoteQueries, 1)
+  assert.equal(live.agents[0].status, 'running')
+  assert.deepEqual(live.agents[0].messages.map(m => [m.role, m.summary || m.text]), [
+    ['user', '实现存储层'],
+    ['step', 'AGENTS.md'],
+    ['step', 'cargo test'],
+  ])
+  calls[0].finish()
+  await setImmediate()
+  await close()
+  const db = new DatabaseSync(join(directory, DESKTOP.files.workDirectory, DESKTOP.files.workStore))
+  db.exec('ALTER TABLE agentThread DROP COLUMN nativeSessionId; PRAGMA user_version=29')
+  db.close()
+  open()
+  const afterUpgrade = await handle({ type: 'agentThread', threadId, messageId: agentMsg.id })
+  assert.equal(afterUpgrade.ok, true)
+  assert.equal(afterUpgrade.agents[0].messages[0].text, '实现存储层')
+})
+
 test('实时步骤更新同一行，结束后按线程读取长输出，重启保留结果且不把输出交给另一个 CLI', async t => {
   const { request, thread, create, draft, calls, close, open } = fixture(t)
   const threadId = create()
@@ -2433,4 +2481,67 @@ test('电脑操作在完成时更新原步骤，v25 升级、重新打开及翻�
   assert.equal(rows[0].appId,'com.apple.finder')
   assert.equal(rows[0].title,'Finder')
   assert.deepEqual(request('history',{ threadId, before:'latest' }).messages.find(m=>m.id===id),rows[0])
+})
+
+test('agy 复用子智能体跨轮次继承角色名并保持运行状态', async t => {
+  const childSession = 'ad65c230-198d-4b08-88d0-e89f565823d5'
+  const { request, create, calls, draft, thread, runner } = fixture(t)
+  runner.background = () => true
+  const threadId = create(undefined, 'agy')
+  request('startTurn', draft(threadId))
+  await setImmediate()
+  calls[0].onEvent({
+    type: 'agent', agentId: 'a-first', name: 'Frontend Header Coder',
+    nativeSessionId: childSession, status: 'running',
+    message: { id: 'task', role: 'user', text: 'First task' },
+  })
+  const first = thread(threadId).messages.filter(m => m.role === 'agent').at(-1)
+  assert.equal(first.title, 'Frontend Header Coder')
+  assert.equal(first.status, 'running')
+  calls[0].onEvent({ type: 'agent', agentId: 'a-first', name: 'Frontend Header Coder', nativeSessionId: childSession, status: 'completed' })
+  assert.equal(thread(threadId).messages.find(m => m.id === first.id).status, 'completed')
+  calls[0].finish()
+  await setImmediate()
+
+  // Second turn reuses the same subagent via send_message (no Role provided in rawInput).
+  request('startTurn', draft(threadId, '继续修抽屉问题'))
+  await setImmediate()
+  calls[1].onEvent({
+    type: 'agent', agentId: 'a-reuse', name: '子智能体',
+    nativeSessionId: childSession, status: 'running',
+    message: { id: 'task', role: 'user', text: 'Fix inline drawer' },
+  })
+  const reused = thread(threadId).messages.filter(m => m.role === 'agent').at(-1)
+  assert.equal(reused.title, 'Frontend Header Coder')
+  assert.equal(reused.status, 'running')
+  // If the parent turn returns while the subagent is still running, background retains it with the inherited label.
+  calls[1].finish()
+  await setImmediate()
+  assert.equal(thread(threadId).status, 'background')
+  assert.equal(thread(threadId).background.length, 1)
+  assert.equal(thread(threadId).background[0].kind, 'subagent')
+  assert.equal(thread(threadId).background[0].label, 'Frontend Header Coder')
+  assert.equal(thread(threadId).backgroundWaiting, true)
+  calls[1].onEvent({ type: 'agent', agentId: 'a-reuse', name: '子智能体', nativeSessionId: childSession, status: 'completed' })
+  await setImmediate()
+  assert.equal(thread(threadId).messages.find(m => m.id === reused.id).status, 'completed')
+})
+
+test('同轮复用同一子智能体携带新 invocationId 时在最新步骤位置生成新卡片行', async t => {
+  const { request, create, calls, draft, thread } = fixture(t)
+  const threadId = create()
+  request('startTurn', draft(threadId, '分步委派'))
+  await setImmediate()
+  calls[0].onEvent({ type: 'agent', agentId: 'codex-child-1', invocationId: 'codex-child-1#1', name: 'Worker', status: 'running' })
+  calls[0].onEvent({ type: 'agent', agentId: 'codex-child-1', invocationId: 'codex-child-1#1', name: 'Worker', status: 'completed' })
+  calls[0].onEvent({ type: 'delta', id: 'reply-1', text: '第一阶段完成' })
+  calls[0].onEvent({ type: 'agent', agentId: 'codex-child-1', invocationId: 'codex-child-1#2', name: 'Worker', status: 'running' })
+  const roles = thread(threadId).messages.map(m => [m.role, m.status, m.text || m.title])
+  assert.deepEqual(roles, [
+    ['user', '', '分步委派'],
+    ['agent', 'completed', 'Worker'],
+    ['assistant', 'start', '第一阶段完成'],
+    ['agent', 'running', 'Worker'],
+  ])
+  calls[0].finish()
 })

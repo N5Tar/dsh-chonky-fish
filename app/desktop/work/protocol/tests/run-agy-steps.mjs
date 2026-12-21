@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { DESKTOP } from '../../../../../core/contracts/spec.js'
 import { stepContent } from '../../algorithms/step.js'
+import { PassThrough } from 'node:stream'
+import { readAgyAgentHistory } from '../agy-history.js'
+import { agyAgents } from '../agy-agents.js'
+import { Connection } from '../rpc.js'
 import { agy } from '../agy.js'
 
 // Feed ACP updates through the adapter. No subprocess, account or file access.
@@ -98,7 +105,9 @@ test('agy routes only native child text from a bound session and preserves paren
     { sessionId: 'child', sessionUpdate: 'agent_message', messageId: 'm', content: [text('final').content] },
     chunk('local', 'parent'),
   )
-  assert.deepEqual(events.at(-1), { type: 'delta', id: 1, text: 'parent' })
+  assert.deepEqual(events.filter(e => e.type === 'delta').at(-1), { type: 'delta', id: 1, text: 'parent' })
+  assert.equal(events.at(-1).type, 'agent')
+  assert.equal(events.at(-1).status, 'completed')
   const messages = events.flatMap(e => e.message ?? [])
   assert.deepEqual(messages.map(m => m.text), ['check API_KEY=•••', 'early', 'early later', 'final'])
   assert.equal(messages[0].role, 'user')
@@ -212,4 +221,276 @@ test('ACP bounds large output and preserves the final error and zero-valued metr
   assert(displayed.detail.endsWith('last'))
   assert.equal(final.exitCode, 0)
   assert.equal(final.durationMs, 0)
+})
+
+test('agy extracts camelCase conversationId from invoke_subagent content, emits initial prompt and child steps', async () => {
+  const childUuid = '9821bf5d-6a30-47f4-a922-534b7472ab80'
+  const { events } = await play(
+    start({
+      toolCallId: 'sub-1', name: 'invoke_subagent', title: 'Run invoke_subagent', kind: 'other',
+      rawInput: { Role: 'Backend Coder', Prompt: 'Implement storage layer' },
+    }),
+    end({
+      toolCallId: 'sub-1',
+      content: [text('Created the following subagent:\n{\n  "conversationId": "' + childUuid + '",\n  "logAbsoluteUri": "file:///private"\n}')],
+    }),
+    {
+      sessionId: childUuid, sessionUpdate: 'tool_call', toolCallId: 'c-step-1',
+      name: 'read_file', kind: 'read', title: 'Read', status: 'completed',
+      rawInput: { AbsolutePath: '/project/src/lib.rs' },
+    },
+  )
+  const bound = events.filter(e => e.type === 'agent' && e.nativeSessionId === childUuid)
+  assert.ok(bound.length >= 2)
+  assert.equal(bound[0].name, 'Backend Coder')
+  const messages = events.flatMap(e => e.message ?? [])
+  assert.equal(messages[0].role, 'user')
+  assert.equal(messages[0].text, 'Implement storage layer')
+  assert.equal(messages[1].role, 'step')
+  assert.equal(messages[1].kind, 'read')
+  assert.equal(messages[1].summary, 'src/lib.rs')
+  assert(!JSON.stringify(events).includes('logAbsoluteUri'))
+})
+
+test('readAgyAgentHistory replays child steps and messages via ACP session/load and enforces cwd/session isolation', async () => {
+  const childId = '9821bf5d-6a30-47f4-a922-534b7472ab80'
+  const runHistory = async (updates, loadResult = { cwd: process.cwd() }, opts = {}) => {
+    const child = { stdin: new PassThrough(), stdout: new PassThrough(), on() {}, removeListener() {} }
+    const send = obj => child.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\n')
+    const denied = []
+    let buf = ''
+    child.stdin.on('data', chunk => {
+      buf += chunk
+      for (const line of buf.split('\n')) {
+        if (!line.trim()) continue
+        const msg = JSON.parse(line)
+        if (msg.method === 'initialize') {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } })
+        } else if (msg.method === 'session/load') {
+          for (const u of updates) send(u)
+          send({ id: msg.id, result: loadResult })
+        } else if (msg.error) {
+          denied.push(msg)
+        }
+      }
+      buf = ''
+    })
+    const result = await new Connection({
+      child, provider: 'agy', cwd: process.cwd(),
+      childSessionId: childId, childId: 'opaque', name: 'Backend Coder',
+      status: 'completed', turnStatus: 'running', ...opts,
+    }).run(readAgyAgentHistory)
+    return { result, denied }
+  }
+
+  const { result, denied } = await runHistory([
+    { method: 'session/request_permission', id: 99, params: {} },
+    { method: 'session/update', params: { sessionId: 'other-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'leak' } } } },
+    { method: 'session/update', params: { sessionId: childId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'private thought' } } } },
+    { method: 'session/update', params: { sessionId: childId, update: { sessionUpdate: 'tool_call', toolCallId: 't1', name: 'read_file', kind: 'read', title: 'Read', status: 'in_progress', rawInput: { AbsolutePath: process.cwd() + '/README.md' } } } },
+    { method: 'session/update', params: { sessionId: childId, update: { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', rawOutput: { stdout: 'ok' } } } },
+    { method: 'session/update', params: { sessionId: childId, update: { sessionUpdate: 'tool_call', toolCallId: 't2', name: 'run_command', kind: 'execute', title: 'Run', status: 'in_progress', rawInput: { CommandLine: 'cargo test' } } } },
+  ])
+  assert.equal(denied.length, 1)
+  assert.equal(denied[0].id, 99)
+  assert.equal(result.agents.length, 1)
+  const agent = result.agents[0]
+  assert.equal(agent.status, 'running')
+  assert.equal(agent.messages.length, 2)
+  assert.equal(agent.messages[0].role, 'step')
+  assert.equal(agent.messages[0].summary, 'README.md')
+  assert.equal(agent.messages[0].status, 'completed')
+  assert.equal(agent.messages[1].summary, 'cargo test')
+  assert.equal(agent.messages[1].status, 'running')
+  assert(!JSON.stringify(result).includes('private thought'))
+  assert(!JSON.stringify(result).includes('leak'))
+
+  // Mismatched cwd must discard the session.
+  const wrongCwd = await runHistory([
+    { method: 'session/update', params: { sessionId: childId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'secret' } } } },
+  ], { cwd: '/' })
+  assert.deepEqual(wrongCwd.result.agents, [])
+
+  // Completed child whose last item is a step (e.g. send_message) stays completed even while parent turn runs.
+  const completedStepTail = await runHistory([
+    { method: 'session/update', params: { sessionId: childId, update: { sessionUpdate: 'tool_call', toolCallId: 's1', name: 'send_message', kind: 'other', title: 'Run send_message', status: 'completed' } } },
+  ], { cwd: process.cwd() }, { status: 'completed', turnStatus: 'running' })
+  assert.equal(completedStepTail.result.agents[0].status, 'completed')
+
+  // Terminated parent turn never reports a leftover in-progress tool as running.
+  const abortedTurn = await runHistory([
+    { method: 'session/update', params: { sessionId: childId, update: { sessionUpdate: 'tool_call', toolCallId: 's2', name: 'run_command', kind: 'execute', title: 'Run', status: 'in_progress', rawInput: { CommandLine: 'npm test' } } } },
+  ], { cwd: process.cwd() }, { status: 'cancelled', turnStatus: 'cancelled' })
+  assert.equal(abortedTurn.result.agents[0].status, 'cancelled')
+})
+
+test('agy tails parent transcript.jsonl to bind invoke_subagent conversationId, keeps running until reply, and promotes send_message reuse', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-agy-transcript-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const parentUuid = 'ea6671cd-b035-4ae9-b928-2693996708a8'
+  const childUuid = 'ad65c230-198d-4b08-88d0-e89f565823d5'
+  const logsDir = join(dir, 'brain', parentUuid, '.system_generated', 'logs')
+  mkdirSync(logsDir, { recursive: true })
+  const transcript = join(logsDir, 'transcript.jsonl')
+  writeFileSync(transcript, JSON.stringify({ type: 'GENERIC', content: 'old step before turn' }) + '\n')
+
+  const events = []
+  const rpc = {
+    identity: { sessionId: parentUuid },
+    options: { provider: 'agy', cwd: '/project', runtime: { env: { ANTIGRAVITY_DATA_DIR: dir } } },
+    emit: event => events.push(event),
+  }
+  const agents = agyAgents(rpc)
+  const invokeTool = { name: 'invoke_subagent', kind: 'other', title: 'Run invoke_subagent' }
+  const invokeEvent = {
+    sessionUpdate: 'tool_call', toolCallId: 'sub-launch', name: 'invoke_subagent', kind: 'other',
+    title: 'Run invoke_subagent', status: 'completed',
+    rawInput: { Role: 'Frontend Header Coder', Prompt: 'Redesign workspace header' },
+  }
+  assert.equal(agents.observe(invokeTool, invokeEvent, 'completed'), true)
+  // Even after invoke_subagent tool finishes, child stays running and flushes its initial prompt.
+  assert.equal(events[0].status, 'running')
+  assert.equal(events[0].name, 'Frontend Header Coder')
+  assert.equal(events[1].message.role, 'user')
+  assert.equal(events[1].message.text, 'Redesign workspace header')
+
+  // Simulate agy appending Created the following subagent to parent transcript.jsonl.
+  appendFileSync(transcript, JSON.stringify({
+    type: 'GENERIC',
+    content: 'Created the following subagent:\n{\n  "conversationId": "' + childUuid + '"\n}',
+  }) + '\n')
+  await new Promise(resolve => setTimeout(resolve, 350))
+  const bound = events.find(e => e.nativeSessionId === childUuid)
+  assert.ok(bound, 'child conversationId should be bound from parent transcript.jsonl')
+  assert.equal(bound.status, 'running')
+
+  // Simulate subagent finishing and sending SYSTEM_MESSAGE back to parent.
+  appendFileSync(transcript, JSON.stringify({
+    type: 'SYSTEM_MESSAGE', source: 'SYSTEM',
+    content: '[Message] timestamp=2026-12-21T09:00:00Z sender=' + childUuid + ' content=Done!',
+  }) + '\n')
+  await new Promise(resolve => setTimeout(resolve, 1300))
+  assert.equal(events.at(-1).nativeSessionId, childUuid)
+  assert.equal(events.at(-1).status, 'completed')
+
+  // Now parent reuses the existing subagent via send_message.
+  const reuseTool = { name: 'send_message', kind: 'other', title: 'Run send_message' }
+  const reuseEvent = {
+    sessionUpdate: 'tool_call', toolCallId: 'sub-reuse', name: 'send_message', kind: 'other',
+    title: 'Run send_message', status: 'completed',
+    rawInput: { Recipient: childUuid, Message: 'Fix inline drawer bug' },
+  }
+  const beforeReuse = events.length
+  assert.equal(agents.observe(reuseTool, reuseEvent, 'completed'), true)
+  const reuseEvents = events.slice(beforeReuse)
+  assert.equal(reuseEvents[0].nativeSessionId, childUuid)
+  assert.equal(reuseEvents[0].name, 'Frontend Header Coder')
+  assert.equal(reuseEvents[0].status, 'running')
+  assert.equal(reuseEvents[1].message.role, 'user')
+  assert.equal(reuseEvents[1].message.text, 'Fix inline drawer bug')
+
+  // Closing the turn marks any still-running subagents completed cleanly.
+  agents.close('completed')
+  assert.equal(events.at(-1).nativeSessionId, childUuid)
+  assert.equal(events.at(-1).status, 'completed')
+})
+
+test('agy transcript polling skips >512KB lines without stalling and evicts failed launches from unbound queue', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-agy-longline-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const parentUuid = '11111111-2222-4333-8444-555555555555'
+  const childUuid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+  const logsDir = join(dir, 'brain', parentUuid, '.system_generated', 'logs')
+  mkdirSync(logsDir, { recursive: true })
+  const transcript = join(logsDir, 'transcript.jsonl')
+  writeFileSync(transcript, '')
+
+  const events = []
+  const rpc = {
+    identity: { sessionId: parentUuid },
+    options: { provider: 'agy', cwd: '/project', runtime: { env: { ANTIGRAVITY_DATA_DIR: dir } } },
+    emit: event => events.push(event),
+  }
+  const agents = agyAgents(rpc)
+
+  // First launch starts then fails; it must not steal the next successful launch's conversationId.
+  const failedTool = { name: 'invoke_subagent', kind: 'other', title: 'Run invoke_subagent' }
+  agents.observe(failedTool, {
+    sessionUpdate: 'tool_call', toolCallId: 'sub-fail', name: 'invoke_subagent', kind: 'other',
+    title: 'Run invoke_subagent', status: 'in_progress',
+    rawInput: { Role: 'Failed Coder', Prompt: 'Will fail' },
+  }, 'running')
+  agents.observe(failedTool, {
+    sessionUpdate: 'tool_call_update', toolCallId: 'sub-fail', status: 'failed',
+  }, 'failed')
+
+  const okTool = { name: 'invoke_subagent', kind: 'other', title: 'Run invoke_subagent' }
+  agents.observe(okTool, {
+    sessionUpdate: 'tool_call', toolCallId: 'sub-ok', name: 'invoke_subagent', kind: 'other',
+    title: 'Run invoke_subagent', status: 'completed',
+    rawInput: { Role: 'Healthy Coder', Prompt: 'Do work' },
+  }, 'completed')
+
+  // Append a >512KB single JSONL line followed by the subagent creation and completion records.
+  appendFileSync(transcript, JSON.stringify({ type: 'TOOL', content: 'x'.repeat(600 * 1024) }) + '\n')
+  appendFileSync(transcript, JSON.stringify({
+    type: 'GENERIC',
+    content: 'Created the following subagent:\n{\n  "conversationId": "' + childUuid + '"\n}',
+  }) + '\n')
+  appendFileSync(transcript, JSON.stringify({
+    type: 'SYSTEM_MESSAGE', source: 'SYSTEM',
+    content: '[Message] timestamp=2026-12-21T09:00:00Z sender=' + childUuid + ' content=All done',
+  }) + '\n')
+
+  await new Promise(resolve => setTimeout(resolve, 350))
+  const bound = events.filter(e => e.nativeSessionId === childUuid)
+  assert.ok(bound.length >= 2, 'should skip >512KB line and bind + complete the healthy subagent')
+  assert.equal(bound[0].name, 'Healthy Coder')
+  assert.equal(bound.at(-1).status, 'completed')
+  assert.ok(!events.some(e => e.name === 'Failed Coder' && e.nativeSessionId === childUuid))
+  agents.close('completed')
+})
+
+test('agy preserves live subagents when handing off active background group at end_turn until group.dispose', async () => {
+  const childUuid = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff'
+  const group = { items: new Map([['agent:live', { id: 'live', kind: 'subagent' }]]) }
+  const events = []
+  let resolvePrompt
+  const rpc = {
+    identity: { sessionId: 'local' },
+    options: { provider: 'agy', text: 'delegate', cwd: '/project', background: group },
+    start: () => 1,
+    send: () => 2,
+    notify() {},
+    emit: e => events.push(e),
+    setup: async method => method === 'initialize'
+      ? { protocolVersion: 1, agentCapabilities: {} } : { sessionId: 'local' },
+    session: sessionId => { rpc.identity = { sessionId } },
+    next: (() => {
+      const queue = [
+        { method: 'session/update', params: { sessionId: 'local', update: start({
+          toolCallId: 'sub-bg', name: 'invoke_subagent', title: 'Run invoke_subagent', kind: 'other',
+          rawInput: { Role: 'Background Coder', Prompt: 'Long task' },
+        }) } },
+        { method: 'session/update', params: { sessionId: 'local', update: end({
+          toolCallId: 'sub-bg',
+          content: [text('Created the following subagent:\n{"conversationId":"' + childUuid + '"}')],
+        }) } },
+        { id: 1, result: { stopReason: 'end_turn' } },
+      ]
+      return async () => queue.shift() ?? await new Promise(r => { resolvePrompt = r })
+    })(),
+  }
+  const result = await agy(rpc)
+  assert.equal(result.status, 'completed')
+  assert.equal(typeof group.dispose, 'function')
+  assert.equal(typeof group.receive, 'function')
+  // Subagent must remain running after end_turn handoff, not prematurely closed to completed/failed.
+  const latestBeforeDispose = events.filter(e => e.type === 'agent' && e.nativeSessionId === childUuid).at(-1)
+  assert.equal(latestBeforeDispose.status, 'running')
+  // Background group disposal closes the handed-off subagent cleanly.
+  group.dispose()
+  const latestAfterDispose = events.filter(e => e.type === 'agent' && e.nativeSessionId === childUuid).at(-1)
+  assert.equal(latestAfterDispose.status, 'completed')
+  resolvePrompt?.()
 })

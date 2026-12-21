@@ -42,11 +42,11 @@ function timestamp({ item, section, time }, failed) {
   else if (item.backgroundWaiting && (!item.startedAt || item.backgroundHolding && item.status === 'running')) label = '等待中'
   else if (running) label = item.status === 'cancelling' ? '停止中' : '运行中'
   else if (waiting) label = item.approvals?.length > 1 ? item.approvals.length + ' 项待确认' : '待确认'
-  else if (section === 'active' && item.status === 'completed' && item.unread) {
+  else if ((section === 'attention' || section === 'active') && item.status === 'completed' && item.unread) {
     stamp.append(clone('sidebar-completed'))
     stamp.title = '已完成，未读'
     label = '完成'
-  } else if (section === 'active' && ['failed', 'unknown', 'cancelled'].includes(item.status)) label = statusLabel[item.status]
+  } else if ((section === 'attention' || section === 'active') && ['failed', 'unknown', 'cancelled'].includes(item.status)) label = statusLabel[item.status]
   if (label) {
     stamp.append(element('span', label))
     stamp.dataset.tone = failed ? 'failed' : running ? 'running' : item.status

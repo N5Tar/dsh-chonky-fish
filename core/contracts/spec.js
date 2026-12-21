@@ -270,7 +270,7 @@ export const DESKTOP = Object.freeze({
     preventIdleSleep: true,
   }),
   work: Object.freeze({
-    schema: 29,
+    schema: 30,
     issues: Object.freeze({ toolPageChars: 4000, maxNotes: 256, maxIssues: 512 }),
     scratch: Object.freeze({ words: 5, nameChars: 48, shortIdChars: 8 }),
     usage: Object.freeze({

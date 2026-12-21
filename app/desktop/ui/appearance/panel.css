@@ -28,11 +28,11 @@ html[data-fish] :is(.cf-sidebar, #inspector) { background: var(--cf-bg-sidebar);
 html[data-fish] :is(.bar, .issue-page-bar, .inspector-bar, #agentPane header, #review header, #desktop-access-notice.cf-toolbar) {
   background: var(--cf-bg-toolbar);
 }
-html[data-fish] :is(.dt-card, .cf-card, .issue-sheet, .home-card[data-view], #cf-content-host .cf-page-body) {
+html[data-fish] :is(.dt-card, .cf-card, .issue-sheet, .home-card[data-view], #cf-content-host .cf-page-body, .message.agent-group) {
   background: var(--cf-surface);
 }
 html[data-fish] :is(.cf-sidebar, #desktop-access-notice.cf-toolbar, .bar, .issue-page-bar, .inspector-bar, .dt-card,
-  .issue-sheet, .issue-thumbnail, .composer .cf-card, #cf-content-host .compose, #cf-content-host .cf-page-body, .home-card) {
+  .issue-sheet, .issue-thumbnail, .composer .cf-card, #cf-content-host .compose, #cf-content-host .cf-page-body, .home-card, .message.agent-group) {
   -webkit-backdrop-filter: var(--fish-frost); backdrop-filter: var(--fish-frost);
 }
 html[data-fish] :is(.composer .cf-card, #cf-content-host .compose) { background: var(--fish-composer); }

@@ -79,9 +79,10 @@ export function quickDecisions(home, allowed, {
     clearTimeout(standby)
     const current = worker
     worker = undefined
-    lifetime?.abort()
+    const prev = lifetime
     lifetime = undefined
     if (current) draining = current.close()
+    prev?.abort()
     await draining
   }
   function start(action) {

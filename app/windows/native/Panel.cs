@@ -24,7 +24,7 @@ internal sealed class Panel : Window
     private bool exiting;
     private bool trusted;
     private CoreWebView2 Browser => view.CoreWebView2;
-    private string DefaultView => host.Pages.ContainsKey("home") ? "home" : "plugins";
+    private string DefaultView => host.Pages.ContainsKey("chat") ? "chat" : host.Pages.ContainsKey("home") ? "home" : "plugins";
 
     public Panel(Companion host, Action work, Appearance? appearance)
     {
@@ -99,7 +99,7 @@ internal sealed class Panel : Window
         Open();
     }
 
-    public void ShowCompanion() => Open(view.Source == null ? DefaultView : null, true);
+    public void ShowCompanion() => Open(view.Source == null || (Is("home", Browser.Source) && host.Pages.ContainsKey("chat")) ? DefaultView : null, true);
 
     public void Open(string? target = null, bool companion = false)
     {

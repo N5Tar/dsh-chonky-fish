@@ -22,7 +22,9 @@ export function mountQuickDecision(pane, request) {
     fallback.hidden = !switching && !(state.fallback && backend === 'cpu')
     fallback.textContent = switching ? '当前操作结束后切换设备。' : 'GPU 启动失败，已切换到 CPU。'
     for (const b of modes) {
-      b.setAttribute('aria-pressed', String(b.dataset.mode === selected))
+      const active = b.dataset.mode === selected
+      b.setAttribute('aria-pressed', String(active))
+      b.classList.toggle('is-active', active)
       b.disabled = blocked || (b.dataset.mode === 'gpu' && !gpu)
       b.onclick = () => { if (selected !== b.dataset.mode) configure(b.dataset.mode) }
     }

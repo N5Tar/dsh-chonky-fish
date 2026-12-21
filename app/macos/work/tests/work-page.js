@@ -178,10 +178,10 @@
   key(document.body, '3')
   check(get('conversation').hidden && query('#changes .added'), 'full review')
   check(alignedHeader('#review') && get('changes').offsetHeight && get('return').offsetWidth, 'full review title or return control missing')
-  choose(0)
+  choose(1)
   remembered('p', 'b')
   check(get('review').hidden && draft.value === b.draft && get('send').disabled, 'offline draft')
-  choose(1)
+  choose(0)
   remembered('p', 'a')
   check(get('conversation').hidden, 'thread review state not restored')
   get('return').click()
@@ -955,7 +955,9 @@
     item.querySelector('.draft-mark') && Array.from(item.querySelectorAll('img'), img => img.alt).join() === 'Codex,agy',
     'inbox should show three real metadata lines and provider history')
   check(query('[data-section="running"] time').textContent === '7 分钟' &&
-    !query('[data-section="running"] .settle-thread'), 'running duration or unexpected settlement')
+    !query('[data-section="running"] .settle-thread') &&
+    (query('[data-section="running"]').compareDocumentPosition(item.parentElement) & Node.DOCUMENT_POSITION_FOLLOWING),
+    'running duration, unexpected settlement or ordering above idle threads')
   query('[data-group="running"]').click()
   check(!query('[data-section="running"]'), 'running collapse')
   query('[data-group="running"]').click()

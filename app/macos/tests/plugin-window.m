@@ -181,7 +181,7 @@ static int verifyQuick(PetHostProcess *host, BOOL readOnly) {
     REQUIRE([host isPluginActive:@CHONKYFISH_PLUGIN_PREFERENCES]);
     REQUIRE([host isPluginActive:@CHONKYFISH_PLUGIN_HOME] == readOnly);
     [NSUserDefaults.standardUserDefaults setObject:@"not-a-registered-view" forKey:LastCompanionPage];
-    REQUIRE([EntryPath(NO) isEqual:readOnly ? @CHONKYFISH_ROUTE_PAGE : @CHONKYFISH_ROUTE_CHAT_PAGE]);
+    REQUIRE([EntryPath(NO) isEqual:@CHONKYFISH_ROUTE_CHAT_PAGE]);
     REQUIRE([EntryPath(YES) isEqual:@CHONKYFISH_ROUTE_PLUGINS]);
     NSString *revision = [host valueForKey:@"catalog"][@"revision"];
     NSDictionary *tools = [host plugin:@"companion.tools" revision:revision];

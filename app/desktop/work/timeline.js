@@ -273,7 +273,7 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
         } else if (type === 'agent') {
           const child = recordAgent(event, account)
           if (child?.created) assistant = null
-          if (child) task.background?.observe(event, child.id)
+          if (child) task.background?.observe({ ...event, name: child.name || event.name }, child.id)
         } else if (type === 'step') {
           const prior = steps.get(event.id)
           let compaction

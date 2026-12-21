@@ -197,8 +197,26 @@
   q('#inspector [aria-label="后退"]').click()
   check(calls.at(-1).action==='back','browser command')
   if (innerWidth > 1040) {
+    // Adaptive focus width: interacting with conversation smoothly gives thread max width,
+    // interacting with inspector / native browser smoothly expands inspector to max width.
+    const settle = async (test, reason) => {
+      const until = performance.now() + 2000
+      while (!test()) {
+        if (performance.now() > until) throw new Error(reason + ' (width=' + panel.offsetWidth + ')')
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+    }
+    const available = panel.parentElement.clientWidth
+    const maxInspector = Math.max(300, available - 350)
+    await settle(() => panel.offsetWidth === maxInspector, 'initial browser open should expand inspector')
+    get('draft').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    check(panel.offsetWidth > 300, 'width change should animate smoothly instead of snapping immediately')
+    await settle(() => panel.offsetWidth === 300, 'conversation focus should shrink inspector to 300px')
+    window.workBrowserChanged({ tab: frame.tab, focused: true })
+    check(panel.offsetWidth < maxInspector, 'inspector expansion should animate smoothly instead of snapping immediately')
+    await settle(() => panel.offsetWidth === maxInspector, 'browser focus should expand inspector to max width')
     const grip = get('inspectorGrip')
-    for (let i = 0; i < 10; i++) grip.dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight' }))
+    for (let i = 0; i < 16; i++) grip.dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight' }))
     window.workBrowserChanged({tab:frame.tab,canGoForward:true,human:true,agent:'Codex',colorScheme:'dark'})
     await wait(() => q('.takeover')?.textContent === '交还控制', 'handoff controls')
     toolbars()

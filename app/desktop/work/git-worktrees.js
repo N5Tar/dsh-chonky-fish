@@ -2,7 +2,7 @@
 // renderer into a worktree without consulting the project's own registry.
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { lstat, mkdir, readFile, realpath, rmdir } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rm, rmdir, unlink } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep, parse, normalize } from 'node:path'
 import { promisify } from 'node:util'
 import { DESKTOP } from '../../../core/contracts/spec.js'
@@ -393,4 +393,51 @@ export async function removeWorktree(projectPath, path, beforeRemove) {
     await beforeRemove({ path, branch: latest.branch })
   }
   await git(projectPath, ['worktree', 'remove', '--', path], { error: '工作树未能安全移除，已保留目录。' })
+}
+
+// Clean up any managed Git worktree whose directory is missing, broken or
+// unreadable. Removes the residual managed path (without following symlinks)
+// if present, then removes only this worktree's Git registration.
+export async function removeUnavailableWorktree(projectPath, path, root, beforeRemove) {
+  if (!path || path === projectPath || resolve(path) === resolve(projectPath) || !managedPath(projectPath, path, root)) {
+    reject('不能删除项目目录或非托管目录。')
+  }
+  const common = await repository(projectPath)
+  if (!common) reject(invalid)
+  const tree = (await worktrees(projectPath, true)).find(item => item.path === path)
+  if (!tree || tree.locked || tree.main || projectPath.startsWith(path + sep)) reject('无法移除当前工作树。')
+  const entry = await lstat(path).catch(error => ['ENOENT', 'ENOTDIR'].includes(error.code) ? null : Promise.reject(error))
+  if (entry?.isDirectory() && await linkedCheckout(path, common).catch(() => false) && await dirtyWorktree(path).catch(() => true)) {
+    reject('工作树还有未提交、未跟踪或被忽略的文件，已保留目录。')
+  }
+  if (beforeRemove) {
+    const latest = (await worktrees(projectPath, true)).find(item => item.path === path)
+    if (!latest || latest.locked || latest.main || latest.branch !== tree.branch) reject(invalid)
+    await beforeRemove({ path, branch: latest.branch })
+  }
+  if (entry) {
+    const parent = dirname(path)
+    if (await realpath(parent) !== parent) reject(invalid)
+    if (entry.isSymbolicLink()) {
+      await (process.platform === 'win32' ? rmdir(path).catch(() => unlink(path)) : unlink(path))
+    } else {
+      await rm(path, { recursive: true, force: true })
+    }
+  }
+  await git(projectPath, ['worktree', 'remove', '--', path], { optional: true })
+  if ((await worktrees(projectPath, true)).some(item => item.path === path)) {
+    const adminRoot = join(common, 'worktrees')
+    const names = await readdir(adminRoot).catch(() => [])
+    const expected = normalize(join(path, '.git'))
+    for (const name of names) {
+      const adminDir = join(adminRoot, name)
+      const backlink = await readFile(join(adminDir, 'gitdir'), 'utf8').then(s => s.replace(/\r?\n$/, '')).catch(() => null)
+      if (!backlink || normalize(resolve(adminDir, backlink)) !== expected) continue
+      if (await lstat(join(adminDir, 'locked')).catch(() => null)) reject('工作树已锁定。')
+      await rm(adminDir, { recursive: true, force: true })
+    }
+  }
+  if ((await worktrees(projectPath, true)).some(item => item.path === path)) {
+    reject('工作树未能清理，请检查 Git 状态。')
+  }
 }

@@ -34,7 +34,7 @@ test('a link beyond the first native batch reaches the model with its original l
     href: 'https://gitlab.com/team' + i + '/riverfork',
   }))
   const frame = { url: 'https://directory.example.org/search?q=river+fork', title: 'Results', nodes }
-  const choices = safeActions(frame, { domain: 'gitlab.com', linksOnly: true })
+  const choices = safeActions(frame, { kind: 'clickable' })
   const p = { state: 'Results', question: 'Which link?', choices: [...choices, defer] }
   assert.equal(p.choices.length, nodes.length + 1)
   const target = nodes.at(-1)

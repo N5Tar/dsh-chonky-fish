@@ -776,15 +776,18 @@
   function initAll() {
     var work = global.webkit?.messageHandlers?.openWork
     if (typeof global.chrome?.webview?.postMessage === 'function') {
-      document.querySelectorAll('.cf-toolbar [data-open-work][data-webview2]').forEach(function (button) {
+      document.querySelectorAll('[data-open-work][data-webview2]').forEach(function (button) {
         button.hidden = false
         button.addEventListener('click', function () { global.chrome.webview.postMessage({ type: 'work.open' }) })
       })
     }
     if (typeof work?.postMessage === 'function') {
-      document.querySelectorAll('.cf-toolbar [data-open-work]').forEach(function (button) {
+      document.querySelectorAll('[data-open-work]').forEach(function (button) {
         button.hidden = false
-        button.addEventListener('click', function () { work.postMessage({ view: button.dataset.openWork }) })
+        button.addEventListener('click', function () {
+          var view = button.dataset.openWork
+          work.postMessage(view && view !== 'home' ? { view: view } : {})
+        })
       })
     }
     document.querySelectorAll('.desktop-notice-wrap, .cf-popover').forEach(attachPopover)

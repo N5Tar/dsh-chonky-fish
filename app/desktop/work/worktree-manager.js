@@ -2,11 +2,11 @@ import { sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { locked, reject, WorkError } from './database.js'
-import { managedWorktrees, removeWorktree } from './git-worktrees.js'
+import { managedWorktrees, removeUnavailableWorktree, removeWorktree } from './git-worktrees.js'
 
 const stale = '工作树或关联会话已变化，请刷新后重新选择。'
 const within = (path, parent) => path === parent || path.startsWith(parent + sep)
-const eligible = status => status === 'clean' || status === 'linked'
+const eligible = status => status === 'clean' || status === 'linked' || status === 'unavailable'
 
 // The renderer can only select opaque IDs from the latest inspection. Paths,
 // filesystem identities and the owning checkout stay in the work process.
@@ -15,6 +15,7 @@ export function worktreeManager({ db, transaction, root, available, bind, checkF
   const owners = db.prepare(`SELECT c.*,h.projectId,h.turnId,h.draft <> '' AS hasDraft,
       EXISTS(SELECT 1 FROM turn t WHERE t.threadId=h.id AND t.status IN ${locked}) AS active
     FROM checkout c JOIN thread h ON h.id=c.threadId`)
+  const checkoutState = db.prepare('SELECT cleaned FROM checkout WHERE id=?')
   const markCleaned = db.prepare(`UPDATE checkout SET id=?,cleaned=1,device=NULL,inode=NULL WHERE id=? AND cleaned=0`)
   const candidates = new Map()
   let operation, removing, closing = false
@@ -28,17 +29,17 @@ export function worktreeManager({ db, transaction, root, available, bind, checkF
     const owner = linked[0]
     const threadCount = linked.length
     let status
-    if (!target || tree.unavailable) status = 'unavailable'
-    else if (roots.some(p => within(p.path, tree.path))) status = 'project'
+    if (roots.some(p => within(p.path, tree.path))) status = 'project'
     else if (linked.some(row => row.active) ||
       // Git can register a new directory before its first turn saves the binding.
       (!owner && rows.some(row => row.active && !row.path && row.mode === 'worktree' && row.projectId === project.id))) status = 'running'
     else if (tree.locked) status = 'locked'
-    else if (!tree.branch) status = 'detached'
     else if (threadCount > 1 || rows.some(row => row.path && row.path.startsWith(tree.path + sep))) status = 'shared'
+    else if (owner && (!owner.turnId || owner.hasDraft)) status = 'draft'
+    else if (!target || tree.unavailable) status = 'unavailable'
+    else if (!tree.branch) status = 'detached'
     else if (owner && (owner.cleaned || owner.branch !== tree.branch || owner.projectId !== project.id ||
       owner.device !== target.device || owner.inode !== target.inode)) status = 'changed'
-    else if (owner && (!owner.turnId || owner.hasDraft)) status = 'draft'
     else if (tree.dirty) status = 'dirty'
     else status = owner ? 'linked' : 'clean'
     return { status, threadCount, owner }
@@ -68,7 +69,7 @@ export function worktreeManager({ db, transaction, root, available, bind, checkF
       try { if (!tree.unavailable) target = bind(tree.path) } catch { /* Display protected or replaced entries as unavailable. */ }
       const { status, threadCount, owner } = inspect(tree, project, target, roots, rows)
       const id = randomUUID(), canClean = eligible(status)
-      if (canClean) candidates.set(id, { project, tree, target, checkoutId: owner?.id, turnId: owner?.turnId })
+      if (canClean) candidates.set(id, { project, tree, target, status, checkoutId: owner?.id, turnId: owner?.turnId })
       worktrees.push({ id, projectId: project.id, projectName: project.name, path: tree.path,
         branch: tree.branch, status, threadCount, canClean })
     }
@@ -79,24 +80,29 @@ export function worktreeManager({ db, transaction, root, available, bind, checkF
     return { worktrees, skippedProjects, maxSelection: DESKTOP.work.maxEntries }
   }
 
-  async function cleanOne({ project, tree, target, checkoutId, turnId }) {
+  async function cleanOne({ project, tree, target, status: initialStatus, checkoutId, turnId }) {
+    const unavailable = initialStatus === 'unavailable'
     function verify(actual) {
       if (closing || actual.path !== tree.path || actual.branch !== tree.branch ||
-          !available(project) || !available(target)) reject(stale)
+          !available(project) || (!unavailable && !available(target))) reject(stale)
       const roots = projects.all()
       if (!roots.some(p => p.id === project.id)) reject(stale)
       const { status, owner } = inspect(tree, project, target, roots, owners.all())
-      if (!eligible(status) || checkoutId !== owner?.id || turnId !== owner?.turnId) reject(stale)
-      checkFree(target)
+      if ((unavailable ? status !== 'unavailable' : !eligible(status)) ||
+          checkoutId !== owner?.id || turnId !== owner?.turnId) reject(stale)
+      if (target && available(target)) checkFree(target)
       return owner
     }
     removing = tree.path
     try {
       const owner = verify(tree)
       if (owner) await release?.(owner.threadId)
-      await removeWorktree(project.path, tree.path, verify)
+      if (unavailable) await removeUnavailableWorktree(project.path, tree.path, root, verify)
+      else await removeWorktree(project.path, tree.path, verify)
       if (checkoutId) transaction(() => {
-        if (!markCleaned.run(randomUUID(), checkoutId).changes) reject(stale)
+        const row = checkoutState.get(checkoutId)
+        if (!row) reject(stale)
+        if (!row.cleaned && !markCleaned.run(randomUUID(), checkoutId).changes) reject(stale)
       })
     } finally { removing = null }
   }

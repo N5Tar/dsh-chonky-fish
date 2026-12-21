@@ -14,24 +14,35 @@ const oldLabels = new Map([
 export function activityRows(messages, thread) {
   const rows = []
   const edits = new Set()
-  const groups = new Map()
+  const legacyGroups = new Map()
   let current
   for (const message of messages) {
-    if (message.role === 'user') groups.delete(message.turnId)
+    if (message.role === 'user') legacyGroups.delete(message.turnId)
     if (message.role === 'step' && message.title === '分析' && message.text === '' && !message.kind) continue
     if (message.role === 'agent') {
-      // A child remains one link as its status, tools and replies change.
-      // Legacy contact/wait rows all resolve through a single parent lookup.
+      // Only group immediately adjacent subagents launched together. Once other
+      // steps or assistant replies intervene, past subagents stay in place and
+      // any new or reused subagent appears at the latest timeline position.
       current = null
-      const key = message.turnId
-      if (!groups.has(key)) {
-        const row = { role: 'agents', id: message.id, turnId: key, provider: message.provider, agents: [] }
-        groups.set(key, row)
-        rows.push(row)
+      if (message.agentHistory) {
+        const key = message.turnId
+        if (!legacyGroups.has(key)) {
+          const row = { role: 'agents', id: message.id, turnId: key, provider: message.provider, agents: [], legacy: true }
+          legacyGroups.set(key, row)
+          rows.push(row)
+        }
+        const group = legacyGroups.get(key)
+        if (!group.agents.length) group.agents.push(message)
+        else if (!group.agents[0].summary && message.summary) group.agents[0] = message
+        continue
       }
-      const group = groups.get(key)
-      if (!message.agentHistory || !group.agents.length) group.agents.push(message)
-      else if (!group.agents[0].summary && message.summary) group.agents[0] = message
+      const previous = rows.at(-1)
+      if (previous?.role === 'agents' && !previous.legacy &&
+          previous.turnId === message.turnId && previous.provider === message.provider) {
+        previous.agents.push(message)
+      } else {
+        rows.push({ role: 'agents', id: message.id, turnId: message.turnId, provider: message.provider, agents: [message] })
+      }
       continue
     }
     if (message.role === 'step' && (message.kind === 'compaction' ||
@@ -83,16 +94,18 @@ export function activityRows(messages, thread) {
     // Match T3's live row. Only the uninterrupted tail of this response can
     // own it. Keep the last successful tool visible between short calls.
     if (thread.backgroundHolding && thread.status === 'running') return rows
+    const runningAgents = rows.reduce((sum, row) => sum + (row.role === 'agents' && row.turnId === thread.turnId
+      ? row.agents.filter(agent => agent.status === 'running').length : 0), 0)
     if (thread.status === 'running' && current?.turnId === thread.turnId && current === tail) {
-      current.live = current.steps.findLast(step => step.status === 'running') ?? current.steps.at(-1)
+      const live = current.steps.findLast(step => step.status === 'running') ?? (runningAgents ? null : current.steps.at(-1))
+      if (live) current.live = live
       const latest = current.steps.findLast(step => step.kind === 'reasoning' && (step.text || step.summary))
       if (latest) current.preview = liveThoughtLine((latest.text || latest.summary).slice(0, __THOUGHT_PREVIEW_CHARS__).toWellFormed())
     }
     if (!current?.live && !(tail.role === 'compaction' && tail.status === 'running') && !thread.preparingWorktree && thread.status !== 'waiting' &&
-        (tail.role !== 'assistant' || tail.phase === 'commentary' || thread.status === 'cancelling')) {
-      const agents = tail.role === 'agents' ? tail.agents.filter(agent => agent.status === 'running').length : 0
+        (tail.role !== 'assistant' || tail.phase === 'commentary' || thread.status === 'cancelling' || runningAgents > 0)) {
       const text = thread.status === 'starting' ? '正在连接执行器' : thread.status === 'cancelling' ? '正在停止' :
-        agents ? '正在等待 ' + agents + ' 个子智能体' : '正在思考'
+        runningAgents ? '正在等待 ' + runningAgents + ' 个子智能体' : '正在思考'
       rows.push({ role: 'thinking', id: 'thinking/' + thread.turnId, text })
     }
   }

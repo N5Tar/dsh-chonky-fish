@@ -102,7 +102,7 @@ static NSString *PageIdentifier(NSURL *url, NSInteger port) {
 static NSString *EntryPath(BOOL plugins) {
     if (plugins) return @CHONKYFISH_ROUTE_PLUGINS;
     return ActivePagePath([NSUserDefaults.standardUserDefaults stringForKey:LastCompanionPage])
-        ?: ActivePagePath(@"home") ?: ActivePagePath(@"chat") ?: @CHONKYFISH_ROUTE_PLUGINS;
+        ?: ActivePagePath(@"chat") ?: ActivePagePath(@"home") ?: @CHONKYFISH_ROUTE_PLUGINS;
 }
 
 static void ShowNotice(NSString *title, NSString *message) {
@@ -263,7 +263,7 @@ void PetClosePages(void) {
     HomeWindow = nil;
 }
 
-static void openHome(NSInteger port, BOOL plugins) {
+static void openHome(NSInteger port, BOOL plugins, BOOL preferChat) {
     if (!CompanionWeb) {
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
         PetPluginBridge *bridge = [PetPluginBridge new];
@@ -285,9 +285,15 @@ static void openHome(NSInteger port, BOOL plugins) {
     // Reopening and switching back are presentation changes, not page navigations.
     PetPluginBridge *bridge = (PetPluginBridge *)CompanionWeb.navigationDelegate;
     NSString *current = [bridge.committedDocument isEqual:CompanionWeb.URL] ? PageIdentifier(CompanionWeb.URL, port) : nil;
-    BOOL navigate = plugins ? ![current isEqual:@"plugins"] : !current && !CompanionWeb.loading;
-    if (navigate) {
-        [CompanionWeb loadRequest:[NSURLRequest requestWithURL:PageURL(port, EntryPath(plugins))]];
+    NSString *chatPath = preferChat ? ActivePagePath(@"chat") : nil;
+    if (plugins) {
+        if (![current isEqual:@"plugins"]) {
+            [CompanionWeb loadRequest:[NSURLRequest requestWithURL:PageURL(port, EntryPath(YES))]];
+        }
+    } else if (chatPath && [current isEqual:@"home"]) {
+        [CompanionWeb loadRequest:[NSURLRequest requestWithURL:PageURL(port, chatPath)]];
+    } else if (!current && !CompanionWeb.loading) {
+        [CompanionWeb loadRequest:[NSURLRequest requestWithURL:PageURL(port, EntryPath(NO))]];
     }
     PetShowPanelPage(CompanionWeb, NO);
 }
@@ -308,7 +314,7 @@ static void OpenPanel(PanelDestination destination) {
             OpenWorkWindow();
             return;
         }
-        openHome(port, destination == PanelPlugins);
+        openHome(port, destination == PanelPlugins, destination == PanelCompanion);
     };
     NSInteger port = host.currentPort;
     if (port > 0) show(port);

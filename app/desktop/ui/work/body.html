@@ -334,10 +334,10 @@
           <div class="quick-info">推理设备
             <small class="quick-hardware"></small>
           </div>
-          <div class="quick-modes" role="group" aria-label="推理设备">
-            <button type="button" class="cf-btn is-sm" data-mode="auto">自动</button>
-            <button type="button" class="cf-btn is-sm" data-mode="gpu">GPU</button>
-            <button type="button" class="cf-btn is-sm" data-mode="cpu">CPU</button>
+          <div class="cf-segmented quick-modes" role="group" aria-label="推理设备">
+            <button type="button" class="cf-seg-btn" data-mode="auto">自动</button>
+            <button type="button" class="cf-seg-btn" data-mode="gpu">GPU</button>
+            <button type="button" class="cf-seg-btn" data-mode="cpu">CPU</button>
           </div>
         </div>
         <small class="quick-fallback" role="status" hidden></small>
@@ -359,7 +359,7 @@
       </label>
       <label>
         <span class="quick-info">启用快速决策
-          <small id="quickHelp">开启后，本地 JEV 可代为搜索和打开公开链接，内容判断交给智能体。关闭后，所有浏览器操作都由智能体决定。</small>
+          <small id="quickHelp">开启后，本地 JEV 可在任意页面上快速定位控件并批量执行交互步骤；关闭后，所有浏览器操作都由主智能体逐步决定。</small>
         </span>
         <span class="quick-toggle">
           <span class="quick-state" aria-hidden="true"></span>

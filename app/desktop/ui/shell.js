@@ -39,22 +39,28 @@ export function desktopUiHeadTags() {
 export function renderDesktopToolbar({ activeId, hostMode, title = '', notice = '', rightExtra = '' } = {}) {
   const safeNotice = escapeHtml(notice)
   const navItems = renderNavItems(activeId, hostMode)
-  const work = activeId && activeId !== 'home' && hostMode?.catalog?.active.includes(workWindow.id)
-    ? `<button type="button" class="cf-btn is-secondary is-sm" data-open-work="${escapeHtml(activeId)}"${hostMode.shell?.webview2 ? ' data-webview2' : ''} hidden>工作台</button>`
-    : ''
   const safeTitle = escapeHtml(title)
-  return `<header id="desktop-access-notice" class="cf-toolbar"><div class="cf-toolbar-left">${isViewActive(hostMode, 'home') ? `<a class="desktop-back" href="${DESKTOP.routes.page}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg><span>主页</span></a>` : ''}${safeTitle ? `<span class="cf-toolbar-title">${safeTitle}</span>` : ''}<nav class="desktop-nav" aria-label="快捷切换">${navItems}</nav></div><div class="desktop-right">${rightExtra}${work}<details class="desktop-notice-wrap"><summary title="${safeNotice}"><span class="desktop-notice-dot" aria-hidden="true"></span><span>${escapeHtml(hostMode?.shell?.noticeLabel || '全权限')}</span></summary><div class="desktop-notice-pop" role="note">${safeNotice}</div></details></div></header>`
+  return `<header id="desktop-access-notice" class="cf-toolbar"><div class="cf-toolbar-left">${isViewActive(hostMode, 'home') ? `<a class="desktop-back" href="${DESKTOP.routes.page}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg><span>主页</span></a>` : ''}${safeTitle ? `<span class="cf-toolbar-title">${safeTitle}</span>` : ''}<nav class="desktop-nav" aria-label="快捷切换">${navItems}</nav></div><div class="desktop-right">${rightExtra}<details class="desktop-notice-wrap"><summary title="${safeNotice}"><span class="desktop-notice-dot" aria-hidden="true"></span><span>${escapeHtml(hostMode?.shell?.noticeLabel || '全权限')}</span></summary><div class="desktop-notice-pop" role="note">${safeNotice}</div></details></div></header>`
 }
 
 export function renderDesktopSidebar({ activeId, hostMode } = {}) {
-  const avatar = isViewActive(hostMode, 'home') ? readAvatarSrc() : ''
+  const avatar = readAvatarSrc()
   const avatarImg = avatar
-    ? `<img class="cf-sidebar-avatar" src="${avatar}" width="30" height="30" alt="大肥鱼头像"/>`
-    : `<span class="cf-sidebar-avatar" aria-hidden="true" style="display:grid;place-items:center;">🐟</span>`
+    ? `<img src="${avatar}" width="20" height="20" alt=""/>`
+    : `<span class="cf-page-switch-fallback" aria-hidden="true">🐟</span>`
+  const canOpenChat = activeId !== 'chat' && isViewActive(hostMode, 'chat')
+  const companion = canOpenChat
+    ? `<a class="cf-seg-btn is-active" aria-current="page" href="${DESKTOP.routes.page}?view=chat">${avatarImg}宠物陪伴</a>`
+    : `<span class="cf-seg-btn is-active" aria-current="page">${avatarImg}宠物陪伴</span>`
+  const workEnabled = hostMode?.catalog?.active.includes(workWindow.id)
+  const workBtn = workEnabled
+    ? `<button type="button" class="cf-seg-btn" data-open-work="${escapeHtml(activeId || 'home')}"${hostMode.shell?.webview2 ? ' data-webview2' : ''} hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M8 6V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v1M3 12h18M12 11v3"/></svg>工作台</button>`
+    : ''
+  const switcher = `<nav class="cf-segmented page-switch" aria-label="切换页面">${companion}${workBtn}</nav>`
   const modePill = hostMode
     ? `<span class="cf-pill ${hostMode.readOnly ? 'is-warn' : 'is-ok'}" title="${escapeHtml(hostMode.reason || '')}" style="width:100%;justify-content:center;"><span class="cf-pill-dot" aria-hidden="true"></span><span>${escapeHtml(hostMode.label || '桌面托管')}</span></span>`
     : ''
-  return `<aside class="cf-sidebar" aria-label="桌面导航"><a class="cf-sidebar-brand"${isViewActive(hostMode, 'home') ? ` href="${DESKTOP.routes.page}"` : ''}>${avatarImg}<span class="cf-sidebar-title"><strong>大肥鱼</strong><span>Desktop Studio</span></span></a>${renderSidebarGroups(activeId, hostMode)}${modePill ? `<div class="cf-sidebar-foot">${modePill}</div>` : ''}</aside>`
+  return `<aside class="cf-sidebar" aria-label="桌面导航">${switcher}${renderSidebarGroups(activeId, hostMode)}${modePill ? `<div class="cf-sidebar-foot">${modePill}</div>` : ''}</aside>`
 }
 
 export function renderDesktopWindow({ activeId, title = '', notice = '', hostMode, rightExtra = '', bodyHtml = '' } = {}) {

@@ -29,7 +29,7 @@ body.cf-app-body {
   height: 100vh;
   display: flex;
   flex-direction: column;
-  padding: 14px 10px 14px;
+  padding: 6px 10px 14px;
   background: var(--cf-bg-sidebar);
   backdrop-filter: blur(24px) saturate(190%);
   -webkit-backdrop-filter: blur(24px) saturate(190%);
@@ -39,6 +39,44 @@ body.cf-app-body {
   z-index: 60;
 }
 .cf-sidebar::-webkit-scrollbar { display: none; }
+
+.cf-window > .cf-sidebar > .page-switch {
+  flex: none;
+  display: flex;
+  margin: 3px 1px 4px;
+}
+.cf-window > .cf-sidebar > .page-switch .cf-seg-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 7px;
+  padding-inline: 5px;
+  text-decoration: none;
+}
+.cf-window > .cf-sidebar > .page-switch .cf-seg-btn.is-active {
+  background: var(--cf-surface-solid);
+  box-shadow: 0 1px 3px rgba(20, 38, 63, 0.10), 0 0 0 1px rgba(20, 38, 63, 0.04);
+}
+.cf-window > .cf-sidebar > .page-switch .cf-seg-btn svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cf-window > .cf-sidebar > .page-switch .cf-seg-btn:hover { color: var(--cf-accent); }
+.cf-window > .cf-sidebar > .page-switch .cf-seg-btn.is-active svg { color: var(--cf-accent); }
+.cf-window > .cf-sidebar > .page-switch span.cf-seg-btn { cursor: default; }
+.cf-window > .cf-sidebar > .page-switch img {
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+}
+.cf-window > .cf-sidebar > .page-switch [hidden] { display: none; }
 
 .cf-sidebar-brand {
   display: flex;

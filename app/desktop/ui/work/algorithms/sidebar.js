@@ -40,13 +40,13 @@ export function sidebarFilter(query) {
   }
 }
 
-// A completed turn remains in the inbox. Only explicit settlement moves
-// a thread into the compact list. Approvals stay with actionable threads.
+// Prioritize time-sensitive work above idle history:
+// drafts -> attention (waiting / unread / failed / unknown) -> running -> active -> settled.
 export function sidebarSections(view, scope, query) {
   const { state, drafts } = view
   const projects = new Map(state.projects.map(p => [p.id, p]))
   const match = sidebarFilter(query)
-  const sections = { drafts: [], active: [], running: [], settled: [] }
+  const sections = { drafts: [], attention: [], running: [], active: [], settled: [] }
   const add = (item, section) => {
     const project = projects.get(item.projectId)
     if (!project || (scope.size && !scope.has(project.id))) return
@@ -58,7 +58,10 @@ export function sidebarSections(view, scope, query) {
   for (const thread of state.threads) {
     if (thread.isDraft) continue
     const working = ['starting', 'running', 'cancelling'].includes(thread.status) || (thread.status !== 'waiting' && !!thread.backgroundWaiting)
-    add(thread, working ? 'running' : thread.settledAt ? 'settled' : 'active')
+    const needsAttention = thread.status === 'waiting' || (thread.status === 'completed' && !!thread.unread) ||
+      ['failed', 'unknown'].includes(thread.status)
+    const section = working ? 'running' : thread.settledAt ? 'settled' : needsAttention ? 'attention' : 'active'
+    add(thread, section)
   }
   for (const list of [sections.running, sections.settled]) {
     list.sort((a,b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0))

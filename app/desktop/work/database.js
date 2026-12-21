@@ -360,6 +360,9 @@ export function openDatabase(directory) {
         if (visuals) update.run(JSON.stringify(visuals), note.id)
       }
     }
+    if (version < 30 && !db.prepare('PRAGMA table_info(agentThread)').all().some(c => c.name === 'nativeSessionId')) {
+      db.exec('ALTER TABLE agentThread ADD COLUMN nativeSessionId TEXT')
+    }
     if (version < DESKTOP.work.schema) db.exec(`PRAGMA user_version = ${DESKTOP.work.schema}`)
     // Crash recovery is a view-only transition. Replaying a prompt or old approval is unsafe.
     db.exec(`

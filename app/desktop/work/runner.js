@@ -34,6 +34,13 @@ export function workRunner(directory, enabled, muted, broker, mcpFile, cuaFile) 
     const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(DESKTOP.work.agentHistoryTimeoutMs)])
     let cli
     try {
+      if (options.provider === 'agy') {
+        const { readAgyAgentHistory } = await import('./protocol/agy-history.js')
+        // History never needs to spawn in the project directory (which may be a cleaned worktree).
+        cli = launchCli('agy', '/', signal, undefined, catalog.runtime(options.instanceId || 'agy'))
+        const result = await new Connection({ ...options, child: cli.child, signal, provider: 'agy' }).run(readAgyAgentHistory)
+        return result.status === 'completed' ? result.agents : null
+      }
       const { readAgentHistory } = await import('./protocol/codex-history.js')
       // History never needs to load a project's hooks or resume a thread.
       cli = launchCli('codex', '/', signal, undefined, catalog.runtime(options.instanceId || 'codex'))
@@ -87,9 +94,10 @@ export function workRunner(directory, enabled, muted, broker, mcpFile, cuaFile) 
       await Promise.allSettled([usage?.close(), turns.close(), catalog.close(), ...history.values()])
     },
     async agentThreads(options) {
-      const allowed = () => !shutdown.signal.aborted && enabled(providers.codex)
+      const driver = options.provider === 'agy' ? 'agy' : 'codex'
+      const allowed = () => !shutdown.signal.aborted && enabled(providers[driver])
       if (!allowed()) return null
-      const key = options.turnId
+      const key = driver === 'agy' ? 'agy:' + options.childSessionId : options.turnId
       if (!history.has(key)) {
         if (history.size >= DESKTOP.work.maxParallelReads) return null
         history.set(key, recover(options).finally(() => history.delete(key)))

@@ -190,9 +190,34 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
 @property BOOL queued;
 @property BOOL desktopProbe;
 @property(copy) NSArray<NSURL *> *upload;
+@property(copy) void (^onInteract)(void);
+@property CFTimeInterval lastInteractAt;
 @end
 
 @implementation BrowserTab
+- (void)notifyInteraction {
+    if (!self.onInteract || self.player.superview != nil) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - self.lastInteractAt < 0.12) return;
+    self.lastInteractAt = now;
+    self.onInteract();
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    [self notifyInteraction];
+    [super mouseDown:event];
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+    [self notifyInteraction];
+    [super scrollWheel:event];
+}
+
+- (BOOL)becomeFirstResponder {
+    BOOL ok = [super becomeFirstResponder];
+    if (ok) [self notifyInteraction];
+    return ok;
+}
 - (void)updateSchedulingPolicy {
     BOOL controlled = [_owner isEqual:@"agent"] && !_idle;
     self.configuration.preferences.inactiveSchedulingPolicy = controlled ?
@@ -584,6 +609,16 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
                 web.tabKey = key;
                 web.navigationDelegate = self;
                 web.UIDelegate = self;
+                __weak typeof(self) weakSelf = self;
+                __weak BrowserTab *weakWeb = web;
+                web.onInteract = ^{
+                    WorkBrowser *strong = weakSelf;
+                    BrowserTab *target = weakWeb;
+                    if (!strong || !target || strong->_current != target || !strong->_parent) return;
+                    NSDictionary *payload = @{@"tab":target.tabKey, @"focused":@YES};
+                    [strong->_parent callAsyncJavaScript:@"window.workBrowserChanged?.(state)" arguments:@{@"state":payload}
+                        inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+                };
                 _tabs[key] = web;
                 [self observe:web enabled:YES];
             }
