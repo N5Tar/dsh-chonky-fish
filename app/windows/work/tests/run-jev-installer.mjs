@@ -21,13 +21,13 @@ async function fixture(t, change = () => {}) {
   const root = await mkdtemp(join(tmpdir(), 'fish-model-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const dir = join(root, 'assets')
-  const module = join(root, 'app/windows/work/jev/installer.mjs')
-  await mkdir(join(root, 'app/windows/work/jev'), { recursive:true })
+  const module = join(root, 'app/desktop/work/jev/installer.mjs')
+  await mkdir(join(root, 'app/desktop/work/jev'), { recursive:true })
   await mkdir(join(root, 'core/contracts'), { recursive:true })
-  const conf = { ...DESKTOP.windows.jevModel, files, chunkBytes:5, attempts:1, concurrency:2 }
+  const conf = { ...DESKTOP.work.jevModel, files, chunkBytes:5, attempts:1, concurrency:2 }
   await writeFile(join(root, 'package.json'), '{"type":"module"}')
-  await writeFile(join(root, 'core/contracts/spec.js'), 'export const DESKTOP = ' + JSON.stringify({ windows:{ jevModel:conf } }))
-  await copyFile(new URL('../jev/installer.js', import.meta.url), module)
+  await writeFile(join(root, 'core/contracts/spec.js'), 'export const DESKTOP = ' + JSON.stringify({ work:{ jevModel:conf }, windows:{ jevModel:conf } }))
+  await copyFile(new URL('../../../desktop/work/jev/installer.js', import.meta.url), module)
   const calls = [], updates = []
   t.mock.method(https, 'get', (url, opts, respond) => {
     const name = url.pathname.split('/').pop()

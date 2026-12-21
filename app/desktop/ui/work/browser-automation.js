@@ -21,7 +21,9 @@ export function startBrowserAutomation({ current, session, show, select, add, re
       if (owner === current()) show()
     }
   })
-  const multiple = window.webkit?.messageHandlers?.workAutomation?.multiple
+  const automationPort = window.webkit?.messageHandlers?.workAutomation
+  const multiple = Boolean(automationPort?.multiple ?? window.workBrowserMultiple)
+  const isFront = key => automationPort?.isFront ? automationPort.isFront(key) : [...players.keys()].at(-1)?.key === key
   const targets = owner => owner.targets ??= new Set()
   function releaseTarget(owner) {
     owner.target = null
@@ -100,7 +102,7 @@ export function startBrowserAutomation({ current, session, show, select, add, re
         tabs: owner.tabs.filter(isWebTab).map(t => ({
           tabId: pageId(t), url: t.url, title: t.title || '', sleeping: !!t.sleeping,
           visible: displayed && !!t.mounted && ((owner.visible && t === owner.active) ||
-            (players.has(t) && (!multiple || window.webkit.messageHandlers.workAutomation.isFront(t.key)))),
+            (players.has(t) && (!multiple || isFront(t.key)))),
           floating: displayed && !!t.mounted && players.has(t),
         })) }
     }

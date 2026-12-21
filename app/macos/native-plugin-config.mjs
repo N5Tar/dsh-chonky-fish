@@ -119,6 +119,7 @@ export function petBuildConfig() {
     WORK_WAIT_TOOL: DESKTOP.files.workWait,
     WORK_ISSUE_TOOL: DESKTOP.files.workIssue,
     WORK_BROWSER_TOOL: DESKTOP.files.workBrowser,
+    WORK_JEV_TOOL: DESKTOP.files.workJev,
     WORK_BROWSER_SCRIPT: readFileSync(new URL('../desktop/work/algorithms/browser-page.js', import.meta.url), 'utf8'),
     WORK_BROWSER_LIMITS: JSON.stringify(DESKTOP.work.browserControl),
     WORK_BROWSER_WIDTH: DESKTOP.work.browserControl.screenshotWidth,
@@ -160,6 +161,11 @@ export function petBuildConfig() {
     '#define CHONKYFISH_WORK_MCP_ROUTES @{' + mcp.join(', ') + '}',
     '#define CHONKYFISH_WORK_CUA_ROUTES @{' + cua.join(', ') + '}',
     '#define CHONKYFISH_PANEL_PAGES @{' + pages.join(', ') + '}',
-    ...Object.entries(config).map(([name, value]) => '#define CHONKYFISH_' + name + ' ' + JSON.stringify(value)),
+    ...Object.entries(config).map(([name, value]) => {
+      const literal = typeof value === 'string'
+        ? JSON.stringify(value).replace(/\?\?(?=[=/'()!<>-])/g, '?\\?')
+        : JSON.stringify(value)
+      return '#define CHONKYFISH_' + name + ' ' + literal
+    }),
   ].join('\n') + '\n'
 }

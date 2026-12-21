@@ -227,6 +227,7 @@ static BOOL ConfirmWorktreeCleanup(NSArray<NSString *> *paths) {
 @property(nonatomic, copy) NSArray<NSDictionary *> *threads;
 @property(nonatomic, copy) NSString *noticeLevel;
 @property(nonatomic, strong) NSMutableSet<NSString *> *pendingStarts;
+@property(nonatomic, strong) NSMutableDictionary<NSString *, void (^)(id, NSString *)> *quickReplies;
 @property(nonatomic, copy) NSString *worktreeScan;
 @property(nonatomic, copy) NSString *worktreeCleanup;
 @property(nonatomic, copy) NSDictionary<NSString *, NSString *> *cleanablePaths;
@@ -247,6 +248,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
     _window = PetPanelWindow();
     _window.delegate = self;
     _pendingStarts = [NSMutableSet set];
+    _quickReplies = [NSMutableDictionary dictionary];
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     if ([PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_VISUAL]) {
         _visuals = [[WorkVisualStore alloc] initWithDocument:_document configuration:config];
@@ -308,8 +310,12 @@ static void (^NoticeHandler)(WorkNoticeKind);
             return weakSelf.window.contentView == weakSelf.web && weakSelf.window.isVisible;
         }];
         [config.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"workBrowser"];
-        if (automation) [config.userContentController addScriptMessageHandlerWithReply:self
-            contentWorld:WKContentWorld.pageWorld name:@"workAutomation"];
+        if (automation) {
+            [config.userContentController addScriptMessageHandlerWithReply:self
+                contentWorld:WKContentWorld.pageWorld name:@"workAutomation"];
+            [config.userContentController addScriptMessageHandlerWithReply:self
+                contentWorld:WKContentWorld.pageWorld name:@"workQuickDecision"];
+        }
     }
     if (_files || _browser || _terminals) [config.userContentController addScriptMessageHandlerWithReply:self
         contentWorld:WKContentWorld.pageWorld name:@"workTabMenu"];
@@ -318,21 +324,27 @@ static void (^NoticeHandler)(WorkNoticeKind);
     if (_files || _browser) [config.userContentController addScriptMessageHandler:self
         contentWorld:WKContentWorld.defaultClientWorld name:@"workLink"];
     _host = [[WorkHostProcess alloc] initWithReply:^(NSDictionary *reply) { [weakSelf receiveFromHost:reply]; }];
-    if (_browser.automation) _host.browserRequest = ^(NSDictionary *request, void (^finish)(NSDictionary *)) {
-        WorkWindowController *work = weakSelf;
-        if (!work || work != CurrentWork || !work.browser || work.quitting || work.disconnected ||
-            !ValidWorkUUID(request[@"threadId"]) ||
-            !ValidWorkUUID(request[@"turnId"])) {
-            finish(@{@"error":@"Browser unavailable in this workbench."});
-            return;
-        }
-        if (![work.web.URL isEqual:work.document]) {
-            if (work.web.loading || work.initialLoad) finish(@{@"pending":@YES, @"retry":@YES});
-            else finish(@{@"error":@"Browser unavailable in this workbench."});
-            return;
-        }
-        [work.browser automate:request reply:finish];
-    };
+    if (_browser.automation) {
+        _host.browserRequest = ^(NSDictionary *request, void (^finish)(NSDictionary *)) {
+            WorkWindowController *work = weakSelf;
+            if (!work || work != CurrentWork || !work.browser || work.quitting || work.disconnected ||
+                !ValidWorkUUID(request[@"threadId"]) ||
+                !ValidWorkUUID(request[@"turnId"])) {
+                finish(@{@"error":@"Browser unavailable in this workbench."});
+                return;
+            }
+            if (![work.web.URL isEqual:work.document]) {
+                if (work.web.loading || work.initialLoad) finish(@{@"pending":@YES, @"retry":@YES});
+                else finish(@{@"error":@"Browser unavailable in this workbench."});
+                return;
+            }
+            [work.browser automate:request reply:finish];
+        };
+        _host.browserCancel = ^(NSString *identifier) {
+            WorkWindowController *work = weakSelf;
+            [work.browser cancelAutomation:identifier];
+        };
+    }
     _host.notice = ^(WorkNoticeKind kind) { [weakSelf presentNotice:kind]; };
     [self loadDocument];
     return self;
@@ -364,6 +376,10 @@ static void (^NoticeHandler)(WorkNoticeKind);
         "}, true)";
     if (_files || _browser) [controller addUserScript:[[WKUserScript alloc] initWithSource:links injectionTime:WKUserScriptInjectionTimeAtDocumentStart
         forMainFrameOnly:YES inContentWorld:WKContentWorld.defaultClientWorld]];
+    if (_browser.automation) {
+        [controller addUserScript:[[WKUserScript alloc] initWithSource:@"window.workBrowserMultiple = true;"
+            injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+    }
     NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:LastWorkSelection];
     id project = saved[@"projectId"], thread = saved[@"threadId"];
     if (ValidWorkUUID(project) && (!thread || ValidWorkUUID(thread))) {
@@ -422,8 +438,10 @@ static void (^NoticeHandler)(WorkNoticeKind);
     _window.delegate = nil;
     [_browser reset];
     [_terminals reset];
-    for (NSString *name in @[@"workMcp", @"workCua", @"workCodexAppIcon", @"workTerminal", @"workTabMenu", @"workThreadMenu", @"workFiles", @"workBrowser", @"workAutomation", @"workAttachments", @"workDictation", @"workDetails"])
+    for (NSString *name in @[@"workMcp", @"workCua", @"workCodexAppIcon", @"workTerminal", @"workTabMenu", @"workThreadMenu", @"workFiles", @"workBrowser", @"workAutomation", @"workQuickDecision", @"workAttachments", @"workDictation", @"workDetails"])
         [_web.configuration.userContentController removeScriptMessageHandlerForName:name];
+    for (void (^pendingReply)(id, NSString *) in _quickReplies.allValues) pendingReply(nil, @"工作台已关闭。");
+    [_quickReplies removeAllObjects];
     [_visuals reset];
     [_web.configuration.userContentController removeScriptMessageHandlerForName:@"workVisual"];
     [_web.configuration.userContentController removeScriptMessageHandlerForName:@"work"];
@@ -438,6 +456,8 @@ static void (^NoticeHandler)(WorkNoticeKind);
     if (self != CurrentWork || _quitting || !WorkEnabled() || webView != _web) return;
     // Only the workbench process terminated. The separate website processes
     // and the live CLI may still be running.
+    for (void (^pendingReply)(id, NSString *) in _quickReplies.allValues) pendingReply(nil, @"工作台已重新加载。");
+    [_quickReplies removeAllObjects];
     [_terminals reset]; // Terminal canvases belonged to the terminated document.
     [_browser beginReload];
     [self loadDocument];
@@ -456,6 +476,18 @@ static void (^NoticeHandler)(WorkNoticeKind);
 // Only the pipe's reply to the outstanding scan can authorize a cleanup
 // prompt. Never accept a path, a permission flag or a display name from JS.
 - (void)receiveFromHost:(NSDictionary *)reply {
+    NSString *reqId = [reply[@"requestId"] isKindOfClass:NSString.class] ? reply[@"requestId"] : nil;
+    void (^quickReply)(id, NSString *) = reqId ? _quickReplies[reqId] : nil;
+    if (quickReply) {
+        [_quickReplies removeObjectForKey:reqId];
+        if (reply[@"ok"] == (__bridge id)kCFBooleanTrue && [reply[@"quickDecision"] isKindOfClass:NSDictionary.class]) {
+            quickReply(reply[@"quickDecision"], nil);
+        } else {
+            NSString *error = [reply[@"error"] isKindOfClass:NSString.class] ? reply[@"error"] : @"无法读取快速决策状态。";
+            quickReply(nil, error);
+        }
+        return;
+    }
     if ([_worktreeScan isEqual:reply[@"requestId"]]) {
         _worktreeScan = nil;
         NSArray *rows = reply[@"worktrees"];
@@ -483,6 +515,8 @@ static void (^NoticeHandler)(WorkNoticeKind);
     if (reply[@"requestId"]) [_pendingStarts removeObject:reply[@"requestId"]];
     if ([reply[@"type"] isEqual:@"disconnected"]) {
         _disconnected = YES;
+        for (void (^pendingReply)(id, NSString *) in _quickReplies.allValues) pendingReply(nil, @"工作台连接已断开");
+        [_quickReplies removeAllObjects];
         [_dictation cancel];
         [_files reset];
         [_browser reset];
@@ -702,6 +736,27 @@ static void (^NoticeHandler)(WorkNoticeKind);
     }] resume];
 }
 
+- (void)quickDecisionRequest:(NSDictionary *)body reply:(void (^)(id, NSString *))reply {
+    if (_disconnected || _quitting) {
+        reply(nil, @"工作台连接已断开");
+        return;
+    }
+    NSString *action = body[@"action"];
+    if (![@[@"status", @"install", @"cancel", @"enable", @"disable", @"configure"] containsObject:action]) {
+        reply(nil, @"快速决策请求无效。");
+        return;
+    }
+    NSString *requestId = [NSUUID UUID].UUIDString.lowercaseString;
+    NSMutableDictionary *command = [@{ @"type": @"quickDecision", @"requestId": requestId, @"action": action } mutableCopy];
+    if ([action isEqual:@"configure"]) {
+        if ([body[@"mode"] isKindOfClass:NSString.class]) command[@"mode"] = body[@"mode"];
+        if ([body[@"idleMinutes"] isKindOfClass:NSNumber.class]) command[@"idleMinutes"] = body[@"idleMinutes"];
+        if ([body[@"parallelism"] isKindOfClass:NSNumber.class]) command[@"parallelism"] = body[@"parallelism"];
+    }
+    _quickReplies[requestId] = [reply copy];
+    [_host send:command];
+}
+
 // Files and network pages share a tab strip, never a WebKit configuration.
 // This handler is installed on the trusted workbench document only.
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message
@@ -745,6 +800,9 @@ static void (^NoticeHandler)(WorkNoticeKind);
             NSString *directory = [body[@"action"] isEqual:@"open"] ? self.workLinkRoots.lastObject : nil;
             [_terminals handle:body web:_web directory:directory reply:reply];
         }
+    } else if ([message.name isEqual:@"workQuickDecision"] && _browser.automation &&
+               (self.isForeground || [body[@"action"] isEqual:@"status"])) {
+        [self quickDecisionRequest:body reply:reply];
     } else if ([message.name isEqual:@"workFiles"] && _files) {
         [_files handle:body inView:_web below:_browser.floatingView foreground:self.isForeground reply:reply];
     } else if (_browser && ([WorkBrowser requiresAutomation:body]

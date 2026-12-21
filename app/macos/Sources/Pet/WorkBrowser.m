@@ -178,24 +178,38 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
 @property(strong) AgentPointer *pointer;
 @property(strong) WorkMiniPlayer *player;
 @property(nonatomic, copy) NSString *owner;
+@property(nonatomic) BOOL idle;
 @property(copy) NSString *tabKey;
 @property(copy) NSURL *requested;
 @property(copy) NSString *issue;
 @property(copy) NSDictionary *lastState;
 @property(copy) NSDictionary *target;
+@property NSRect floatingCanvas;
+@property NSSize floatingSource;
 @property BOOL pending;
 @property BOOL queued;
+@property BOOL desktopProbe;
 @property(copy) NSArray<NSURL *> *upload;
 @end
 
 @implementation BrowserTab
+- (void)updateSchedulingPolicy {
+    BOOL controlled = [_owner isEqual:@"agent"] && !_idle;
+    self.configuration.preferences.inactiveSchedulingPolicy = controlled ?
+        WKInactiveSchedulingPolicyNone : WKInactiveSchedulingPolicySuspend;
+}
+
+- (void)setIdle:(BOOL)idle {
+    if (_idle == idle) return;
+    _idle = idle;
+    [self updateSchedulingPolicy];
+}
+
 - (void)setOwner:(NSString *)owner {
     if ([_owner isEqual:owner]) return;
     _owner = [owner copy];
-    BOOL controlled = [owner isEqual:@"agent"];
-    self.configuration.preferences.inactiveSchedulingPolicy = controlled ?
-        WKInactiveSchedulingPolicyNone : WKInactiveSchedulingPolicySuspend;
-    if (!controlled) self.upload = nil;
+    [self updateSchedulingPolicy];
+    if (![_owner isEqual:@"agent"]) self.upload = nil;
     [self.pointer setOwner:owner];
     [self.player setHuman:[owner isEqual:@"human"]];
 }
@@ -234,6 +248,8 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
     __weak WKWebView *_parent;
     BOOL (^_foreground)(void);
     NSMutableDictionary<NSString *, BrowserTab *> *_tabs;
+    NSMutableArray<BrowserTab *> *_floatingStack;
+    NSMutableSet<NSString *> *_inflight;
     BrowserTab *_current, *_floating;
     WKContentRuleList *_rules;
     BOOL _compiling, _restoring;
@@ -245,6 +261,8 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
         _automation = automation;
         _foreground = [foreground copy];
         _tabs = [NSMutableDictionary dictionary];
+        _floatingStack = [NSMutableArray array];
+        _inflight = [NSMutableSet set];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(hostStopped:)
             name:ChonkyFishHostStoppedNotification object:PetHostProcess.shared];
     }
@@ -313,11 +331,24 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
 }
 
 - (void)hide {
+    [_floatingStack removeAllObjects];
     [self detach:_current];
     [self detach:_floating];
 }
 
+- (void)restoreFloatingTop {
+    BrowserTab *next = _floatingStack.lastObject;
+    if (!next || next == _floating || _tabs[next.tabKey] != next) return;
+    if (NSIsEmptyRect(next.floatingCanvas) || next.floatingSource.width <= 0 || next.floatingSource.height <= 0) return;
+    [self present:next floating:YES];
+    [next.player setHuman:[next.owner isEqual:@"human"]];
+    [next.player layoutInCanvas:next.floatingCanvas source:next.floatingSource];
+}
+
 - (void)close:(BrowserTab *)web {
+    BOOL wasFloating = (_floating == web);
+    [_floatingStack removeObject:web];
+    web.idle = NO;
     web.owner = @"unclaimed";
     [self detach:web];
     [self observe:web enabled:NO];
@@ -325,16 +356,20 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
     web.UIDelegate = nil;
     [web stopLoading];
     [_tabs removeObjectForKey:web.tabKey];
+    if (wasFloating) [self restoreFloatingTop];
 }
 
 - (void)beginReload {
     [self hide];
+    [_inflight removeAllObjects];
     _restoring = _automation;
     for (BrowserTab *web in _tabs.allValues) if (!web.target) [self close:web];
 }
 
 - (void)reset {
     _restoring = NO;
+    [_inflight removeAllObjects];
+    [_floatingStack removeAllObjects];
     for (BrowserTab *web in _tabs.allValues) [self close:web];
 }
 
@@ -420,11 +455,18 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
         if (web.pointer) [_parent addSubview:web.pointer positioned:NSWindowAbove relativeTo:surface];
     }
     if (floating) {
+        [_floatingStack removeObject:web];
+        [_floatingStack addObject:web];
         _floating = web;
         WorkMiniPlayer *player = [self playerForTab:web];
         [_parent addSubview:player.backdrop positioned:NSWindowBelow relativeTo:web.superview];
         [_parent addSubview:player positioned:NSWindowAbove relativeTo:web.pointer];
-    } else _current = web;
+    } else {
+        BOOL wasFloating = [_floatingStack containsObject:web];
+        [_floatingStack removeObject:web];
+        _current = web;
+        if (wasFloating && !_floating) [self restoreFloatingTop];
+    }
     web.lastState = nil;
     [self changed:web];
 }
@@ -458,7 +500,13 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
     if ([action isEqual:@"hide"]) {
         BrowserTab *shown = floating ? _floating : _current;
         if (!key) [self hide];
-        else if ([shown.tabKey isEqual:key]) [self detach:shown];
+        else {
+            if (floating && _tabs[key]) [_floatingStack removeObject:_tabs[key]];
+            if ([shown.tabKey isEqual:key]) {
+                [self detach:shown];
+                if (floating) [self restoreFloatingTop];
+            }
+        }
         reply(@YES, nil);
         return;
     }
@@ -485,7 +533,11 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
         reply(nil, @"工作会话无效"); return;
     }
     if (control) {
-        if ([body[@"release"] boolValue]) web.target = nil;
+        if ([body[@"release"] boolValue]) {
+            web.target = nil;
+            web.idle = NO;
+        }
+        if (body[@"idle"] != nil) web.idle = [body[@"idle"] boolValue];
         web.owner = body[@"owner"];
     } else if (show || prepare || [action isEqual:@"navigate"]) {
         NSURL *url = BrowserURL(body[@"url"], port);
@@ -536,8 +588,13 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
                 [self observe:web enabled:YES];
             }
             if (prepare) web.target = body[@"target"];
+            web.idle = NO;
             web.owner = _automation ? body[@"owner"] : @"unclaimed";
             if (show) {
+                if (floating) {
+                    web.floatingCanvas = frame;
+                    web.floatingSource = size;
+                }
                 [self present:web floating:floating];
                 if (floating) {
                     [web.player setHuman:[web.owner isEqual:@"human"]];
@@ -572,39 +629,56 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
     return YES;
 }
 
+- (void)cancelAutomation:(NSString *)identifier {
+    if (![identifier isKindOfClass:NSString.class]) return;
+    [_inflight removeObject:identifier];
+}
+
 // Resolve the target via the trusted panel, then dispatch only to that tab's
 // separate WebKit instance. No website receives a reference to the host.
 - (void)automate:(NSDictionary *)request reply:(void (^)(NSDictionary *))reply {
+    NSString *requestId = [request[@"id"] isKindOfClass:NSString.class] ? request[@"id"] : nil;
+    if (requestId) [_inflight addObject:requestId];
+    __weak WorkBrowser *weakSelf = self;
+    void (^respond)(NSDictionary *) = ^(NSDictionary *result) {
+        WorkBrowser *browser = weakSelf;
+        if (requestId) {
+            if (!browser || ![browser->_inflight containsObject:requestId]) return;
+            [browser->_inflight removeObject:requestId];
+        }
+        reply(result);
+    };
     NSDictionary *command = request[@"command"];
     NSString *op = command[@"operation"];
     if (!_automation || !_parent || ![op isKindOfClass:NSString.class]) {
-        reply(@{@"error":@"Browser automation unavailable."});
+        respond(@{@"error":@"Browser automation unavailable."});
         return;
     }
     if (_restoring) {
         // No command has been dispatched. The broker can wait for a fresh
         // work snapshot under the original deadline without repeating a click.
-        reply(@{@"pending":@YES, @"retry":@YES});
+        respond(@{@"pending":@YES, @"retry":@YES});
         return;
     }
     if (([op isEqual:@"navigate"] || ([op isEqual:@"open"] && command[@"url"])) &&
         !BrowserURL(command[@"url"], PetHostProcess.shared.currentPort)) {
-        reply(@{@"error":@"Invalid browser URL."});
+        respond(@{@"error":@"Invalid browser URL."});
         return;
     }
     [_parent callAsyncJavaScript:@"return await window.workBrowserTarget(request, foreground)"
         arguments:@{@"request":request, @"foreground":@(_foreground())}
         inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id value, NSError *err) {
+        if (requestId && ![self->_inflight containsObject:requestId]) return;
         if (err || ![value isKindOfClass:NSDictionary.class]) {
-            reply(@{@"error":@"Browser target unavailable."});
+            respond(@{@"error":@"Browser target unavailable."});
             return;
         }
         NSMutableDictionary *state = [value mutableCopy];
         if (state[@"error"] || [state[@"pending"] boolValue] || [state[@"closed"] boolValue]) {
-            reply(state);
+            respond(state);
             return;
         }
-        NSString *key = state[@"tabId"];
+        NSString *key = [state[@"slot"] isKindOfClass:NSString.class] ? state[@"slot"] : state[@"tabId"];
         BrowserTab *web = [key isKindOfClass:NSString.class] ? self->_tabs[key] : nil;
         if (web) {
             // A close, cancellation or takeover can race the asynchronous
@@ -613,7 +687,7 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
                 if (![web.target[@"threadId"] isEqual:request[@"threadId"]] ||
                     ![web.target[@"turnId"] isEqual:request[@"turnId"]] ||
                     ([web.owner isEqual:@"human"] && ![state[@"control"][@"owner"] isEqual:@"human"])) {
-                    reply(@{@"error":@"Browser control changed."});
+                    respond(@{@"error":@"Browser control changed."});
                     return;
                 }
                 if ([op isEqual:@"handoff"]) web.owner = @"human";
@@ -622,19 +696,19 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
                                   @"height":@(round(NSHeight(web.bounds)))};
         }
         if ([@[@"status", @"open", @"navigate", @"handoff"] containsObject:op]) {
-            reply(state);
+            respond(state);
             return;
         }
         if (!web) {
-            reply(@{@"error":@"Browser tab closed. Check status."});
+            respond(@{@"error":@"Browser tab closed. Check status."});
             return;
         }
         if ([op isEqual:@"act"] && [@[@"back",@"forward",@"reload"] containsObject:command[@"action"]]) {
             [self applyNavigation:command[@"action"] toTab:web];
-            reply(@{@"tabId":web.tabKey, @"done":@YES});
+            respond(@{@"tabId":state[@"tabId"] ?: web.tabKey, @"done":@YES});
             return;
         }
-        [self performOperation:command inTab:web state:state reply:reply];
+        [self performOperation:command inTab:web state:state reply:respond];
     }];
 }
 
@@ -665,42 +739,72 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
         world = WKContentWorld.defaultClientWorld;
         args = @{@"command":command, @"generation":state[@"control"][@"generation"] ?: @0};
     }
-    [web callAsyncJavaScript:source arguments:args inFrame:nil inContentWorld:world completionHandler:^(id answer, NSError *error) {
-        if (upload && web.upload) {
-            web.upload = nil;
-            if (!error && ![answer[@"pending"] boolValue]) { reply(@{@"error":@"File picker did not open."}); return; }
+    BOOL desktop = [command[@"operation"] isEqual:@"snapshot"] &&
+        command[@"localControls"] == (__bridge id)kCFBooleanTrue &&
+        command[@"localDesktop"] == (__bridge id)kCFBooleanTrue &&
+        ![web.owner isEqual:@"human"] && !web.desktopProbe &&
+        [state[@"viewportSetting"][@"mode"] isEqual:@"fill"] &&
+        NSWidth(web.bounds) < 1280;
+    NSRect savedFrame = web.frame;
+    NSRect desktopFrame = NSMakeRect(savedFrame.origin.x, savedFrame.origin.y, 1280, 800);
+    void (^restoreDesktop)(void) = ^{
+        if (!desktop) return;
+        web.desktopProbe = NO;
+        if (self->_tabs[web.tabKey] == web && NSEqualRects(web.frame, desktopFrame)) {
+            web.frame = savedFrame;
         }
-        if (self->_tabs[web.tabKey] != web) { reply(@{@"error":@"Browser tab changed."}); return; }
-        if (evaluate && [answer isKindOfClass:NSString.class]) {
-            NSData *data = [answer dataUsingEncoding:NSUTF8StringEncoding];
-            if (data.length > CHONKYFISH_WORK_MAX_BROWSER_BYTES) { reply(@{@"error":@"Evaluation result too large."}); return; }
-            answer = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-        }
-        if (error || ![answer isKindOfClass:NSDictionary.class]) {
-            NSString *detail = error.userInfo[@"WKJavaScriptExceptionMessage"] ?: error.localizedDescription;
-            reply(@{@"error":detail ?: @"Cannot perform browser operation."});
+    };
+    void (^runEval)(void) = ^{
+        if (desktop && (self->_tabs[web.tabKey] != web || [web.owner isEqual:@"human"])) {
+            restoreDesktop();
+            reply(@{@"error":@"Browser control changed."});
             return;
         }
-        if (evaluate) state[@"value"] = answer[@"value"] ?: NSNull.null;
-        else [state addEntriesFromDictionary:answer];
-        if (![command[@"operation"] isEqual:@"snapshot"] ||
-            !(command[@"save"] == (__bridge id)kCFBooleanTrue || command[@"includeImage"] == (__bridge id)kCFBooleanTrue)) {
-            reply(state);
-            return;
-        }
-        WKSnapshotConfiguration *capture = [WKSnapshotConfiguration new];
-        capture.snapshotWidth = @(MIN(NSWidth(web.bounds), CHONKYFISH_WORK_BROWSER_WIDTH));
-        [web takeSnapshotWithConfiguration:capture completionHandler:^(NSImage *image, NSError *error) {
-            if (error || !image || self->_tabs[web.tabKey] != web) { reply(@{@"error":@"Screenshot unavailable."}); return; }
-            NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:image.TIFFRepresentation];
-            NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-            if (!png.length || png.length > CHONKYFISH_WORK_MAX_IMAGE_BYTES) { reply(@{@"error":@"Screenshot too large."}); return; }
-            state[@"png"] = [png base64EncodedStringWithOptions:0];
-            state[@"imageWidth"] = @(bitmap.pixelsWide);
-            state[@"imageHeight"] = @(bitmap.pixelsHigh);
-            reply(state);
+        [web callAsyncJavaScript:source arguments:args inFrame:nil inContentWorld:world completionHandler:^(id answer, NSError *error) {
+            restoreDesktop();
+            if (upload && web.upload) {
+                web.upload = nil;
+                if (!error && ![answer[@"pending"] boolValue]) { reply(@{@"error":@"File picker did not open."}); return; }
+            }
+            if (self->_tabs[web.tabKey] != web) { reply(@{@"error":@"Browser tab changed."}); return; }
+            if (evaluate && [answer isKindOfClass:NSString.class]) {
+                NSData *data = [answer dataUsingEncoding:NSUTF8StringEncoding];
+                if (data.length > CHONKYFISH_WORK_MAX_BROWSER_BYTES) { reply(@{@"error":@"Evaluation result too large."}); return; }
+                answer = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+            }
+            if (error || ![answer isKindOfClass:NSDictionary.class]) {
+                NSString *detail = error.userInfo[@"WKJavaScriptExceptionMessage"] ?: error.localizedDescription;
+                reply(@{@"error":detail ?: @"Cannot perform browser operation."});
+                return;
+            }
+            if (evaluate) state[@"value"] = answer[@"value"] ?: NSNull.null;
+            else [state addEntriesFromDictionary:answer];
+            if (![command[@"operation"] isEqual:@"snapshot"] ||
+                !(command[@"save"] == (__bridge id)kCFBooleanTrue || command[@"includeImage"] == (__bridge id)kCFBooleanTrue)) {
+                reply(state);
+                return;
+            }
+            WKSnapshotConfiguration *capture = [WKSnapshotConfiguration new];
+            capture.snapshotWidth = @(MIN(NSWidth(web.bounds), CHONKYFISH_WORK_BROWSER_WIDTH));
+            [web takeSnapshotWithConfiguration:capture completionHandler:^(NSImage *image, NSError *error) {
+                if (error || !image || self->_tabs[web.tabKey] != web) { reply(@{@"error":@"Screenshot unavailable."}); return; }
+                NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:image.TIFFRepresentation];
+                NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                if (!png.length || png.length > CHONKYFISH_WORK_MAX_IMAGE_BYTES) { reply(@{@"error":@"Screenshot too large."}); return; }
+                state[@"png"] = [png base64EncodedStringWithOptions:0];
+                state[@"imageWidth"] = @(bitmap.pixelsWide);
+                state[@"imageHeight"] = @(bitmap.pixelsHigh);
+                reply(state);
+            }];
         }];
-    }];
+    };
+    if (desktop) {
+        web.desktopProbe = YES;
+        web.frame = desktopFrame;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), runEval);
+    } else {
+        runEval();
+    }
 }
 
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action

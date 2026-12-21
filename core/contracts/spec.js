@@ -133,6 +133,20 @@ export const ROUTES = Object.freeze({
   cuaPage: '/chonkyfish/cua/page',
 })
 
+const JEV_MODEL = Object.freeze({
+  directory: 'TurionJev-0.8b-Q8-v1', preference: 'quick-decision.json', backend: 'jev-cpu',
+  base: 'https://huggingface.co/turion-ai/turion-jev-0.8b-GGUF/resolve/1b4588254a215d6c2edc8fe33784615ed38cfcf9/',
+  chunkBytes: 8 * 1024 * 1024, concurrency: 5, attempts: 4, timeoutMs: 90000, maxRedirects: 6, standbyMs: 60000,
+  startupTimeoutMs: 30_000,
+  defaultIdleMinutes: 10, idleMinutes: Object.freeze([1, 5, 10, 15, 30, 60, 120, 0]),
+  files: Object.freeze([
+    ['calibration.json', 596, '23741d87758e7986644ad6efcabcea0e6d6d4b5b7f876533eb7ec8c4ee8e6bf2'],
+    ['prompt_config.json', 69, 'f1b59802afc6b1842203ef8a12329c9fcb010a5980c4ec08ef2e5619486411e8'],
+    ['turion_jev.json', 5684, '9ee925f807148bbc4d55afb779b5566803fbb897a05dd6ca54bd424264e1b67c'],
+    ['turion-jev-0.8b-Q8_0.gguf', 811841216, '20e674d18726f18fa1a3ebb185e6b3ba46d356a47fca84688f340cc7f014f36a'],
+  ].map(Object.freeze)),
+})
+
 /**
  * 桌面宿主自己的路由、文件与对话参数。桌面会话日志不落在 DSH home：
  * 与 DSH 共用数据目录时放到 ~/.chonkyfish/desktop/，独立数据时放到 home 下的 desktop/。
@@ -145,18 +159,7 @@ export const DESKTOP = Object.freeze({
     webDataDir: 'WebView2',
     workWebDataDir: 'WorkspaceWebView2',
     browserWebDataDir: 'BrowserWebView2',
-    jevModel: Object.freeze({
-      directory: 'TurionJev-0.8b-Q8-v1', preference: 'quick-decision.json', backend: 'jev-cpu',
-      base: 'https://huggingface.co/turion-ai/turion-jev-0.8b-GGUF/resolve/1b4588254a215d6c2edc8fe33784615ed38cfcf9/',
-      chunkBytes: 8 * 1024 * 1024, concurrency: 5, attempts: 4, timeoutMs: 90000, maxRedirects: 6, standbyMs: 60000,
-      defaultIdleMinutes: 10, idleMinutes: Object.freeze([1, 5, 10, 15, 30, 60, 120, 0]),
-      files: Object.freeze([
-        ['calibration.json', 596, '23741d87758e7986644ad6efcabcea0e6d6d4b5b7f876533eb7ec8c4ee8e6bf2'],
-        ['prompt_config.json', 69, 'f1b59802afc6b1842203ef8a12329c9fcb010a5980c4ec08ef2e5619486411e8'],
-        ['turion_jev.json', 5684, '9ee925f807148bbc4d55afb779b5566803fbb897a05dd6ca54bd424264e1b67c'],
-        ['turion-jev-0.8b-Q8_0.gguf', 811841216, '20e674d18726f18fa1a3ebb185e6b3ba46d356a47fca84688f340cc7f014f36a'],
-      ].map(Object.freeze)),
-    }),
+    jevModel: JEV_MODEL,
     codexBinary: Object.freeze(['Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe']),
     codexReleases: Object.freeze(['.codex', 'packages', 'standalone', 'releases']),
     codexPublisher: 'OpenAI OpCo, LLC',
@@ -236,6 +239,7 @@ export const DESKTOP = Object.freeze({
     workNotices: 'Work-Licenses.txt',
     workVisual: 'FishVisual',
     workBrowser: 'FishBrowser',
+    workJev: 'FishJev',
     workWait: 'FishWait', waitTempPrefix: 'fish-wait-', waitSocket: 'wait.sock',
     workIssue: 'FishIssue', issueTempPrefix: 'fish-issue-', issueSocket: 'i.sock',
     browserTempPrefix: 'fish-browser-',
@@ -342,12 +346,12 @@ export const DESKTOP = Object.freeze({
     browserMaxTabs: 12,
     browserParallelism: 3,
     browserMaxUrl: 8192,
+    jevModel: JEV_MODEL,
     browserControl: Object.freeze({
       jev: Object.freeze({
         // Width of a single inference batch in JevWorker. Larger lists use several batches.
         maxOptions: 16,
         settleMs: 4500, pollMs: 150,
-        providers: Object.freeze({ google: 'https://www.google.com/', bing: 'https://www.bing.com/', baidu: 'https://www.baidu.com/' }),
       }),
       actionMs: 15000, timeoutMs: 30000, pollMs: 150, snapshotChars: 20000,
       maxBytes: 65536, maxControls: 250, screenshotWidth: 1440,

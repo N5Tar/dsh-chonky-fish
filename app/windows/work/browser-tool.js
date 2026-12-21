@@ -30,13 +30,14 @@ const spec = {
 
 const research = {
   type:'array',
-  description:'Supply ALL read-only information goals on the initial open. The browser automatically runs independent searches, section paths and list details concurrently. Each starts at the discovered main page unless search is provided. No URLs, selectors or actions.',
+  description:'Supply ALL read-only information goals on open or snapshot for any public HTTPS website. The browser automatically runs independent queries, section paths and list details concurrently. No URLs, selectors or actions.',
   items:{
     type:'object', additionalProperties:false, required:['focus'],
     properties:{
       focus:{type:'string',description:'Facts to gather as evidence, with useful short terms in the page language.'},
-      path:{type:'array',items:string,description:'Named sections to find from the main page in order. Use short link labels, optionally aliases separated by |. Omit for the main page itself.'},
-      search:{type:'string',description:'User-requested new public web query on the original search engine.'},
+      path:{type:'array',items:string,description:'Named same-origin sections to follow from the landed page in order. Use short link labels, optionally aliases separated by |. Omit for the landed page itself.'},
+      search:{type:'string',description:'Read-only query to submit in a visible search box on the starting page.'},
+      domain:{type:'string',description:'Optional public destination hostname (e.g. github.com) to land on from search or directory results before following path.'},
       filter:{type:'string',description:'Literal read-only query for a visible list search box, including sort terms in its native query syntax if known.'},
       count:{type:'integer',minimum:1,description:'Read this many linked detail pages in list order. Omit for information already on a section page.'},
       distinctSources:{type:'boolean',description:'Gather relevant results from different publishers instead of following list order.'},

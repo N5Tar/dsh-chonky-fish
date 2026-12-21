@@ -17,7 +17,7 @@
 | `work.inspector` | 文件、网页、终端多标签，排序、菜单、关闭、切换、分隔线、展开与收起 | 共用 | 文件、网页和终端使用同一套标签与布局 |
 | `work.files` | 文件树、文件链接、行号定位、选择文件或目录、预览、系统打开与定位 | 部分 | 支持项目文件、系统选择、资源管理器定位、文本、图片、音视频、分页 PDF 及现代 Office 文本。预览限额和可读格式仍有系统差异 |
 | `work.browser` | 打开链接、地址栏、多标签、前进后退、刷新停止、保留页面、外部打开 | 共用 | 共用面板与标签状态，WebView2 隔离网站数据。用户可在系统默认浏览器打开 HTTP(S) 链接 |
-| `work.browser.automation` | FishBrowser 快照、元素引用、操作、等待、脚本、截图、上传、视口、外观、指针、浮窗、接管和交还 | 部分 | 共用命令与页面脚本，Windows Codex 使用动态工具，其他执行器可通过 FishBrowser 访问本轮网页。上传需用户前台选择文件。原有 Codex 会话可能要新建才能注册工具 |
+| `work.browser.automation` | FishBrowser 快照、元素引用、操作、等待、脚本、截图、上传、视口、外观、指针、浮窗、接管和交还；以及快速决策（Turion Jev 0.8B 本地决策、Metal/CPU 推理与并行检索调度） | 共用 | 共用命令、页面脚本、并行调度、模型安装校验与决策编排（`app/desktop/work/jev/`）；macOS 原生 `FishJev` 使用 Metal/CPU，Windows 使用 Vulkan/CPU；Windows Codex 另提供动态工具直连，其他执行器两端均经 FishBrowser 访问本轮网页 |
 | `work.background` | 后台命令及子任务、进度和输出、停止、结束后自动续跑、断线恢复提示 | 共用 | 共用原生后台事件、FishWait、停止和自动续跑。Windows 通过本轮命名管道通信，退出时回收进程树 |
 | `work.usage` | 按实例授权、额度、用量历史、费用估算、时间范围、模型单价和刷新 | 共用 | 复用用量服务、缓存和界面，仅能查询已接入的提供方。实例默认不允许用量访问 |
 | `work.codex` | 官方 CLI、登录、模型、执行、审批、会话恢复、分叉、子智能体 | 共用 | 共用提供方、模型、参数、环境变量、账号、任务及恢复。Windows 对独立安装路径和 Authenticode 签名单独校验 |
@@ -54,11 +54,11 @@
 | Git 工作树 | 工作副本或新工作树、基准分支及远端、切换或新建分支、自动命名、按项目列出与清理、检查关联和未提交改动 | 共用。验证了清理、恢复、占用保护及联接点拒绝 |
 | 项目操作 | 选择仓库或子模块、固定、查看差异、选择文件、建议提交信息、新建分支、提交、拉取、推送、创建 PR、运行或停止脚本与服务 | 共用操作面板和提交校验。已验证本地提交、推送至临时仓库、脚本运行与服务停止。真实远端 PR 待验收 |
 | 文件格式 | 代码、Markdown、HTML、Mermaid、CSV、TSV、图片、音视频、分页 PDF、Office 快速查看或提取文本 | Windows 使用系统 PDF 渲染器，DOCX、PPTX、XLSX 提取文本。旧 Office 格式和原版排版没有覆盖 |
-| 设置与权限 | 通用通知、外观、发送偏好、提供方、MCP、Cua、工作树，插件启停与重启授权 | 共用外观、提供方、MCP、Cua 和工作树设置。新增权限不能沿用旧只读授权 |
+| 设置与权限 | 通用通知、外观、发送偏好、提供方、MCP、Cua、快速决策、工作树，插件启停与重启授权 | 共用外观、提供方、MCP、Cua、快速决策（按平台显示 Metal / Vulkan）和工作树设置。新增权限不能沿用旧只读授权 |
 
 ## 复用与验证
 
 - [页面构建](../app/windows/build-work.mjs) 直接调用 [桌面公共工作台构建器](../app/desktop/ui/work/build.mjs)。[桌面公共界面](../app/desktop/ui/) 统一存放工作台、外观、设置面板和对话框，两端共用页面、React 组件、交互逻辑和样式。不同原生视图通过消息接口适配。
-- [桌面工作台](../app/desktop/work/) 负责存储、执行器、模型、账号、用量、任务和协议。Windows 陪伴宿主和工作进程使用同一份 `windowsWorkPlugins`，由已登记的执行器推导可选提供方。窗口从宿主获取已激活的插件。
+- [桌面工作台](../app/desktop/work/) 负责存储、执行器、模型、账号、用量、任务、协议和本地 JEV 快速决策编排（`app/desktop/work/jev/`）。新增跨平台桌面能力时，必须双向对照 macOS 与 Windows：配置常量进 `core/contracts/spec.js` 的公共节点，编排与状态管理进 `app/desktop/work/`，原生壳目录（`app/macos/`、`app/windows/`）只放薄桥接和本机推理/系统适配，禁止把通用工作台功能做成单系统专属。
 - [Windows 会话适配](../app/windows/work/session.js) 只接入已授权的本机能力。[公共工具](../app/desktop/work/tools/) 统一构建 FishBrowser、FishIssue 和 FishWait。新增功能先复用桌面服务，再补平台差异，如签名验证、文件访问、WebView2、终端和麦克风。保留 macOS 默认值与用户已有选择。
 - `npm run test:windows` 核对清单、页面构建、授权、账号操作、用量、会话、浏览器与后台任务。`node app/windows/tests/run-package.mjs --installer --codex` 验证安装包与隔离的本机 Codex。真实登录、真实账号额度、macOS 原生窗口和未接入项另行验收。

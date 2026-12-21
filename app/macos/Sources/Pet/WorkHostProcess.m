@@ -43,6 +43,13 @@ static dispatch_group_t ClosingHosts(void) {
 
 - (void)receive:(NSDictionary *)response bytes:(NSUInteger)bytes task:(NSTask *)task {
     if (!task || _task != task) return;
+    if ([response[@"type"] isEqual:@"browserCancel"]) {
+        NSString *identifier = response[@"id"];
+        if (_browserCancel && [identifier isKindOfClass:NSString.class] && [[NSUUID alloc] initWithUUIDString:identifier]) {
+            _browserCancel(identifier);
+        }
+        return;
+    }
     if ([response[@"type"] isEqual:@"browser"]) {
         NSString *identifier = response[@"id"];
         if (!_browserRequest || ![identifier isKindOfClass:NSString.class] ||
@@ -124,6 +131,8 @@ static dispatch_group_t ClosingHosts(void) {
     if ([plugins containsObject:@CHONKYFISH_PLUGIN_WORK_AUTOMATION]) {
         NSURL *tool = [NSBundle.mainBundle URLForAuxiliaryExecutable:@CHONKYFISH_WORK_BROWSER_TOOL];
         if (tool) environment[@"CHONKYFISH_WORK_BROWSER"] = tool.path;
+        NSURL *jev = [NSBundle.mainBundle URLForAuxiliaryExecutable:@CHONKYFISH_WORK_JEV_TOOL];
+        if (jev) environment[@"CHONKYFISH_WORK_JEV"] = jev.path;
     }
     if ([plugins containsObject:@CHONKYFISH_PLUGIN_WORK_VISUAL]) {
         NSURL *tool = [NSBundle.mainBundle URLForAuxiliaryExecutable:@CHONKYFISH_WORK_VISUAL_TOOL];
@@ -208,6 +217,7 @@ static dispatch_group_t ClosingHosts(void) {
     _reply = nil;
     _notice = nil;
     _browserRequest = nil;
+    _browserCancel = nil;
     [_pending removeAllObjects];
     NSTask *task = _task;
     _task = nil;

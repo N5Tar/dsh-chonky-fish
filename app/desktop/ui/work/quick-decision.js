@@ -15,8 +15,9 @@ export function mountQuickDecision(pane, request) {
   function devices(state, blocked) {
     selected = state.mode
     const { gpu, detecting, backend, switching } = state
-    hardware.textContent = detecting ? '正在检测显卡…' : gpu ? gpu + (selected === 'auto' ? ' · 自动优先使用 GPU' : ' · Vulkan') :
-      state.mode ? '未检测到可用的 Vulkan 显卡，自动模式将使用 CPU。' : ''
+    const gpuApi = state.gpuBackend || 'GPU'
+    hardware.textContent = detecting ? '正在检测显卡…' : gpu ? gpu + (selected === 'auto' ? ' · 自动优先使用 GPU' : ' · ' + gpuApi) :
+      state.mode ? '未检测到可用的 ' + gpuApi + ' 显卡，自动模式将使用 CPU。' : ''
     runtime.textContent = 'Q8 量化' + (backend ? ' · ' + backend.toUpperCase() + ' 推理' : '')
     fallback.hidden = !switching && !(state.fallback && backend === 'cpu')
     fallback.textContent = switching ? '当前操作结束后切换设备。' : 'GPU 启动失败，已切换到 CPU。'

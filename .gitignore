@@ -1,5 +1,6 @@
 node_modules/
 app/macos/.build/
+app/macos/.build-cache/
 app/windows/.build/
 preset/
 .DS_Store

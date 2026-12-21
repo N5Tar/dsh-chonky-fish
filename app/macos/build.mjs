@@ -12,6 +12,7 @@ import { buildWorkVisual } from './build-work-visual.mjs'
 import { buildWorkWait } from '../desktop/work/tools/build-work-wait.mjs'
 import { buildWorkIssue } from '../desktop/work/tools/build-work-issue.mjs'
 import { buildWorkBrowser } from '../desktop/work/tools/build-work-browser.mjs'
+import { buildWorkJev } from './build-work-jev.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -69,6 +70,7 @@ buildWorkFiles(macos)
 buildWorkShell(macos)
 buildWorkVisual(macos)
 buildWorkBrowser(macos)
+buildWorkJev(macos, resources, contents)
 buildWorkWait(macos)
 buildWorkIssue(macos)
 buildWorkPage(join(resources, 'work.html'))

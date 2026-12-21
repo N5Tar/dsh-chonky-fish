@@ -5,8 +5,7 @@ import { bindProject, validateProject } from '../../desktop/work/project.js'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { attachmentSuggestions } from '../../desktop/work/attachment-search.js'
 import { preview } from './preview.js'
-import { quickDecisions } from './jev/manager.js'
-import { browserDecisions } from './jev/index.js'
+import { browserDecisions, createQuickDecisions } from '../../desktop/work/jev/index.js'
 
 export { windowsWorkPlugins }
 function safeDraft(draft, enabled) {
@@ -99,17 +98,15 @@ export function windowsWorkspace(workspace, enabled, quick) {
 
 // Codex can call the WebView2 tool directly. Other drivers use the shared CLI.
 // Codex discovery, launch, session management and MCP stay in workRunner.
-export function createQuickDecisions(home, enabled) {
-  return quickDecisions(home, () => enabled(workWindow) && enabled(workAutomation) && enabled(workBrowser))
-}
+export { createQuickDecisions }
 
 export function withWindowsTools(runner, enabled, broker, quick) {
   const run = runner.run
   runner.run = async options => {
     const allowed = () => enabled(workAutomation) && enabled(workBrowser) &&
       enabled(windowsCodexPlugin) && options.canApprove()
-    const quickBrowser = broker && quick?.requested && !options.wake && options.canApprove?.()
-      ? browserDecisions(options, quick) : undefined
+    const quickBrowser = options.quickBrowser ?? (broker && quick?.requested && !options.wake && options.canApprove?.()
+      ? browserDecisions(options, quick) : undefined)
     const turn = quickBrowser ? { ...options, quickBrowser } : options
     const browserTool = broker && options.provider === 'codex' && allowed()
       ? (await import('./browser-tool.js')).browserTool(broker, turn, allowed) : undefined

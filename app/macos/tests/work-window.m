@@ -727,7 +727,7 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK([defaults boolForKey:LastPageIsWork]);
     CHECK([defaults boolForKey:LastPanelOpen]);
     [panel close];
-    CHECK(![defaults boolForKey:LastPanelOpen] && !PetShouldRestorePanelOnLaunch());
+    CHECK([defaults boolForKey:LastPanelOpen] && PetShouldRestorePanelOnLaunch());
     PetOpenMenu(nil);
     CHECK([defaults boolForKey:LastPanelOpen] && PetShouldRestorePanelOnLaunch());
     CHECK(HomeWindow == panel && panel.contentView == work && [script(work,@"field.value") isEqual:@"本机草稿"]);

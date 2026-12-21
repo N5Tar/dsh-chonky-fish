@@ -21,7 +21,7 @@ const sections = [
   ['providers', '智能体提供方', '智能体 Codex Antigravity agy Cursor Grok DSH DeepSeek CLI 登录 认证 账号 模型 环境变量 启动参数 运行环境 用量 配额 后台检查 CODEX_HOME API 密钥'],
   ['mcp', 'MCP 服务', '工具 接入 外部连接 HTTP stdio Google 导入 JSON'],
   ['cua', '桌面操控', 'Cua cua-driver 桌面 辅助功能 录屏 无障碍 自动化'],
-  ['quickDecision', '快速决策', '内嵌浏览器 网页自动化 本地模型 Turion Jev CPU GPU Vulkan 显卡 推理设备 闲置 卸载 休眠 预加载 Hugging Face 下载 安装 开启 启用'],
+  ['quickDecision', '快速决策', '内嵌浏览器 网页自动化 本地模型 Turion Jev CPU GPU Metal Vulkan Apple Silicon 显卡 推理设备 闲置 卸载 休眠 预加载 Hugging Face 下载 安装 开启 启用'],
   ['worktrees', '工作树', 'Git Worktree 清理 分支 项目 目录'],
 ]
 

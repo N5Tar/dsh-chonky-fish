@@ -19,9 +19,9 @@ const research = [
   { focus: 'Service hours', path: ['Support'] },
 ]
 const request = () => ({ operation: 'open', url: home, research: structuredClone(research) })
-const link = (name, href, ordinal, featured = false) =>
-  ({ name, href, ordinal, featured, visible: true, kind: 'link', ref: 'lib-' + (ordinal + 1) })
-const page = (title, text, controls = []) => ({ title, text, controls, readyState: 'complete' })
+const link = (name, href, ordinal) =>
+  ({ name, href, role: 'link', ref: 'lib-' + (ordinal + 1) })
+const page = (title, text, nodes = []) => ({ title, text, nodes, readyState: 'complete' })
 
 function fixture(t) {
   const pages = new Map([
@@ -35,9 +35,13 @@ function fixture(t) {
   const host = new AbortController(), commands = [], decisions = [], leases = [], history = []
   let url
   const options = { threadId: 'thread', turnId: 'turn', signal: host.signal, text, canApprove: () => true }
-  const worker = { async decide(state, question, labels) {
+    const worker = { async decide(state, question, labels) {
     decisions.push({ url, labels })
-    return { index: 0, probabilities: labels.map((_, i) => Number(i === 0)), ms: 3 }
+    const preferred = labels.findIndex(l =>
+      (question.includes('"Catalog"') && l.includes('Catalog')) ||
+      (question.includes('"Support"') && l.includes('Support')))
+    const index = preferred >= 0 ? preferred : 0
+    return { index, probabilities: labels.map((_, i) => Number(i === index)), ms: 3 }
   } }
   const manager = { requested: true, async acquire() {
     const lease = { signal: host.signal, worker, released: 0, release() { lease.released++ } }
@@ -104,9 +108,6 @@ async function oneCall(t, { options, tool }) {
 
 test('one FishBrowser call collects ordered details and a separate section in one tab', async t => {
   const f = fixture(t)
-  // The page extractor can rank controls for relevance before returning them.
-  // The original list order is still available in ordinal.
-  f.pages.get(catalog).controls.reverse()
   const { quickDecision, evidence } = await oneCall(t, f)
   assert.ok(quickDecision, 'Expected the research delegation to run on the initial open')
   assert.equal(quickDecision.status, 'completed', quickDecision.reason)

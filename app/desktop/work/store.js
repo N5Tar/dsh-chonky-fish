@@ -94,7 +94,7 @@ function validate(request) {
   }
 }
 
-export function openWorkspace({ directory, protectedRoots, runner = disabled, details, detailsEnabled, issuesEnabled = () => false, providerDrivers, allowTextGeneration = true }) {
+export function openWorkspace({ directory, protectedRoots, runner = disabled, details, detailsEnabled, issuesEnabled = () => false, providerDrivers, allowTextGeneration = true, quick }) {
   const database = openDatabase(directory)
   const { db, transaction } = database
   installHistoryViews(db)
@@ -443,6 +443,10 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     if (!identifier(requestId)) return { requestId: '', ok: false, error: '工作请求标识无效。' }
     try {
       if (closing || broken) reject('请重新连接工作台，核实运行状态。')
+      if (request.type === 'quickDecision') {
+        if (!quick) return { requestId, ok: false, error: '当前工作台不支持快速决策。' }
+        return quick.handle(request)
+      }
       validate(request)
       if (request.draft) {
         const { replyTo: reply, citations } = decodeDraft(request.draft)

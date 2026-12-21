@@ -117,6 +117,7 @@ app/windows/               未来 Windows 桌面 APP（规划位；有实现任�
 - **不要**把遗留 `src/` 当作新功能落点；新代码进 `core/` + `app/`（按上表归属）。
 - **不要**在没有桌面实现任务时，为「占位」创建空的 `app/macos/`、`app/windows/` 或伪造桌面壳；规划位已写在架构文档，真做桌面时再按该布局落地。
 - **不要**把某一 APP 的页面/组件塞进 `app/shared/` 冒充跨端 UI 库。
+- **不要**把跨平台桌面工作台的配置、编排或模型管理写进 `app/macos/` 或 `app/windows/`，也不要在 `app/desktop/` 里用 `process.platform === 'win32'` / `'darwin'` 门控共享功能；通用规格放 `core/contracts/spec.js`（非单系统节点），共享编排放 `app/desktop/`，平台目录只放原生桥接与系统适配，并双向保持 macOS / Windows 对等（见 `docs/workbench-feature-parity.md`）。
 - **不要**改用户本机 DSH 配置 / profile / 正在跑的宿主，除非用户明确要求「重载 / 安装 / 恢复插件」。
 - **不要**对 `main`/`master` 强推或未经确认直推；上主干优先 PR。未要求时不要随意 `git commit` / `push`。
 - **不要**扩大鱼鱼会话的 `danger-full-access` 行为范围，或在文档/能力说明里隐瞒全权限含义。

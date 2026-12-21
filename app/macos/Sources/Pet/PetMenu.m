@@ -8,9 +8,6 @@
 // Only the visible document is attached to the panel. Each side retains its own WebView and bridge.
 static NSWindow *HomeWindow;
 static WKWebView *CompanionWeb;
-static id HomeCloseObserver;
-static __weak NSWindow *ObservedCloseWindow;
-static BOOL ClosingPanelForShutdown;
 static NSString *const LastCompanionPage = @"PanelCompanionPage";
 static NSString *const LastPageIsWork = @"PanelShowsWork";
 static NSString *const LastPanelOpen = @"PanelOpenOnLaunch";
@@ -19,13 +16,6 @@ static NSString *const LastPanelOpen = @"PanelOpenOnLaunch";
 @end
 
 @implementation PetMainWindow
-- (void)close {
-    if (!ClosingPanelForShutdown) {
-        [NSUserDefaults.standardUserDefaults setBool:NO forKey:LastPanelOpen];
-    }
-    [super close];
-}
-
 - (void)sendEvent:(NSEvent *)event {
     // Full-size WebKit content paints the wallpaper behind the transparent
     // title bar. Only reclaim clicks there that AppKit would send to the page.
@@ -60,35 +50,15 @@ NSWindow *PetPanelWindow(void) {
     return HomeWindow;
 }
 
-static void ObservePanelClose(NSWindow *window) {
-    if (!window || ObservedCloseWindow == window) return;
-    if (HomeCloseObserver) {
-        [NSNotificationCenter.defaultCenter removeObserver:HomeCloseObserver];
-        HomeCloseObserver = nil;
-    }
-    ObservedCloseWindow = window;
-    HomeCloseObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification
-        object:window queue:nil usingBlock:^(NSNotification *note) {
-            (void)note;
-            if (!ClosingPanelForShutdown) {
-                [NSUserDefaults.standardUserDefaults setBool:NO forKey:LastPanelOpen];
-            }
-        }];
-}
-
 BOOL PetShouldRestorePanelOnLaunch(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    if ([defaults objectForKey:LastPanelOpen] != nil) {
-        return [defaults boolForKey:LastPanelOpen];
-    }
-    // Upgrade fallback: users who already opened the panel before this key existed
-    // have PanelShowsWork saved, while clean test runs leave both keys unset.
-    return [defaults objectForKey:LastPageIsWork] != nil;
+    // Closing the panel window during a session only hides it; relaunching the app
+    // always restores the last opened view (Work or Companion) once it has been used.
+    return [defaults objectForKey:LastPageIsWork] != nil || [defaults boolForKey:LastPanelOpen];
 }
 
 void PetShowPanelPage(NSView *page, BOOL work) {
     NSWindow *window = PetPanelWindow();
-    ObservePanelClose(window);
     if (window.contentView != page) {
         page.frame = window.contentView.bounds;
         window.contentView = page;
@@ -283,12 +253,6 @@ void PetPluginResult(NSDictionary *result) {
 }
 
 void PetClosePages(void) {
-    ClosingPanelForShutdown = YES;
-    if (HomeCloseObserver) {
-        [NSNotificationCenter.defaultCenter removeObserver:HomeCloseObserver];
-        HomeCloseObserver = nil;
-    }
-    ObservedCloseWindow = nil;
     CloseWorkWindow();
     [CompanionWeb.configuration.userContentController removeScriptMessageHandlerForName:@"desktopPlugins"];
     [CompanionWeb.configuration.userContentController removeScriptMessageHandlerForName:@"openWork"];
@@ -297,7 +261,6 @@ void PetClosePages(void) {
     CompanionWeb = nil;
     [HomeWindow close];
     HomeWindow = nil;
-    ClosingPanelForShutdown = NO;
 }
 
 static void openHome(NSInteger port, BOOL plugins) {

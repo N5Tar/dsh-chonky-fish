@@ -30,18 +30,23 @@ async (command, limits, generation) => {
     if (!el.matches('textarea,input[type=search],input[type=text],input:not([type])') ||
         el.disabled || el.readOnly || el.getAttribute('aria-disabled') === 'true') return false
     const f = el.form
-    if (f && (f.method !== 'get' || new URL(f.action,location.href).origin !== location.origin ||
-      [...f.elements].some(field => field.type === 'password' || field.autocomplete === 'one-time-code' ||
-        (field.type === 'file' && field.files?.length)))) return false
+    if (f) {
+      const method = clean(f.getAttribute?.('method') || 'get').toLowerCase()
+      let actionOrigin = location.origin
+      try { actionOrigin = new URL(f.getAttribute?.('action') || location.href, location.href).origin } catch { return false }
+      const fields = typeof f.querySelectorAll === 'function' ? [...f.querySelectorAll('input,textarea,select')] : []
+      if (typeof f.elements?.[Symbol.iterator] === 'function') fields.push(...f.elements)
+      if (method !== 'get' || actionOrigin !== location.origin ||
+        fields.some(field => field.type === 'password' || field.autocomplete === 'one-time-code' ||
+          (field.type === 'file' && field.files?.length))) return false
+    }
     return el.type === 'search' || role(el) === 'searchbox' || !!el.closest('[role=search]') ||
       /^(q|query|search|keyword|wd|kw)$/i.test(el.name) || /搜索|查询|检索|search/i.test(label(el))
   }
   const pageText = () => roots.map(root => root.body?.innerText || root.host?.innerText || '').join('\n')
   const headings = 'h1,h2,h3,h4,h5,h6,[role=heading]'
-  const entries = 'li,article,tr,[role=listitem],[role=article],[role=row],[role=treeitem]'
-  const navigation = el => el.closest('nav,[role=navigation],[role=menu],[role=menubar],[role=banner],[role=contentinfo]') ||
-    (el.closest('header,footer') && !el.closest('article,[role=article]'))
-  const level = el => Number(el.getAttribute('aria-level')) || Number(el.localName[1]) || 2
+  const navigation = el => Boolean(el.closest('nav,[role=navigation],[role=menu],[role=menubar],[role=banner],[role=contentinfo]') ||
+    (el.closest('header,footer') && !el.closest('article,[role=article]')))
   // Only calendar dates supplied by the element itself. Never infer a date
   // from adjacent prose, relative labels, titles or another item's timestamp.
   function calendarValue(el) {
@@ -53,193 +58,91 @@ async (command, limits, generation) => {
     return new Date(day).toISOString().startsWith(day) ? value : ''
   }
 
-  // Prefer semantic entries. For lists without explicit roles, only treat
-  // sibling blocks containing links as repeated entries, not a page wrapper.
-  function entryReader() {
-    const siblings = new WeakMap(), items = new WeakMap()
-    function repeated(el) {
-      for (let node = el.parentElement; node?.parentElement; node = node.parentElement) {
-        if (!node.matches('div,section')) continue
-        const parent = node.parentElement
-        if (!siblings.has(parent)) {
-          const counts = new Map()
-          for (const child of parent.children) {
-            if (!child.matches('div,section') || !child.querySelector('a[href]') || !visible(child) || child.closest(hidden)) continue
-            counts.set(child.localName, (counts.get(child.localName) || 0) + 1)
-          }
-          siblings.set(parent, counts)
-        }
-        if (siblings.get(parent).get(node.localName) > 1 && node.querySelector('a[href]')) return node
-      }
-    }
-    return el => {
-      if (navigation(el)) return
-      const root = el.closest(entries) || repeated(el)
-      if (!root) return
-      if (!items.has(root)) items.set(root, { root, level: Infinity, priority: 0, stamps: 0 })
-      return items.get(root)
-    }
+  function visibleCitation(el) {
+    const inside = [...el.querySelectorAll('cite')].find(node => visible(node) && !node.closest(hidden))
+    if (inside) return clean(inside.innerText).slice(0, 160)
+    const card = el.closest('li,article,tr,[role=listitem],[role=article],[role=row]')
+    if (!card || navigation(card)) return ''
+    const cites = [...card.querySelectorAll('cite')].filter(node => visible(node) && !node.closest(hidden))
+    return cites.length === 1 ? clean(cites[0].innerText).slice(0, 160) : ''
   }
 
-  function itemContext(item, stamp) {
-    const title = item?.heading || item?.primary?.name || ''
-    // Do not mix sibling timestamps, nested entries or form contents into
-    // the context. A single timestamp can use its own immediate caption.
-    let block = item?.root
-    if (stamp && (!block || item.stamps > 1)) {
-      block = stamp.parentElement
-      if (!block?.matches('p,div,span,small,td,dd,figcaption,header,footer') ||
-          block.querySelectorAll('time,[datetime]').length !== 1 || block.querySelectorAll('a[href]').length > 1) return title
-    }
-    if (!block || (!stamp && item.stamps > 1) ||
-        block.querySelector(entries + ',form,input,textarea,select,a[download],[contenteditable=true]') ||
-        [...block.querySelectorAll(hidden)].some(child => clean(child.innerText))) return title
-    const text = clean(block.innerText).slice(0,180)
-    if (!text || title.includes(text)) return title
-    if (!title || text.includes(title)) return text
-    return (title + ' · ' + text).slice(0,200)
-  }
-  // Search the document before applying the transport limits. A long tree of
-  // headings and buttons must not consume the local reader's link budget.
-  function localSnapshot(refs, prefix) {
-    const words = value => value.normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || []
-    const terms = words(typeof command.localTarget === 'string' ? command.localTarget : '')
-    const target = terms.join('')
-    function rank(name) {
-      if (!target) return 0
-      const key = words(name).join('')
-      if (key === target) return 5
-      if (key.startsWith(target) && /^\p{N}+$/u.test(key.slice(target.length))) return 4
-      if (key.includes(target)) return 3
-      return terms.length > 1 && terms.every(term => key.includes(term)) ? 2 : 0
-    }
-    const entry = entryReader()
-    const titles = [], stamps = [], searches = [], links = []
-    const firstVisible = (el, selector) => [...el.querySelectorAll(selector)].find(child => visible(child) && !child.closest(hidden))
-    let total = 0
-    const selector = headings + ',time,[datetime],a[href],textarea,input[type=search],input[type=text],input:not([type])'
-    for (const el of query(selector)) {
-      if (el.disabled || el.matches(':disabled') || el.closest(hidden)) continue
-      if (el.matches(headings)) {
-        const name = clean(el.innerText || label(el)).slice(0,180)
-        if (name) {
-          titles.push(name)
-          const item = entry(el)
-          if (item && level(el) < item.level) { item.heading = name; item.level = level(el) }
-        }
-      }
-      const value = calendarValue(el)
-      if (value) {
-        const item = entry(el)
-        if (item) item.stamps++
-        stamps.push({ el, item, value, label: clean(el.innerText || label(el)).slice(0,100) })
-      }
-      if (el.matches('a[href]')) {
-        if (el.hasAttribute('download') || el.protocol !== 'https:' || el.username || el.password || el.href.length > 2048) continue
-        const title = firstVisible(el, headings)
-        const heading = clean(title?.innerText).slice(0,150)
-        const citation = clean(firstVisible(el, 'cite')?.innerText).slice(0,160)
-        const accessible = label(el)
-        let name = heading || accessible
-        let score = rank(name)
-        if (target && score < 5) {
-          for (const alt of [accessible, clean(el.innerText).slice(0,180)]) {
-            if (alt === name) continue
-            const match = rank(alt)
-            if (match > score) { name = alt; score = match }
-          }
-          if (!score) {
-            let path = el.pathname
-            try { path = decodeURIComponent(path) } catch { /* Keep malformed escapes as text. */ }
-            if (rank(path) || rank(citation)) score = 1
-          }
-        }
-        const item = entry(title || el)
-        const caption = title || el.closest(headings)
-        const link = { el, item, score, ordinal: total++, kind: 'link', name, citation, href: el.href,
-          featured: !!caption && !navigation(el) }
-        links.push(link)
-        if (item && name) {
-          let priority = clean(el.innerText) ? 2 : 1
-          if (caption) priority = 10 - Math.min(6, level(caption))
-          else if (el.matches('[rel~=bookmark]') || el.closest('strong,b') || firstVisible(el,'strong,b')) priority = 3
-          else if (el.matches('[rel~=author],[rel~=tag]') || el.closest('small,time,[datetime]')) priority = 1
-          if (priority > item.priority) { item.priority = priority; item.primary = link }
-        }
-      } else if (searchField(el) && !/(?:^|\s)(?:one-time-code|current-password|new-password)(?:\s|$)/i.test(el.autocomplete)) {
-        // A shortened value could falsely match the submitted search term.
-        const value = clean(el.value)
-        if (value.length <= limits.snapshotChars && searches.length < limits.maxControls)
-          searches.push({ el, kind: 'search', name: label(el), value, form: !!el.form, ordinal: total, featured: false })
-        total++
-      }
-    }
-    // A heading may follow a thumbnail or an author link. Choose the primary
-    // only after seeing the complete entry; keep the original document order.
-    for (const link of links) if (link.item) link.featured = link.item.primary === link
-    links.sort((a,b) => b.score - a.score || Number(b.featured) - Number(a.featured) || a.ordinal - b.ordinal)
-    const controls = [], dates = [], names = []
-    const encoder = new TextEncoder()
-    const size = record => encoder.encode(JSON.stringify(record)).length
-    let remaining = limits.maxBytes - size({ controls, dates, headings: names })
-    function addMetadata(list, rows, make) {
-      let budget = Math.floor(limits.snapshotChars / 2)
-      for (const row of rows) {
-        const value = make(row)
-        const bytes = size(value) + 1
-        if (bytes > budget || bytes > remaining || list.length >= limits.maxControls) break
-        list.push(value)
-        budget -= bytes
-        remaining -= bytes
-      }
-    }
-    addMetadata(dates, stamps, ({ el, item, label, value }) => ({ value, label, context: itemContext(item, el) }))
-    addMetadata(names, titles, title => title)
-    // Reserve a slot for search even on pages containing hundreds of matching links.
-    const first = links[0]?.score ? 1 : 0
-    links.splice(first, 0, ...searches.slice(0,1))
-    const tail = links.findIndex((link,i) => i > first && !link.score && !link.featured)
-    links.splice(tail === -1 ? links.length : tail, 0, ...searches.slice(1))
-    for (const { el, item, score, ...fields } of links) {
-      if (refs.size >= limits.maxControls) break
-      const ref = prefix + '-' + refs.size
-      const context = item ? item.context ??= itemContext(item) : ''
-      const control = { ref, ...fields, context }
-      const bytes = size(control) + 1
-      if (bytes > remaining) continue
-      remaining -= bytes
-      refs.set(ref, el)
-      controls.push(control)
-    }
-    const text = pageText()
-    return { controls, dates, headings: names, readyState: document.readyState, pageUrl: location.href,
-      text: text.slice(0, limits.snapshotChars),
-      truncated: text.length > limits.snapshotChars || total > refs.size || names.length < titles.length || dates.length < stamps.length }
-  }
+  // Single unified snapshot extractor shared by the main Agent and local JEV.
+  // Both read the exact same accessibilityTree nodes and aria-ref identities.
   if (operation === 'snapshot') {
     const refs = new Map()
     globalThis.fishReferences = { refs, generation }
     const prefix = crypto.getRandomValues(new Uint32Array(1))[0].toString(36)
-    if (command.localControls) return localSnapshot(refs, prefix)
-    const nodes = query('a[href],button,input,textarea,select,summary,[role],[contenteditable=true],[tabindex],[onclick],time,[datetime],' + headings)
-    const lines = []
-    let length = 0
-    for (const el of nodes) {
+    const interactive = query('a[href],button,input,textarea,select,summary,[role],[contenteditable=true],[tabindex],[onclick],time,[datetime],' + headings)
+    const lines = [], nodes = [], headingTexts = [], dates = []
+    const encoder = new TextEncoder()
+    let length = 0, nodeBytes = 0
+    const maxNodeBytes = Math.floor(limits.maxBytes * 0.75)
+    for (const el of interactive) {
+      if (command.localControls && (el.disabled || el.matches(':disabled') || el.closest(hidden))) continue
+      const isLink = el.matches('a[href]')
+      const isSearch = searchField(el) && !/(?:^|\s)(?:one-time-code|current-password|new-password)(?:\s|$)/i.test(el.autocomplete)
+      const isClickable = isLink || el.matches('button,summary,[role=button],[role=tab],[role=link],[role=menuitem],[role=option]')
+      if (command.localControls && isLink &&
+          (el.hasAttribute('download') || el.protocol !== 'https:' || el.username || el.password || el.href.length > 2048)) continue
       const ref = prefix + '-' + refs.size
+      const elRole = role(el)
+      const name = label(el)
       const flags = [el.disabled && 'disabled', el.checked && 'checked', el.matches(':focus') && 'focused',
         el.readOnly && 'readonly'].filter(Boolean)
-      const value = el.type === 'password' || el.type === 'file' ? '' : clean(el.value).slice(0, 160)
+      const sensitiveInput = el.type === 'password' || el.type === 'file' ||
+        /(?:^|\s)(?:one-time-code|current-password|new-password)(?:\s|$)/i.test(el.autocomplete)
+      const value = sensitiveInput || (command.localControls && !isSearch) ? '' : clean(el.value).slice(0, 160)
       const datetime = calendarValue(el)
-      const line = [role(el), JSON.stringify(label(el)), value && 'value=' + JSON.stringify(value),
+      const line = [elRole, JSON.stringify(name), value && 'value=' + JSON.stringify(value),
         datetime && 'datetime=' + JSON.stringify(datetime), ...flags, '[ref=' + ref + ']'].filter(Boolean).join(' ')
-      length += line.length
-      if (length > limits.snapshotChars || refs.size >= limits.maxControls) break
-      refs.set(ref, el)
-      lines.push(line)
+      if (!command.localControls && (length + line.length > limits.snapshotChars || refs.size >= limits.maxControls)) break
+      if (command.localControls) {
+        if (el.matches(headings) && name && headingTexts.length < 60) headingTexts.push(name)
+        if (datetime && dates.length < 60) dates.push({ value: datetime, label: name })
+        if (!isSearch && !isClickable) continue
+        if (refs.size >= limits.maxControls) break
+        const item = { ref, role: isSearch ? 'searchbox' : elRole, name }
+        if (isLink) {
+          item.href = el.href
+          const cite = visibleCitation(el)
+          if (cite) item.citation = cite
+        }
+        if (isSearch) {
+          item.search = true
+          item.value = value
+        }
+        if (navigation(el)) item.inNav = true
+        const cost = encoder.encode(JSON.stringify(item)).length + 1
+        if (nodeBytes + cost > maxNodeBytes) continue
+        nodeBytes += cost
+        refs.set(ref, el)
+        nodes.push(item)
+        if (length + line.length <= limits.snapshotChars) {
+          length += line.length
+          lines.push(line)
+        }
+      } else {
+        length += line.length
+        refs.set(ref, el)
+        lines.push(line)
+      }
     }
     const text = pageText()
-    return { text: text.slice(0, limits.snapshotChars), accessibilityTree: lines.join('\n'),
-      truncated: text.length > limits.snapshotChars || nodes.length > refs.size }
+    const base = {
+      text: text.slice(0, limits.snapshotChars),
+      accessibilityTree: lines.join('\n'),
+      truncated: text.length > limits.snapshotChars || interactive.length > refs.size,
+    }
+    if (!command.localControls) return base
+    return {
+      ...base,
+      nodes,
+      headings: headingTexts,
+      dates,
+      readyState: document.readyState,
+      pageUrl: location.href,
+    }
   }
   const find = locator => {
     if (typeof locator !== 'string' || !locator) return null
@@ -299,7 +202,7 @@ async (command, limits, generation) => {
     throw Error('A locator, selector or coordinates are required')
   }
   if (el.disabled || el.getAttribute('aria-disabled') === 'true') throw Error('Element is disabled')
-  if (command.localSearch && !searchField(el)) throw Error('Search field is no longer available.')
+  if (command.localSearch && ['type', 'press'].includes(action) && !searchField(el)) throw Error('Search field is no longer available.')
   if (!point) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
   const view = el.ownerDocument.defaultView
   const event = (name, init = {}) => el.dispatchEvent(new view.Event(name, { bubbles: true, ...init }))

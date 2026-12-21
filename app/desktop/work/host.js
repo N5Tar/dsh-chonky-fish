@@ -10,6 +10,7 @@ import { createResources } from '../../shared/resources/index.js'
 import { workRunner } from './runner.js'
 import { createPluginGrantReader } from '../plugin-host.js'
 import { workAutomation, workCua, workDetails, workIssues, workMcp, workPlugins, workWindow } from './manifest.js'
+import { createQuickDecisions, withQuickDecisions } from './jev/index.js'
 import { openWorkspace } from './store.js'
 
 const invalid = { requestId: '', ok: false, error: '工作请求格式无效或过长。' }
@@ -81,7 +82,7 @@ async function main() {
   if (!enabled(workWindow)) throw new Error()
   const browser = enabled(workAutomation)
     ? (await import('./browser.js')).browserBroker(request => process.stdout.write(JSON.stringify(request) + '\n'),
-      windows ? id => process.stdout.write(JSON.stringify({ type: 'browserCancel', id }) + '\n') : undefined)
+      id => process.stdout.write(JSON.stringify({ type: 'browserCancel', id }) + '\n'))
     : null
   const sharedResources = (enabled(workMcp) || enabled(workCua))
     ? createResources({ env: {}, homeRoot: mode.homeRoot }).paths
@@ -97,26 +98,29 @@ async function main() {
   }
   const runner = workRunner(directory, enabled, process.env.CHONKYFISH_WORK_MUTE === '1',
     browser, mcpFile, cuaFile)
-  const quick = windows?.createQuickDecisions(homeRoot, enabled)
-  if (browser && windows) {
+  const quickHome = windows ? homeRoot : directory
+  const quick = enabled(workAutomation) ? createQuickDecisions(quickHome, enabled) : null
+  if (browser && quick) {
     const { browserPool } = await import('./browser-scheduler.js')
     browser.pool = browserPool(() => quick.parallelism)
     browser.reclaim = true
     quick.onCapacityChange = browser.pool.drain
+    withQuickDecisions(runner, browser, quick)
   }
   if (windows) windows.withWindowsTools(runner, enabled, browser, quick)
   const details = enabled(workDetails) ? (await import('./details/index.js')).createDetails : null
   const workspace = openWorkspace({
     details, detailsEnabled: () => (!windows || enabled(workWindow)) && enabled(workDetails),
     issuesEnabled: () => enabled(workIssues),
-    directory, runner,
+    directory, runner, quick,
     protectedRoots: [
       join(mode.homeRoot, HOME_DIR), join(resolve(resolveDefaultDshHome()), HOME_DIR),
       join(homedir(), ...DESKTOP.sharedDataDir),
+      join(quickHome, DESKTOP.work.jevModel.directory),
       ...(windows ? [join(homedir(), DESKTOP.files.dshHome), resolve(resolveDefaultDshHome()),
         join(mode.homeRoot, DESKTOP.windows.webDataDir), join(mode.homeRoot, DESKTOP.windows.workWebDataDir),
         join(mode.homeRoot, DESKTOP.windows.browserWebDataDir), join(mode.homeRoot, DESKTOP.appearance.directory),
-        join(mode.homeRoot, DESKTOP.files.workAttachments), join(homeRoot, DESKTOP.windows.jevModel.directory)] : []),
+        join(mode.homeRoot, DESKTOP.files.workAttachments)] : []),
     ],
   })
   const stop = () => process.stdin.destroy()

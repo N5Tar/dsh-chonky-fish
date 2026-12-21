@@ -135,7 +135,7 @@ export function evidenceFor(frame, focus, budget=3500) {
     }
   }
   const words = [...terms]
-  const links = new Set(list(frame.controls).filter(c=>c?.kind==='link').map(c=>key(plain(c.name))))
+  const links = new Set(list(frame.nodes ?? frame.controls).filter(c => c?.href || c?.kind === 'link').map(c => key(plain(c.name))))
   const seen = new Set()
   const body = plain(frame.text).split('\n').filter((line,i,lines)=>{
     const id = key(line)

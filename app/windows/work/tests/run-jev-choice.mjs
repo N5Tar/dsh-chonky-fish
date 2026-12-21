@@ -3,7 +3,7 @@ import { getEventListeners } from 'node:events'
 import { test } from 'node:test'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { chooseAction } from '../../../desktop/work/algorithms/jev-choice.js'
-import { parseRequest, proposals } from '../../../desktop/work/algorithms/jev-search.js'
+import { safeActions } from '../../../desktop/work/algorithms/jev-policy.js'
 
 const max = DESKTOP.work.browserControl.jev.maxOptions
 const width = max - 1
@@ -29,21 +29,42 @@ test('the native limit includes defer, with no cutoff on the chosen probability'
 })
 
 test('a link beyond the first native batch reaches the model with its original locator', async () => {
-  const request = parseRequest('在必应搜索“river fork”，找到对应的 GitLab 项目。')
-  const controls = Array.from({ length: max + 3 }, (_, i) => ({
-    kind: 'link', name: 'Team ' + i + ' / RiverFork', ref: 'link-' + i,
+  const nodes = Array.from({ length: max + 3 }, (_, i) => ({
+    role: 'link', name: 'Team ' + i + ' / RiverFork', ref: 'link-' + i,
     href: 'https://gitlab.com/team' + i + '/riverfork',
   }))
-  const frame = { url: 'https://www.bing.com/search?q=river+fork', title: '搜索结果', controls }
-  const p = proposals(request, frame, { submitted: new Set([request.query]), visited: new Set() })
-  assert.equal(p.choices.length, controls.length + 1)
-  const target = controls.at(-1)
+  const frame = { url: 'https://directory.example.org/search?q=river+fork', title: 'Results', nodes }
+  const choices = safeActions(frame, { domain: 'gitlab.com', linksOnly: true })
+  const p = { state: 'Results', question: 'Which link?', choices: [...choices, defer] }
+  assert.equal(p.choices.length, nodes.length + 1)
+  const target = nodes.at(-1)
   const { action } = await chooseAction({ async decide(_state, _question, labels) {
     const index = labels.findIndex(label => label.includes(target.name))
     return { index: index < 0 ? labels.length - 1 : index, ms: 3 }
   } }, p)
   assert.equal(action.href, target.href)
   assert.equal(action.ref, target.ref)
+})
+
+test('parallel merge-tournament fans out worker.capacity chunks concurrently and merges winners', async () => {
+  const p = proposal(3 * width)
+  let inFlight = 0, peak = 0
+  const waves = []
+  const worker = {
+    capacity: 3,
+    async decide(_state, _question, labels) {
+      peak = Math.max(peak, ++inFlight)
+      waves.push(labels.slice(0, -1))
+      await new Promise(resolve => setTimeout(resolve, 10))
+      inFlight--
+      return { index: labels.length - 2, ms: 4 }
+    },
+  }
+  const result = await chooseAction(worker, p)
+  assert.equal(peak, 3)
+  assert.equal(waves.length, 4) // 3 parallel leaf chunks + 1 merge final
+  assert.equal(result.action, p.choices.at(-2))
+  assert.equal(result.ms, 16)
 })
 
 test('all candidates compete in source order through multiple rounds, with cumulative latency', async () => {
@@ -106,6 +127,26 @@ test('irreducible context overflow cannot silently pick the first candidate or l
   } }, proposal(2))
   assert.equal(result.action, defer)
   assert.equal(result.ms, 4)
+
+  // Mixed long + short labels: long options forcing width=1 in round 1 must not block short winners in round 2.
+  const mixed = {
+    state: 'Page',
+    question: 'Pick one',
+    choices: [
+      { op: 'navigate', label: 'HUGE '.repeat(80) + 'A' },
+      { op: 'navigate', label: 'HUGE '.repeat(80) + 'B' },
+      { op: 'navigate', label: 'Short C' },
+      { op: 'navigate', label: 'Short D' },
+      defer,
+    ],
+  }
+  const mixedResult = await chooseAction({ async decide(_state, _question, labels) {
+    if (labels.join('').length > 300 && labels.length > 2) throw overflow()
+    if (labels.some(l => l.startsWith('HUGE'))) return { index: labels.length - 1, ms: 1 }
+    const d = labels.indexOf('Short D')
+    return { index: d >= 0 ? d : 0, ms: 2 }
+  } }, mixed)
+  assert.equal(mixedResult.action.label, 'Short D')
 })
 
 test('cancellation returns before native inference finishes and discards its late result', async () => {

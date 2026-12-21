@@ -4,6 +4,7 @@
 @interface WorkHostProcess : NSObject
 @property(nonatomic, copy) void (^notice)(WorkNoticeKind kind);
 @property(nonatomic, copy) void (^browserRequest)(NSDictionary *request, void (^finish)(NSDictionary *result));
+@property(nonatomic, copy) void (^browserCancel)(NSString *identifier);
 - (instancetype)initWithReply:(void (^)(NSDictionary *))reply;
 - (void)send:(NSDictionary *)command;
 - (void)stop;

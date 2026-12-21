@@ -105,16 +105,15 @@ static int runTest(PetHostProcess *host, BOOL restart) {
         [delegate onHostReady:nil];
         REQUIRE(HomeWindow && CompanionWeb && HomeWindow.contentView == CompanionWeb &&
             ((SilentWindow *)HomeWindow).frontRequests == 1);
-        // Closing the panel manually before quit must keep next launch on the pet only.
+        // Closing the panel window manually before quit must still restore the last opened panel on relaunch.
         [HomeWindow close];
-        REQUIRE(!PetShouldRestorePanelOnLaunch());
+        REQUIRE(PetShouldRestorePanelOnLaunch());
         [delegate unloadContributions];
         [delegate onHostReady:nil];
-        REQUIRE(!HomeWindow && !CompanionWeb);
-        // Upgrade fallback: existing PanelShowsWork without PanelOpenOnLaunch still restores.
-        [NSUserDefaults.standardUserDefaults removeObjectForKey:LastPanelOpen];
-        REQUIRE(PetShouldRestorePanelOnLaunch());
+        REQUIRE(HomeWindow && CompanionWeb && HomeWindow.contentView == CompanionWeb);
+        // Legacy fallback: even if an older build wrote PanelOpenOnLaunch=NO, existing PanelShowsWork still restores.
         [NSUserDefaults.standardUserDefaults setBool:NO forKey:LastPanelOpen];
+        REQUIRE(PetShouldRestorePanelOnLaunch());
         [delegate unloadContributions];
         NSLog(@"PASS real restart activates only requested avatar, no chat or sleep; timers released.");
         return 0;

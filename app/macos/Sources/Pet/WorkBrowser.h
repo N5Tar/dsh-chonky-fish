@@ -9,6 +9,7 @@
 + (BOOL)requiresAutomation:(NSDictionary *)body;
 - (void)handle:(NSDictionary *)body reply:(void (^)(id, NSString *))reply;
 - (void)automate:(NSDictionary *)request reply:(void (^)(NSDictionary *))reply;
+- (void)cancelAutomation:(NSString *)identifier;
 - (void)hide;
 - (void)beginReload;
 - (void)reset;
