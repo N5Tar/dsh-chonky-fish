@@ -1,6 +1,5 @@
 #draftBox { position: relative; }
 #draftBox.dragging { outline: 2px dashed var(--cf-accent); outline-offset: 5px; border-radius: var(--cf-radius-md); }
-.tools { justify-content: flex-end; gap: 6px; }
 #attach { margin-right: auto; }
 #voiceLevel { color: var(--cf-accent); min-width: 0; flex: 1; height: 24px; }
 #voiceLevel:not([hidden]) ~ #modelPicker { display: none; }
@@ -13,8 +12,6 @@
 #composerNotice { margin: 0 4px 6px; font-size: 12px; color: var(--cf-accent); max-height: 8vh; overflow: auto; overflow-wrap: anywhere; user-select: text; }
 #composerNotice.problem { color: var(--cf-danger); }
 #modelIcon img { width: 16px; height: 16px; }
-#modelPicker { font-size: 14px; }
-#effortGlyph { color: var(--cf-ink-tertiary); }
 @container (min-width: 460px) {
   #effortGlyph[data-label] i { display: none; }
   #effortGlyph[data-label]::after { content: attr(data-label); }

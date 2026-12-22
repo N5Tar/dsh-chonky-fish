@@ -330,7 +330,7 @@ function render(reason) {
   get('startScratch').hidden = !ready || get('start').hidden
   if (!ready && !project) {
     get('heading').textContent = view.error ? '无法读取工作记录' : '正在读取本机记录…'
-    get('hint').textContent = bridge ? '' : '请从大肥鱼 macOS 应用打开工作台。'
+    get('hint').textContent = bridge ? '' : '请从大肥鱼应用打开工作台。'
   } else if (!project) {
     get('heading').textContent = '想从哪里开始？'
     get('hint').textContent = '添加项目文件夹，或直接开始无项目会话。'

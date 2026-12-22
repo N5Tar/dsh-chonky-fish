@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { copyFile, link, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, link, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import https from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { DESKTOP } from '../../../../core/contracts/spec.js'
-import { totalBytes } from '../jev/installer.js'
+import { DESKTOP } from '../../../../../core/contracts/spec.js'
+import { totalBytes } from '../installer.js'
 
 // Exercise the shipping code with a tiny local manifest, without allowing
 // application callers or the workbench renderer to override any source.
@@ -18,7 +18,7 @@ const files = Object.entries(assets).map(([name, bytes]) =>
   [name, bytes.length, createHash('sha256').update(bytes).digest('hex')])
 
 async function fixture(t, change = () => {}) {
-  const root = await mkdtemp(join(tmpdir(), 'fish-model-'))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'fish-model-')))
   t.after(() => rm(root, { recursive: true, force: true }))
   const dir = join(root, 'assets')
   const module = join(root, 'app/desktop/work/jev/installer.mjs')
@@ -27,7 +27,7 @@ async function fixture(t, change = () => {}) {
   const conf = { ...DESKTOP.work.jevModel, files, chunkBytes:5, attempts:1, concurrency:2 }
   await writeFile(join(root, 'package.json'), '{"type":"module"}')
   await writeFile(join(root, 'core/contracts/spec.js'), 'export const DESKTOP = ' + JSON.stringify({ work:{ jevModel:conf }, windows:{ jevModel:conf } }))
-  await copyFile(new URL('../../../desktop/work/jev/installer.js', import.meta.url), module)
+  await copyFile(new URL('../installer.js', import.meta.url), module)
   const calls = [], updates = []
   t.mock.method(https, 'get', (url, opts, respond) => {
     const name = url.pathname.split('/').pop()
@@ -53,7 +53,7 @@ async function fixture(t, change = () => {}) {
 }
 
 test('production manifest is pinned, only model data is allowed', () => {
-  const { base, files } = DESKTOP.windows.jevModel
+  const { base, files } = DESKTOP.work.jevModel
   assert.match(base, /^https:\/\/huggingface\.co\/turion-ai\/turion-jev-0\.8b-GGUF\/resolve\/[0-9a-f]{40}\/$/)
   assert.equal(totalBytes, 811847565)
   for (const [name, size, digest] of files) {

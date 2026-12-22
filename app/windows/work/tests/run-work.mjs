@@ -24,7 +24,7 @@ import { requireWindowsPrivateDirectory, requireWindowsPrivateFile, windowsCodex
 import { windowsPlugins } from '../../host/plugins.js'
 
 if (process.platform !== 'win32') throw new Error('Windows work tests require Windows')
-const host = fileURLToPath(new URL('../../../desktop/work/host.js', import.meta.url))
+const host = fileURLToPath(new URL('../host.js', import.meta.url))
 const base = () => mkdtempSync(join(tmpdir(), 'fish-win-work-'))
 const workIds = windowsWorkPlugins.map(entry => entry.id)
 const env = (temp, data) => ({

@@ -136,7 +136,7 @@ export function startBrowserAutomation({ current, session, show, select, add, re
       pool.archive.delete(c.tabId)
     }
     if (c.keepTab || ['handoff','evaluate','resize','set_appearance'].includes(op) ||
-        op === 'act' && !c.localSearch && !['hover','scroll'].includes(c.action)) tab.pinned = true
+        op === 'act' && !['hover','scroll'].includes(c.action)) tab.pinned = true
     if (tab.retired || borrowed) {
       tab.retired = false
       await postBrowser({action:'control',tab:tab.key,owner:browserOwner(tab),idle:false})

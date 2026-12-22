@@ -15,7 +15,7 @@
 | `INF-03` | 存储与 SQLite 适配 | 日程、技能、感知、ABS、事件引擎、迁移、语音、任务、Hello 持久化（支持只读模式） | [app/shared/storage/](../app/shared/storage/) | 随各业务测试运行 |
 | `INF-04` | 模型厂商管理与流式客户端 | OpenAI 兼容端点配置、`activeId` 默认模型切换、`apiKeyMask` 脱敏、`/models` 拉取、流式补全与工具调用循环 | [app/shared/models/store.js](../app/shared/models/store.js)、[openai-stream.js](../app/shared/models/openai-stream.js)、[agent-loop.js](../app/shared/models/agent-loop.js) | `npm run test:connections` |
 | `INF-05` | 外部 MCP 与 Google OAuth | 自定义 HTTP / 本机 stdio MCP 服务管理、`listMcpTools` / `callMcpTool`、Google OAuth（PKCE + 离线刷新令牌） | [app/shared/mcp/store.js](../app/shared/mcp/store.js)、[client.js](../app/shared/mcp/client.js)、[google-oauth.js](../app/shared/mcp/google-oauth.js) | `npm run test:connections` |
-| `INF-06` | 模型 / MCP 连接页面与 HTTP 接口 | 模型厂商页（`/chonkyfish/models/page`）、外部 MCP 页（`/chonkyfish/mcp/page`）与对应 REST/probe 接口 | [app/shared/connections/http.js](../app/shared/connections/http.js)、[pages.js](../app/shared/connections/pages.js)、[presets.js](../app/shared/connections/presets.js) | `npm run test:connections` |
+| `INF-06` | 模型 / MCP 连接页面与 HTTP 接口 | 模型厂商页（`/chonkyfish/models/page`）、外部 MCP 页（`/chonkyfish/mcp/page`）与对应 REST/probe 接口 | [app/shared/connections/http.js](../app/shared/connections/http.js)、[presets.js](../app/shared/connections/presets.js)、[app/dsh/ui/connections-page.js](../app/dsh/ui/connections-page.js)、[app/desktop/pages/connections-page.js](../app/desktop/pages/connections-page.js) | `npm run test:connections` |
 
 ---
 

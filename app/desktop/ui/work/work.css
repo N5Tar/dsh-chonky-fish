@@ -133,16 +133,16 @@ h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; font-weight: 670; }
 .project-picker:hover { color: var(--cf-pond); }
 .project-picker:focus-within { outline: 2px solid var(--cf-focus-ring); outline-offset: 4px; border-radius: 6px; }
 /* The popup spans both panes. Keep the selected model and its levels in a single control. */
-.tools { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.tools { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
 #modelPicker {
   display: flex; align-items: center; min-width: 0; gap: 7px; height: 30px; padding: 0 7px;
-  font-size: 13px; font-weight: 540; border: 0; border-radius: var(--cf-radius-xs);
+  font-size: 14px; font-weight: 540; border: 0; border-radius: var(--cf-radius-xs);
   background: transparent; color: var(--cf-ink-secondary);
 }
 #modelPicker:hover:enabled, #modelPicker[aria-expanded="true"] { background: var(--cf-accent-soft); color: var(--cf-accent); }
 html[data-fish=dark] img:is([alt="Cursor"],[alt="Grok"],[alt="Codex"]) { filter: invert(1); }
 #modelIcon { display: inline-flex; color: var(--cf-pond); }
-#effortGlyph { flex: none; display: inline-flex; align-items: end; gap: 2px; color: var(--cf-ink-secondary); font-weight: 480; }
+#effortGlyph { flex: none; display: inline-flex; align-items: end; gap: 2px; color: var(--cf-ink-tertiary); font-weight: 480; }
 #effortGlyph:empty { display: none; }
 #effortGlyph i { display: block; width: 2px; height: 4px; border-radius: 1px; background: currentColor; opacity: .24; }
 #effortGlyph i.filled { opacity: 1; }

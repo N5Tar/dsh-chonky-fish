@@ -1,7 +1,7 @@
 import WebSocket from 'ws'
 import { randomBytes } from 'node:crypto'
-import { fail, text } from '../core.js'
-import { validateDingTalkRoute, validateDingTalkWebhook, mergeDingTalkRoutes, retainDingTalkRoute } from '../dingtalk-routes.js'
+import { fail, text } from '../../../../core/modules/social/core.js'
+import { validateDingTalkRoute, validateDingTalkWebhook, mergeDingTalkRoutes, retainDingTalkRoute } from '../../../../core/modules/social/dingtalk-routes.js'
 
 // Protocol references (SDKs are references, not dependencies):
 // https://github.com/open-dingtalk/dingtalk-stream-sdk-nodejs/blob/main/src/client.ts

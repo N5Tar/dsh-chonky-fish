@@ -1,8 +1,6 @@
 import { createConfigStore, publicConfig, mergeConfigSecrets } from './config.js'
 import { createIdentityStore } from './identity-store.js'
 import { createInboxStore } from './inbox-store.js'
-import { createOneBotDriver } from './drivers/onebot.js'
-import { createDingTalkDriver } from './drivers/dingtalk.js'
 import { createDingTalkRouteStore } from './dingtalk-routes.js'
 import { providerFor, PROVIDERS } from './providers.js'
 import { acceptMessage, createScopeAuthority } from './policy.js'
@@ -77,9 +75,8 @@ export async function createSocialService({ paths, limits, env = process.env, dr
         if (value.tokenEnv && !text(token, 8192)) fail('SOCIAL_TOKEN_MISSING')
         const clientSecret = value.clientSecret
         if (provider.protocol === 'dingtalk-stream' && !text(clientSecret, 8192)) fail('SOCIAL_DINGTALK_SECRET_MISSING')
-        entry.driver = driverFactory ? driverFactory(value, { token, clientSecret, protocol: provider.protocol })
-          : provider.protocol === 'dingtalk-stream' ? createDingTalkDriver(value, { clientSecret, routeStore })
-          : createOneBotDriver(value, { token })
+        if (typeof driverFactory !== 'function') fail('SOCIAL_DRIVER_REQUIRED')
+        entry.driver = driverFactory(value, { token, clientSecret, protocol: provider.protocol, routeStore })
         await entry.driver.start({
           onStatus(status, reason) {
             if (stopped || current !== generation) return

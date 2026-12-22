@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { createDingTalkRouteStore } from '../../../../app/shared/storage/social/index.js'
 import { validateDingTalkRoute } from '../dingtalk-routes.js'
 import { writeJson } from '../../../../app/shared/storage/social/json.js'
-import { createDingTalkDriver, DINGTALK_ROBOT_TOPIC, normalizeDingTalkEvent } from '../drivers/dingtalk.js'
+import { createDingTalkDriver, DINGTALK_ROBOT_TOPIC, normalizeDingTalkEvent } from '../../../../app/shared/channels/social/dingtalk.js'
 
 const config = { id: 'ding', platform: 'dingtalk', provider: 'dingtalk-stream', clientId: 'application', robotCode: 'robot' }
 const clock = { value: 1700000000000 }

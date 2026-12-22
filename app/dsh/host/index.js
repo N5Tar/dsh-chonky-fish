@@ -35,6 +35,7 @@ import { readProfileOverview } from '../../shared/resources/profile-overview.js'
 import { normalizeProfileDirectory } from '../../../core/modules/persona/profile-directory.js'
 import { createResources } from '../../shared/resources/index.js'
 import { createConnectionHandler } from '../../shared/connections/http.js'
+import { connectionPage } from '../ui/connections-page.js'
 import { installSocial } from '../adapters/social/index.js'
 import { installAbs } from '../adapters/abs/index.js'
 import { installSkills } from '../adapters/skills/index.js'
@@ -510,8 +511,8 @@ export function apply(ctx, config = {}) {
   const diaryConfig = resources.getConfig().diary
   if (diaryConfig.enabled) {
     ctx.effect(() => startDiary(ctx, { resources, ready: layoutReady, warn }), 'chonkyfish: diary')
-    ctx.effect(() => startConnections(ctx, resources), 'chonkyfish: connections')
   }
+  ctx.effect(() => startConnections(ctx, resources), 'chonkyfish: connections')
 
   // 内部日程：工具可写、面板只读 GET、到点投会话；不挂 DSH schedule。
   ctx.effect(() => {
@@ -657,6 +658,7 @@ function startConnections(ctx, resources) {
   const handle = createConnectionHandler({
     modelsFile: resources.paths.models,
     mcpFile: resources.paths.mcp,
+    renderPage: kind => connectionPage({ kind }),
   })
   const paths = [
     resources.routes.models,
@@ -681,7 +683,7 @@ function startDiary(ctx, { resources, ready, warn }) {
   let disposeTool = () => {}
   const diaryReady = Promise.all([
     import('../../shared/storage/diary.js'),
-    import('../../../core/modules/diary/http.js'),
+    import('../../shared/adapters/diary/http.js'),
   ]).then(([{ createDiaryModule }, { handleDiaryRequest }]) => {
     const diary = createDiaryModule({ resources })
     if (!disposed) {

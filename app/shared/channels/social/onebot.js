@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { fail, text } from '../core.js'
+import { fail, text } from '../../../../core/modules/social/core.js'
 
 function id(value) {
   if (typeof value === 'string' && value.length > 0 && value.length <= 256) return value

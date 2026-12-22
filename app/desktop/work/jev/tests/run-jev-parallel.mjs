@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as flush } from 'node:timers/promises'
-import { browserTool } from '../browser-tool.js'
-import { browserDecisions } from '../jev/index.js'
-import { browserPool } from '../../../desktop/work/browser-scheduler.js'
+import { browserTool } from '../../../../windows/work/browser-tool.js'
+import { browserDecisions } from '../index.js'
+import { browserPool } from '../../browser-scheduler.js'
 
 const urls = ['http://localhost:15173/a', 'http://localhost:15173/b']
 

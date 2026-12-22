@@ -16,9 +16,13 @@ const config = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', 
 const invalid = '工作树目录已变化或未登记在当前项目中。'
 const blocked = 'Git 无法切换分支，请先检查未提交的改动和其他工作树。'
 
+let gitProgramResolver = null
+export function setGitProgramResolver(resolver) {
+  gitProgramResolver = typeof resolver === 'function' ? resolver : null
+}
+
 export async function gitProgram(tool) {
-  if (process.platform !== 'win32') return tool
-  return (await import('../../windows/work/git.js')).windowsGitTool(tool)
+  return gitProgramResolver ? gitProgramResolver(tool) : tool
 }
 
 async function git(cwd, args, { optional, signal, error } = {}) {

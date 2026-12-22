@@ -152,7 +152,7 @@ try {
     'ProgramFiles', 'ProgramData', 'ComSpec', 'USERNAME', 'USERDOMAIN', 'PATHEXT', 'HOMEDRIVE', 'HOMEPATH']
   let input
   function launchHost() {
-    child = spawn(join(bundle, 'node.exe'), [join(resources, 'app/desktop/work/host.js')], {
+    child = spawn(join(bundle, 'node.exe'), [join(resources, 'app/windows/work/host.js')], {
       cwd: resources, windowsHide: true, timeout: 45000,
       env: { ...Object.fromEntries(keys.map(k => [k, process.env[k]])), CODEX_HOME: profile, NO_PROXY: '127.0.0.1',
         DSH_HOME: join(temp, 'DSH'), CHONKYFISH_DESKTOP_HOME: data, CHONKYFISH_DESKTOP_PARENT: '1',

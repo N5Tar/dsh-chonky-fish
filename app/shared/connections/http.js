@@ -10,7 +10,6 @@ import { resolveServerWithAuth } from '../mcp/auth.js'
 import { listMcpTools } from '../mcp/client.js'
 import { beginGoogleLogin, revokeToken } from '../mcp/google-oauth.js'
 import { GOOGLE_MCP } from './presets.js'
-import { connectionPage, connectionPageParts } from './pages.js'
 
 function send(response, status, body, type = 'application/json; charset=utf-8') {
   response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' })
@@ -47,8 +46,7 @@ function sentWith(baseUrl, apiKey) {
   return `\n本次发送：${baseUrl}，密钥 ${apiKey ? maskApiKey(apiKey) + '（' + apiKey.length + ' 位）' : '（空）'}`
 }
 
-export function createConnectionHandler({ modelsFile, mcpFile, readOnly = false, signal, fetchImpl, spawnImpl, openImpl, back = '', wrapPage = null, desktopMcp }) {
-  const renderPage = kind => (typeof wrapPage === 'function' ? wrapPage(connectionPageParts({ kind, back })) : connectionPage({ kind, back }))
+export function createConnectionHandler({ modelsFile, mcpFile, readOnly = false, signal, fetchImpl, spawnImpl, openImpl, renderPage = null, desktopMcp }) {
   // 宿主可在等待请求体、远端响应或 OAuth 回调时停用插件。每次写盘前再次检查。
   function assertWritable() {
     if (readOnly) throw Object.assign(new Error('READ_ONLY'), { status: 409 })
@@ -62,10 +60,12 @@ export function createConnectionHandler({ modelsFile, mcpFile, readOnly = false,
       signal?.throwIfAborted()
       if (!['GET', 'HEAD'].includes(request.method)) assertWritable()
       if (url.pathname === ROUTES.modelsPage && request.method === 'GET') {
+        if (typeof renderPage !== 'function') return send(response, 404, { ok: false, error: '页面未启用' })
         send(response, 200, renderPage('models'), 'text/html; charset=utf-8')
         return
       }
       if (url.pathname === ROUTES.mcpPage && request.method === 'GET') {
+        if (typeof renderPage !== 'function') return send(response, 404, { ok: false, error: '页面未启用' })
         send(response, 200, renderPage('mcp'), 'text/html; charset=utf-8')
         return
       }

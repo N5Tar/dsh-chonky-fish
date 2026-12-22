@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
 import { test } from 'node:test'
-import { DESKTOP } from '../../../../core/contracts/spec.js'
-import { chooseAction } from '../../../desktop/work/algorithms/jev-choice.js'
-import { safeActions } from '../../../desktop/work/algorithms/jev-policy.js'
+import { DESKTOP } from '../../../../../core/contracts/spec.js'
+import { chooseAction } from '../../algorithms/jev-choice.js'
+import { safeActions } from '../../algorithms/jev-policy.js'
 
 const max = DESKTOP.work.browserControl.jev.maxOptions
 const width = max - 1

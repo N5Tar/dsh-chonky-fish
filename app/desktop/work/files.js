@@ -1,12 +1,10 @@
 /** The only route from a live CLI request to a selected project. No shell or file URLs. */
 import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { validateProject } from './project.js'
 import { changePreview } from './algorithms/change.js'
 
 const limits = DESKTOP.work
-const helper = fileURLToPath(new URL('../../macos/.build/ChonkyFishPet.app/Contents/MacOS/' + DESKTOP.files.workFiles, import.meta.url))
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const forbidden = /^(?:\.|node_modules$|vendor$|credentials?([._-]|$)|secrets?([._-]|$)|auth\.json$|id_(rsa|ecdsa|ed25519)|.*\.(pem|key|p12|pfx|keystore|mobileprovision|env|command|app)$)/i
 
@@ -21,7 +19,8 @@ function validText(text) {
     Buffer.byteLength(text) <= limits.maxFileBytes
 }
 
-export function projectTools({ project, policy, approve, onEvent, executable = helper }) {
+export function projectTools({ project, policy, approve, onEvent, executable }) {
+  if (typeof executable !== 'string' || !executable) throw new Error('WorkFiles executable path is required.')
   function access(operation, path, input) {
     validateProject(project, policy)
     const args = [operation, project.path, project.device, project.inode, path, String(limits.maxFileBytes), String(limits.maxEntries)]

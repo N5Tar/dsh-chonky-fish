@@ -188,7 +188,6 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
 @property NSSize floatingSource;
 @property BOOL pending;
 @property BOOL queued;
-@property BOOL desktopProbe;
 @property(copy) NSArray<NSURL *> *upload;
 @property(copy) void (^onInteract)(void);
 @property CFTimeInterval lastInteractAt;
@@ -774,72 +773,42 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
         world = WKContentWorld.defaultClientWorld;
         args = @{@"command":command, @"generation":state[@"control"][@"generation"] ?: @0};
     }
-    BOOL desktop = [command[@"operation"] isEqual:@"snapshot"] &&
-        command[@"localControls"] == (__bridge id)kCFBooleanTrue &&
-        command[@"localDesktop"] == (__bridge id)kCFBooleanTrue &&
-        ![web.owner isEqual:@"human"] && !web.desktopProbe &&
-        [state[@"viewportSetting"][@"mode"] isEqual:@"fill"] &&
-        NSWidth(web.bounds) < 1280;
-    NSRect savedFrame = web.frame;
-    NSRect desktopFrame = NSMakeRect(savedFrame.origin.x, savedFrame.origin.y, 1280, 800);
-    void (^restoreDesktop)(void) = ^{
-        if (!desktop) return;
-        web.desktopProbe = NO;
-        if (self->_tabs[web.tabKey] == web && NSEqualRects(web.frame, desktopFrame)) {
-            web.frame = savedFrame;
+    [web callAsyncJavaScript:source arguments:args inFrame:nil inContentWorld:world completionHandler:^(id answer, NSError *error) {
+        if (upload && web.upload) {
+            web.upload = nil;
+            if (!error && ![answer[@"pending"] boolValue]) { reply(@{@"error":@"File picker did not open."}); return; }
         }
-    };
-    void (^runEval)(void) = ^{
-        if (desktop && (self->_tabs[web.tabKey] != web || [web.owner isEqual:@"human"])) {
-            restoreDesktop();
-            reply(@{@"error":@"Browser control changed."});
+        if (self->_tabs[web.tabKey] != web) { reply(@{@"error":@"Browser tab changed."}); return; }
+        if (evaluate && [answer isKindOfClass:NSString.class]) {
+            NSData *data = [answer dataUsingEncoding:NSUTF8StringEncoding];
+            if (data.length > CHONKYFISH_WORK_MAX_BROWSER_BYTES) { reply(@{@"error":@"Evaluation result too large."}); return; }
+            answer = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+        }
+        if (error || ![answer isKindOfClass:NSDictionary.class]) {
+            NSString *detail = error.userInfo[@"WKJavaScriptExceptionMessage"] ?: error.localizedDescription;
+            reply(@{@"error":detail ?: @"Cannot perform browser operation."});
             return;
         }
-        [web callAsyncJavaScript:source arguments:args inFrame:nil inContentWorld:world completionHandler:^(id answer, NSError *error) {
-            restoreDesktop();
-            if (upload && web.upload) {
-                web.upload = nil;
-                if (!error && ![answer[@"pending"] boolValue]) { reply(@{@"error":@"File picker did not open."}); return; }
-            }
-            if (self->_tabs[web.tabKey] != web) { reply(@{@"error":@"Browser tab changed."}); return; }
-            if (evaluate && [answer isKindOfClass:NSString.class]) {
-                NSData *data = [answer dataUsingEncoding:NSUTF8StringEncoding];
-                if (data.length > CHONKYFISH_WORK_MAX_BROWSER_BYTES) { reply(@{@"error":@"Evaluation result too large."}); return; }
-                answer = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-            }
-            if (error || ![answer isKindOfClass:NSDictionary.class]) {
-                NSString *detail = error.userInfo[@"WKJavaScriptExceptionMessage"] ?: error.localizedDescription;
-                reply(@{@"error":detail ?: @"Cannot perform browser operation."});
-                return;
-            }
-            if (evaluate) state[@"value"] = answer[@"value"] ?: NSNull.null;
-            else [state addEntriesFromDictionary:answer];
-            if (![command[@"operation"] isEqual:@"snapshot"] ||
-                !(command[@"save"] == (__bridge id)kCFBooleanTrue || command[@"includeImage"] == (__bridge id)kCFBooleanTrue)) {
-                reply(state);
-                return;
-            }
-            WKSnapshotConfiguration *capture = [WKSnapshotConfiguration new];
-            capture.snapshotWidth = @(MIN(NSWidth(web.bounds), CHONKYFISH_WORK_BROWSER_WIDTH));
-            [web takeSnapshotWithConfiguration:capture completionHandler:^(NSImage *image, NSError *error) {
-                if (error || !image || self->_tabs[web.tabKey] != web) { reply(@{@"error":@"Screenshot unavailable."}); return; }
-                NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:image.TIFFRepresentation];
-                NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-                if (!png.length || png.length > CHONKYFISH_WORK_MAX_IMAGE_BYTES) { reply(@{@"error":@"Screenshot too large."}); return; }
-                state[@"png"] = [png base64EncodedStringWithOptions:0];
-                state[@"imageWidth"] = @(bitmap.pixelsWide);
-                state[@"imageHeight"] = @(bitmap.pixelsHigh);
-                reply(state);
-            }];
+        if (evaluate) state[@"value"] = answer[@"value"] ?: NSNull.null;
+        else [state addEntriesFromDictionary:answer];
+        if (![command[@"operation"] isEqual:@"snapshot"] ||
+            !(command[@"save"] == (__bridge id)kCFBooleanTrue || command[@"includeImage"] == (__bridge id)kCFBooleanTrue)) {
+            reply(state);
+            return;
+        }
+        WKSnapshotConfiguration *capture = [WKSnapshotConfiguration new];
+        capture.snapshotWidth = @(MIN(NSWidth(web.bounds), CHONKYFISH_WORK_BROWSER_WIDTH));
+        [web takeSnapshotWithConfiguration:capture completionHandler:^(NSImage *image, NSError *error) {
+            if (error || !image || self->_tabs[web.tabKey] != web) { reply(@{@"error":@"Screenshot unavailable."}); return; }
+            NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:image.TIFFRepresentation];
+            NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+            if (!png.length || png.length > CHONKYFISH_WORK_MAX_IMAGE_BYTES) { reply(@{@"error":@"Screenshot too large."}); return; }
+            state[@"png"] = [png base64EncodedStringWithOptions:0];
+            state[@"imageWidth"] = @(bitmap.pixelsWide);
+            state[@"imageHeight"] = @(bitmap.pixelsHigh);
+            reply(state);
         }];
-    };
-    if (desktop) {
-        web.desktopProbe = YES;
-        web.frame = desktopFrame;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), runEval);
-    } else {
-        runEval();
-    }
+    }];
 }
 
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action

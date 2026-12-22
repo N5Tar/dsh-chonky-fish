@@ -4,31 +4,22 @@
 
 ## 这是什么
 
-- **当前可交付形态**：DeepSeek Harness（DSH）**插件**（侧栏「大肥鱼」面板 + `chonkyfish` agent preset）。不是独立 Web 服务；跑起来依赖本机已装好并配好模型的 **DeepSeek Harness**。
-- **产品方向**：同一套业务核心，未来还有 **macOS / Windows 桌面端**。目录归属已按多 APP 设计好；桌面壳未开工前，日常改动仍以 DSH 插件可运行为准。
-- **数据根（DSH 插件）**：`$DSH_HOME/chonkyfish/`（默认 `~/.dsh/chonkyfish/`）。
+- **当前形态**：同一套业务核心同时支持 **DeepSeek Harness（DSH）插件**（侧栏「大肥鱼」面板 + `chonkyfish` agent preset）和 **macOS / Windows 桌面端**（桌宠陪伴 + 独立工作台，共用 `app/desktop/`）。
+- **数据根**：
+  - DSH 插件：`$DSH_HOME/chonkyfish/`（默认 `~/.dsh/chonkyfish/`）。
+  - 桌面端：见 [docs/desktop-plugins-and-work-design-v1.md](docs/desktop-plugins-and-work-design-v1.md) 与 [docs/workbench-feature-parity.md](docs/workbench-feature-parity.md)。
 
-## 怎么跑（当前：DSH 插件）
+## 怎么跑
 
-1. **依赖**：Node 能跑本包脚本；DSH 桌面版（0.2.1 系列）已装好；本仓通常以 `link:` 挂在 `~/.dsh/profiles/desktop/node_modules/@local/chonkyfish-dashboard`。
-2. **改 DSH Client 后必须构建**（生成根目录 `client.js`）：
-
-   ```bash
-   npm run build
-   # 等价：node app/dsh/build.mjs
-   ```
-
-3. **装 / 更新插件**（在 DSH 里，Creator / Full access）：
-
-   ```text
-   plugin_manager({ action: "install_bundle", target: "/absolute/path/to/chonkyFish" })
-   ```
-
-   Electron 托管的 `desktop` profile **不要**用 `dsh plugin add`（会报 managed exclusively by Electron）。
-4. **Host 代码变更**（`app/dsh/host/**`、`core/modules/**`、adapters 等）：需要**重启 DeepSeek Harness** 才加载新 Host；只改 Client 时至少刷新页面，稳妥仍建议重启。
-5. **原生感知采集器**（少见）：`npm run build:perception`。
-
-没有仓库内的 `dev:web` / 热替换 Host 的常规路径；不要另起替代 HTTP 服务冒充插件。桌面端如何启动以桌面项目启动时的文档为准（目前尚未交付）。
+1. **DSH 插件**：
+   - 改 DSH Client 后必须构建（生成根目录 `client.js`）：`npm run build`（等价 `node app/dsh/build.mjs`）。
+   - 安装/更新插件（在 DSH 里，Creator / Full access）：`plugin_manager({ action: "install_bundle", target: "/absolute/path/to/chonkyFish" })`。Electron 托管的 `desktop` profile **不要**用 `dsh plugin add`。
+   - Host 代码变更（`app/dsh/host/**`、`core/modules/**`、adapters 等）需重启 DeepSeek Harness。
+   - 原生感知采集器：`npm run build:perception`。
+2. **桌面端**：
+   - macOS 构建：`npm run build:macos`（`node app/macos/build.mjs`）。
+   - Windows 构建/打包：`npm run build:windows` / `npm run package:windows`（Windows x64 环境）。
+   - 不要另起替代 HTTP 服务冒充插件或桌面宿主。
 
 ## 怎么测
 
@@ -42,7 +33,7 @@
 | 人格补充 | `npm run test:persona` |
 | 事件引擎 | `npm run test:event-engine:all` |
 | 资源规格 | `npm run test:resources` |
-| 平台路径 | `npm run test:platform` |
+| 平台路径与静态边界守卫 | `npm run test:platform` |
 | 社交 | `npm run test:social` |
 | ABS | `npm run test:abs` |
 | 技能 | `npm run test:skills` |
@@ -53,25 +44,34 @@
 | 语音 | `npm run test:voice` |
 | 任务 / companion | `npm run test:tasks` |
 | 头像播放 | `npm run test:avatar` |
-| 全量 | `npm test` |
+| 模型与 MCP 连接 | `npm run test:connections` |
+| Cua 桌面操控 | `npm run test:cua` |
+| 桌面端（陪伴 + 插件 + 工作台） | `npm run test:desktop` / `test:desktop:plugins` / `test:desktop:work` |
+| JEV 本地快速决策 | `npm run test:jev` |
+| macOS / Windows 工作台对等检查 | `npm run test:parity` |
+| macOS 原生窗口 / WKWebView | `npm run test:macos:plugins` |
+| Windows 套件（需 Win x64） | `npm run test:windows` |
+| Core + DSH 汇总 | `npm test` |
 
 DSH Client 相关改动：跑完对应测试后还要 `npm run build`，确认 `client.js` 已更新。
 
 **不要**把「单测通过」说成「真实 DSH / 钉钉 / 感知 GUI / 桌面端已验收」。现场验收需要对应宿主重载或桌面构建后再看。
 
-## 目录架构（已设计）
+## 目录架构
 
-目标布局与依赖规则以 [architecture-refactoring-design-v1.md](docs/architecture-refactoring-design-v1.md) 为准。摘要：
+目标布局与依赖规则以 [architecture-refactoring-design-v1.md](docs/architecture-refactoring-design-v1.md) 和 [workbench-feature-parity.md](docs/workbench-feature-parity.md) 为准。摘要：
 
 ```text
-core/                      业务核心：contracts / ports / modules / application
-                           · 不 import app/；不直接碰 DSH ctx、HTTP、UI
+core/                      业务核心：contracts / modules
+                           · 不 import app/；不直接碰 DSH ctx、HTTP、ws、fs、UI
 assets/                    共享立绘 / 头像等素材（各 APP 自行选用）
-app/shared/                非 UI 技术实现：storage、platform、channels、audio…
-                           · 不放页面 / 组件 / 交互 ViewModel；不绑某一 APP 生命周期
-app/dsh/                   当前 APP：Host、Client、UI、adapters、packaging
-app/macos/                 未来 macOS 桌面 APP（规划位；有实现任务时再创建）
-app/windows/               未来 Windows 桌面 APP（规划位；有实现任务时再创建）
+app/shared/                非 UI 技术实现：storage、platform、channels、adapters、audio、connections(API)…
+                           · 不放页面 / 组件 / 交互 ViewModel；不 import 具体 APP 目录
+app/dsh/                   DSH 插件 APP：Host、Client、UI、adapters、packaging
+app/desktop/               跨平台桌面公共层：陪伴插件宿主、工作台核心（work/）、共享桌面 UI（ui/、pages/）
+                           · 不 import app/macos/ 或 app/windows/
+app/macos/                 macOS 原生壳、构建脚本与系统适配桥接
+app/windows/               Windows 原生壳、构建脚本与系统适配桥接
 ```
 
 落点约定：
@@ -82,14 +82,15 @@ app/windows/               未来 Windows 桌面 APP（规划位；有实现任�
 | 业务规则 | `core/modules/<name>/` |
 | 登记（身份、绑定、参数） | 拥有该能力的登记文件。业务在 `core/modules/<name>/`，应用自己的计算留在对应的 `app/` 目录 |
 | 可替换的计算公式 | 同一目录下的 `algorithms/`。全项目适用，登记只绑定算法和参数 |
-| 宿主无关的存储 / OS / 协议实现 | `app/shared/` |
+| 宿主无关的存储 / OS / 渠道 / HTTP 协议实现 | `app/shared/`（严禁放 HTML/DOM 页面） |
 | DSH 插件 UI / Slot / 构建 | `app/dsh/ui/**`、`app/dsh/build.mjs` → `client.js` |
 | DSH Host 装配与适配 | `app/dsh/host/**`、`app/dsh/adapters/**` |
-| 未来桌面 UI 与入口 | `app/macos/**` 或 `app/windows/**`（**不要**塞进 `app/dsh/ui` 或 `app/shared`） |
+| 跨平台桌面服务与共享工作台 UI | `app/desktop/**`（macOS / Windows 共用，通过平台桥注入原生差异） |
+| 单平台原生壳、进程入口与系统适配 | `app/macos/**` 或 `app/windows/**`（不放跨平台编排） |
 
 新增 home 文件名、HTTP 路由、限额、schema 版本、preset 名：**只改** `core/contracts/spec.js`（再经 `app/shared/resources` 消费），禁止在各 APP 里再硬编码一套。
 
-三个 APP **各自拥有 UI**；不在 `core/` 或 `app/shared/` 放共享页面。平台兼容（POSIX/Win32、macOS 感知采集）属于 `app/shared/platform/`，**不等于**已有桌面 APP。
+DSH 插件与桌面端各自拥有 UI；macOS 与 Windows 桌面端共享 `app/desktop/ui/` 并通过原生桥保持双端对等。不在 `core/` 或 `app/shared/` 放页面或前端组件。
 
 ## 登记与算法（全项目）
 
@@ -114,10 +115,8 @@ app/windows/               未来 Windows 桌面 APP（规划位；有实现任�
 - **不要**把日程旁白、社交、ABS 等算进 proactive 侧栏未读（未读只统计成功的主动搭话，且主聊天聚焦时不加）。
 - **不要**做旧目录迁移（例如把历史 `$DSH_HOME/小鱼塘` 搬进 home）；插件只认固定布局。
 - **不要**提交 `.ai/`（评估草稿、chrome-profile、任务现场）、密钥、真实 `config`/凭证、本机 home 数据。
-- **不要**把遗留 `src/` 当作新功能落点；新代码进 `core/` + `app/`（按上表归属）。
-- **不要**在没有桌面实现任务时，为「占位」创建空的 `app/macos/`、`app/windows/` 或伪造桌面壳；规划位已写在架构文档，真做桌面时再按该布局落地。
-- **不要**把某一 APP 的页面/组件塞进 `app/shared/` 冒充跨端 UI 库。
-- **不要**把跨平台桌面工作台的配置、编排或模型管理写进 `app/macos/` 或 `app/windows/`，也不要在 `app/desktop/` 里用 `process.platform === 'win32'` / `'darwin'` 门控共享功能；通用规格放 `core/contracts/spec.js`（非单系统节点），共享编排放 `app/desktop/`，平台目录只放原生桥接与系统适配，并双向保持 macOS / Windows 对等（见 `docs/workbench-feature-parity.md`）。
+- **不要**把页面/组件塞进 `app/shared/` 或让 `core/` 直接引入 `ws` / HTTP 服务器 / `app/`。
+- **不要**让 `app/desktop/` 反向 import `app/macos/` 或 `app/windows/`，也不要把跨平台桌面工作台的配置、编排或模型管理写进 `app/macos/` 或 `app/windows/`，不要在 `app/desktop/` 里用 `process.platform === 'win32'` / `'darwin'` 门控共享功能；通用规格放 `core/contracts/spec.js`（非单系统节点），共享编排放 `app/desktop/`，平台目录只放原生桥接与系统适配，并双向保持 macOS / Windows 对等（见 `docs/workbench-feature-parity.md`）。
 - **不要**改用户本机 DSH 配置 / profile / 正在跑的宿主，除非用户明确要求「重载 / 安装 / 恢复插件」。
 - **不要**对 `main`/`master` 强推或未经确认直推；上主干优先 PR。未要求时不要随意 `git commit` / `push`。
 - **不要**扩大鱼鱼会话的 `danger-full-access` 行为范围，或在文档/能力说明里隐瞒全权限含义。

@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { actionSteps, safeActions, webAddress } from '../../../desktop/work/algorithms/jev-policy.js'
-import { browserDispatcher } from '../../../desktop/work/browser.js'
-import { withQuickDecisions } from '../../../desktop/work/jev/index.js'
-import { withWindowsTools, windowsWorkspace } from '../session.js'
+import { actionSteps, safeActions, webAddress } from '../../algorithms/jev-policy.js'
+import { browserDispatcher } from '../../browser.js'
+import { withQuickDecisions } from '../index.js'
+import { withWindowsTools, windowsWorkspace } from '../../../../windows/work/session.js'
 
 const startUrl = 'http://localhost:15173/app'
 const node = (ref, role, name, extra = {}) => ({ ref, role, name, ...extra })
@@ -80,12 +80,12 @@ test('no user command is reserved, including when the workbench has no browser g
   for (const text of ['/jev test', 'ordinary', '登录并新建主题域']) assert.equal(await r.run({ text }), text)
 })
 
-test('only foreground settings can access the local manager with workspace permission', async () => {
+test('only foreground settings can access the local manager with workspace and automation permission', async () => {
   const command = { requestId: 'tab-1', type: 'quickDecision', action: 'status' }
-  const workspace = { handle() { assert.fail('unexpected generic workspace action') } }
-  const manager = { handle: () => ({ ok: true }) }
-  assert.equal(windowsWorkspace(workspace, () => false, manager).handle(command).ok, false)
-  assert.equal(windowsWorkspace(workspace, () => true, manager).handle(command).ok, true)
+  const workspace = { handle: req => ({ requestId: req.requestId, ok: true }) }
+  assert.equal(windowsWorkspace(workspace, () => false).handle(command).ok, false)
+  assert.equal(windowsWorkspace(workspace, plugin => plugin.id === 'work.workspace').handle(command).ok, false)
+  assert.equal(windowsWorkspace(workspace, () => true).handle(command).ok, true)
 })
 
 function flow({ enabled = true, cli = false, challenge = false, manual = false, stop = false, withSteps = true } = {}) {

@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setImmediate as settle } from 'node:timers/promises'
-import { DESKTOP } from '../../../../core/contracts/spec.js'
-import { totalBytes } from '../jev/installer.js'
-import { quickDecisions } from '../jev/manager.js'
+import { DESKTOP } from '../../../../../core/contracts/spec.js'
+import { totalBytes } from '../installer.js'
+import { quickDecisions } from '../manager.js'
 
-const config = DESKTOP.windows.jevModel
+const config = DESKTOP.work.jevModel
 const command = (manager, action) => manager.handle({ requestId:'settings-1', action })
 function blocked(signal) {
   signal.throwIfAborted()

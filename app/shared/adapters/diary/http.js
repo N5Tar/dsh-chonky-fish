@@ -8,7 +8,7 @@
  *
  * 只读；写入仍然只能由鱼鱼通过 `diary` 工具完成。错误沿用 Tool 的稳定错误码。
  */
-import { DiaryError, toPublicError } from './errors.js'
+import { DiaryError, toPublicError } from '../../../../core/modules/diary/errors.js'
 
 /** list 的默认条数，与工具一致。 */
 export const DIARY_HTTP_DEFAULT_LIMIT = 30

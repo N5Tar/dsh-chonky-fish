@@ -1,9 +1,9 @@
 # 大肥鱼架构调整设计 v1
 
 - 日期：2026-11-11
-- 状态：方向已确认，实施前设计；本文不表示重构已完成。
-- 本次性质：整理和解耦现有实现，不新增业务能力、不实现桌面应用。
+- 状态：历史重构基线（已实施）。
 - 2026-12-01 补充：登记与算法是全项目的结构规则，见 6.4。当日不要求拆开所有现存模块。
+- 2026-12-21 演进说明：桌面端已按后续阶段落地为 `app/desktop/`（跨平台桌面核心与共享工作台 UI）、`app/macos/` 与 `app/windows/`（原生壳与平台桥接），社交渠道驱动已归入 `app/shared/channels/`，日记 HTTP 适配归入 `app/shared/adapters/`，历史 `src/` 已清理。桌面插件化与双端对等现行规范以 [desktop-plugins-and-work-design-v1.md](desktop-plugins-and-work-design-v1.md) 和 [workbench-feature-parity.md](workbench-feature-parity.md) 为准。
 
 ## 1. 已确认的设计决策
 

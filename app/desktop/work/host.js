@@ -2,11 +2,11 @@
 import { once } from 'node:events'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { DESKTOP, HOME_DIR } from '../../../core/contracts/spec.js'
 import { desktopDataDirectory, detectSharedHostMode, resolveDefaultDshHome } from '../host-lock.js'
 import { createResources } from '../../shared/resources/index.js'
+import { setGitProgramResolver } from './git-worktrees.js'
 import { workRunner } from './runner.js'
 import { createPluginGrantReader } from '../plugin-host.js'
 import { workAutomation, workCua, workDetails, workIssues, workMcp, workPlugins, workWindow } from './manifest.js'
@@ -69,16 +69,16 @@ export async function serveWorkspace(input, output, workspace, browser) {
   }
 }
 
-async function main() {
+export async function startWorkHost(platform = {}) {
   if (process.stdin.isTTY || process.argv.length !== 2) throw new Error()
   process.umask(0o077)
+  if (platform.gitProgramResolver) setGitProgramResolver(platform.gitProgramResolver)
   // 只解析目录。共享只读策略由陪伴宿主负责，工作进程不探测运行中的应用。
-  const windows = process.platform === 'win32' ? await import('../../windows/work/session.js') : null
-  const homeRoot = windows ? (await import('../../shared/platform/windows-desktop-home.js')).requireWindowsDesktopHome() : undefined
+  const homeRoot = platform.resolveHomeRoot?.()
   const mode = detectSharedHostMode({ dshRunning: false, homeRoot })
   const directory = desktopDataDirectory(mode)
   const activated = new Set((process.env.CHONKYFISH_WORK_PLUGINS || '').split(','))
-  const enabled = createPluginGrantReader(directory, windows?.windowsWorkPlugins ?? workPlugins, activated)
+  const enabled = createPluginGrantReader(directory, platform.plugins ?? workPlugins, activated)
   if (!enabled(workWindow)) throw new Error()
   const browser = enabled(workAutomation)
     ? (await import('./browser.js')).browserBroker(request => process.stdout.write(JSON.stringify(request) + '\n'),
@@ -89,17 +89,12 @@ async function main() {
     : null
   const mcpFile = enabled(workMcp) ? sharedResources.mcp : null
   const cuaFile = enabled(workCua) ? sharedResources.cua : null
-  if (windows) {
-    for (const [id, name] of Object.entries({ ISSUE: DESKTOP.files.workIssue, BROWSER: DESKTOP.files.workBrowser,
-      WAIT: DESKTOP.files.workWait, VISUAL: DESKTOP.files.workVisual })) {
-      const path = fileURLToPath(new URL('../../../' + name, import.meta.url))
-      if (existsSync(path)) process.env['CHONKYFISH_WORK_' + id] = path
-    }
-  }
+  platform.prepareEnvironment?.()
   const runner = workRunner(directory, enabled, process.env.CHONKYFISH_WORK_MUTE === '1',
     browser, mcpFile, cuaFile)
-  const quickHome = windows ? homeRoot : directory
+  const quickHome = platform.quickHome ? platform.quickHome({ homeRoot, directory }) : directory
   const quick = enabled(workAutomation) ? createQuickDecisions(quickHome, enabled) : null
+  platform.wrapRunner?.(runner, enabled, browser)
   if (browser && quick) {
     const { browserPool } = await import('./browser-scheduler.js')
     browser.pool = browserPool(() => quick.parallelism)
@@ -107,32 +102,29 @@ async function main() {
     quick.onCapacityChange = browser.pool.drain
     withQuickDecisions(runner, browser, quick)
   }
-  if (windows) windows.withWindowsTools(runner, enabled, browser, quick)
   const details = enabled(workDetails) ? (await import('./details/index.js')).createDetails : null
   const workspace = openWorkspace({
-    details, detailsEnabled: () => (!windows || enabled(workWindow)) && enabled(workDetails),
+    details, detailsEnabled: () => enabled(workWindow) && enabled(workDetails),
     issuesEnabled: () => enabled(workIssues),
     directory, runner, quick,
     protectedRoots: [
       join(mode.homeRoot, HOME_DIR), join(resolve(resolveDefaultDshHome()), HOME_DIR),
       join(homedir(), ...DESKTOP.sharedDataDir),
       join(quickHome, DESKTOP.work.jevModel.directory),
-      ...(windows ? [join(homedir(), DESKTOP.files.dshHome), resolve(resolveDefaultDshHome()),
-        join(mode.homeRoot, DESKTOP.windows.webDataDir), join(mode.homeRoot, DESKTOP.windows.workWebDataDir),
-        join(mode.homeRoot, DESKTOP.windows.browserWebDataDir), join(mode.homeRoot, DESKTOP.appearance.directory),
-        join(mode.homeRoot, DESKTOP.files.workAttachments)] : []),
+      ...(platform.protectedRoots?.({ mode, resolveDefaultDshHome }) ?? []),
     ],
   })
   const stop = () => process.stdin.destroy()
   process.once('SIGTERM', stop)
   process.once('SIGINT', stop)
   process.stdout.on('error', stop)
-  try { await serveWorkspace(process.stdin, process.stdout, windows ? windows.windowsWorkspace(workspace, enabled, quick) : workspace, browser) }
+  const activeWorkspace = platform.wrapWorkspace ? platform.wrapWorkspace(workspace, enabled) : workspace
+  try { await serveWorkspace(process.stdin, process.stdout, activeWorkspace, browser) }
   finally { await Promise.all([workspace.close(), quick?.close()]) }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch(() => {
+  startWorkHost().catch(() => {
     process.stderr.write('WORK_HOST_UNAVAILABLE\n')
     process.exitCode = 1
   })

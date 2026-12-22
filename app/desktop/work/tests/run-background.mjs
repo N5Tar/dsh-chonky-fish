@@ -331,3 +331,47 @@ test('执行器在后台等待时断开，不重启 CLI 或重发初始提示', 
   assert.equal(f.children.length, 1)
   assert.equal(f.prompts.length, 1)
 })
+
+test('后台插件关闭时仅拒绝 stopBackground，不影响工具审批 answer 与 details 门控', async t => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'fish-bg-gate-')))
+  const directory = join(root, 'store'), repo = join(root, 'repo')
+  mkdirSync(directory)
+  mkdirSync(repo)
+  let resolveApproval
+  const runner = {
+    inspect: () => ({ available: true }),
+    notices: () => false,
+    background: () => false,
+    run(options) {
+      return new Promise(resolve => {
+        options.onEvent({ type: 'session', sessionId: 'sess-1' })
+        options.approve({
+          id: 'appr-1', title: '确认操作', detail: 'demo',
+          options: [{ id: 'allow', label: '允许' }],
+        }).then(choice => {
+          resolveApproval(choice)
+          resolve({ status: 'completed' })
+        })
+      })
+    },
+  }
+  const approvalDone = new Promise(resolve => { resolveApproval = resolve })
+  const workspace = openWorkspace({ directory, runner, detailsEnabled: () => false, protectedRoots: [] })
+  t.after(async () => { await workspace.close(); await rm(root, { recursive: true, force: true }) })
+  const send = (type, body = {}) => workspace.handle({ requestId: randomUUID(), type, ...body })
+  const { projectId } = send('openProject', { path: repo })
+  const { threadId } = send('createThread', { projectId, provider: 'codex' })
+  assert.equal(send('snapshot').state.supportsWorktrees, false)
+  assert.equal(send('listWorktrees').ok, false)
+  send('saveDraft', { threadId, draft: '需要审批' })
+  const { turnId } = send('startTurn', { threadId, inputId: randomUUID(), draft: '需要审批' })
+  await until(() => send('snapshot').state.threads[0].approvals.length === 1)
+  const approval = send('snapshot').state.threads[0].approvals[0]
+  const approvalId = approval.id ?? approval.approvalId
+  const stopBlocked = send('stopBackground', { threadId, turnId })
+  assert.equal(stopBlocked.ok, false)
+  assert.match(stopBlocked.error, /后台任务/)
+  const answered = send('answer', { threadId, turnId, approvalId, optionId: approval.options[0].id })
+  assert.equal(answered.ok, true, answered.error || JSON.stringify(approval))
+  assert.equal(await approvalDone, 'allow')
+})

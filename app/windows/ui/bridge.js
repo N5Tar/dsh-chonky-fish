@@ -70,11 +70,13 @@ if (grants.includes('work.attachments')) {
 if (grants.includes('work.cua')) ports.workCua = nativePort('cua')
 if (grants.includes('work.dictation')) ports.workDictation = nativePort('dictation')
 if (grants.includes('work.mcp')) ports.workMcp = nativePort('mcp')
-ports.workQuickDecision = { async postMessage({ action, mode, idleMinutes, parallelism }) {
-  const reply = await request('quickDecision', { action, mode, idleMinutes, parallelism })
-  if (!reply.ok || !reply.quickDecision) throw new Error(reply.error || '无法读取快速决策状态。')
-  return reply.quickDecision
-} }
+if (grants.includes('work.browser.automation')) {
+  ports.workQuickDecision = { async postMessage({ action, mode, idleMinutes, parallelism }) {
+    const reply = await request('quickDecision', { action, mode, idleMinutes, parallelism })
+    if (!reply.ok || !reply.quickDecision) throw new Error(reply.error || '无法读取快速决策状态。')
+    return reply.quickDecision
+  } }
+}
 const details = installWindowsSettings(grants, nativePort('local'))
 if (grants.includes('work.details')) ports.workDetails = details
 
@@ -144,9 +146,10 @@ window.addEventListener('keydown', e => {
     Object.defineProperties(e, { metaKey: { value: true }, altKey: { value: false } })
     return
   }
-  if (!e.ctrlKey) return
-  if (['KeyN', 'KeyS'].includes(e.code) || (e.shiftKey && ['KeyB', 'KeyD', 'Enter'].includes(e.code))
-    || (document.getElementById('newThreadPicker').open && /^(KeyP|Digit[1-9])$/.test(e.code))) {
+  if (!e.ctrlKey || e.target?.closest?.('.terminal-panel')) return
+  const draftPaste = e.shiftKey && e.code === 'KeyV' && e.target?.id === 'draft'
+  if (['KeyN', 'KeyO', 'KeyS'].includes(e.code) || (e.shiftKey && ['KeyB', 'KeyD', 'KeyG', 'KeyL', 'KeyX', 'Enter'].includes(e.code))
+    || draftPaste || (document.getElementById('newThreadPicker').open && /^(KeyP|Digit[1-9])$/.test(e.code))) {
     Object.defineProperties(e, { metaKey: { value: true }, ctrlKey: { value: false } })
   }
 }, true)
@@ -165,7 +168,7 @@ for (const input of document.querySelectorAll('textarea[aria-description*="⌘"]
 
 const shortcuts = value => value.replace(/[⌥⇧⌘]+/g, symbols =>
   'Ctrl+' + (symbols.includes('⇧') ? 'Shift+' : '') + (symbols.includes('⌥') ? 'Alt+' : ''))
-for (const button of document.querySelectorAll('#new,#quickNew,#draftScratch,#toggleDetails')) {
+for (const button of document.querySelectorAll('#new,#quickNew,#draftScratch,#toggleDetails,#sidebarBranch')) {
   button.title = shortcuts(button.title)
   if (button.hasAttribute('aria-keyshortcuts'))
     button.setAttribute('aria-keyshortcuts', button.getAttribute('aria-keyshortcuts').replaceAll('Meta+', 'Control+'))

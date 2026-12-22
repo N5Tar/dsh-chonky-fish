@@ -236,14 +236,16 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       const usedProviders = cached?.usedProviders ?? (row.turnId
         ? providerHistory.all(row.id).map(r => r.provider).filter(id => Object.hasOwn(health, id)) : [])
       if (row.turnId) nextSidebar.set(row.turnId, { usedProviders })
-      return { ...row, ...turns.background(row.id), ...(used != null && { contextUsage: { used, size } }), ...projectThread(row), approvals, followUps: followUps.all(row.id),
+      const checkout = projectThread(row)
+      if (detailsEnabled && !detailsEnabled() && checkout.canDeleteWorktree) checkout.canDeleteWorktree = false
+      return { ...row, ...turns.background(row.id), ...(used != null && { contextUsage: { used, size } }), ...checkout, approvals, followUps: followUps.all(row.id),
         ...((row.status === 'failed' || row.retrySuggested) && turns.canRetry(row) && { canRetry: true }),
         canSteer: turns.canSteer(row), startedAt, usedProviders, isDraft: row.turnId === null,
         title: row.title || titleOf(row.draft) || '新会话' }
     })
     sidebar = nextSidebar
     const state = { ...meta, projects, threads, deviceName: deviceName(), providers: health,
-      supportsWorktrees: true, supportsSettlement: true, noticeEnabled: runner.notices() }
+      supportsWorktrees: !detailsEnabled || !!detailsEnabled(), supportsSettlement: true, noticeEnabled: runner.notices() }
     if (panel) state.details = true
     const issueIndex = issues.index()
     if (issueIndex) state.issues = issueIndex
@@ -424,9 +426,11 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       case 'followUp': return turns.followUp(request)
       case 'startTurn': return turns.start(request)
       case 'retryTurn': return turns.retry(request)
+      case 'stopBackground':
+        if (runner.background && !runner.background()) reject('后台任务插件未启用。')
+        return turns.control(request)
       case 'answer':
       case 'answerQuestions':
-      case 'stopBackground':
       case 'cancel':
         return turns.control(request)
       case 'setNotice':
@@ -469,7 +473,8 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       }
       if (request.type === 'providerSettings') {
         if (!settings) reject('提供方设置不可用。')
-        if (request.input.action === 'usage' && runner.usage) {
+        if (request.input.action === 'usage') {
+          if (!runner.usage) reject('用量插件未启用。')
           if (request.input.mode === 'preferences') {
             const { value } = request.input
             if (value != null) {
@@ -510,16 +515,19 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         }).catch(error => ({ requestId, ok: false, error: error instanceof WorkError ? error.message : '项目操作失败，请检查目录、工具和登录状态。' }))
       }
       if (request.type === 'listWorktrees' || request.type === 'cleanWorktrees') {
+        if (detailsEnabled && !detailsEnabled()) reject('会话详情与项目操作插件未启用。')
         const listing = request.type === 'listWorktrees'
         const operation = listing ? workspaces.manager.list() : workspaces.manager.clean(request.worktreeIds)
         return operation.then(result => ({ requestId, ok: true, ...result, ...(!listing && { state: snapshot() }) }))
           .catch(error => ({ requestId, ok: false, error: error instanceof WorkError ? error.message : '工作树操作失败，请刷新后重试。' }))
       }
       if (request.type === 'loadRefs') {
+        if (detailsEnabled && !detailsEnabled()) reject('会话详情与项目操作插件未启用。')
         return workspaces.refs(request.projectId).then(({ git }) => ({ requestId, ok: true, git }))
           .catch(error => ({ requestId, ok: false, error: error instanceof WorkError ? error.message : '无法读取 Git 分支。' }))
       }
       if (request.type === 'setWorkspace' || request.type === 'switchBranch' || request.deleteWorktree === true) {
+        if (detailsEnabled && !detailsEnabled()) reject('会话详情与项目操作插件未启用。')
         turns.assertIdle([request.threadId])
         runner.release?.(request.threadId)
         return workspaces.update(request)

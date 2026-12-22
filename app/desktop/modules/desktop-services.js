@@ -2,7 +2,7 @@ import { platform } from '../../shared/platform/index.js'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { createDiaryModule } from '../../shared/storage/diary.js'
-import { handleDiaryRequest } from '../../../core/modules/diary/http.js'
+import { handleDiaryRequest } from '../../shared/adapters/diary/http.js'
 import { handleEventsRequest } from '../../../core/modules/event-engine/delivery/query.js'
 import { countEvents, countEventsInWindow, listEvents, listEventsInWindow, maxEventSeqInWindow, openEventDatabase, summarizeEvents } from '../../shared/storage/event-engine/sqlite.js'
 import { createPeerBindings, createSocialService } from '../../shared/storage/social/index.js'
@@ -15,6 +15,7 @@ import { loopbackRejection } from '../fish-runtime.js'
 import { mcpRoutes } from './mcp-routes.js'
 import { mountMcpPanel, petMcpRequest } from '../ui/mcp-panel.js'
 import { createConnectionHandler } from '../../shared/connections/http.js'
+import { connectionPageParts } from '../pages/connections-page.js'
 import { createDesktopAbsHost } from '../abs-host.js'
 import { absPageHtml } from '../abs-page.js'
 import { createReadOnlyAbsHandlers, createReadOnlySocialHandler } from '../readonly-views.js'
@@ -107,6 +108,7 @@ export function installViewRouter({ registry, resources, hostMode, isActive, hom
 }
 
 export function connectionPlugin({ resources, hostMode, route, notice, kind, signal, onChange }) {
+  const back = hostMode.catalog.plugins.some(p => p.id === 'desktop.home' && p.status === 'active') ? DESKTOP.routes.page : DESKTOP.routes.plugins
   const connections = createConnectionHandler({
     [kind === 'models' ? 'modelsFile' : 'mcpFile']: resources.paths[kind],
     readOnly: hostMode.readOnly, signal,
@@ -115,17 +117,17 @@ export function connectionPlugin({ resources, hostMode, route, notice, kind, sig
       changed: onChange,
       native: async () => (await import('../work/mcp.js')).nativeServices(),
     } : undefined,
-    back: hostMode.catalog.plugins.some(p => p.id === 'desktop.home' && p.status === 'active') ? DESKTOP.routes.page : DESKTOP.routes.plugins,
-    wrapPage({ kind, title, headStyle, mainHtml, tailHtml }) {
-      if (kind === 'mcp') {
-        return renderDesktopDocument({ activeId: kind, title: '外部 MCP', notice, hostMode,
+    renderPage(pageKind) {
+      if (pageKind === 'mcp') {
+        return renderDesktopDocument({ activeId: pageKind, title: '外部 MCP', notice, hostMode,
           headExtra: '<style>' + readFileSync(join(here, '../ui/mcp-panel.css'), 'utf8') + '</style>',
           bodyHtml: '<main id="mcpPage"></main>',
           tailHtml: `<script>(${mountMcpPanel})(document.getElementById('mcpPage'), (${petMcpRequest})(${JSON.stringify(mcpRoutes)}))()</script>`,
         })
       }
+      const { title, headStyle, mainHtml, tailHtml } = connectionPageParts({ kind: pageKind, back })
       const headExtra = `${headStyle}\n<style>main { width: min(1040px, 100%); margin: 0 auto; padding: 24px 28px 60px; } @media (max-width: 640px) { main { padding: 18px 16px 48px; } }</style>`
-      return renderDesktopDocument({ activeId: kind, title, notice, hostMode, headExtra, bodyHtml: mainHtml, tailHtml })
+      return renderDesktopDocument({ activeId: pageKind, title, notice, hostMode, headExtra, bodyHtml: mainHtml, tailHtml })
     },
   })
   route(ROUTES[kind], (request, response) => {

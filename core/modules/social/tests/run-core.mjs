@@ -6,7 +6,7 @@ import { createConfigStore, createIdentityStore } from '../../../../app/shared/s
 import { validateConfig } from '../config.js'
 import { PROVIDERS } from '../providers.js'
 import { createScopeAuthority, acceptMessage } from '../policy.js'
-import { normalizeEvent, createOneBotDriver } from '../drivers/onebot.js'
+import { normalizeEvent, createOneBotDriver } from '../../../../app/shared/channels/social/onebot.js'
 
 const target = { type: 'direct', id: '20002' }
 const connection = { id: 'discord-main', platform: 'discord', provider: 'onebots-discord', endpoint: 'ws://127.0.0.1:3001/' }

@@ -1,4 +1,5 @@
 import { voiceBars } from './algorithms/voice-level.js'
+import { shortcutLabel } from './algorithms/shortcut.js'
 
 function levelLine(canvas) {
   const context = canvas.getContext('2d')
@@ -39,7 +40,7 @@ export function createDictation(port, { editor: draft, button: mic, refresh, not
   const stopIcon = document.querySelector('#cancel svg').cloneNode(true)
   const labels = {
     preparing: '正在准备语音输入…', recording: '停止并转写（Esc 取消）',
-    transcribing: '正在转写…', idle: '语音输入（⌘⇧D，按住说话或轻按切换）',
+    transcribing: '正在转写…', idle: '语音输入（' + shortcutLabel('⌘⇧D') + '，按住说话或轻按切换）',
   }
 
   function paint() {

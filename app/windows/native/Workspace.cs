@@ -140,7 +140,7 @@ internal sealed partial class Workspace : Grid, IDisposable
         CancelBrowserRequests();
         starting.Clear();
         running = false;
-        worker = new NativeProcess(home, "app/desktop/work/host.js",
+        worker = new NativeProcess(home, "app/windows/work/host.js",
             new() { ["CHONKYFISH_WORK_PLUGINS"] = string.Join(',', grants) });
         outgoing = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
         {
@@ -284,7 +284,7 @@ internal sealed partial class Workspace : Grid, IDisposable
                 Dispatcher.InvokeAsync(() => LocalRequest(requestId, msg.GetProperty("input")));
                 return;
             }
-            if (type == "visual")
+            if (type == "visual" && grants.Contains("work.visual"))
             {
                 VisualRequest(requestId, msg.GetProperty("input"));
                 return;
@@ -314,7 +314,7 @@ internal sealed partial class Workspace : Grid, IDisposable
             }
             bool allowed = type switch
             {
-                "quickDecision" => shutdown == null && msg.TryGetProperty("action", out var op) &&
+                "quickDecision" => grants.Contains("work.browser.automation") && shutdown == null && msg.TryGetProperty("action", out var op) &&
                     op.ValueKind == JsonValueKind.String && (op.GetString() == "status" || CanPrompt),
                 "startTurn" or "followUp" or "retryTurn" => shutdown == null && limits.GetProperty("providers").EnumerateArray().Any(p => grants.Contains(p.GetString())),
                 "stopBackground" => grants.Contains("work.background"),

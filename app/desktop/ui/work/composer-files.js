@@ -1,5 +1,6 @@
 import { fileName, drivePath } from '../../work/algorithms/composer.js'
 import { pastedTextFile } from './algorithms/composer-paste.js'
+import { shortcutLabel } from './algorithms/shortcut.js'
 import { element } from './elements.js'
 
 export function fileHref(path) {
@@ -77,7 +78,7 @@ export function createIntake(port, { box, pick, notice, refresh, add, current, d
       }
       if (job !== token) return
       notice('')
-      if (selected.length && add(selected) && folded) notice('长文本已附为 ' + folded + '。按 ⌘⇧V 可粘贴为正文。')
+      if (selected.length && add(selected) && folded) notice('长文本已附为 ' + folded + '。按 ' + shortcutLabel('⌘⇧V') + ' 可粘贴为正文。')
     } catch (error) {
       if (job === token) notice(error.message || '无法读取附件。', true)
     } finally {

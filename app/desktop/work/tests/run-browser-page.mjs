@@ -162,7 +162,7 @@ test('shadowed or malformed form attributes never crash snapshot and typing into
   const result = await doc.snapshot(true)
   assert.deepEqual(result.nodes.map(n => n.name), ['q', 'Catalog'])
   const ref = result.nodes[1].ref
-  await doc.act({ action: 'hover', locator: 'aria-ref=' + ref, localSearch: true })
+  await doc.act({ action: 'hover', locator: 'aria-ref=' + ref })
   await assert.rejects(
     doc.act({ action: 'type', locator: 'aria-ref=' + ref, text: 'x' }),
     /Target is not editable/,

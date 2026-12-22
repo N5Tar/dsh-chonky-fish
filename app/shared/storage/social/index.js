@@ -1,5 +1,6 @@
 import { readJson, writeJson } from './json.js'
 import { openInbox } from './inbox.js'
+import { createSocialDriverFactory } from '../../channels/social/index.js'
 import { createConfigStore as bindConfigStore } from '../../../../core/modules/social/config.js'
 import { createIdentityStore as bindIdentityStore } from '../../../../core/modules/social/identity-store.js'
 import { createDingTalkRouteStore as bindDingTalkRouteStore } from '../../../../core/modules/social/dingtalk-routes.js'
@@ -29,7 +30,7 @@ export const createPeerBindings = ({ syncDirectory, ...options } = {}) =>
   bindPeerBindings({ ...options, storage: files(syncDirectory) })
 export const createReplyOutbox = ({ syncDirectory, ...options } = {}) =>
   bindReplyOutbox({ ...options, storage: files(syncDirectory) })
-export const createSocialService = ({ syncDirectory, ...options } = {}) =>
-  bindSocialService({ ...options, storage: files(syncDirectory) })
+export const createSocialService = ({ syncDirectory, driverFactory = createSocialDriverFactory(), ...options } = {}) =>
+  bindSocialService({ ...options, driverFactory, storage: files(syncDirectory) })
 export const createInboxStore = ({ syncDirectory, ...options } = {}) =>
   bindInboxStore({ ...options, storage: files(syncDirectory) })

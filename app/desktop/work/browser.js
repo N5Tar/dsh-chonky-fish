@@ -165,7 +165,7 @@ export function browserDispatcher(broker, scope, signal, quickBrowser) {
     let announced=false
     const started=()=>{ if (!announced) { announced=true; onStart?.() } }
     function submit(raw, mark) {
-      const { dock, localSearch, localControls, localTarget, localDesktop, parallelTask, retire, poll, research, steps, ...command } = raw
+      const { dock, localControls, parallelTask, retire, poll, steps, ...command } = raw
       validate(raw)
       const independent=pool && !mark && command.operation==='open' && command.url && !command.tabId &&
         command.reuseExistingTab===undefined && selected.size>1

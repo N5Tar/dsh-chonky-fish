@@ -126,12 +126,23 @@ try {
     return files
   }
 
-  await test('desktop and shared adapters are independent of the DSH host', async () => {
-    for (const root of ['../../../desktop/', '../../adapters/']) {
+  await test('desktop and shared adapters are independent of the DSH host and platform shells', async () => {
+    for (const root of ['../../../desktop/', '../../']) {
       for (const file of await sourceFiles(new URL(root, import.meta.url))) {
         const text = await readFile(file, 'utf8')
         assert.doesNotMatch(text, /(?:from\s*|import\s*\(?)['"][^'"]*\/dsh\//, file.pathname)
       }
+    }
+    for (const file of await sourceFiles(new URL('../../', import.meta.url))) {
+      const text = await readFile(file, 'utf8')
+      assert.doesNotMatch(text, /(?:from\s*|import\s*\(?)['"][^'"]*\/(?:desktop|macos|windows)\//, `${file.pathname} must not import app layer`)
+      if (!file.pathname.includes('/audio/web/') && !file.pathname.endsWith('/mcp/google-oauth.js')) {
+        assert.doesNotMatch(text, /<!doctype html|document\.(?:getElementById|querySelector)\(/i, `${file.pathname} must not host UI pages in app/shared`)
+      }
+    }
+    for (const file of await sourceFiles(new URL('../../../desktop/', import.meta.url))) {
+      const text = await readFile(file, 'utf8')
+      assert.doesNotMatch(text, /(?:from\s*|import\s*\(?)['"][^'"]*\/(?:macos|windows)\//, `${file.pathname} must not import platform shell directories`)
     }
   })
 
@@ -140,7 +151,9 @@ try {
     assert.ok(files.length > 20)
     for (const file of files) {
       const text = await readFile(file, 'utf8')
-      assert.doesNotMatch(text, /(?:from\s*|import\s*\()(['"])[^'"]*app\//, `${file.pathname} must not depend on an application adapter`)
+      assert.ok(!file.pathname.endsWith('/http.js'), `${file.pathname} HTTP adapter must live in app/shared/adapters/`)
+      assert.doesNotMatch(text, /(?:from\s*|import\s*\()(['"])[^'"]*(?:app\/|src\/)/, `${file.pathname} must not depend on an application adapter`)
+      assert.doesNotMatch(text, /(?:from\s*|import\s*\()(['"])ws\1/, `${file.pathname} must move WebSocket transport to app/shared/channels/`)
       assert.doesNotMatch(text, /platform\/(?:posix|win32)\.js/, `${file.pathname} must import only the platform entry`)
       assert.doesNotMatch(text, /startsWith\([^)]*\+\s*sep\)/, `${file.pathname} must delegate path containment`)
       assert.doesNotMatch(text, /['"](?:node:)?fs(?:\/promises)?['"]/, file.pathname + ' must use injected storage')

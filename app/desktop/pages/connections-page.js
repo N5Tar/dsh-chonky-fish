@@ -1,5 +1,6 @@
-/** 模型厂商和外部 MCP 的配置页。DSH 与桌面打开同一份。 */
-import { GOOGLE_MCP, MODEL_SHORTCUTS } from './presets.js'
+/** 模型厂商和外部 MCP 的配置页（桌面端）。 */
+import { ROUTES } from '../../../core/contracts/spec.js'
+import { GOOGLE_MCP, MODEL_SHORTCUTS } from '../../shared/connections/presets.js'
 
 const GOOGLE_MARK = `<svg viewBox="0 0 24 24" aria-hidden="true">
   <path fill="#4285F4" d="M21.8 12.23c0-.68-.06-1.36-.18-2.02H12v3.83h5.5a4.7 4.7 0 0 1-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.46Z"/>
@@ -1004,7 +1005,7 @@ export function connectionPageParts({ kind, back = '' }) {
   }
 </style>`
   const barHtml = back
-    ? `<header class="bar"><div class="bar-left"><a class="bar-back" href="${back}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg><span>返回</span></a><span class="bar-title">${title}</span></div><nav class="bar-switch" aria-label="接入切换"><a class="bar-tab${models ? ' is-active' : ''}" href="/chonkyfish/models/page"${models ? ' aria-current="page"' : ''}>模型厂商</a><a class="bar-tab${!models ? ' is-active' : ''}" href="/chonkyfish/mcp/page"${!models ? ' aria-current="page"' : ''}>外部 MCP</a></nav></header>`
+    ? `<header class="bar"><div class="bar-left"><a class="bar-back" href="${back}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg><span>返回</span></a><span class="bar-title">${title}</span></div><nav class="bar-switch" aria-label="接入切换"><a class="bar-tab${models ? ' is-active' : ''}" href="${ROUTES.modelsPage}"${models ? ' aria-current="page"' : ''}>模型厂商</a><a class="bar-tab${!models ? ' is-active' : ''}" href="${ROUTES.mcpPage}"${!models ? ' aria-current="page"' : ''}>外部 MCP</a></nav></header>`
     : ''
   const mainHtml = `<main>
   <header class="page-head">
@@ -1032,6 +1033,10 @@ export function connectionPageParts({ kind, back = '' }) {
   const tailHtml = `<div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script>
 var kind = ${JSON.stringify(kind)}
+var CONN_ROUTES = ${JSON.stringify({
+  models: ROUTES.models, modelsCatalog: ROUTES.modelsCatalog, modelsProbe: ROUTES.modelsProbe,
+  mcp: ROUTES.mcp, mcpTools: ROUTES.mcpTools, mcpGoogleAuth: ROUTES.mcpGoogleAuth, mcpGoogleClient: ROUTES.mcpGoogleClient,
+})}
 var MODEL_SHORTCUTS = ${JSON.stringify(MODEL_SHORTCUTS)}
 var GOOGLE_MCP = ${JSON.stringify(GOOGLE_MCP)}
 var shortcutIds = {}
@@ -1055,7 +1060,7 @@ function showToast(text, kind) {
 function escapeText(value) {
   return String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
-function pathFor(nextKind) { return nextKind === 'models' ? '/chonkyfish/models' : '/chonkyfish/mcp' }
+function pathFor(nextKind) { return nextKind === 'models' ? CONN_ROUTES.models : CONN_ROUTES.mcp }
 function keyFor(nextKind) { return nextKind === 'models' ? 'providers' : 'servers' }
 function note(id, text, tone) {
   var node = document.querySelector('[data-note="' + id + '"]')
@@ -1246,7 +1251,7 @@ var activeSelect = document.getElementById('active-provider-select')
 if (activeSelect) activeSelect.addEventListener('change', function () {
   var nextId = activeSelect.value
   if (!nextId) return
-  fetch('/chonkyfish/models', {
+  fetch(CONN_ROUTES.models, {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ activeId: nextId }),
@@ -1291,7 +1296,7 @@ document.getElementById('shortcuts').addEventListener('click', function (event) 
     var vals = readCardValues(fid)
     fetchModelsBtn.disabled = true
     note(fid, '正在从 ' + vals.baseUrl + ' 拉取可用模型…')
-    fetch('/chonkyfish/models/catalog', {
+    fetch(CONN_ROUTES.modelsCatalog, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ id: fid, baseUrl: vals.baseUrl, apiKey: vals.apiKey }),
@@ -1312,7 +1317,7 @@ document.getElementById('shortcuts').addEventListener('click', function (event) 
   var setActiveBtn = event.target.closest('[data-set-active]')
   if (setActiveBtn) {
     var aid = setActiveBtn.getAttribute('data-set-active')
-    fetch('/chonkyfish/models', {
+    fetch(CONN_ROUTES.models, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ activeId: aid }),
@@ -1337,7 +1342,7 @@ document.getElementById('shortcuts').addEventListener('click', function (event) 
       if (!confirmed) return
       disconnectButton.disabled = true
       note('google', '正在断开 ' + svcName + '…')
-      return fetch('/chonkyfish/mcp/google/auth', {
+      return fetch(CONN_ROUTES.mcpGoogleAuth, {
         method: 'DELETE',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id: discId }),
@@ -1359,7 +1364,7 @@ document.getElementById('shortcuts').addEventListener('click', function (event) 
     var authId = authButton.getAttribute('data-auth')
     authButton.disabled = true
     note('google', '正在打开 Google 授权页面…')
-    fetch('/chonkyfish/mcp/google/auth', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: authId }) })
+    fetch(CONN_ROUTES.mcpGoogleAuth, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: authId }) })
       .then(function (response) { return response.json() })
       .then(function (body) {
         if (!body.ok) throw new Error(body.error || '登录失败')
@@ -1429,7 +1434,7 @@ if (googleClient) googleClient.addEventListener('submit', function (event) {
   var data = Object.fromEntries(new FormData(event.currentTarget).entries())
   var submitBtn = event.currentTarget.querySelector('button[type="submit"]')
   if (submitBtn) submitBtn.disabled = true
-  fetch('/chonkyfish/mcp/google/client', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) })
+  fetch(CONN_ROUTES.mcpGoogleClient, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) })
     .then(function (response) { return response.json() })
     .then(function (body) {
       if (!body.ok) throw new Error(body.error || '保存失败')
@@ -1460,7 +1465,7 @@ document.getElementById('list').addEventListener('click', function (event) {
   var setActiveBtn = event.target.closest('[data-set-active]')
   if (setActiveBtn && setActiveBtn.closest('#list')) {
     var aid = setActiveBtn.getAttribute('data-set-active')
-    fetch('/chonkyfish/models', {
+    fetch(CONN_ROUTES.models, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ activeId: aid }),
@@ -1503,7 +1508,7 @@ document.getElementById('list').addEventListener('click', function (event) {
 function runProbe(id, noteId, button, override) {
   if (button) button.disabled = true
   if (noteId) note(noteId, '正在连接…')
-  var probePath = kind === 'models' ? '/chonkyfish/models/probe' : '/chonkyfish/mcp/tools'
+  var probePath = kind === 'models' ? CONN_ROUTES.modelsProbe : CONN_ROUTES.mcpTools
   var bodyPayload = { id: id }
   if (override && kind === 'models') {
     if (override.baseUrl) bodyPayload.baseUrl = override.baseUrl

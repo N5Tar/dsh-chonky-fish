@@ -23,9 +23,9 @@ export const mcpManagementTools = [
       id, server, enabled: { type: 'boolean' }, name: { type: 'string' } }, ['action']) },
 ]
 
-export function installMcpManager({ runtime, resources, signal }, { active }) {
+export function installMcpManager({ runtime, resources, signal, peer, isActive }) {
   const file = resources.paths.mcp
-  const tools = active.get('companion.mcp-tools')
+  const tools = peer('companion.mcp-tools')
   function describe() {
     return { servers: listServers(file).map(server => {
       const { id, name, transport, enabled, disabledTools, google } = scopedServer(server, 'pet')
@@ -54,7 +54,7 @@ export function installMcpManager({ runtime, resources, signal }, { active }) {
       if (action === 'save' && current?.workEnabled) return '该连接也用于工作台，请在 MCP 设置中编辑'
       if (action === 'save' && (args.server?.env || args.server?.headers)) return '请在 MCP 设置中填写环境变量和请求头'
       const { name: title, url, command, args: argv } = args.server ?? {}
-      if (!active.has('companion.tools') && ((action === 'save' && command) ||
+      if (!isActive('companion.tools') && ((action === 'save' && command) ||
         (action === 'toggle' && enabled && current?.command))) return '本机命令工具已停用'
       if (Buffer.byteLength(JSON.stringify(args)) > DESKTOP.mcp.requestBytes) return 'MCP 配置过大'
       try {

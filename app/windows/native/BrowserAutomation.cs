@@ -104,44 +104,6 @@ internal sealed partial class WorkbenchBrowser
         }}}};
         """;
 
-    // Resolve a ref inside the same isolated world used by the action. The child
-    // cursor stays on the WebView host across document and loading transitions.
-    private static async Task ShowTarget(Tab tab, JsonElement command, Action check)
-    {
-        string? locator = Text(command, "locator");
-        if (locator == null || !locator.StartsWith("aria-ref=", StringComparison.Ordinal) || !tab.World.HasValue)
-            throw new InvalidDataException("Missing target reference.");
-        const string locate = """
-        ref => {
-          const el = globalThis.fishReferences?.refs.get(ref);
-          if (!el?.isConnected || !el.getClientRects().length) return null;
-          el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
-          const r = el.getBoundingClientRect();
-          let v = el.ownerDocument.defaultView;
-          let x = (Math.max(0,r.left)+Math.min(v.innerWidth,r.right))/2;
-          let y = (Math.max(0,r.top)+Math.min(v.innerHeight,r.bottom))/2;
-          for (let f=v.frameElement; f; f=f.ownerDocument.defaultView.frameElement) {
-            const b=f.getBoundingClientRect();
-            x=b.left+(f.clientLeft+x)*b.width/f.offsetWidth;
-            y=b.top+(f.clientTop+y)*b.height/f.offsetHeight;
-          }
-          return {x,y};
-        }
-        """;
-        var position = await Protocol(tab,"Runtime.evaluate",new {
-            expression = "(" + locate + ")(" + JsonSerializer.Serialize(locator[9..]) + ")",
-            contextId = tab.World.Value, returnByValue = true
-        });
-        check();
-        if (!position.GetProperty("result").TryGetProperty("value",out var point) ||
-            point.ValueKind != JsonValueKind.Object)
-            throw new InvalidDataException("Stale reference. Take a fresh snapshot.");
-        if (tab.Cursor == null) return;
-        tab.Cursor.Move(point.GetProperty("x").GetDouble(),point.GetProperty("y").GetDouble(),true);
-        await Task.Delay(210);
-        check();
-    }
-
     private async Task<object> ChooseUpload(Tab tab, JsonElement command, Action check)
     {
         var locator = Text(command, "locator");
@@ -226,12 +188,12 @@ internal sealed partial class WorkbenchBrowser
         if (tab.Loading) return new { tabId = key, pending = true };
         tab.Idle = false;
         tab.LastUsed = Environment.TickCount64;
-        if (operation == "evaluate" || (operation == "act" && !Yes(command, "localSearch") &&
+        if (operation == "evaluate" || (operation == "act" &&
             Text(command,"action") is "type" or "select" or "upload" or "drag")) tab.Protected = true;
         var view = tab.View.CoreWebView2;
         if (operation == "act")
         {
-            if (!Yes(command, "localSearch")) EndLocalPointer(tab);
+            EndLocalPointer(tab);
             switch (Text(command, "action"))
             {
                 case "back" when view.CanGoBack: view.GoBack(); return new { tabId = key, done = true };
@@ -257,11 +219,6 @@ internal sealed partial class WorkbenchBrowser
             tab.LocalPointer = true;
             if (tab.View.IsVisible) { tab.Cursor ??= new BrowserCursor(tab.View); tab.Cursor.Refresh(); }
         }
-        if (operation == "act" && Yes(command, "localSearch"))
-        {
-            await ShowTarget(tab, command, Check);
-            if (Text(command,"action") == "hover") return new { tabId = key, done = true };
-        }
         // An explicit evaluate runs only in the unprivileged website, never
         // in the isolated world that owns element references.
         bool evaluate = operation == "evaluate";
@@ -274,28 +231,7 @@ internal sealed partial class WorkbenchBrowser
         var args = new Dictionary<string, object> { ["expression"] = expression, ["awaitPromise"] = true,
             ["returnByValue"] = true, ["timeout"] = control.GetProperty("actionMs").GetInt32() };
         if (!evaluate) args["contextId"] = tab.World.Value;
-        // Compact floating previews can collapse a site's navigation. One
-        // read-only observation may borrow desktop metrics. Never retain the
-        // override or use its element references after restoring the preview.
-        bool desktop = operation == "snapshot" && Yes(command, "localControls") && Yes(command, "localDesktop") &&
-            !tab.Human && Text(state.GetProperty("viewportSetting"), "mode") == "fill";
-        JsonElement result;
-        try
-        {
-            if (desktop)
-            {
-                await Protocol(tab, "Emulation.setDeviceMetricsOverride",
-                    new { width = 1280, height = 900, deviceScaleFactor = 1, mobile = false });
-                await Task.Delay(100);
-                Check();
-                if (tab.Human) throw new InvalidDataException("User has control.");
-            }
-            result = await Protocol(tab, "Runtime.evaluate", args);
-        }
-        finally
-        {
-            if (desktop && Live(tab)) await Protocol(tab, "Emulation.clearDeviceMetricsOverride", new {});
-        }
+        var result = await Protocol(tab, "Runtime.evaluate", args);
         Check();
         if (result.TryGetProperty("exceptionDetails", out var details))
         {

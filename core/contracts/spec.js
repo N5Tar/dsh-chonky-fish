@@ -159,7 +159,6 @@ export const DESKTOP = Object.freeze({
     webDataDir: 'WebView2',
     workWebDataDir: 'WorkspaceWebView2',
     browserWebDataDir: 'BrowserWebView2',
-    jevModel: JEV_MODEL,
     codexBinary: Object.freeze(['Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe']),
     codexReleases: Object.freeze(['.codex', 'packages', 'standalone', 'releases']),
     codexPublisher: 'OpenAI OpCo, LLC',

@@ -597,7 +597,8 @@ static void (^NoticeHandler)(WorkNoticeKind);
     }
     NSDictionary *thread = [self thread:body[@"threadId"]];
     NSString *path = thread[@"worktreePath"];
-    if (thread[@"canDeleteWorktree"] == (__bridge id)kCFBooleanTrue && ValidWorkUUID(thread[@"workspaceId"]) &&
+    if ([PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_DETAILS] &&
+        thread[@"canDeleteWorktree"] == (__bridge id)kCFBooleanTrue && ValidWorkUUID(thread[@"workspaceId"]) &&
         [path isKindOfClass:NSString.class] && path.absolutePath) {
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"删除这条会话时也删除工作树？";
@@ -856,6 +857,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
             return;
         }
     }
+    NSDictionary *input = [body[@"input"] isKindOfClass:NSDictionary.class] ? body[@"input"] : nil;
     if ([type isEqual:@"threadDetails"]) {
         NSDictionary *selected = [NSUserDefaults.standardUserDefaults dictionaryForKey:LastWorkSelection];
         if (![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_DETAILS] ||
@@ -864,9 +866,24 @@ static void (^NoticeHandler)(WorkNoticeKind);
             [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"会话已切换或插件未启用。"}];
             return;
         }
-        readDetails = [@[@"info", @"patch", @"runtime", @"shortcuts"] containsObject:body[@"input"][@"action"]];
+        readDetails = [@[@"info", @"patch", @"runtime", @"shortcuts"] containsObject:input[@"action"]];
     }
-    BOOL readProviders = [type isEqual:@"providerSettings"] && [@[@"read", @"usage"] containsObject:body[@"input"][@"action"]];
+    if ([type isEqual:@"stopBackground"] && ![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_BACKGROUND]) {
+        [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"后台任务插件未启用。"}];
+        return;
+    }
+    if ([type isEqual:@"providerSettings"] && [input[@"action"] isEqual:@"usage"] &&
+        ![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_USAGE]) {
+        [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"用量插件未启用。"}];
+        return;
+    }
+    BOOL worktreeAction = scan || clean || [type isEqual:@"loadRefs"] || [type isEqual:@"setWorkspace"] ||
+        [type isEqual:@"switchBranch"] || [body[@"deleteWorktree"] isEqual:@YES];
+    if (worktreeAction && ![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_DETAILS]) {
+        [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"会话详情与项目操作插件未启用。"}];
+        return;
+    }
+    BOOL readProviders = [type isEqual:@"providerSettings"] && [@[@"read", @"usage"] containsObject:input[@"action"]];
     // A draft save may finish after the user switches windows.
     BOOL starting = [type isEqual:@"startTurn"] || [type isEqual:@"retryTurn"];
     BOOL delivery = starting || [@[@"followUp", @"cancel", @"stopBackground"] containsObject:type];

@@ -1,6 +1,7 @@
 import { workspacePath } from '../workspace-path.js'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { fileManagerLabel, shortcutLabel } from '../algorithms/shortcut.js'
 import { createRoot } from 'react-dom/client'
 import { Copy, Laptop, Folder, FolderGit2, ChevronDown, Check, Plus, GitBranch, GitPullRequest, FileDiff,
   Pin, PinOff, ChevronRight, Globe, Square, Play, Hammer, Bug, Wrench, FlaskConical, ListChecks, Terminal, Pencil, Trash2,
@@ -56,7 +57,7 @@ function Servers({items,open,execute}) {
   return <section>
     <h4>服务器</h4>
     {items.slice(0,count).map(s=><div className="dt-listener" key={s.port} onAuxClick={e=>{ if (e.button===1) open(s.url,e) }}>
-      <Row icon={Globe} label={s.host+':'+s.port} hint={s.source+' · '+s.name} title={s.url+' · ⌘点击在外部打开'}
+      <Row icon={Globe} label={s.host+':'+s.port} hint={s.source+' · '+s.name} title={s.url+' · '+shortcutLabel('⌘点击')+'在外部打开'}
         onClick={e=>open(s.url,e)} extra={<button className="dt-stop" title="停止服务器" onClick={()=>
           execute({action:'stopServer',pid:s.pid,port:s.port})}><Square/></button>}/>
     </div>)}
@@ -301,12 +302,12 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
           <Row icon={Laptop} label={state.deviceName || '本机'} title={cwd}
             disabled={get('workspacePicker').disabled || get('branchToolbar').hidden}
             onClick={e=>branches.openWorkspace(e.currentTarget)}
-            extra={<button title={(prefs.folderLabel || '在访达中显示')+' '+cwd} onClick={()=>openDirectory(prefs.folderId || 'com.apple.finder')}>
+            extra={<button title={(prefs.folderLabel || fileManagerLabel())+' '+cwd} onClick={()=>openDirectory(prefs.folderId || 'com.apple.finder')}>
               {thread.worktreePath && !project.scratch?<FolderGit2/>:<Folder/>}</button>}/>
         </div>}
         {showEditor && <div className="dt-open"><Row editor={preferred}
           label={preferred===terminal?'在终端中打开':'在 '+preferred.label+' 中打开'}
-          title={preferred===terminal?cwd:'打开工作目录（⌘O）'}
+          title={preferred===terminal?cwd:'打开工作目录（'+shortcutLabel('⌘O')+'）'}
           onClick={()=>editor(preferred)} extra={extra('editors','选择编辑器')}/></div>}
         {showTerminal && <Row icon={Terminal} label="在终端中打开" title={cwd}
           hint={terminalOnly?'项目主目录':null} onClick={()=>openDirectory(terminal.id)}/>}
@@ -318,7 +319,7 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
       </section>}
       {showGit && <section>
         {git.repo && has('branch') && <Row icon={GitBranch} label={base ? get('branchLabel').textContent : git.branch || 'HEAD'}
-          title={canBranch?'切换分支（⌘⇧G）':'当前分支'} disabled={!canBranch}
+          title={canBranch?'切换分支（'+shortcutLabel('⌘⇧G')+'）':'当前分支'} disabled={!canBranch}
           onClick={e=>branches.openBranch(e.currentTarget)}>{(git.ahead>0 || git.behind>0) &&
             pending([git.ahead?'↑'+git.ahead:'',git.behind?'↓'+git.behind:''].join(' '))}<ChevronDown/></Row>}
         {has('gitActions') && <Row label={quick[0]} icon={quick[1]} disabled={busy || base || !choices.includes(git.quick)}

@@ -15,7 +15,6 @@ import { listProviders, saveProviders } from '../../models/store.js'
 import { listMcpTools } from '../../mcp/client.js'
 import { listServers, readSession, saveGoogleClient, saveServers, saveSession } from '../../mcp/store.js'
 import { createConnectionHandler } from '../http.js'
-import { connectionPage } from '../pages.js'
 import { GOOGLE_MCP, MODEL_SHORTCUTS } from '../presets.js'
 
 const results = []
@@ -45,16 +44,6 @@ await test('快捷接入带上 OpenAI、DeepSeek 和谷歌 MCP', () => {
   assert.equal(GOOGLE_MCP.length, 10)
   assert.equal(GOOGLE_MCP.some(item => item.url === 'https://gmailmcp.googleapis.com/mcp/v1'), true)
   assert.equal(GOOGLE_MCP.some(item => item.url === 'https://mapstools.googleapis.com/mcp'), true)
-  const models = connectionPage({ kind: 'models' })
-  assert.equal(models.includes('快捷接入'), true)
-  assert.equal(models.includes('data-model="deepseek"'), true)
-  const mcp = connectionPage({ kind: 'mcp' })
-  assert.equal(mcp.includes('data-auth="google-gmail"'), true)
-  assert.equal(mcp.includes('data-disconnect="google-gmail"'), true)
-  assert.equal(mcp.includes('>连接</button>'), true)
-  assert.equal(mcp.includes('>断开</button>'), true)
-  assert.equal(mcp.includes('data-toggle-mcp'), true)
-  assert.equal(mcp.includes('gmailmcp.googleapis.com'), true)
 })
 
 await test('Google 登录使用离线授权和 PKCE', async () => {
@@ -162,6 +151,7 @@ await test('保存后的厂商可以用假接口试一句，并支持拉取模�
       }
       return sse(['data: {"choices":[{"delta":{"content":"好"}}]}\n', 'data: [DONE]\n'])
     },
+    renderPage: kind => `<html data-page="${kind}">rendered</html>`,
   }))
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   try {
@@ -210,11 +200,8 @@ await test('保存后的厂商可以用假接口试一句，并支持拉取模�
     assert.equal(replaced.providers[0].apiKey, undefined)
     assert.equal(listProviders(join(dir, 'models.json'))[0].apiKey, 'sk-1234567890abcd')
 
-    const page = await (await fetch(base + '/chonkyfish/models/page')).text()
-    assert.equal(page.includes('OpenAI 兼容'), true)
-    assert.equal(page.includes('拉取模型'), true)
-    assert.equal(page.includes('当前对话模型'), true)
-    assert.equal(page.includes('data-toggle-key'), true)
+    const page = await (await fetch(base + ROUTES.modelsPage)).text()
+    assert.equal(page, '<html data-page="models">rendered</html>')
   } finally {
     await new Promise(resolve => server.close(resolve))
     rmSync(dir, { recursive: true, force: true })

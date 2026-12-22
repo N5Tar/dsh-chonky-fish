@@ -1,4 +1,5 @@
 import { element, get } from './timeline.js'
+import { shortcutLabel } from './algorithms/shortcut.js'
 
 const icons = { local: 'folder-icon', current: 'worktree-icon', worktree: 'new-worktree-icon' }
 const labels = { local: '当前工作副本', current: '当前工作树', worktree: '新工作树' }
@@ -80,7 +81,7 @@ export function createBranchToolbar(workspace, modelPicker) {
       button.title = mode === 'worktree' ? labels.worktree : view.project.path
     }
     previous.hidden = !ctx.previous
-    previous.title = ctx.previous ? ctx.previous.worktreePath + ' · ⌘⇧L' : ''
+    previous.title = ctx.previous ? ctx.previous.worktreePath + ' · ' + shortcutLabel('⌘⇧L') : ''
     get('previousBranch').textContent = ctx.previous?.branch || ''
     place()
   }
@@ -196,10 +197,10 @@ export function createBranchToolbar(workspace, modelPicker) {
     }
     get('workspaceLabel').textContent = ctx.workspaceLabel
     get('branchLabel').textContent = ctx.branchLabel
-    scope.title = [ctx.workspaceLabel, !ctx.base && (thread.worktreePath || project.path), '⌘⇧X'].filter(Boolean).join(' · ')
+    scope.title = [ctx.workspaceLabel, !ctx.base && (thread.worktreePath || project.path), shortcutLabel('⌘⇧X')].filter(Boolean).join(' · ')
     scope.setAttribute('aria-label', '工作区 ' + ctx.workspaceLabel)
     branch.title = [ctx.branchLabel, thread.worktreeUnavailable ? '工作树不可用' :
-      locked ? '停止当前轮次后才能切换工作树。' : '⌘⇧G'].join(' · ')
+      locked ? '停止当前轮次后才能切换工作树。' : shortcutLabel('⌘⇧G')].join(' · ')
     branch.setAttribute('aria-label', '分支 ' + ctx.branchLabel)
     if (locked || (menu === modes && scope.disabled)) return close()
     if (menu === modes) populateModes(view, ctx)

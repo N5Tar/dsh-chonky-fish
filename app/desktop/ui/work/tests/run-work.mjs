@@ -1076,3 +1076,17 @@ test('右侧边栏焦点自适应宽度算法计算精确，弹簧临界阻尼�
   assert.equal(resolveWorkZone(grip, threadCtx), null)
   assert.equal(resolveWorkZone(modalNode, threadCtx), null)
 })
+
+test('跨平台快捷键与文件管理器文案在 macOS 和 Windows 上均正确格式化', async () => {
+  const { shortcutLabel, fileManagerLabel, isWindowsPlatform } = await import('../algorithms/shortcut.js')
+  assert.equal(isWindowsPlatform({ platform: 'Win32' }), true)
+  assert.equal(isWindowsPlatform({ platform: 'MacIntel' }), false)
+  assert.equal(shortcutLabel('⌘⇧G', false), '⌘⇧G')
+  assert.equal(shortcutLabel('⌘⇧G', true), 'Ctrl+Shift+G')
+  assert.equal(shortcutLabel('⌘O', true), 'Ctrl+O')
+  assert.equal(shortcutLabel('⌘点击', true), 'Ctrl+点击')
+  assert.equal(shortcutLabel('⌘Enter', true), 'Alt+Enter')
+  assert.equal(shortcutLabel('⇧Enter', true), 'Shift+Enter')
+  assert.equal(fileManagerLabel(false), '在访达中显示')
+  assert.equal(fileManagerLabel(true), '在资源管理器中显示')
+})

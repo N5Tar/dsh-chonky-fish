@@ -98,7 +98,7 @@ function companion() {
   const entry = document.createElement('button')
   entry.className = 'companion-preferences'
   entry.setAttribute('aria-label', '设置')
-  entry.title = '设置（⌘,）'
+  entry.title = /Win/i.test(navigator.platform || navigator.userAgent || '') ? '设置（Ctrl+,）' : '设置（⌘,）'
   createRoot(entry).render(React.createElement(React.Fragment, null, React.createElement(Gear, { size: 17 }), '设置'))
   const narrow = matchMedia('(max-width: 960px)')
   function place() {

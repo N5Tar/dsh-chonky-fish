@@ -5,7 +5,7 @@ import { bindProject, validateProject } from '../../desktop/work/project.js'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { attachmentSuggestions } from '../../desktop/work/attachment-search.js'
 import { preview } from './preview.js'
-import { browserDecisions, createQuickDecisions } from '../../desktop/work/jev/index.js'
+import { createQuickDecisions, withQuickDecisions } from '../../desktop/work/jev/index.js'
 
 export { windowsWorkPlugins }
 function safeDraft(draft, enabled) {
@@ -24,7 +24,7 @@ function safeDraft(draft, enabled) {
 
 // Settings, driver identity, approvals and workspace mutations are validated
 // by the same desktop services on both systems.
-export function windowsWorkspace(workspace, enabled, quick) {
+export function windowsWorkspace(workspace, enabled) {
   let reads = 0, closed = false, search
   async function inspectProject(request) {
     const { type, projectId, requestId, path } = request
@@ -81,11 +81,11 @@ export function windowsWorkspace(workspace, enabled, quick) {
           ((['loadRefs','listWorktrees','cleanWorktrees','setWorkspace','switchBranch','threadDetails'].includes(request.type) ||
             'deleteWorktree' in request) && !enabled(workDetails)) ||
           ('draft' in request && !safeDraft(request.draft, enabled)) ||
+          (request.type === 'quickDecision' && !enabled(workAutomation)) ||
           (request.type === 'stopBackground' && !enabled(workBackground)) ||
           (request.type === 'setNotice' && !enabled(workNotice))) {
         return { requestId: request.requestId, ok: false, error: '此功能在当前工作台不可用或未获授权。' }
       }
-      if (request.type === 'quickDecision' && quick) return quick.handle(request)
       const reply = workspace.handle(request)
       return reply instanceof Promise ? reply.then(value => project(value)) : project(reply)
     },
@@ -105,14 +105,11 @@ export function withWindowsTools(runner, enabled, broker, quick) {
   runner.run = async options => {
     const allowed = () => enabled(workAutomation) && enabled(workBrowser) &&
       enabled(windowsCodexPlugin) && options.canApprove()
-    const quickBrowser = options.quickBrowser ?? (broker && quick?.requested && options.canApprove?.()
-      ? browserDecisions(options, quick) : undefined)
-    const turn = quickBrowser ? { ...options, quickBrowser } : options
     const browserTool = broker && options.provider === 'codex' && allowed()
-      ? (await import('./browser-tool.js')).browserTool(broker, turn, allowed) : undefined
+      ? (await import('./browser-tool.js')).browserTool(broker, options, allowed) : undefined
     try {
-      return await run({ ...turn, browserTool })
+      return await run({ ...options, browserTool })
     } finally { browserTool?.close() }
   }
-  return runner
+  return broker && quick ? withQuickDecisions(runner, broker, quick) : runner
 }

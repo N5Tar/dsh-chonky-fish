@@ -326,7 +326,10 @@ await test('鱼鱼能在同一轮登记并使用 MCP，工具管理不改变工�
     getProvider: () => ({ baseUrl: model.baseUrl, model: 'test', apiKey: 'test' }) })
   const mod = await installMcpTools(runtime, { resources })
   const active = new Map([['companion.mcp-tools', mod], ['companion.tools', {}]])
-  installMcpManager({ runtime, resources, signal: new AbortController().signal }, { active })
+  installMcpManager({
+    runtime, resources, signal: new AbortController().signal,
+    peer: id => active.get(id), isActive: id => active.has(id),
+  })
   try {
     const answer = await runtime.send('请添加并验证指定的示例服务')
     assert.equal(answer.ok, true)
