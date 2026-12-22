@@ -414,6 +414,9 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
     } else if (type === 'setNotice') {
       if (!state.noticeEnabled || !['off', 'attention', 'all'].includes(value)) return
       body.level = value
+    } else if (type === 'setLocale') {
+      if (!['system', 'zh-CN', 'en'].includes(value)) return
+      body.locale = value
     } else if (!['snapshot', 'chooseProject'].includes(type)) return
     if (!['startTurn', 'followUp'].includes(type) && !validControl(type, body)) return
     save()

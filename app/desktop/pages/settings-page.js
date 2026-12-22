@@ -2,10 +2,12 @@
  * 桌面端设置与资料迁移页（/desktop/settings）。
  */
 import { DESKTOP, LIMITS, ROUTES } from '../../../core/contracts/spec.js'
-import { isPluginActive } from '../nav.js'
+import { hostI18n, isPluginActive } from '../nav.js'
 import { SCHEDULE_LIST_CLIENT_JS, escapeHtml, renderPageShell, safeJsonScript } from './page-shell.js'
 
 export function settingsPageHtml({ notice, hostMode }) {
+  const { t } = hostI18n(hostMode)
+  const localeState = hostMode?.localeState?.() || { locale: 'system', resolvedLocale: 'zh-CN' }
   const readOnly = Boolean(hostMode?.readOnly)
   const active = id => isPluginActive(hostMode, id)
   const preferences = active('desktop.preferences')
@@ -15,17 +17,17 @@ export function settingsPageHtml({ notice, hostMode }) {
   const transfer = migration || (readOnly && hostMode?.catalog?.plugins.some(plugin =>
     plugin.id === 'desktop.migration' && plugin.enabled && plugin.status === 'blocked'))
   const tabs = [
-    ['voice', '语音设置', voice],
-    ['schedule', '鱼鱼的日程', schedule],
-    ['transfer', '资料导入 / 导出', transfer],
+    ['voice', t('companion.settings.tabVoice'), voice],
+    ['schedule', t('companion.settings.tabSchedule'), schedule],
+    ['transfer', t('companion.settings.tabTransfer'), transfer],
   ].filter(([, , available]) => available)
   const switches = [
-    { key: 'proactive', title: '主动搭话', desc: '允许大肥鱼在合适时机主动发起问候与消息。' },
-    { key: 'eventEngine', title: '事件引擎', desc: '提取对话与行为事件，用于长期记忆与复盘。' },
-    { key: 'diary', title: '日记', desc: '允许大肥鱼用工具写下每日心情与日记。' },
-    { key: 'skills', title: '技能', desc: '允许大肥鱼阅读、记录与修订技能指南。' },
-    { key: 'perception', title: '感知', desc: '采集本机窗口活动摘要，按周期自动过期清理。' },
-    { key: 'memory', title: '记忆', desc: '维护活跃会话索引与长期记忆目录。' },
+    { key: 'proactive', title: t('companion.settings.switch.proactive.title'), desc: t('companion.settings.switch.proactive.desc') },
+    { key: 'eventEngine', title: t('companion.settings.switch.eventEngine.title'), desc: t('companion.settings.switch.eventEngine.desc') },
+    { key: 'diary', title: t('companion.settings.switch.diary.title'), desc: t('companion.settings.switch.diary.desc') },
+    { key: 'skills', title: t('companion.settings.switch.skills.title'), desc: t('companion.settings.switch.skills.desc') },
+    { key: 'perception', title: t('companion.settings.switch.perception.title'), desc: t('companion.settings.switch.perception.desc') },
+    { key: 'memory', title: t('companion.settings.switch.memory.title'), desc: t('companion.settings.switch.memory.desc') },
   ].filter(item => active('companion.' + (item.key === 'eventEngine' ? 'events' : item.key)))
   const extraCss = `
   .switches-grid {
@@ -111,35 +113,56 @@ export function settingsPageHtml({ notice, hostMode }) {
   }
   `
 
-  const headControlsHtml = `<button type="button" class="btn btn-ghost" id="settings-refresh">刷新</button>`
+  const headControlsHtml = `<button type="button" class="btn btn-ghost" id="settings-refresh">${escapeHtml(t('companion.settings.refresh'))}</button>`
 
   const bodyHtml = `
-  <section class="card section-main" aria-label="通用开关">
+  <section class="card section-main" aria-label="${escapeHtml(t('companion.settings.languageSection'))}">
     <div class="card-head">
       <div>
-        <h2>通用开关</h2>
-        <p class="lead" style="margin-top:3px;font-size:12.5px">${switches.length ? '这里只调整已加载插件的功能开关，修改会自动保存。' : '当前没有可调整的开关。请先在插件管理中启用相关功能。'}</p>
+        <h2>${escapeHtml(t('companion.settings.languageSection'))}</h2>
+        <p class="lead" style="margin-top:3px;font-size:12.5px">${escapeHtml(t('companion.settings.languageLead'))}</p>
       </div>
-      <span class="pill" id="config-status-pill">正在读取配置…</span>
+      <span class="pill is-muted">${escapeHtml(t('companion.settings.languageBadge'))}</span>
+    </div>
+    <div class="switch-card" id="desktop-locale-card">
+      <div class="switch-copy">
+        <strong>${escapeHtml(t('settings.general.languageLabel'))}</strong>
+        <span>${escapeHtml(t('settings.general.languageHelp'))}</span>
+      </div>
+      <select id="desktop-locale-select" aria-label="${escapeHtml(t('settings.general.languageLabel'))}" style="width:180px;flex:none">
+        <option value="system"${localeState.locale === 'system' ? ' selected' : ''}>${escapeHtml(t('settings.general.language.system'))}</option>
+        <option value="zh-CN"${localeState.locale === 'zh-CN' ? ' selected' : ''}>${escapeHtml(t('settings.general.language.zh-CN'))}</option>
+        <option value="en"${localeState.locale === 'en' ? ' selected' : ''}>${escapeHtml(t('settings.general.language.en'))}</option>
+      </select>
+    </div>
+  </section>
+
+  <section class="card section-main" aria-label="${escapeHtml(t('companion.settings.switchesTitle'))}">
+    <div class="card-head">
+      <div>
+        <h2>${escapeHtml(t('companion.settings.switchesTitle'))}</h2>
+        <p class="lead" style="margin-top:3px;font-size:12.5px">${escapeHtml(switches.length ? t('companion.settings.switchesLead') : t('companion.settings.switchesEmpty'))}</p>
+      </div>
+      <span class="pill" id="config-status-pill">${escapeHtml(t('companion.settings.configLoading'))}</span>
     </div>
     <div id="config-error" class="error-banner" role="alert" hidden style="margin-bottom:12px"></div>
     <div class="switches-grid" id="config-switches"></div>
   </section>
 
-${preferences ? `  <section class="card section-main" aria-label="桌面运行">
+${preferences ? `  <section class="card section-main" aria-label="${escapeHtml(t('companion.settings.desktopRun'))}">
     <div class="card-head">
       <div>
-        <h2>桌面运行</h2>
-        <p class="lead" style="margin-top:3px;font-size:12.5px">仅作用于本机桌面应用，独立保存在桌面偏好中，与顶部菜单栏实时同步。</p>
+        <h2>${escapeHtml(t('companion.settings.desktopRun'))}</h2>
+        <p class="lead" style="margin-top:3px;font-size:12.5px">${escapeHtml(t('companion.settings.desktopRunLead'))}</p>
       </div>
-      <span class="pill is-muted">本机桌面偏好</span>
+      <span class="pill is-muted">${escapeHtml(t('companion.settings.desktopPrefBadge'))}</span>
     </div>
     <div class="switch-card" id="desktop-sleep-card">
       <div class="switch-copy">
-        <strong>锁屏保持运行（不休眠）</strong>
-        <span>${hostMode?.shell?.sleepDescription ? escapeHtml(hostMode.shell.sleepDescription) : '阻止 macOS 空闲系统睡眠，仅锁屏/熄屏时日程与陪伴照常运行；合盖仍正常休眠。'}</span>
+        <strong>${escapeHtml(t('companion.settings.keepAwake'))}</strong>
+        <span>${hostMode?.shell?.sleepDescription ? escapeHtml(hostMode.shell.sleepDescription) : escapeHtml(t('companion.settings.keepAwakeDesc'))}</span>
       </div>
-      <button type="button" class="switch-btn" role="switch" id="desktop-sleep-switch" aria-checked="false" aria-label="锁屏保持运行（不休眠）" disabled></button>
+      <button type="button" class="switch-btn" role="switch" id="desktop-sleep-switch" aria-checked="false" aria-label="${escapeHtml(t('companion.settings.keepAwake'))}" disabled></button>
     </div>
   </section>` : ''}
 
@@ -304,6 +327,18 @@ ${transfer ? `    <!-- Tab 3: 资料导入 / 导出 -->
 
   const inlineScript = `
   var CONFIG_URL = ${safeJsonScript(ROUTES.config)}
+  var DESKTOP_LOCALE_URL = ${safeJsonScript(DESKTOP.routes.locale)}
+  var SETTINGS_L = ${safeJsonScript({
+    configUnavailable: t('companion.settings.configUnavailable'),
+    configReadonly: t('companion.settings.configReadonly'),
+    configConnected: t('companion.settings.configConnected'),
+    configUpdated: t('companion.settings.configUpdated'),
+    keepAwakeOn: t('companion.settings.keepAwakeOn'),
+    keepAwakeOff: t('companion.settings.keepAwakeOff'),
+    keepAwakeFailed: t('companion.settings.keepAwakeFailed'),
+    languageSaveFailed: t('companion.settings.languageSaveFailed'),
+    refreshed: t('companion.settings.refreshed'),
+  })}
 ${preferences ? `  var DESKTOP_PREFS_URL = ${safeJsonScript(DESKTOP.routes.preferences)}` : ''}
 
 ${voice ? `  var VOICE_SETTINGS_URL = ${safeJsonScript(ROUTES.voiceSettings)}
@@ -330,7 +365,7 @@ ${migration ? `  var MIGRATION_EXPORT_URL = ${safeJsonScript(ROUTES.migrationExp
     var pill = document.getElementById('config-status-pill')
     if (!configState.config) {
       pill.className = 'pill is-warn'
-      pill.textContent = '配置不可用'
+      pill.textContent = SETTINGS_L.configUnavailable
       container.innerHTML = SWITCH_ITEMS.map(function (item) {
         return '<div class="switch-card"><div class="switch-copy"><strong>' + esc(item.title) + '</strong><span>' + esc(item.desc) + '</span></div>'
           + '<button type="button" class="switch-btn" role="switch" aria-checked="false" aria-label="' + esc(item.title) + '" disabled></button></div>'
@@ -338,7 +373,7 @@ ${migration ? `  var MIGRATION_EXPORT_URL = ${safeJsonScript(ROUTES.migrationExp
       return
     }
     pill.className = 'pill is-ok'
-    pill.textContent = HOST_MODE.readOnly ? '只读观察' : '已连接 config.json'
+    pill.textContent = HOST_MODE.readOnly ? SETTINGS_L.configReadonly : SETTINGS_L.configConnected
     container.innerHTML = SWITCH_ITEMS.map(function (item) {
       var section = configState.config[item.key]
       var on = !section || section.enabled !== false
@@ -407,7 +442,7 @@ ${migration ? `  var MIGRATION_EXPORT_URL = ${safeJsonScript(ROUTES.migrationExp
       }
       configState.config = data.config || configState.config
       configState.revision = data.configRevision || configState.revision
-      showToast('已更新配置')
+      showToast(SETTINGS_L.configUpdated)
     } catch (_) {
       errEl.textContent = '更新配置请求失败'
       errEl.hidden = false
@@ -455,13 +490,13 @@ ${preferences ? `  /* ---------------- 桌面端防休眠开关 ----------------
         var data = null
         try { data = await res.json() } catch (_) { data = null }
         if (!res.ok || !data || data.ok !== true || !data.preferences) {
-          showToast('更新防休眠设置失败')
+          showToast(SETTINGS_L.keepAwakeFailed)
           return
         }
         desktopPrefState.preventIdleSleep = data.preferences.preventIdleSleep !== false
-        showToast(desktopPrefState.preventIdleSleep ? '已开启：锁屏后保持后台运行' : '已关闭：允许系统空闲休眠')
+        showToast(desktopPrefState.preventIdleSleep ? SETTINGS_L.keepAwakeOn : SETTINGS_L.keepAwakeOff)
       } catch (_) {
-        showToast('更新防休眠设置失败')
+        showToast(SETTINGS_L.keepAwakeFailed)
       } finally {
         desktopPrefState.busy = false
         renderDesktopSleepSwitch()
@@ -1086,6 +1121,33 @@ ${migration ? `  /* ---------------- 导入导出 ---------------- */
     loadMigrationStatus()
   })` : ''}
 
+  var desktopLocaleSelect = document.getElementById('desktop-locale-select')
+  if (desktopLocaleSelect) {
+    desktopLocaleSelect.addEventListener('change', async function () {
+      var next = desktopLocaleSelect.value
+      desktopLocaleSelect.disabled = true
+      try {
+        var res = await fetch(DESKTOP_LOCALE_URL, {
+          method: 'PUT',
+          cache: 'no-store',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ locale: next }),
+        })
+        var data = null
+        try { data = await res.json() } catch (_) { data = null }
+        if (!res.ok || !data || data.ok !== true) {
+          showToast(SETTINGS_L.languageSaveFailed)
+          desktopLocaleSelect.disabled = false
+          return
+        }
+        window.location.reload()
+      } catch (_) {
+        showToast(SETTINGS_L.languageSaveFailed)
+        desktopLocaleSelect.disabled = false
+      }
+    })
+  }
+
   function refreshSettings() {
     loadConfig()
     ${preferences ? 'loadDesktopPreferences()' : ''}
@@ -1094,17 +1156,17 @@ ${migration ? `  /* ---------------- 导入导出 ---------------- */
   }
   document.getElementById('settings-refresh').addEventListener('click', function () {
     refreshSettings()
-    showToast('已刷新')
+    showToast(SETTINGS_L.refreshed)
   })
   refreshSettings()
   `
 
   return renderPageShell({
     activeNav: 'preferences',
-    title: '设置',
+    title: t('companion.settings.title'),
     eyebrow: 'Preferences & Transfer',
-    heading: '设置',
-    lead: '管理已加载的桌面功能与偏好。',
+    heading: t('companion.settings.title'),
+    lead: t('companion.settings.lead'),
     headControlsHtml,
     bodyHtml,
     extraCss,

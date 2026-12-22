@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs'
 import { workWindow } from './work/manifest.js'
 import { DESKTOP, ROUTES } from '../../core/contracts/spec.js'
-import { activeMenus, MENU_ICONS } from './nav.js'
+import { activeMenus, hostI18n, hostLocale, MENU_ICONS } from './nav.js'
 import { desktopUiHeadTags, renderDesktopWindow } from './ui/shell.js'
 
 function escapeHtml(text) {
@@ -15,35 +15,37 @@ function escapeHtml(text) {
     .replace(/"/g, '&quot;')
 }
 
-function pageChoices(menus, petSrc, shell) {
+function pageChoices(menus, petSrc, shell, t) {
   const pet = menus.find(([id]) => ['chat', 'wallet', 'settings', 'sense', 'diary', 'social'].includes(id))
   const href = pet ? `${DESKTOP.routes.page}?view=${pet[0]}` : DESKTOP.routes.plugins
   const art = readFileSync(new URL('./ui/work/folder.svg', import.meta.url), 'utf8')
   const bubbles = '<span class="sparkles" aria-hidden="true"><i></i><i></i><i></i><i></i><b>✦</b><b>✦</b></span>'
-  return `<section class="doors" aria-label="选择页面">
+  return `<section class="doors" aria-label="${escapeHtml(t('companion.home.choosePage'))}">
     <a class="door cf-card is-interactive" href="${href}">
       <span class="art">${bubbles}${petSrc ? `<img class="welcome" alt="" src="${escapeHtml(petSrc)}">` : ''}</span>
-      <span class="door-copy"><strong>宠物陪伴</strong>
-        <small>${pet ? '回到鱼鱼身边，看看今天的日常。' : '在插件管理中开启陪伴功能。'}</small>
-        <span class="cf-btn is-primary">${pet ? '去陪鱼鱼' : '管理陪伴插件'}</span></span>
+      <span class="door-copy"><strong>${escapeHtml(t('nav.companion'))}</strong>
+        <small>${escapeHtml(pet ? t('companion.home.petDescActive') : t('companion.home.petDescDisabled'))}</small>
+        <span class="cf-btn is-primary">${escapeHtml(pet ? t('companion.home.goPet') : t('companion.home.managePetPlugins'))}</span></span>
     </a>
     <button type="button" class="door cf-card is-interactive" id="open-work" disabled>
       <span class="art work">${bubbles}${art}</span>
-      <span class="door-copy"><strong>工作台</strong>
-        <small>按项目整理对话，交给已启用的智能体处理，逐项审阅改动。</small>
-        <span class="cf-btn is-primary" id="open-work-label">请从 ${escapeHtml(shell?.name || 'macOS')} 应用打开</span></span>
+      <span class="door-copy"><strong>${escapeHtml(t('nav.work'))}</strong>
+        <small>${escapeHtml(t('companion.home.workDesc'))}</small>
+        <span class="cf-btn is-primary" id="open-work-label">${escapeHtml(t('companion.home.openFromApp', { shell: shell?.name || 'macOS' }))}</span></span>
     </button>
   </section>`
 }
 
 export function homePageHtml({ notice, avatarSrc, petSrc, hostMode = null }) {
+  const { t } = hostI18n(hostMode)
+  const locale = hostLocale(hostMode)
   const work = hostMode?.catalog?.active.includes(workWindow.id)
   const chevron = '<svg class="card-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>'
   const menus = activeMenus(hostMode)
   const visible = new Set(menus.map(([view]) => view))
   const safeNotice = escapeHtml(notice)
   const avatarImg = avatarSrc
-    ? `<img class="hero-avatar" src="${avatarSrc}" width="68" height="68" alt="大肥鱼头像"/>`
+    ? `<img class="hero-avatar" src="${avatarSrc}" width="68" height="68" alt="${escapeHtml(t('companion.appName'))}"/>`
     : `<div class="hero-avatar hero-avatar-fallback" aria-hidden="true">🐟</div>`
   const badgeRoutes = Object.fromEntries(Object.entries({
     abs: ROUTES.abs,
@@ -54,10 +56,10 @@ export function homePageHtml({ notice, avatarSrc, petSrc, hostMode = null }) {
   }).filter(([view]) => visible.has(view)))
   const card = ([view, title, detail, iconKey, href]) => {
     let badge = ''
-    if (view === 'ui-kit') badge = '<span class="card-badge is-ready">组件规范</span>'
+    if (view === 'ui-kit') badge = `<span class="card-badge is-ready">${escapeHtml(t('companion.home.badgeUiKit'))}</span>`
     else if (view === 'plugins' && hostMode?.catalog) {
       const pending = hostMode.catalog.plugins.some(plugin => plugin.pendingRestart)
-      badge = `<span class="card-badge is-ready">${pending ? '待重启' : '已加载 ' + hostMode.catalog.active.length + ' 项'}</span>`
+      badge = `<span class="card-badge is-ready">${escapeHtml(pending ? t('companion.home.badgePendingRestart') : t('companion.home.badgeLoadedCount', { count: hostMode.catalog.active.length }))}</span>`
     } else if (badgeRoutes[view]) {
       badge = `<span class="card-badge" data-count-for="${view}" aria-live="polite"></span>`
     }
@@ -77,11 +79,11 @@ export function homePageHtml({ notice, avatarSrc, petSrc, hostMode = null }) {
   const links = menus.filter(item => item[4]).map(card).join('')
 
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="${locale}">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>大肥鱼</title>
+<title>${escapeHtml(t('companion.appName'))}</title>
 ${desktopUiHeadTags()}
 <style>
   main {
@@ -402,25 +404,25 @@ ${desktopUiHeadTags()}
 <body class="cf-app-body home-shell-wrap">
 ${renderDesktopWindow({
   activeId: 'home',
-  title: '主页',
+  title: t('companion.nav.homeShort'),
   notice,
   hostMode,
-  rightExtra: !work && visible.has('chat') ? `<a class="cf-btn is-primary is-sm" href="${DESKTOP.routes.page}?view=chat"><span>悄悄话</span></a>` : '',
+  rightExtra: !work && visible.has('chat') ? `<a class="cf-btn is-primary is-sm" href="${DESKTOP.routes.page}?view=chat"><span>${escapeHtml(t('companion.menu.chat.title'))}</span></a>` : '',
   bodyHtml: `<div class="cf-main-scroll"><main>
-  ${work ? pageChoices(menus, petSrc || avatarSrc, hostMode?.shell) : `<section class="hero" aria-label="欢迎与权限说明">
+  ${work ? pageChoices(menus, petSrc || avatarSrc, hostMode?.shell, t) : `<section class="hero" aria-label="${escapeHtml(t('companion.home.welcomeAria'))}">
     <div class="hero-main">
       ${avatarImg}
       <div class="hero-copy">
         <div class="hero-eyebrow">ChonkyFish Desktop</div>
-        <h1>大肥鱼</h1>
-        <p class="lead">${visible.has('chat') ? '先选要去的地方，或直接和鱼鱼说句悄悄话。' : '选一个入口，看看鱼鱼的日常。'}</p>
+        <h1>${escapeHtml(t('companion.appName'))}</h1>
+        <p class="lead">${escapeHtml(visible.has('chat') ? t('companion.home.leadWithChat') : t('companion.home.leadNoChat'))}</p>
       </div>
     </div>
     `}
     <div class="notice" role="note">
       <span class="notice-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.6 3 8.1 7 9.5 4-1.4 7-4.9 7-9.5V6l-7-3Z"/><path d="M12 8.5v4M12 15.5h.01"/></svg></span>
       <div class="notice-body">
-        <strong>${work ? '宠物陪伴的本机权限' : '本机权限说明'}</strong>
+        <strong>${escapeHtml(work ? t('companion.home.permissionWork') : t('companion.home.permissionLocal'))}</strong>
         <span>${safeNotice}</span>
       </div>
     </div>
@@ -428,27 +430,39 @@ ${renderDesktopWindow({
 
   ${places ? `<section class="group-places">
     <div class="section-head">
-      <h2>页面</h2>
-      <span class="section-hint">日常陪伴与记忆</span>
+      <h2>${escapeHtml(t('companion.home.sectionPages'))}</h2>
+      <span class="section-hint">${escapeHtml(t('companion.home.sectionPagesHint'))}</span>
     </div>
-    <nav class="places" aria-label="页面入口">${places}</nav>
+    <nav class="places" aria-label="${escapeHtml(t('companion.home.sectionPagesAria'))}">${places}</nav>
   </section>` : ''}
 
   ${links ? `<section class="group-links">
     <div class="section-head">
-      <h2>实验与接入</h2>
-      <span class="section-hint">桌面设置与可用功能</span>
+      <h2>${escapeHtml(t('companion.home.sectionLinks'))}</h2>
+      <span class="section-hint">${escapeHtml(t('companion.home.sectionLinksHint'))}</span>
     </div>
-    <nav class="links" aria-label="实验与接入入口">${links}</nav>
+    <nav class="links" aria-label="${escapeHtml(t('companion.home.sectionLinksAria'))}">${links}</nav>
   </section>` : ''}
 </main></div>`,
 })}
 <script>
 (function () {
+  var L = ${JSON.stringify({
+    openWork: t('companion.home.openWork'),
+    connected: t('companion.home.badgeConnected'),
+    unconfigured: t('companion.home.badgeUnconfigured'),
+    abs: { active: t('companion.home.absActive'), shadow: t('companion.home.absShadow'), off: t('companion.home.absOff') },
+    scheduleEnabled: t('companion.home.scheduleEnabled'),
+    scheduleTotal: t('companion.home.scheduleTotal'),
+    scheduleEmpty: t('companion.home.scheduleEmpty'),
+    skillsCount: t('companion.home.skillsCount'),
+    skillsEmpty: t('companion.home.skillsEmpty'),
+  })}
+  function fmt(tpl, count) { return tpl.replace('{count}', String(count)) }
   ${work ? `var openWork = document.getElementById('open-work')
   if (typeof ${hostMode?.shell?.webview2 ? 'window.chrome?.webview' : 'window.webkit?.messageHandlers?.openWork'}?.postMessage === 'function') {
     openWork.disabled = false
-    document.getElementById('open-work-label').textContent = '打开工作台'
+    document.getElementById('open-work-label').textContent = L.openWork
     openWork.addEventListener('click', function () {
       ${hostMode?.shell?.webview2 ? "window.chrome.webview.postMessage({ type: 'work.open' })" : 'window.webkit.messageHandlers.openWork.postMessage({})'}
     })
@@ -458,7 +472,7 @@ ${renderDesktopWindow({
     var node = document.querySelector('[data-count-for="' + key + '"]')
     if (!node) return
     if (count > 0) {
-      node.textContent = '已接入 ' + count + ' 个'
+      node.textContent = fmt(L.connected, count)
       node.className = 'card-badge is-connected'
     } else {
       node.textContent = emptyText
@@ -469,31 +483,30 @@ ${renderDesktopWindow({
     var node = document.querySelector('[data-count-for="abs"]')
     var mode = b && b.state && b.state.mode
     if (!node || !mode) return
-    var labels = { active: '投递模式', shadow: '观察模式', off: '已关闭' }
-    node.textContent = labels[mode] || mode
+    node.textContent = L.abs[mode] || mode
     node.className = 'card-badge ' + (mode === 'active' ? 'is-connected' : 'is-ready')
   }).catch(function () {})
   if (R.models) fetch(R.models).then(function (r) { return r.json() }).then(function (b) {
-    setBadge('models', Array.isArray(b.providers) ? b.providers.length : 0, '待配置')
+    setBadge('models', Array.isArray(b.providers) ? b.providers.length : 0, L.unconfigured)
   }).catch(function () {})
   if (R.mcp) fetch(R.mcp).then(function (r) { return r.json() }).then(function (b) {
     var servers = Array.isArray(b.servers) ? b.servers.length : 0
     var signed = b.google && Array.isArray(b.google.signedIn) ? b.google.signedIn.length : 0
-    setBadge('mcp', Math.max(servers, signed), '待配置')
+    setBadge('mcp', Math.max(servers, signed), L.unconfigured)
   }).catch(function () {})
   if (R.schedule) fetch(R.schedule).then(function (r) { return r.json() }).then(function (b) {
     var items = Array.isArray(b.items) ? b.items : []
     var enabled = items.filter(function (item) { return item && item.enabled }).length
     var node = document.querySelector('[data-count-for="schedule"]')
     if (!node) return
-    node.textContent = enabled > 0 ? ('开启 ' + enabled + ' 条') : (items.length ? ('共 ' + items.length + ' 条') : '暂无安排')
+    node.textContent = enabled > 0 ? fmt(L.scheduleEnabled, enabled) : (items.length ? fmt(L.scheduleTotal, items.length) : L.scheduleEmpty)
     node.className = 'card-badge ' + (enabled > 0 ? 'is-connected' : 'is-ready')
   }).catch(function () {})
   if (R.skills) fetch(R.skills + '?action=list&limit=1').then(function (r) { return r.json() }).then(function (b) {
     var total = b && b.data && typeof b.data.total === 'number' ? b.data.total : (Array.isArray(b?.data?.items) ? b.data.items.length : 0)
     var node = document.querySelector('[data-count-for="skills"]')
     if (!node) return
-    node.textContent = total > 0 ? (total + ' 项技能') : '尚无技能'
+    node.textContent = total > 0 ? fmt(L.skillsCount, total) : L.skillsEmpty
     node.className = 'card-badge ' + (total > 0 ? 'is-connected' : 'is-ready')
   }).catch(function () {})
 })()

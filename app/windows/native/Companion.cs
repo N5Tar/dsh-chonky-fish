@@ -69,8 +69,11 @@ internal sealed class Companion : IDisposable
     public HashSet<string> Activated { get; private set; } = [];
     public Dictionary<string, string> Pages { get; } = new();
     public string Origin { get; private set; } = "";
+    public string CurrentLocale { get; private set; } = "zh-CN";
+    public bool IsEnglish => CurrentLocale == "en";
     public event Action<int>? Frame;
     public event Action<bool>? Power;
+    public event Action<string, string>? LocaleChanged;
     public event Action<bool>? PluginResult;
     public event Action<string>? Available;
     public event Action? Disconnected;
@@ -80,8 +83,20 @@ internal sealed class Companion : IDisposable
     public Companion(ShellConfig config, string home)
     {
         Config = config;
-        child = new NativeProcess(home, "app/windows/host/main.mjs");
+        child = new NativeProcess(home, "app/windows/host/main.mjs",
+            new()
+            {
+                ["CHONKYFISH_SYSTEM_LOCALE"] = Environment.GetEnvironmentVariable("CHONKYFISH_SYSTEM_LOCALE")
+                    ?? CultureInfo.CurrentUICulture.Name,
+            });
         loop = ReadOutput();
+    }
+
+    public void UpdateLocale(string locale, string source)
+    {
+        if (locale is not ("zh-CN" or "en") || CurrentLocale == locale) return;
+        CurrentLocale = locale;
+        LocaleChanged?.Invoke(locale, source);
     }
 
     public Task WaitUntilReady() => ready.Task.WaitAsync(TimeSpan.FromMilliseconds(Config.StartupTimeoutMs));
@@ -117,6 +132,9 @@ internal sealed class Companion : IDisposable
                 break;
             case "PREF:preventIdleSleep":
                 Power?.Invoke(value == "1" && Origin != "" && Has("preferences"));
+                break;
+            case "PREF:locale":
+                UpdateLocale(value, "companion");
                 break;
             case "PLUGIN_RESULT":
                 using (var message = JsonDocument.Parse(value))

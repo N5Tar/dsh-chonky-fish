@@ -1,5 +1,7 @@
 import { draftSummary } from '../../work/algorithms/composer.js'
 import { requiresNewTurn } from '../../work/algorithms/follow-up.js'
+import { currentLocale, t } from '../i18n.js'
+import { shortcutLabel } from './algorithms/shortcut.js'
 import { element } from './elements.js'
 
 const get = id => document.getElementById(id)
@@ -11,8 +13,8 @@ const icons = {
   edit: 'm15 5 4 4M4 20l5-1L21 7a3 3 0 0 0-4-4L5 15Z',
   remove: 'M6 6l12 12M18 6 6 18',
 }
-const names = { update: '更新排队消息', send: '发送', steer: '插话', queue: '排队' }
-const labels = { queued: '已排队', steering: '等待接收', held: '未发送', unconfirmed: '未确认接收' }
+const actionName = action => t({ update: 'composer.updateQueued', send: 'composer.send', steer: 'composer.steer', queue: 'composer.queue' }[action])
+const stateLabel = state => t('followUp.' + state)
 
 function mode({ state, thread, draft, running, editing }, alternate) {
   if (editing) return 'update'
@@ -43,15 +45,17 @@ export function createFollowUpControls(workspace, composing, refresh, selection)
     if (send.dataset.action !== action) {
       send.dataset.action = action
       send.querySelector('path').setAttribute('d', icons[action])
-      send.setAttribute('aria-label', names[action])
     }
-    send.title = primary !== alternate ? 'Enter ' + names[primary] + '，⌘Enter 或 ⌘点击' + names[alternate]
-      : names[primary] + '（Enter），换行（Shift + Enter）'
-    editor.placeholder = editing ? '编辑排队消息…' : active ? (primary === 'steer' ? '补充当前任务…' : '排到下一轮…')
-      : running ? '写下下一条指令…' : thread?.isDraft ? '描述你想完成的任务…' : '继续这段对话…'
+    send.setAttribute('aria-label', actionName(action))
+    const mod = shortcutLabel('⌘Enter').replace('Enter', '')
+    send.title = primary !== alternate
+      ? t('composer.sendAltTitle', { primary: actionName(primary), alternate: actionName(alternate), mod })
+      : t('composer.sendTitle', { primary: actionName(primary) })
+    editor.placeholder = editing ? t('composer.placeholder.editQueued') : active ? (primary === 'steer' ? t('composer.placeholder.steer') : t('composer.placeholder.queue'))
+      : running ? t('composer.placeholder.running') : thread?.isDraft ? t('composer.placeholder.draft') : t('composer.placeholder.continue')
 
     const items = thread?.followUps || []
-    const key = JSON.stringify([thread?.id, editing?.id, items.map(item => [item.id, item.state, item.text]), ready, busy, !!draft, active, thread?.canSteer])
+    const key = JSON.stringify([currentLocale(), thread?.id, editing?.id, items.map(item => [item.id, item.state, item.text]), ready, busy, !!draft, active, thread?.canSteer])
     if (key === previous) return
     previous = key
     panel.hidden = !items.length
@@ -60,7 +64,7 @@ export function createFollowUpControls(workspace, composing, refresh, selection)
       row.dataset.state = item.state
       const text = element('span', draftSummary(item.text), 'truncate')
       text.title = text.textContent
-      row.append(element('small', item === editing ? '正在编辑' : labels[item.state]), text)
+      row.append(element('small', item === editing ? t('followUp.editing') : stateLabel(item.state)), text)
       function button(type, icon, title, disabled = false) {
         const node = element('button', '', 'tool-icon')
         node.title = title
@@ -73,18 +77,18 @@ export function createFollowUpControls(workspace, composing, refresh, selection)
         row.append(node)
       }
       if (item === editing) {
-        button('discard', 'remove', '取消编辑')
+        button('discard', 'remove', t('followUp.cancelEdit'))
         return row
       }
       if (active && item.state === 'queued' && thread.canSteer !== false && !requiresNewTurn(item.text)) {
-        button('promote', 'steer', '立即插话')
+        button('promote', 'steer', t('followUp.promote'))
       }
       if (item.state !== 'steering') {
         if (!editing) {
           const queued = item.state === 'queued'
-          button('edit', 'edit', queued ? '编辑排队消息' : draft ? '请先处理输入框中的草稿' : '放回输入框编辑', !queued && !!draft)
+          button('edit', 'edit', queued ? t('followUp.editQueued') : draft ? t('followUp.clearDraftFirst') : t('followUp.restoreToInput'), !queued && !!draft)
         }
-        button('remove', 'remove', '移除')
+        button('remove', 'remove', t('followUp.remove'))
       }
       return row
     }))

@@ -114,6 +114,8 @@ static dispatch_group_t ClosingHosts(void) {
                             @"CHONKYFISH_DESKTOP_HOME", @"DSH_HOME"]) {
         if (parent[key]) environment[key] = parent[key];
     }
+    NSString *systemLocale = parent[@"CHONKYFISH_SYSTEM_LOCALE"] ?: NSLocale.preferredLanguages.firstObject;
+    if (systemLocale.length) environment[@"CHONKYFISH_SYSTEM_LOCALE"] = systemLocale;
     PetHostProcess *host = PetHostProcess.shared;
     NSMutableArray *plugins = [NSMutableArray array];
     for (NSString *plugin in CHONKYFISH_WORK_FACTORIES) {

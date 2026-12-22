@@ -134,6 +134,7 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
         ValidProviderID(body[@"provider"]);
     if ([type isEqual:@"setFollowUpMode"]) return body.count == 3 && [@[@"steer",@"queue"] containsObject:body[@"mode"]];
     if ([type isEqual:@"setNotice"]) return body.count == 3 && [@[@"off",@"attention",@"all"] containsObject:body[@"level"]];
+    if ([type isEqual:@"setLocale"]) return body.count == 3 && [@[@"system",@"zh-CN",@"en"] containsObject:body[@"locale"]];
     if (!ValidIdentifier(body[@"threadId"])) return NO;
     if ([type isEqual:@"setWorkspace"] || [type isEqual:@"switchBranch"]) {
         if (!ValidWorkUUID(body[@"threadId"]) || !ValidWorkUUID(body[@"projectId"]) ||
@@ -177,19 +178,27 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
     return NO;
 }
 
+static NSString *WorkL(NSString *zh, NSString *en) {
+    return PetHostProcess.shared.isEnglish ? en : zh;
+}
+
 static BOOL ConfirmWorkAction(NSString *title, NSString *detail, NSString *action) {
     NSAlert *alert = [NSAlert new];
     alert.messageText = title;
     alert.informativeText = detail;
-    [alert addButtonWithTitle:@"取消"];
+    [alert addButtonWithTitle:WorkL(@"取消", @"Cancel")];
     [alert addButtonWithTitle:action];
     return [alert runModal] == NSAlertSecondButtonReturn;
 }
 
 static BOOL ConfirmWorktreeCleanup(NSArray<NSString *> *paths) {
     NSAlert *alert = [NSAlert new];
-    alert.messageText = [NSString stringWithFormat:@"清理 %lu 个工作树？", (unsigned long)paths.count];
-    NSString *detail = @"将移除选中的工作树目录，保留 Git 分支和会话。关联的空闲会话会在下次发送时恢复工作树。";
+    alert.messageText = PetHostProcess.shared.isEnglish
+        ? [NSString stringWithFormat:@"Clean %lu worktree(s)?", (unsigned long)paths.count]
+        : [NSString stringWithFormat:@"清理 %lu 个工作树？", (unsigned long)paths.count];
+    NSString *detail = WorkL(
+        @"将移除选中的工作树目录，保留 Git 分支和会话。关联的空闲会话会在下次发送时恢复工作树。",
+        @"Removes the selected worktree directories while keeping Git branches and conversations. Linked idle conversations will restore their worktree on next send.");
     NSString *directories = [paths componentsJoinedByString:@"\n"];
     if (paths.count <= 3 && directories.length <= 240) {
         alert.informativeText = [NSString stringWithFormat:@"%@\n\n%@", detail, directories];
@@ -203,8 +212,8 @@ static BOOL ConfirmWorktreeCleanup(NSArray<NSString *> *paths) {
         text.string = directories;
         alert.accessoryView = scroll;
     }
-    [alert addButtonWithTitle:@"取消"];
-    [alert addButtonWithTitle:@"清理工作树"].hasDestructiveAction = YES;
+    [alert addButtonWithTitle:WorkL(@"取消", @"Cancel")];
+    [alert addButtonWithTitle:WorkL(@"清理工作树", @"Clean Worktrees")].hasDestructiveAction = YES;
     return [alert runModal] == NSAlertSecondButtonReturn;
 }
 
@@ -324,6 +333,8 @@ static void (^NoticeHandler)(WorkNoticeKind);
     if (_files || _browser) [config.userContentController addScriptMessageHandler:self
         contentWorld:WKContentWorld.defaultClientWorld name:@"workLink"];
     _host = [[WorkHostProcess alloc] initWithReply:^(NSDictionary *reply) { [weakSelf receiveFromHost:reply]; }];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onLocaleChanged:)
+        name:ChonkyFishLocaleChangedNotification object:PetHostProcess.shared];
     if (_browser.automation) {
         _host.browserRequest = ^(NSDictionary *request, void (^finish)(NSDictionary *)) {
             WorkWindowController *work = weakSelf;
@@ -432,7 +443,14 @@ static void (^NoticeHandler)(WorkNoticeKind);
     PetShowPanelPage(_web, YES);
 }
 
+- (void)onLocaleChanged:(NSNotification *)note {
+    if ([note.userInfo[@"source"] isEqual:@"companion"] && self == CurrentWork && !_disconnected && !_quitting && _host && [_web.URL isEqual:_document]) {
+        [_host send:@{@"type":@"snapshot", @"requestId":[@"locale-" stringByAppendingString:NSUUID.UUID.UUIDString]}];
+    }
+}
+
 - (void)invalidate {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:ChonkyFishLocaleChangedNotification object:PetHostProcess.shared];
     [_dictation cancel];
     [_files reset];
     _window.delegate = nil;
@@ -538,6 +556,10 @@ static void (^NoticeHandler)(WorkNoticeKind);
             _threads = state[@"threads"];
             [_files recordThreads:_threads];
             _noticeLevel = state[@"noticeEnabled"] == (__bridge id)kCFBooleanTrue ? state[@"noticeLevel"] : nil;
+            NSString *resolvedLocale = state[@"resolvedLocale"];
+            if ([resolvedLocale isKindOfClass:NSString.class]) {
+                [PetHostProcess.shared updateLocale:resolvedLocale source:@"work"];
+            }
         }
     }
     if (![_web.URL isEqual:_document]) return;
@@ -591,9 +613,11 @@ static void (^NoticeHandler)(WorkNoticeKind);
 
 - (NSDictionary *)confirmedRemoval:(NSDictionary *)body {
     if ([body[@"type"] isEqual:@"removeProject"]) {
-        return ConfirmWorkAction(@"从工作台移除这个项目？",
-            @"工作台会删除这个项目下的会话和草稿。项目文件和本机 CLI 登录状态不受影响，CLI 和云端历史需另行管理。",
-            @"移除项目") ? body : nil;
+        return ConfirmWorkAction(
+            WorkL(@"从工作台移除这个项目？", @"Remove this project from Workbench?"),
+            WorkL(@"工作台会删除这个项目下的会话和草稿。项目文件和本机 CLI 登录状态不受影响，CLI 和云端历史需另行管理。",
+                  @"Workbench will delete conversations and drafts under this project. Project files and local CLI logins are untouched; manage CLI/cloud history separately."),
+            WorkL(@"移除项目", @"Remove Project")) ? body : nil;
     }
     NSDictionary *thread = [self thread:body[@"threadId"]];
     NSString *path = thread[@"worktreePath"];
@@ -601,12 +625,13 @@ static void (^NoticeHandler)(WorkNoticeKind);
         thread[@"canDeleteWorktree"] == (__bridge id)kCFBooleanTrue && ValidWorkUUID(thread[@"workspaceId"]) &&
         [path isKindOfClass:NSString.class] && path.absolutePath) {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = @"删除这条会话时也删除工作树？";
-        alert.informativeText = [NSString stringWithFormat:
-            @"只有这条会话使用此工作树。\n%@\n\n删除工作树会移除该目录并保留 Git 分支。若存在未提交的改动或其他会话正在使用，工作树会保留。", path];
-        [alert addButtonWithTitle:@"取消"];
-        [alert addButtonWithTitle:@"只删除会话"];
-        [alert addButtonWithTitle:@"同时删除工作树"].hasDestructiveAction = YES;
+        alert.messageText = WorkL(@"删除这条会话时也删除工作树？", @"Also delete the worktree for this conversation?");
+        alert.informativeText = PetHostProcess.shared.isEnglish
+            ? [NSString stringWithFormat:@"Only this conversation uses this worktree.\n%@\n\nDeleting the worktree removes this folder while keeping the Git branch. Worktrees with uncommitted changes or other users are kept.", path]
+            : [NSString stringWithFormat:@"只有这条会话使用此工作树。\n%@\n\n删除工作树会移除该目录并保留 Git 分支。若存在未提交的改动或其他会话正在使用，工作树会保留。", path];
+        [alert addButtonWithTitle:WorkL(@"取消", @"Cancel")];
+        [alert addButtonWithTitle:WorkL(@"只删除会话", @"Delete Conversation Only")];
+        [alert addButtonWithTitle:WorkL(@"同时删除工作树", @"Delete Conversation & Worktree")].hasDestructiveAction = YES;
         NSModalResponse choice = [alert runModal];
         if (choice == NSAlertSecondButtonReturn) return body;
         if (choice != NSAlertThirdButtonReturn) return nil;
@@ -622,12 +647,16 @@ static void (^NoticeHandler)(WorkNoticeKind);
         return command;
     }
     if ([thread[@"isDraft"] isEqual:@YES]) {
-        return ConfirmWorkAction(@"丢弃这份草稿？",
-            @"工作台会永久删除这份草稿。项目文件会保留。", @"丢弃草稿") ? body : nil;
+        return ConfirmWorkAction(
+            WorkL(@"丢弃这份草稿？", @"Discard this draft?"),
+            WorkL(@"工作台会永久删除这份草稿。项目文件会保留。", @"Workbench will permanently delete this draft. Project files are untouched."),
+            WorkL(@"丢弃草稿", @"Discard Draft")) ? body : nil;
     }
-    return ConfirmWorkAction(@"删除这条工作会话？",
-        @"工作台会删除这条会话和草稿。项目文件和本机 CLI 登录状态不受影响，CLI 和云端历史需另行管理。",
-        @"删除会话") ? body : nil;
+    return ConfirmWorkAction(
+        WorkL(@"删除这条工作会话？", @"Delete this conversation?"),
+        WorkL(@"工作台会删除这条会话和草稿。项目文件和本机 CLI 登录状态不受影响，CLI 和云端历史需另行管理。",
+              @"Workbench will delete this conversation and draft. Project files and local CLI logins are untouched; manage CLI/cloud history separately."),
+        WorkL(@"删除会话", @"Delete Conversation")) ? body : nil;
 }
 
 - (BOOL)canAnswer:(NSDictionary *)request {
@@ -796,7 +825,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
                (self.isForeground || [@[@"close", @"resize"] containsObject:body[@"action"]])) {
         if ([body[@"action"] isEqual:@"confirmClose"] && [body[@"count"] isKindOfClass:NSNumber.class]) {
             NSString *title = [NSString stringWithFormat:@"关闭 %@ 个终端？", body[@"count"]];
-            reply(@(ConfirmWorkAction(title, @"关闭将断开终端，正在运行的命令可能会停止。", @"关闭")), nil);
+            reply(@(ConfirmWorkAction(title, WorkL(@"关闭将断开终端，正在运行的命令可能会停止。", @"Closing disconnects the terminal and may stop running commands."), WorkL(@"关闭", @"Close"))), nil);
         } else {
             NSString *directory = [body[@"action"] isEqual:@"open"] ? self.workLinkRoots.lastObject : nil;
             [_terminals handle:body web:_web directory:directory reply:reply];
@@ -1003,7 +1032,7 @@ void OpenWorkWindow(void) {
     if (!CurrentWork) CurrentWork = [WorkWindowController new];
     if (!CurrentWork) {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = @"找不到工作台页面，请重新构建大肥鱼。";
+        alert.messageText = WorkL(@"找不到工作台页面，请重新构建大肥鱼。", @"Workbench page not found. Please rebuild ChonkyFish.");
         [alert runModal];
         return;
     }
@@ -1017,7 +1046,11 @@ void CloseWorkWindow(void) {
 
 BOOL ConfirmWorkQuit(void) {
     if ([CurrentWork hasLiveWork] &&
-        !ConfirmWorkAction(@"还有工作正在进行", @"退出会请求停止所有工作并保存草稿。未确认停止的任务会显示为「结果未知」。", @"停止工作并退出")) return NO;
+        !ConfirmWorkAction(
+            WorkL(@"还有工作正在进行", @"Tasks are still running"),
+            WorkL(@"退出会请求停止所有工作并保存草稿。未确认停止的任务会显示为「结果未知」。",
+                  @"Quitting requests all running tasks to stop and saves drafts. Unconfirmed tasks will appear as Unknown."),
+            WorkL(@"停止工作并退出", @"Stop & Quit"))) return NO;
     CurrentWork.quitting = YES;
     return YES;
 }

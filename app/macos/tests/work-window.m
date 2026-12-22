@@ -570,6 +570,18 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK([response[@"ok"] isEqual:@NO]);
     response = request(work,@{@"type":@"refreshModels", @"provider":@"codex"});
     CHECK([response[@"error"] isEqual:@"工作台请求无效。"]);
+    response = request(work,@{@"type":@"setLocale", @"locale":@"fr"});
+    CHECK([response[@"ok"] isEqual:@NO] && [response[@"error"] isEqual:@"工作台请求无效。"]);
+    response = request(work,@{@"type":@"setLocale", @"locale":@"en", @"extra":@1});
+    CHECK([response[@"ok"] isEqual:@NO] && [response[@"error"] isEqual:@"工作台请求无效。"]);
+    response = request(work,@{@"type":@"setLocale", @"locale":@"en"});
+    CHECK([response[@"ok"] boolValue] && [response[@"state"][@"locale"] isEqual:@"en"] && [response[@"state"][@"resolvedLocale"] isEqual:@"en"]);
+    CHECK(waitUntil(^BOOL { return PetHostProcess.shared.isEnglish && [HomeWindow.title isEqual:@"ChonkyFish · Workbench"]; }, 3));
+    response = request(work,@{@"type":@"setLocale", @"locale":@"zh-CN"});
+    CHECK([response[@"ok"] boolValue] && [response[@"state"][@"locale"] isEqual:@"zh-CN"] && [response[@"state"][@"resolvedLocale"] isEqual:@"zh-CN"]);
+    CHECK(waitUntil(^BOOL { return !PetHostProcess.shared.isEnglish && [HomeWindow.title isEqual:@"大肥鱼 · 工作台"]; }, 3));
+    response = request(work,@{@"type":@"setLocale", @"locale":@"system"});
+    CHECK([response[@"ok"] boolValue] && [response[@"state"][@"locale"] isEqual:@"system"] && [response[@"state"][@"resolvedLocale"] isEqual:@"zh-CN"]);
     testWindowKey = NO;
     response = request(work,@{@"type":@"refreshModels"});
     CHECK([response[@"ok"] boolValue] && ![response[@"state"][@"threads"] count]);

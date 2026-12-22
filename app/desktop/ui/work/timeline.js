@@ -1,4 +1,5 @@
 import { drivers } from '../../work/drivers.js'
+import { currentLocale, t } from '../i18n.js'
 import { mountMessage } from './markdown/message.jsx'
 import { element, patch } from './elements.js'
 import { createTimelineMinimap } from './timeline-minimap.js'
@@ -17,10 +18,15 @@ export { element, patch } from './elements.js'
 // 审批、工具和差异保持独立的原生数据通道，Markdown 仅用于对话正文。
 export const get = id => document.getElementById(id)
 export const providerLabel = Object.fromEntries(Object.entries(drivers).map(([id, d]) => [id, d.label || d.name]))
-export const statusLabel = {
-  idle: '草稿', starting: '正在启动', running: '执行中', waiting: '待确认', cancelling: '停止中',
-  background: '后台运行中', completed: '已完成', failed: '未完成', cancelled: '已停止', unknown: '结果未知',
-}
+const STATUS_KEYS = new Set([
+  'idle', 'starting', 'running', 'waiting', 'cancelling',
+  'background', 'completed', 'failed', 'cancelled', 'unknown',
+])
+export const statusLabel = new Proxy({}, {
+  get(_target, prop) {
+    return typeof prop === 'string' && STATUS_KEYS.has(prop) ? t('status.' + prop) : undefined
+  },
+})
 
 function createRow(message, position, review) {
   if (message.role === 'fork' || message.role === 'fork-handoff') return forkDivider(position.responses.openThread)
@@ -35,10 +41,10 @@ function createRow(message, position, review) {
   const row = element('article', '', user ? 'message user' : 'message')
   if (message.role === 'system' || message.role === 'notice') {
     row.classList.add('system')
-    row.setAttribute('aria-label', '工作台提示')
-    return { row, update(item) { row.textContent = item.text } }
+    row.setAttribute('aria-label', t('timeline.systemNotice'))
+    return { row, update(item) { row.setAttribute('aria-label', t('timeline.systemNotice')); row.textContent = item.text } }
   }
-  if (user) row.setAttribute('aria-label', position.item ? '委派任务' : '我')
+  if (user) row.setAttribute('aria-label', position.item ? t('timeline.delegatedTask') : t('timeline.me'))
   if (message.role === 'diff') {
     const details = element('details', '', 'change')
     const key = (review ? 'review:' : 'chat:') + message.id
@@ -60,8 +66,18 @@ function createRow(message, position, review) {
       }
     } }
   }
-  if (!user) row.setAttribute('aria-label', position.item ? '子智能体回复' : '助手回复')
-  return { row, ...mountMessage(row, { actions: position.responses }) }
+  if (!user) row.setAttribute('aria-label', position.item ? t('timeline.subagentReply') : t('timeline.assistantReply'))
+  const mounted = mountMessage(row, { actions: position.responses })
+  return {
+    row,
+    update(item, streaming, cwd) {
+      row.setAttribute('aria-label', user
+        ? (position.item ? t('timeline.delegatedTask') : t('timeline.me'))
+        : (position.item ? t('timeline.subagentReply') : t('timeline.assistantReply')))
+      mounted.update(item, streaming, cwd)
+    },
+    dispose: mounted.dispose,
+  }
 }
 
 // 只更新变化的行。工作进程回放完整快照时，阅读位置、文本选区和折叠状态保持不变。
@@ -75,6 +91,7 @@ function reconcile(container, entries, thread, messages, position, review, cwd) 
     entries.delete(id)
   }
   let node = container.firstChild
+  const locale = currentLocale()
   const live = ['starting', 'running', 'cancelling'].includes(thread?.status)
   for (const item of messages) {
     let entry = entries.get(item.id)
@@ -89,7 +106,7 @@ function reconcile(container, entries, thread, messages, position, review, cwd) 
     }
     if (entry.row !== node) container.insertBefore(entry.row, node)
     node = entry.row.nextSibling
-    if (entry.streaming !== streaming || entry.cwd !== cwd || item.role === 'activity' || item.role === 'agents' ||
+    if (entry.locale !== locale || entry.streaming !== streaming || entry.cwd !== cwd || item.role === 'activity' || item.role === 'agents' ||
         item.issue?.id !== last?.issue?.id || item.issue?.title !== last?.issue?.title ||
         (item.role === 'fork-handoff' && (item.from.label !== last?.from?.label || item.to.label !== last?.to?.label ||
           item.from.name !== last?.from?.name || item.to.name !== last?.to?.name)) ||
@@ -100,6 +117,7 @@ function reconcile(container, entries, thread, messages, position, review, cwd) 
         ? position.toolbar?.beforeUpdate(entry.row) : null
       entry.update(item, streaming, cwd)
       restoreSelection?.()
+      entry.locale = locale
       entry.streaming = streaming
       entry.cwd = cwd
       entry.message = item
@@ -297,7 +315,7 @@ export function createTimeline(render, readStep, readAgent, closeInspector, hist
     if (thread?.status === 'waiting') {
       for (const request of thread.approvals || []) {
         if (request.detail?.startsWith('--- ')) diffs.push({
-          id: 'pending/' + request.id, role: 'diff', title: '待确认 · ' + request.title, text: request.detail,
+          id: 'pending/' + request.id, role: 'diff', title: t('review.pendingPrefix', { title: request.title }), text: request.detail,
         })
       }
     }
@@ -313,7 +331,7 @@ export function createTimeline(render, readStep, readAgent, closeInspector, hist
     get('review').hidden = layout === 'inline'
     get('conversation').hidden = full
     if (full) toolbar.dismiss()
-    get('return').textContent = full ? (thread?.status === 'waiting' ? '返回确认' : '返回对话') : '收起审阅'
+    get('return').textContent = full ? (thread?.status === 'waiting' ? t('review.returnConfirm') : t('review.returnChat')) : t('review.collapse')
     get('empty').hidden = !!items.length || !!thread?.historyTruncated
     messages.hidden = !items.length
     if (full || thread?.isDraft) minimap.update([])

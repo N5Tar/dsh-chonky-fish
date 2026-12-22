@@ -8,9 +8,22 @@
 // Only the visible document is attached to the panel. Each side retains its own WebView and bridge.
 static NSWindow *HomeWindow;
 static WKWebView *CompanionWeb;
+static BOOL HomeShowsWork;
+static id LocaleObserver;
 static NSString *const LastCompanionPage = @"PanelCompanionPage";
 static NSString *const LastPageIsWork = @"PanelShowsWork";
 static NSString *const LastPanelOpen = @"PanelOpenOnLaunch";
+
+static NSString *MenuL(NSString *zh, NSString *en) {
+    return PetHostProcess.shared.isEnglish ? en : zh;
+}
+
+static void SyncPanelTitle(void) {
+    if (!HomeWindow) return;
+    HomeWindow.title = HomeShowsWork
+        ? MenuL(@"大肥鱼 · 工作台", @"ChonkyFish · Workbench")
+        : MenuL(@"大肥鱼", @"ChonkyFish");
+}
 
 @interface PetMainWindow : NSWindow
 @end
@@ -59,12 +72,22 @@ BOOL PetShouldRestorePanelOnLaunch(void) {
 
 void PetShowPanelPage(NSView *page, BOOL work) {
     NSWindow *window = PetPanelWindow();
+    if (!LocaleObserver) {
+        LocaleObserver = [NSNotificationCenter.defaultCenter addObserverForName:ChonkyFishLocaleChangedNotification
+            object:PetHostProcess.shared queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                SyncPanelTitle();
+                if ([note.userInfo[@"source"] isEqual:@"work"] && CompanionWeb && !CompanionWeb.loading) {
+                    [CompanionWeb reload];
+                }
+            }];
+    }
     if (window.contentView != page) {
         page.frame = window.contentView.bounds;
         window.contentView = page;
         [window makeFirstResponder:page];
     }
-    window.title = work ? @"大肥鱼 · 工作台" : @"大肥鱼";
+    HomeShowsWork = work;
+    SyncPanelTitle();
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setBool:work forKey:LastPageIsWork];
     [defaults setBool:YES forKey:LastPanelOpen];
@@ -213,7 +236,7 @@ static NSString *ConfirmationDetails(NSDictionary *plugin, NSArray<NSDictionary 
     BOOL enabled = [body[@"enabled"] boolValue];
     NSDictionary *plugin = [host plugin:identifier revision:revision];
     if (!plugin) {
-        ShowNotice(@"插件信息已变更", @"请刷新后再试。");
+        ShowNotice(MenuL(@"插件信息已变更", @"Plugin list changed"), MenuL(@"请刷新后再试。", @"Please refresh and try again."));
         [web reload];
         return;
     }
@@ -222,20 +245,25 @@ static NSString *ConfirmationDetails(NSDictionary *plugin, NSArray<NSDictionary 
     NSArray *affected = enabled ? @[] : [host dependentsOf:identifier revision:revision];
     for (NSDictionary *row in affected) {
         if ([row[@"required"] isEqual:@YES] && ![row[@"follows"] isEqual:identifier]) {
-            ShowNotice(@"无法停用", [NSString stringWithFormat:@"必需插件「%@」依赖此功能。", row[@"title"] ?: row[@"id"]]);
+            ShowNotice(MenuL(@"无法停用", @"Cannot disable"),
+                PetHostProcess.shared.isEnglish
+                    ? [NSString stringWithFormat:@"Required plugin \"%@\" depends on this feature.", row[@"title"] ?: row[@"id"]]
+                    : [NSString stringWithFormat:@"必需插件「%@」依赖此功能。", row[@"title"] ?: row[@"id"]]);
             return;
         }
     }
-    NSString *action = enabled ? @"启用" : @"停用";
+    NSString *action = enabled ? MenuL(@"启用", @"Enable") : MenuL(@"停用", @"Disable");
     NSAlert *alert = [NSAlert new];
-    alert.messageText = [NSString stringWithFormat:@"%@「%@」？", action, title];
+    alert.messageText = PetHostProcess.shared.isEnglish
+        ? [NSString stringWithFormat:@"%@ \"%@\"?", action, title]
+        : [NSString stringWithFormat:@"%@「%@」？", action, title];
     alert.informativeText = ConfirmationDetails(plugin, affected);
-    [alert addButtonWithTitle:@"取消"];
+    [alert addButtonWithTitle:MenuL(@"取消", @"Cancel")];
     [alert addButtonWithTitle:action];
     if ([alert runModal] != NSAlertSecondButtonReturn) return;
     if (HomeWindow.contentView != web || host.currentPort != port || ![self.committedDocument isEqual:expected] || ![web.URL isEqual:expected] ||
         ![host requestPlugin:identifier enabled:enabled revision:revision]) {
-        ShowNotice(@"未能保存", @"宿主连接或插件状态已变化，请重新打开插件管理页。");
+        ShowNotice(MenuL(@"未能保存", @"Unable to save"), MenuL(@"宿主连接或插件状态已变化，请重新打开插件管理页。", @"Host connection or plugin state changed. Reopen Plugins."));
     }
 }
 
@@ -243,17 +271,21 @@ static NSString *ConfirmationDetails(NSDictionary *plugin, NSArray<NSDictionary 
 
 void PetPluginResult(NSDictionary *result) {
     if ([result[@"ok"] isEqual:@YES]) {
-        ShowNotice(@"插件设置已保存", @"请退出并重新打开大肥鱼，使新的设置生效。");
+        ShowNotice(MenuL(@"插件设置已保存", @"Plugin settings saved"), MenuL(@"请退出并重新打开大肥鱼，使新的设置生效。", @"Quit and reopen ChonkyFish to apply changes."));
     } else {
         id reason = result[@"error"];
         if ([reason isKindOfClass:NSDictionary.class]) reason = reason[@"message"] ?: reason[@"code"];
-        ShowNotice(@"插件设置未保存", [reason isKindOfClass:NSString.class] ? reason : @"请重新打开插件管理页后再试。");
+        ShowNotice(MenuL(@"插件设置未保存", @"Plugin settings not saved"), [reason isKindOfClass:NSString.class] ? reason : MenuL(@"请重新打开插件管理页后再试。", @"Reopen Plugins and try again."));
     }
     if ([CompanionWeb.URL isEqual:PageURL(PetHostProcess.shared.currentPort, @CHONKYFISH_ROUTE_PLUGINS)]) [CompanionWeb reload];
 }
 
 void PetClosePages(void) {
     CloseWorkWindow();
+    if (LocaleObserver) {
+        [NSNotificationCenter.defaultCenter removeObserver:LocaleObserver];
+        LocaleObserver = nil;
+    }
     [CompanionWeb.configuration.userContentController removeScriptMessageHandlerForName:@"desktopPlugins"];
     [CompanionWeb.configuration.userContentController removeScriptMessageHandlerForName:@"openWork"];
     CompanionWeb.navigationDelegate = nil;
@@ -306,7 +338,7 @@ static void OpenPanel(PanelDestination destination) {
     PetHostProcess *host = PetHostProcess.shared;
     void (^show)(NSInteger) = ^(NSInteger port) {
         if (port <= 0 || host.currentPort != port) {
-            ShowNotice(@"桌面宿主未启动", @"请从菜单栏再次打开插件管理以重试，或退出大肥鱼。");
+            ShowNotice(MenuL(@"桌面宿主未启动", @"Desktop host unavailable"), MenuL(@"请从菜单栏再次打开插件管理以重试，或退出大肥鱼。", @"Reopen Plugins from the menu bar to retry, or quit ChonkyFish."));
             return;
         }
         if (destination == PanelResume && [NSUserDefaults.standardUserDefaults boolForKey:LastPageIsWork] &&

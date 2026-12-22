@@ -1,15 +1,15 @@
 import { mountMcpPanel } from '../mcp-panel.js'
 import { mountCuaPanel } from '../cua-panel.js'
 import { createSettingsShell } from '../settings/shell.js'
+import { onLocaleChange, t } from '../i18n.js'
 import { providerPanel } from './provider-panel.jsx'
 import { mountQuickDecision } from './quick-decision.js'
 import { element, get } from './timeline.js'
 
-const labels = {
-  clean: '可清理', linked: '空闲', running: '使用中', shared: '多会话共用', draft: '草稿使用中',
-  dirty: '有本地文件改动', locked: '已锁定', unavailable: '目录不可用', detached: '未关联分支',
-  project: '已作为项目打开', changed: '状态已变化',
-}
+const statusKey = status => 'settings.worktrees.status.' + (
+  ['clean', 'linked', 'running', 'shared', 'draft', 'dirty', 'locked', 'unavailable', 'detached', 'project', 'changed'].includes(status)
+    ? status : 'other'
+)
 
 export function createWorkSettings(workspace, beforeOpen) {
   const entry = get('settings'), dialog = get('workSettings'), list = get('treeList')
@@ -53,8 +53,17 @@ export function createWorkSettings(workspace, beforeOpen) {
       target.focus({ preventScroll: true })
     },
   })
+  const language = get('settingsLanguage')
+  language?.addEventListener('change', () => workspace.action('setLocale', language.value))
   const notice = get('settingsNotice')
-  notice.append(...Array.from(get('notice').options, option => option.cloneNode(true)))
+  const noticeGroup = get('noticeSettingsGroup')
+  function syncNoticeOptions() {
+    const selected = notice.value
+    notice.replaceChildren(...Array.from(get('notice').options, option => option.cloneNode(true)))
+    if (selected) notice.value = selected
+  }
+  syncNoticeOptions()
+  onLocaleChange(syncNoticeOptions)
   notice.addEventListener('change', () => workspace.action('setNotice', notice.value))
   const mode = get('followUpMode')
   mode.addEventListener('change', () => workspace.action('setFollowUpMode', mode.value))
@@ -62,9 +71,14 @@ export function createWorkSettings(workspace, beforeOpen) {
     get('followUpSetting').hidden = !state.followUpMode
     mode.disabled = !ready || busy
     mode.value = state.followUpMode || 'steer'
+    if (language) {
+      language.value = state.locale || 'system'
+      language.disabled = !ready || busy
+    }
     notice.value = state.noticeLevel || 'off'
     notice.disabled = !ready || busy
-    general.dataset.available = String(!!state.noticeEnabled)
+    if (noticeGroup) noticeGroup.hidden = !state.noticeEnabled
+    general.dataset.available = 'true'
     chat.dataset.available = String(!!state.followUpMode)
     trees.dataset.available = String(!!state.supportsWorktrees && ready)
     if (quick) quickPane.dataset.available = String(!!ready)
@@ -79,7 +93,7 @@ export function createWorkSettings(workspace, beforeOpen) {
     all.checked = count > 0 && count === maximum
     all.disabled = pending || !choices.length
     clean.disabled = pending || !count
-    clean.textContent = count ? '清理所选（' + count + '）' : '清理所选'
+    clean.textContent = count ? t('settings.worktrees.cleanSelectedCount', { count }) : t('settings.worktrees.cleanSelected')
     refresh.disabled = pending
     list.setAttribute('aria-busy', String(pending))
     for (const { box, button } of choices) {
@@ -94,18 +108,18 @@ export function createWorkSettings(workspace, beforeOpen) {
     const box = element('input')
     box.type = 'checkbox'
     const details = element('div', '', 'tree-info')
-    const branch = element('strong', tree.branch || '分离的 HEAD', 'truncate')
+    const branch = element('strong', tree.branch || t('settings.worktrees.detachedHead'), 'truncate')
     branch.title = branch.textContent
     const path = element('span', tree.path, 'tree-path')
     details.append(branch, path)
     const state = element('div', '', 'tree-state')
     const tone = tree.status === 'dirty' || tree.status === 'unavailable' ? 'is-warn' : tree.canClean ? 'is-ok' : ''
-    state.append(element('span', labels[tree.status] || '不可清理', 'cf-pill ' + tone),
-      element('small', tree.threadCount ? tree.threadCount + ' 个会话' : '无关联会话'))
-    const button = element('button', '清理', 'cf-btn is-ghost is-sm')
+    state.append(element('span', t(statusKey(tree.status)), 'cf-pill ' + tone),
+      element('small', tree.threadCount ? t('settings.worktrees.threadCount', { count: tree.threadCount }) : t('settings.worktrees.noThreads')))
+    const button = element('button', t('settings.worktrees.clean'), 'cf-btn is-ghost is-sm')
     const name = [tree.projectName, branch.textContent, tree.path].join(' · ')
-    box.setAttribute('aria-label', '选择 ' + name)
-    button.setAttribute('aria-label', '清理 ' + name)
+    box.setAttribute('aria-label', name)
+    button.setAttribute('aria-label', t('settings.worktrees.clean') + ' ' + name)
     box.disabled = button.disabled = !tree.canClean
     if (tree.canClean) {
       choices.push({ tree, box, button })
@@ -137,14 +151,15 @@ export function createWorkSettings(workspace, beforeOpen) {
     }
     if (!worktrees.length) {
       const empty = element('div', '', 'trees-empty')
-      empty.append(get('worktree-icon').content.cloneNode(true), element('strong', '暂无工作树'),
-        element('span', '新建会话时选择「新工作树」，首次发送后会显示在这里。'))
+      empty.append(get('worktree-icon').content.cloneNode(true), element('strong', t('settings.worktrees.empty')),
+        element('span', t('settings.worktrees.emptyHint')))
       content.append(empty)
     }
-    if (skippedProjects) feedback.append(element('div', skippedProjects + ' 个项目未能检查。', 'tree-warning'))
+    if (skippedProjects) feedback.append(element('div', t('settings.worktrees.skippedProjects', { count: skippedProjects }), 'tree-warning'))
     limit = maxSelection ?? choices.length
-    get('selectWorktreesLabel').textContent = choices.length > limit ? '选择前 ' + limit + ' 个可清理项' : '全选可清理项'
-    get('treeCount').textContent = '共 ' + worktrees.length + ' 个 · ' + choices.length + ' 个可清理'
+    get('selectWorktreesLabel').textContent = choices.length > limit
+      ? t('settings.worktrees.selectFirst', { limit }) : t('settings.worktrees.selectAll')
+    get('treeCount').textContent = t('settings.worktrees.count', { total: worktrees.length, cleanable: choices.length })
     list.replaceChildren(content)
   }
 
@@ -156,8 +171,8 @@ export function createWorkSettings(workspace, beforeOpen) {
     pending = true
     choices = []
     if (!keepFeedback) feedback.replaceChildren()
-    get('treeCount').textContent = '正在检查…'
-    list.replaceChildren(element('div', '正在读取本机工作树…', 'trees-empty'))
+    get('treeCount').textContent = t('settings.worktrees.checking')
+    list.replaceChildren(element('div', t('settings.worktrees.loading'), 'trees-empty'))
     controls()
     const result = await workspace.listWorktrees()
     pending = false
@@ -165,7 +180,7 @@ export function createWorkSettings(workspace, beforeOpen) {
       if (result?.ok) renderList(result)
       else {
         get('treeCount').textContent = ''
-        list.replaceChildren(element('div', result?.error || '读取工作树失败，请刷新重试。', 'trees-empty tree-warning'))
+        list.replaceChildren(element('div', result?.error || t('settings.worktrees.readFailed'), 'trees-empty tree-warning'))
       }
       list.scrollTop = scrollTop
     }
@@ -175,7 +190,7 @@ export function createWorkSettings(workspace, beforeOpen) {
   async function remove(trees) {
     if (pending || !dialog.open || !trees.length) return
     pending = true
-    const notice = element('div', '正在处理 ' + trees.length + ' 个工作树…')
+    const notice = element('div', t('settings.worktrees.processing', { count: trees.length }))
     feedback.prepend(notice)
     controls()
     const result = await workspace.cleanWorktrees(trees.map(tree => tree.id))
@@ -184,12 +199,12 @@ export function createWorkSettings(workspace, beforeOpen) {
     if (result?.cancelled || !dialog.open) return controls()
     feedback.replaceChildren()
     if (result?.ok) {
-      if (result.removed) feedback.append(element('div', '已清理 ' + result.removed + ' 个工作树。', 'tree-success'))
+      if (result.removed) feedback.append(element('div', t('settings.worktrees.cleaned', { count: result.removed }), 'tree-success'))
       const names = new Map(trees.map(t => [t.id, t.projectName + ' / ' + (t.branch || t.path)]))
       for (const failure of result.failures) {
-        feedback.append(element('div', (names.get(failure.id) || '工作树') + ' · ' + failure.error, 'tree-warning'))
+        feedback.append(element('div', (names.get(failure.id) || t('settings.worktrees.title')) + ' · ' + failure.error, 'tree-warning'))
       }
-    } else feedback.append(element('div', result?.error || '清理失败，请检查工作树状态。', 'tree-warning'))
+    } else feedback.append(element('div', result?.error || t('settings.worktrees.cleanFailed'), 'tree-warning'))
     await scan(true)
   }
 

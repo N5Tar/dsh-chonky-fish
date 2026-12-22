@@ -2601,3 +2601,32 @@ test('用户消息纠错：首条新建草稿，后续消息从前序已完成�
   calls[1].finish()
   calls[2].finish()
 })
+
+test('界面语言设置：支持跟随系统与中英文切换、持久化并拒绝非法值', async t => {
+  const { request, close, open } = fixture(t)
+  const initial = request('snapshot').state
+  assert.equal(initial.locale, 'system')
+  assert.ok(['zh-CN', 'en'].includes(initial.resolvedLocale))
+
+  const switchedEn = request('setLocale', { locale: 'en' }).state
+  assert.equal(switchedEn.locale, 'en')
+  assert.equal(switchedEn.resolvedLocale, 'en')
+
+  await close()
+  open()
+  const reloadedEn = request('snapshot').state
+  assert.equal(reloadedEn.locale, 'en')
+  assert.equal(reloadedEn.resolvedLocale, 'en')
+
+  const switchedZh = request('setLocale', { locale: 'zh-CN' }).state
+  assert.equal(switchedZh.locale, 'zh-CN')
+  assert.equal(switchedZh.resolvedLocale, 'zh-CN')
+
+  const switchedSystem = request('setLocale', { locale: 'system' }).state
+  assert.equal(switchedSystem.locale, 'system')
+  assert.ok(['zh-CN', 'en'].includes(switchedSystem.resolvedLocale))
+
+  request('setLocale', { locale: 'fr-FR' }, false)
+  request('setLocale', { locale: '' }, false)
+  request('setLocale', {}, false)
+})

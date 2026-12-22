@@ -19,6 +19,8 @@ namespace ChonkyFish;
 internal sealed class Pet : Window
 {
     private readonly Companion host;
+    private readonly Action openPanel;
+    private readonly Action? quickChatAction;
     private readonly Image image = new() { Stretch = Stretch.Uniform, Margin = new Thickness(0, 12, 0, 0) };
     private readonly BitmapImage[] frames;
     private Point? press;
@@ -36,10 +38,30 @@ internal sealed class Pet : Window
         return bitmap;
     }
 
+    private string L(string zh, string en) => host.IsEnglish ? en : zh;
+
+    public void ApplyLocale()
+    {
+        Title = L("大肥鱼", "ChonkyFish");
+        var menu = new ContextMenu();
+        void Add(string label, Action action)
+        {
+            var item = new MenuItem { Header = label };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+        }
+        Add(L("打开面板", "Open Panel"), openPanel);
+        if (quickChatAction != null) Add(L("快速对话", "Quick Chat"), quickChatAction);
+        Add(L("隐藏桌宠", "Hide Pet"), Hide);
+        ContextMenu = menu;
+    }
+
     public Pet(Companion host, Action open, Action? quickChat)
     {
         this.host = host;
-        Title = "大肥鱼";
+        openPanel = open;
+        quickChatAction = quickChat;
+        Title = L("大肥鱼", "ChonkyFish");
         Width = 150;
         Height = 168;
         WindowStyle = WindowStyle.None;
@@ -77,22 +99,12 @@ internal sealed class Pet : Window
             Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Hidden
         };
-        if (quickChat != null) actions.Children.Add(IconButton("\uE8BD", "快速对话", quickChat));
-        actions.Children.Add(IconButton("\uE711", "隐藏桌宠，可从托盘再次显示", Hide));
+        if (quickChat != null) actions.Children.Add(IconButton("\uE8BD", L("快速对话", "Quick Chat"), quickChat));
+        actions.Children.Add(IconButton("\uE711", L("隐藏桌宠，可从托盘再次显示", "Hide pet (restore from tray)"), Hide));
         MouseEnter += (_, _) => actions.Visibility = Visibility.Visible;
         MouseLeave += (_, _) => actions.Visibility = Visibility.Hidden;
         Content = new Grid { Children = { image, actions } };
-        var menu = new ContextMenu();
-        void Add(string label, Action action)
-        {
-            var item = new MenuItem { Header = label };
-            item.Click += (_, _) => action();
-            menu.Items.Add(item);
-        }
-        Add("打开面板", open);
-        if (quickChat != null) Add("快速对话", quickChat);
-        Add("隐藏桌宠", Hide);
-        ContextMenu = menu;
+        ApplyLocale();
         host.Frame += SetFrame;
         IsVisibleChanged += (_, _) => Motion();
         Loaded += (_, _) => Clamp();

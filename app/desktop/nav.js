@@ -3,6 +3,28 @@
  * 每项：[id, 标题, 说明, 图标, 独立页地址（可选，缺省为 /page?view=id）]
  */
 import { DESKTOP, ROUTES } from '../../core/contracts/spec.js'
+import { createI18n } from '../shared/i18n/index.js'
+
+export function hostLocale(hostMode) {
+  return hostMode?.localeState?.().resolvedLocale || 'zh-CN'
+}
+
+export function hostI18n(hostMode) {
+  return createI18n(hostLocale(hostMode))
+}
+
+const MENU_I18N_KEY = {
+  chat: 'chat', wallet: 'wallet', settings: 'settings', sense: 'sense', diary: 'diary', social: 'social',
+  schedule: 'schedule', skills: 'skills', abs: 'abs', preferences: 'preferences', models: 'models',
+  mcp: 'mcp', cua: 'cua', plugins: 'plugins', 'ui-kit': 'uiKit',
+}
+
+const GROUP_I18N_KEY = {
+  '概览': 'companion.group.overview',
+  '日常陪伴': 'companion.group.daily',
+  '驱动与日程': 'companion.group.drive',
+  '系统与接入': 'companion.group.system',
+}
 
 export const MENUS = [
   ['chat', '悄悄话', '和鱼鱼说话，实时对话与陪伴', 'chat'],
@@ -60,7 +82,13 @@ export function isViewActive(hostMode, view) {
 }
 
 export function activeMenus(hostMode) {
-  return MENUS.filter(([view]) => isViewActive(hostMode, view))
+  const { t } = hostI18n(hostMode)
+  return MENUS.filter(([view]) => isViewActive(hostMode, view)).map(item => {
+    const [id, title, detail, icon, href] = item
+    const key = MENU_I18N_KEY[id]
+    if (!key) return item
+    return [id, t(`companion.menu.${key}.title`), t(`companion.menu.${key}.desc`), icon, href]
+  })
 }
 
 export function renderNavItems(activeView, hostMode) {
@@ -72,12 +100,13 @@ export function renderNavItems(activeView, hostMode) {
 }
 
 export function renderSidebarGroups(activeView, hostMode) {
+  const { t } = hostI18n(hostMode)
   const byId = new Map(activeMenus(hostMode).map(item => [item[0], item]))
   return SIDEBAR_GROUPS.map(group => {
     const items = group.ids.map(id => {
       if (id === 'home' && isViewActive(hostMode, id)) {
         const active = activeView === 'home'
-        return `<a class="cf-sidebar-item${active ? ' is-active' : ''}" href="${DESKTOP.routes.page}"${active ? ' aria-current="page"' : ''}>${MENU_ICONS.home}<span>概览主页</span></a>`
+        return `<a class="cf-sidebar-item${active ? ' is-active' : ''}" href="${DESKTOP.routes.page}"${active ? ' aria-current="page"' : ''}>${MENU_ICONS.home}<span>${t('companion.nav.home')}</span></a>`
       }
       const row = byId.get(id)
       if (!row) return ''
@@ -87,7 +116,8 @@ export function renderSidebarGroups(activeView, hostMode) {
       return `<a class="cf-sidebar-item${active ? ' is-active' : ''}" href="${target}"${active ? ' aria-current="page"' : ''}>${MENU_ICONS[iconKey] || ''}<span>${title}</span></a>`
     }).join('')
     if (!items) return ''
-    return `<div class="cf-sidebar-group"><div class="cf-sidebar-label">${group.label}</div>${items}</div>`
+    const label = GROUP_I18N_KEY[group.label] ? t(GROUP_I18N_KEY[group.label]) : group.label
+    return `<div class="cf-sidebar-group"><div class="cf-sidebar-label">${label}</div>${items}</div>`
   }).join('')
 }
 

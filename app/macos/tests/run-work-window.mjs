@@ -33,6 +33,7 @@ function run(mode) {
     cwd: temp, timeout: 45000, stdio: 'inherit',
     env: {
       HOME: home, TMPDIR: temp + '/', CFFIXED_USER_HOME: home, DSH_HOME: dsh, CHONKYFISH_DESKTOP_HOME: data,
+      CHONKYFISH_SYSTEM_LOCALE: 'zh-CN',
       PATH: '/usr/bin:/bin', CODEX_HOME: join(home, 'custom-codex'), COMPANION_TEST_ONLY: 'should-never-reach-work', FIXTURE_MODE: mode,
     },
   })

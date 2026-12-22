@@ -2,6 +2,7 @@
  * 桌面独立页面公共外壳、基础样式与通用前端脚本。
  */
 import { FULL_ACCESS_NOTICE } from '../pi-host.js'
+import { hostI18n, hostLocale } from '../nav.js'
 import { desktopUiHeadTags, renderDesktopWindow } from '../ui/shell.js'
 
 export function escapeHtml(text) {
@@ -255,21 +256,21 @@ const SHARED_CLIENT_JS = `
   }
   function describeHttpError(status, payload, fallback) {
     var code = extractErrorCode(payload)
-    if (status === 404) return '服务接口暂未就绪或不可用（404）'
-    if (status === 503) return '服务暂不可用（503），请稍后重试'
+    if (status === 404) return HTTP_ERRORS.e404
+    if (status === 503) return HTTP_ERRORS.e503
     if (status === 409) {
-      if (code === 'MIGRATION_BUSY') return '资料迁移正在进行中，暂时无法写入（409）'
-      if (code === 'STALE_TARGET') return '数据已被其它操作更新，请刷新后重试（409）'
-      if (code === 'CONFLICT') return '目标已存在，未覆盖现有内容（409）'
-      if (code === 'VOICE_CONFIG_CALL_ACTIVE') return '语音通话进行中，请结束后再保存（409）'
-      if (code === 'MISSING_CREDENTIAL' || code === 'VOICE_PROVIDER_NOT_CONFIGURED') return '语音服务凭证或业务空间尚未配置（409）'
-      return '当前处于只读或状态冲突，无法执行写入（409）'
+      if (code === 'MIGRATION_BUSY') return HTTP_ERRORS.e409Migration
+      if (code === 'STALE_TARGET') return HTTP_ERRORS.e409Stale
+      if (code === 'CONFLICT') return HTTP_ERRORS.e409Conflict
+      if (code === 'VOICE_CONFIG_CALL_ACTIVE') return HTTP_ERRORS.e409VoiceCall
+      if (code === 'MISSING_CREDENTIAL' || code === 'VOICE_PROVIDER_NOT_CONFIGURED') return HTTP_ERRORS.e409VoiceConfig
+      return HTTP_ERRORS.e409Default
     }
-    if (status === 413) return '数据体积超过上限（413）'
-    if (status === 415) return '请求格式不受支持（415）'
+    if (status === 413) return HTTP_ERRORS.e413
+    if (status === 415) return HTTP_ERRORS.e415
     if (payload && payload.error && typeof payload.error.message === 'string') return payload.error.message
-    if (code) return fallback + '（' + code + '）'
-    return fallback + (status ? '（HTTP ' + status + '）' : '')
+    if (code) return fallback + ' (' + code + ')'
+    return fallback + (status ? ' (HTTP ' + status + ')' : '')
   }
 `
 
@@ -322,10 +323,24 @@ export function renderPageShell({
   notice,
   hostMode,
 }) {
+  const { t } = hostI18n(hostMode)
+  const locale = hostLocale(hostMode)
   const readOnly = Boolean(hostMode?.readOnly)
   const roText = hostMode?.reason
-    ? `共用 DSH · 只读观察：${hostMode.reason}`
-    : '共用 DSH · 只读观察：DSH 正在运行并托管数据目录，当前已禁用写操作。'
+    ? t('companion.shell.readonlyWithReason', { reason: hostMode.reason })
+    : t('companion.shell.readonlyDefault')
+  const httpErrors = {
+    e404: t('companion.shell.err404'),
+    e503: t('companion.shell.err503'),
+    e409Migration: t('companion.shell.err409Migration'),
+    e409Stale: t('companion.shell.err409Stale'),
+    e409Conflict: t('companion.shell.err409Conflict'),
+    e409VoiceCall: t('companion.shell.err409VoiceCall'),
+    e409VoiceConfig: t('companion.shell.err409VoiceConfig'),
+    e409Default: t('companion.shell.err409Default'),
+    e413: t('companion.shell.err413'),
+    e415: t('companion.shell.err415'),
+  }
   const mainBlock = `<main class="cf-page-shell">
   <header class="page-head">
     <div>
@@ -342,11 +357,11 @@ export function renderPageShell({
   ${bodyHtml}
 </main>`
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="${locale}">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>${escapeHtml(title)} · 大肥鱼</title>
+<title>${escapeHtml(t('companion.pageTitle', { title }))}</title>
 ${desktopUiHeadTags()}
 <style>
 ${BASE_CSS}
@@ -367,6 +382,7 @@ ${renderDesktopWindow({
 <script>
 (function () {
   var HOST_MODE = ${safeJsonScript({ readOnly, label: hostMode?.label || '', reason: hostMode?.reason || '' })}
+  var HTTP_ERRORS = ${safeJsonScript(httpErrors)}
   ${SHARED_CLIENT_JS}
   ${inlineScript}
 })()

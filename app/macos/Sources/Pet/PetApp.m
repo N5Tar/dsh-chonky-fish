@@ -14,32 +14,36 @@ extern id PetPanelCreate(NSRect frame);
 @interface PetApp : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @end
 
+static NSString *PetL(NSString *zh, NSString *en) {
+    return PetHostProcess.shared.isEnglish ? en : zh;
+}
+
 static void PetInstallMainMenu(void) {
     NSMenu *mainMenu = [[NSMenu alloc] init];
 
     NSMenuItem *appItem = [[NSMenuItem alloc] init];
-    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"大肥鱼"];
-    [appMenu addItemWithTitle:@"退出大肥鱼" action:@selector(terminate:) keyEquivalent:@"q"];
+    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:PetL(@"大肥鱼", @"ChonkyFish")];
+    [appMenu addItemWithTitle:PetL(@"退出大肥鱼", @"Quit ChonkyFish") action:@selector(terminate:) keyEquivalent:@"q"];
     appItem.submenu = appMenu;
     [mainMenu addItem:appItem];
 
     NSMenuItem *editItem = [[NSMenuItem alloc] init];
-    NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"编辑"];
-    [editMenu addItemWithTitle:@"撤销" action:@selector(undo:) keyEquivalent:@"z"];
-    NSMenuItem *redo = [editMenu addItemWithTitle:@"重做" action:@selector(redo:) keyEquivalent:@"z"];
+    NSMenu *editMenu = [[NSMenu alloc] initWithTitle:PetL(@"编辑", @"Edit")];
+    [editMenu addItemWithTitle:PetL(@"撤销", @"Undo") action:@selector(undo:) keyEquivalent:@"z"];
+    NSMenuItem *redo = [editMenu addItemWithTitle:PetL(@"重做", @"Redo") action:@selector(redo:) keyEquivalent:@"z"];
     redo.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
     [editMenu addItem:[NSMenuItem separatorItem]];
-    [editMenu addItemWithTitle:@"剪切" action:@selector(cut:) keyEquivalent:@"x"];
-    [editMenu addItemWithTitle:@"拷贝" action:@selector(copy:) keyEquivalent:@"c"];
-    [editMenu addItemWithTitle:@"粘贴" action:@selector(paste:) keyEquivalent:@"v"];
-    [editMenu addItemWithTitle:@"全选" action:@selector(selectAll:) keyEquivalent:@"a"];
+    [editMenu addItemWithTitle:PetL(@"剪切", @"Cut") action:@selector(cut:) keyEquivalent:@"x"];
+    [editMenu addItemWithTitle:PetL(@"拷贝", @"Copy") action:@selector(copy:) keyEquivalent:@"c"];
+    [editMenu addItemWithTitle:PetL(@"粘贴", @"Paste") action:@selector(paste:) keyEquivalent:@"v"];
+    [editMenu addItemWithTitle:PetL(@"全选", @"Select All") action:@selector(selectAll:) keyEquivalent:@"a"];
     editItem.submenu = editMenu;
     [mainMenu addItem:editItem];
 
     NSMenuItem *windowItem = [[NSMenuItem alloc] init];
-    NSMenu *windowMenu = [[NSMenu alloc] initWithTitle:@"窗口"];
-    [windowMenu addItemWithTitle:@"关闭窗口" action:@selector(performClose:) keyEquivalent:@"w"];
-    [windowMenu addItemWithTitle:@"最小化" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    NSMenu *windowMenu = [[NSMenu alloc] initWithTitle:PetL(@"窗口", @"Window")];
+    [windowMenu addItemWithTitle:PetL(@"关闭窗口", @"Close Window") action:@selector(performClose:) keyEquivalent:@"w"];
+    [windowMenu addItemWithTitle:PetL(@"最小化", @"Minimize") action:@selector(performMiniaturize:) keyEquivalent:@"m"];
     windowItem.submenu = windowMenu;
     [mainMenu addItem:windowItem];
 
@@ -71,6 +75,7 @@ static void PetInstallMainMenu(void) {
     [center addObserver:self selector:@selector(onHostReady:) name:ChonkyFishHostReadyNotification object:PetHostProcess.shared];
     [center addObserver:self selector:@selector(onHostStopped:) name:ChonkyFishHostStoppedNotification object:PetHostProcess.shared];
     [center addObserver:self selector:@selector(onPluginResult:) name:ChonkyFishPluginResultNotification object:PetHostProcess.shared];
+    [center addObserver:self selector:@selector(onLocaleChanged:) name:ChonkyFishLocaleChangedNotification object:PetHostProcess.shared];
     [self buildStatusMenu];
     [PetHostProcess.shared startInBackground];
 }
@@ -81,23 +86,29 @@ static void PetInstallMainMenu(void) {
     return item;
 }
 
+- (void)onLocaleChanged:(NSNotification *)notification {
+    (void)notification;
+    PetInstallMainMenu();
+    [self buildStatusMenu];
+}
+
 - (void)buildStatusMenu {
     NSMenu *menu = [[NSMenu alloc] init];
     menu.delegate = self;
-    [self addItem:@"打开面板" action:@selector(openHomeFromMenu:) toMenu:menu];
+    [self addItem:PetL(@"打开面板", @"Open Panel") action:@selector(openHomeFromMenu:) toMenu:menu];
     if ([PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK]) {
-        [self addItem:@"打开工作台" action:@selector(openWorkFromMenu:) toMenu:menu];
+        [self addItem:PetL(@"打开工作台", @"Open Workbench") action:@selector(openWorkFromMenu:) toMenu:menu];
     }
-    [self addItem:@"插件管理…" action:@selector(openPluginsFromMenu:) toMenu:menu];
-    if (_view) [self addItem:@"显示大肥鱼" action:@selector(showPetFromMenu:) toMenu:menu];
-    if (_view.onQuickChatTap) [self addItem:@"快速对话…" action:@selector(openQuickChatFromMenu:) toMenu:menu];
+    [self addItem:PetL(@"插件管理…", @"Plugins…") action:@selector(openPluginsFromMenu:) toMenu:menu];
+    if (_view) [self addItem:PetL(@"显示大肥鱼", @"Show ChonkyFish") action:@selector(showPetFromMenu:) toMenu:menu];
+    if (_view.onQuickChatTap) [self addItem:PetL(@"快速对话…", @"Quick Chat…") action:@selector(openQuickChatFromMenu:) toMenu:menu];
     _preventSleepItem = nil;
     if ([PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_PREFERENCES]) {
-        _preventSleepItem = [self addItem:@"锁屏保持运行（不休眠）" action:@selector(togglePreventSleepFromMenu:) toMenu:menu];
-        _preventSleepItem.toolTip = @"阻止 macOS 空闲系统睡眠，仅锁屏/熄屏时日程与后台陪伴继续运行（合盖仍休眠）";
+        _preventSleepItem = [self addItem:PetL(@"锁屏保持运行（不休眠）", @"Keep Running When Locked") action:@selector(togglePreventSleepFromMenu:) toMenu:menu];
+        _preventSleepItem.toolTip = PetL(@"阻止 macOS 空闲系统睡眠，仅锁屏/熄屏时日程与后台陪伴继续运行（合盖仍休眠）", @"Prevent idle system sleep while locked so schedules and companion stay active (closing lid still sleeps).");
     }
     [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItemWithTitle:@"退出" action:@selector(terminate:) keyEquivalent:@"q"];
+    [menu addItemWithTitle:PetL(@"退出", @"Quit") action:@selector(terminate:) keyEquivalent:@"q"];
     _status.menu = menu;
     [self syncPreventSleepMenuState];
 }
@@ -120,7 +131,7 @@ static void PetInstallMainMenu(void) {
     [self unloadContributions];
     [self buildStatusMenu];
     if ([notification.userInfo[@"pending"] boolValue]) {
-        PetPluginResult(@{@"ok":@NO, @"error":@"连接中断，保存结果未确认，请重新打开插件管理页核对。"});
+        PetPluginResult(@{@"ok":@NO, @"error":PetL(@"连接中断，保存结果未确认，请重新打开插件管理页核对。", @"Connection lost before saving was confirmed. Reopen Plugins to verify.")});
     }
 }
 
@@ -214,10 +225,10 @@ static void PetInstallMainMenu(void) {
     FlushWorkDrafts(^(BOOL saved) {
         if (!saved) {
             NSAlert *alert = [NSAlert new];
-            alert.messageText = @"工作台草稿可能尚未保存";
-            alert.informativeText = @"现在退出可能丢失最近的修改。";
-            [alert addButtonWithTitle:@"返回工作台"];
-            [alert addButtonWithTitle:@"仍然退出"];
+            alert.messageText = PetL(@"工作台草稿可能尚未保存", @"Workbench drafts may not be saved");
+            alert.informativeText = PetL(@"现在退出可能丢失最近的修改。", @"Quitting now may lose recent edits.");
+            [alert addButtonWithTitle:PetL(@"返回工作台", @"Back to Workbench")];
+            [alert addButtonWithTitle:PetL(@"仍然退出", @"Quit Anyway")];
             if ([alert runModal] != NSAlertSecondButtonReturn) {
                 CancelWorkQuit();
                 [sender replyToApplicationShouldTerminate:NO];

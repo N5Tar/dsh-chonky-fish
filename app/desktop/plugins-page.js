@@ -1,12 +1,13 @@
 /** 桌面内置插件的本地管理页。页面只提交意图，原生窗口确认后由宿主保存。 */
+import { hostI18n } from './nav.js'
 import { escapeHtml, renderPageShell, safeJsonScript } from './pages/page-shell.js'
 
-const groupLabels = {
-  desktop: '桌面与设置',
-  work: '工作台',
-  pet: '桌宠',
-  companion: '日常陪伴',
-  connections: '模型与外部连接',
+const groupKeys = {
+  desktop: 'companion.plugins.group.desktop',
+  work: 'companion.plugins.group.work',
+  pet: 'companion.plugins.group.pet',
+  companion: 'companion.plugins.group.companion',
+  connections: 'companion.plugins.group.connections',
 }
 
 const permissionLabels = {
@@ -28,13 +29,13 @@ const permissionLabels = {
   'native.input': '接收快捷输入',
 }
 
-const statusLabels = {
-  active: ['已启用', 'is-ok'],
-  readonly: ['只读', 'is-accent'],
-  disabled: ['已停用', ''],
-  blocked: ['未加载', 'is-warn'],
-  failed: ['加载失败', 'is-danger'],
-  invalid: ['需重新授权', 'is-warn'],
+const statusMeta = {
+  active: ['companion.plugins.status.active', 'is-ok'],
+  readonly: ['companion.plugins.status.readonly', 'is-accent'],
+  disabled: ['companion.plugins.status.disabled', ''],
+  blocked: ['companion.plugins.status.blocked', 'is-warn'],
+  failed: ['companion.plugins.status.failed', 'is-danger'],
+  invalid: ['companion.plugins.status.invalid', 'is-warn'],
 }
 
 const extraCss = `
@@ -73,47 +74,50 @@ function affectedPlugins(plugins, id) {
   return plugins.filter(item => item.id !== id && affected.has(item.id))
 }
 
-function pluginRow(plugin, plugins, byId, shell) {
+function pluginRow(plugin, plugins, byId, shell, t) {
   const name = escapeHtml(plugin.title)
-  const names = keys => keys.map(key => escapeHtml(byId.get(key)?.title || key)).join('、')
+  const sep = t('composer.listSeparator')
+  const names = keys => keys.map(key => escapeHtml(byId.get(key)?.title || key)).join(sep)
   const affected = plugin.enabled && !plugin.required ? affectedPlugins(plugins, plugin.id) : []
   const missing = plugin.requires.filter(key => !byId.get(key)?.enabled)
   const canChange = plugin.enabled || !missing.length
-  const action = plugin.pendingRestart ? '撤销' : plugin.enabled ? '停用' : '启用'
-  const pending = plugin.pendingRestart ? (plugin.enabled ? '重启后启用' : '重启后停用') : ''
+  const action = plugin.pendingRestart ? t('companion.plugins.action.undo') : plugin.enabled ? t('companion.plugins.action.disable') : t('companion.plugins.action.enable')
+  const pending = plugin.pendingRestart ? (plugin.enabled ? t('companion.plugins.pendingEnable') : t('companion.plugins.pendingDisable')) : ''
   const status = plugin.status === 'disabled' && plugin.error ? 'invalid' : plugin.status
-  const [label, tone] = statusLabels[status] || statusLabels.failed
+  const [labelKey, tone] = statusMeta[status] || statusMeta.failed
+  const label = t(labelKey)
   const filter = plugin.error || ['blocked', 'failed', 'invalid'].includes(status) ? 'issue' : status
   return `<div class="cf-group-row plugin-row" data-status="${escapeHtml(filter)}" data-pending="${!!pending}">
     <div class="plugin-copy">
       <div class="plugin-name">
         <strong>${name}</strong>
-        <span class="cf-pill ${tone}"><span class="cf-pill-dot"></span>${label}</span>
-        ${pending ? `<span class="cf-pill is-warn">${pending}</span>` : ''}
+        <span class="cf-pill ${tone}"><span class="cf-pill-dot"></span>${escapeHtml(label)}</span>
+        ${pending ? `<span class="cf-pill is-warn">${escapeHtml(pending)}</span>` : ''}
       </div>
       ${plugin.error ? `<div class="issue">${escapeHtml(plugin.error)}</div>` : ''}
-      <div>权限　${plugin.permissions.map(key => escapeHtml(shell?.permissionLabels?.[key] || permissionLabels[key] || key)).join('、') || '无额外权限'}</div>
-      ${plugin.includes?.length ? `<div>同时启用　${names(plugin.includes.map(item => item.id))}</div>` : ''}
+      <div>${escapeHtml(t('companion.plugins.permissionsPrefix'))}${plugin.permissions.map(key => escapeHtml(shell?.permissionLabels?.[key] || permissionLabels[key] || key)).join(sep) || escapeHtml(t('companion.plugins.noExtraPermissions'))}</div>
+      ${plugin.includes?.length ? `<div>${escapeHtml(t('companion.plugins.includesPrefix'))}${names(plugin.includes.map(item => item.id))}</div>` : ''}
       ${plugin.permissions.includes('work.execute') ? '<div class="impact">执行器沿用本机登录，默认以当前用户的全权限运行，无需逐次确认即可执行命令、读写项目外的文件、联网并向云端服务发送工作内容。请只打开可信项目。</div>' : ''}
       ${plugin.id === 'work.codex' ? `<div class="impact">${escapeHtml(shell?.codexNotice || '本机 Codex 启用 Computer Use 后可直接查看和操作其他应用，工作台自动允许单次访问。屏幕内容可能发送给模型。')}</div>` : ''}
       ${plugin.permissions.includes('work.notify') ? '<div>默认关闭，在工作台设置。示例「有一步需要你看看。」不含工作内容。</div>' : ''}
       ${plugin.permissions.includes('work.drafts') ? '<div>工作台与宠物陪伴在同一窗口切换，记录分开保存。发送任务需另行启用执行器。</div>' : ''}
       ${plugin.permissions.includes('full-access') ? '<div class="impact">可按当前用户权限直接读写文件和执行命令，无沙箱，执行前不会再请求确认。</div>' : ''}
-      ${missing.length ? `<div class="impact">需先启用　${names(missing)}</div>` : ''}
-      ${affected.length ? `<div class="impact">停用后也将无法加载　${names(affected.map(item => item.id))}</div>` : ''}
+      ${missing.length ? `<div class="impact">${escapeHtml(t('companion.plugins.requiresPrefix'))}${names(missing)}</div>` : ''}
+      ${affected.length ? `<div class="impact">${escapeHtml(t('companion.plugins.affectedPrefix'))}${names(affected.map(item => item.id))}</div>` : ''}
       <details>
-        <summary>插件详情</summary>
-        <div>标识　${escapeHtml(plugin.id)}${plugin.version ? ` · v${escapeHtml(plugin.version)}` : ''}</div>
-        <div>依赖　${names(plugin.requires) || '无'}</div>
-        ${plugin.permissions.length ? `<div>权限标识　${plugin.permissions.map(escapeHtml).join('、')}</div>` : ''}
+        <summary>${escapeHtml(t('companion.plugins.detailsSummary'))}</summary>
+        <div>${escapeHtml(t('companion.plugins.idPrefix'))}${escapeHtml(plugin.id)}${plugin.version ? ` · v${escapeHtml(plugin.version)}` : ''}</div>
+        <div>${escapeHtml(t('companion.plugins.depsPrefix'))}${names(plugin.requires) || escapeHtml(t('companion.plugins.depsNone'))}</div>
+        ${plugin.permissions.length ? `<div>${escapeHtml(t('companion.plugins.permIdsPrefix'))}${plugin.permissions.map(escapeHtml).join(sep)}</div>` : ''}
       </details>
     </div>
-    ${plugin.required ? '<small>必需</small>' : `<button type="button" class="cf-btn is-sm ${plugin.enabled ? 'is-secondary' : 'is-primary'}" disabled
-      aria-label="${action}${name}" ${canChange ? `data-plugin="${escapeHtml(plugin.id)}" data-enabled="${!plugin.enabled}"` : ''}>${action}</button>`}
+    ${plugin.required ? `<small>${escapeHtml(t('companion.plugins.required'))}</small>` : `<button type="button" class="cf-btn is-sm ${plugin.enabled ? 'is-secondary' : 'is-primary'}" disabled
+      aria-label="${escapeHtml(action)}${name}" ${canChange ? `data-plugin="${escapeHtml(plugin.id)}" data-enabled="${!plugin.enabled}"` : ''}>${escapeHtml(action)}</button>`}
   </div>`
 }
 
 export function pluginsPageHtml({ catalog, notice, hostMode }) {
+  const { t } = hostI18n(hostMode)
   const { plugins, revision } = catalog
   const byId = new Map(plugins.map(plugin => [plugin.id, plugin]))
   const groups = new Map()
@@ -123,30 +127,31 @@ export function pluginsPageHtml({ catalog, notice, hostMode }) {
   }
   const pending = plugins.filter(plugin => plugin.pendingRestart)
   const bodyHtml = `
-    <div id="plugin-bridge-note" class="info-banner" role="status">当前仅可查看。请从 ${escapeHtml(hostMode?.shell?.name || 'macOS')} 桌面应用打开此页以更改插件。</div>
-    ${catalog.interrupted ? '<div class="readonly-banner" role="status">上次桌面应用未正常退出。请检查插件状态，必要时停用相关插件并重启。</div>' : ''}
-    ${pending.length ? `<div class="readonly-banner" role="status">已保存 ${pending.length} 项更改。退出并重新打开大肥鱼后生效。</div>` : ''}
+    <div id="plugin-bridge-note" class="info-banner" role="status">${escapeHtml(t('companion.plugins.bridgeNote', { shell: hostMode?.shell?.name || 'macOS' }))}</div>
+    ${catalog.interrupted ? `<div class="readonly-banner" role="status">${escapeHtml(t('companion.plugins.interrupted'))}</div>` : ''}
+    ${pending.length ? `<div class="readonly-banner" role="status">${escapeHtml(t('companion.plugins.pendingChanges', { count: pending.length }))}</div>` : ''}
     <div class="plugin-filters">
-      <input id="plugin-search" type="search" aria-label="搜索插件" placeholder="搜索名称、标识或权限">
-      <select id="plugin-filter" aria-label="筛选运行状态">
-        <option value="">全部状态</option>
-        <option value="active">已启用</option>
-        <option value="readonly">只读</option>
-        <option value="disabled">已停用</option>
-        <option value="issue">需要处理</option>
-        <option value="pending">待重启</option>
+      <input id="plugin-search" type="search" aria-label="${escapeHtml(t('companion.plugins.searchLabel'))}" placeholder="${escapeHtml(t('companion.plugins.searchPlaceholder'))}">
+      <select id="plugin-filter" aria-label="${escapeHtml(t('companion.plugins.filterLabel'))}">
+        <option value="">${escapeHtml(t('companion.plugins.filterAll'))}</option>
+        <option value="active">${escapeHtml(t('companion.plugins.status.active'))}</option>
+        <option value="readonly">${escapeHtml(t('companion.plugins.status.readonly'))}</option>
+        <option value="disabled">${escapeHtml(t('companion.plugins.status.disabled'))}</option>
+        <option value="issue">${escapeHtml(t('companion.plugins.filterIssue'))}</option>
+        <option value="pending">${escapeHtml(t('companion.plugins.filterPending'))}</option>
       </select>
-      <output id="plugin-count" aria-live="polite">共 ${plugins.length} 项</output>
+      <output id="plugin-count" aria-live="polite">${escapeHtml(t('companion.plugins.totalCount', { count: plugins.length }))}</output>
     </div>
     ${Array.from(groups, ([group, items]) => `<section class="plugin-list">
-      <h2>${escapeHtml(groupLabels[group] || group)}<span>${items.length}</span></h2>
-      <div class="cf-group">${items.map(plugin => pluginRow(plugin, plugins, byId, hostMode?.shell)).join('')}</div>
+      <h2>${escapeHtml(groupKeys[group] ? t(groupKeys[group]) : group)}<span>${items.length}</span></h2>
+      <div class="cf-group">${items.map(plugin => pluginRow(plugin, plugins, byId, hostMode?.shell, t)).join('')}</div>
     </section>`).join('')}
-    <div class="empty-state" id="plugin-empty" hidden>没有符合条件的插件</div>`
+    <div class="empty-state" id="plugin-empty" hidden>${escapeHtml(t('companion.plugins.empty'))}</div>`
 
   const inlineScript = `
     const search = document.getElementById('plugin-search')
     const filter = document.getElementById('plugin-filter')
+    const countTemplate = ${safeJsonScript(t('companion.plugins.totalCount'))}
     function updateList() {
       const query = search.value.trim().toLowerCase()
       let total = 0
@@ -162,7 +167,7 @@ export function pluginsPageHtml({ catalog, notice, hostMode }) {
         group.querySelector('h2 span').textContent = String(visible)
         total += visible
       }
-      document.getElementById('plugin-count').textContent = '共 ' + total + ' 项'
+      document.getElementById('plugin-count').textContent = countTemplate.replace('{count}', String(total))
       document.getElementById('plugin-empty').hidden = !!total
     }
     search.addEventListener('input', updateList)
@@ -182,12 +187,10 @@ export function pluginsPageHtml({ catalog, notice, hostMode }) {
   `
   return renderPageShell({
     activeNav: 'plugins',
-    title: '插件管理',
-    eyebrow: '内置插件',
-    heading: '插件管理',
-    lead: hostMode?.readOnly
-      ? '共享资料只读。仍可在桌面应用中确认本机插件设置，重启后生效。'
-      : '在桌面应用中确认更改，重启后生效。停用会保留已有资料。',
+    title: t('companion.plugins.title'),
+    eyebrow: t('companion.plugins.eyebrow'),
+    heading: t('companion.plugins.title'),
+    lead: hostMode?.readOnly ? t('companion.plugins.leadReadonly') : t('companion.plugins.lead'),
     bodyHtml, inlineScript, extraCss, notice, hostMode: hostMode?.catalog === catalog ? hostMode : { ...hostMode, catalog },
   })
 }

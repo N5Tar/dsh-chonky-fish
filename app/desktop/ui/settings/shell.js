@@ -1,4 +1,5 @@
 import { dismissOnBackdrop, showDialog } from '../dialog.js'
+import { onLocaleChange, t } from '../i18n.js'
 // One native-panel settings sheet. Each page contributes only the panes it can actually serve.
 // Navigation and keyboard behavior follow T3 Code's SettingsSidebarNav.
 const paths = {
@@ -15,14 +16,14 @@ const paths = {
 }
 const icon = name => '<svg aria-hidden="true" viewBox="0 0 24 24">' + paths[name] + '</svg>'
 const sections = [
-  ['general', '通用', '鱼鱼提醒 工作通知 待我处理 结束'],
-  ['appearance', '外观', '主题 皮肤 背景 壁纸 图片 深色 浅色 系统 配色 透明度 玻璃 模糊 遮罩 材质 导入 导出'],
-  ['chat', '聊天', '插话 运行中 按键 Enter 发送 排队 下一轮'],
-  ['providers', '智能体提供方', '智能体 Codex Antigravity agy Cursor Grok DSH DeepSeek CLI 登录 认证 账号 模型 环境变量 启动参数 运行环境 用量 配额 后台检查 CODEX_HOME API 密钥'],
-  ['mcp', 'MCP 服务', '工具 接入 外部连接 HTTP stdio Google 导入 JSON'],
-  ['cua', '桌面操控', 'Cua cua-driver 桌面 辅助功能 录屏 无障碍 自动化'],
-  ['quickDecision', '快速决策', '内嵌浏览器 网页自动化 本地模型 Turion Jev CPU GPU Metal Vulkan Apple Silicon 显卡 推理设备 闲置 卸载 休眠 预加载 Hugging Face 下载 安装 开启 启用'],
-  ['worktrees', '工作树', 'Git Worktree 清理 分支 项目 目录'],
+  ['general', 'settings.section.general', '语言 language english 中文 鱼鱼提醒 工作通知 notifications 待我处理 结束'],
+  ['appearance', 'settings.section.appearance', '主题 theme appearance 皮肤 背景 壁纸 图片 深色 dark 浅色 light 系统 配色 透明度 玻璃 模糊 遮罩 材质 导入 导出'],
+  ['chat', 'settings.section.chat', '聊天 chat 插话 steer 运行中 按键 Enter 发送 排队 queue 下一轮'],
+  ['providers', 'settings.section.providers', '智能体提供方 providers Codex Antigravity agy Cursor Grok DSH DeepSeek CLI 登录 login 认证 账号 模型 model 环境变量 启动参数 运行环境 用量 配额 后台检查 CODEX_HOME API 密钥'],
+  ['mcp', 'settings.section.mcp', 'MCP 服务 servers 工具 tools 接入 外部连接 HTTP stdio Google 导入 JSON'],
+  ['cua', 'settings.section.cua', '桌面操控 desktop control Cua cua-driver 桌面 辅助功能 录屏 无障碍 自动化'],
+  ['quickDecision', 'settings.section.quickDecision', '快速决策 quick decision 内嵌浏览器 browser 网页自动化 本地模型 Turion Jev CPU GPU Metal Vulkan Apple Silicon 显卡 推理设备 闲置 卸载 休眠 预加载 Hugging Face 下载 安装 开启 启用'],
+  ['worktrees', 'settings.section.worktrees', '工作树 worktrees Git Worktree 清理 clean 分支 branch 项目 目录'],
 ]
 
 export function createSettingsShell({ dialog, entry, beforeOpen, afterClose, onSelect }) {
@@ -32,20 +33,21 @@ export function createSettingsShell({ dialog, entry, beforeOpen, afterClose, onS
   const layout = document.createElement('div')
   layout.className = 'prefs-layout'
   layout.innerHTML = `<aside class="prefs-sidebar">
-    <label class="prefs-search">${icon('search')}<input type="search" placeholder="搜索" aria-label="搜索设置" aria-keyshortcuts="/" autocomplete="off"><kbd>/</kbd></label>
-    <nav aria-label="设置分类"></nav><div class="prefs-none" hidden>没有匹配的设置</div>
+    <label class="prefs-search">${icon('search')}<input type="search" placeholder="${t('settings.searchPlaceholder')}" aria-label="${t('settings.searchLabel')}" aria-keyshortcuts="/" autocomplete="off"><kbd>/</kbd></label>
+    <nav aria-label="${t('settings.categories')}"></nav><div class="prefs-none" hidden>${t('settings.noMatches')}</div>
   </aside><div class="prefs-content">
-    <div class="prefs-title"><span>设置</span><span>/</span><strong id="settingsTitle"></strong>
-      <button type="button" id="closeSettings" aria-label="关闭设置" title="关闭设置（Esc）" autofocus>${icon('close')}</button>
+    <div class="prefs-title"><span class="prefs-crumb">${t('settings.title')}</span><span>/</span><strong id="settingsTitle"></strong>
+      <button type="button" id="closeSettings" aria-label="${t('settings.close')}" title="${t('settings.closeTitle')}" autofocus>${icon('close')}</button>
     </div>
     <div class="prefs-body"></div>
   </div>`
   const find = selector => layout.querySelector(selector)
   const nav = find('nav'), search = find('input'), close = find('#closeSettings')
-  const items = []
-  for (const [id, name, keywords] of sections) {
+  const items = [], groups = []
+  for (const [id, nameKey, keywords] of sections) {
     const pane = panes.find(p => p.dataset.panel === id)
     if (!pane) continue
+    const name = t(nameKey)
     const button = document.createElement('button')
     button.type = 'button'
     button.dataset.setting = id
@@ -53,14 +55,32 @@ export function createSettingsShell({ dialog, entry, beforeOpen, afterClose, onS
     button.onclick = () => select(id)
     if (id === 'providers' || id === 'worktrees') {
       const group = document.createElement('small')
-      group.textContent = id === 'providers' ? '智能体' : '代码'
+      const groupKey = id === 'providers' ? 'settings.group.agents' : 'settings.group.code'
+      group.textContent = t(groupKey)
       nav.append(group)
+      groups.push({ node: group, key: groupKey })
     }
     nav.append(button)
     pane.hidden = true
     find('.prefs-body').append(pane)
-    items.push({ id, name, button, pane, keywords: (name + ' ' + keywords).toLowerCase() })
+    items.push({ id, nameKey, name, button, pane, baseKeywords: keywords, keywords: (name + ' ' + keywords).toLowerCase() })
   }
+  onLocaleChange(() => {
+    search.placeholder = t('settings.searchPlaceholder')
+    search.setAttribute('aria-label', t('settings.searchLabel'))
+    nav.setAttribute('aria-label', t('settings.categories'))
+    find('.prefs-none').textContent = t('settings.noMatches')
+    find('.prefs-crumb').textContent = t('settings.title')
+    close.setAttribute('aria-label', t('settings.close'))
+    close.title = t('settings.closeTitle')
+    for (const group of groups) group.node.textContent = t(group.key)
+    for (const item of items) {
+      item.name = t(item.nameKey)
+      item.keywords = (item.name + ' ' + item.baseKeywords).toLowerCase()
+      item.button.querySelector('span').textContent = item.name
+    }
+    if (selected) find('#settingsTitle').textContent = selected.name
+  })
   dialog.append(layout)
   let selected, results = [], cursor = -1
   const available = item => item.pane.dataset.available === 'true'

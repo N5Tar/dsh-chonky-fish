@@ -1,9 +1,15 @@
+import { currentLocale, t } from '../i18n.js'
 import { element, get } from './timeline.js'
 import { projectMark, threadItem, updateClock } from './thread-item.js'
 import { threadRename } from './thread-rename.js'
 import { sidebarFilter, sidebarSections } from './algorithms/sidebar.js'
 
-const headings = { attention: '待处理', running: '运行中', active: '最近会话', settled: '已收尾' }
+const headingKeys = {
+  attention: 'sidebar.group.attention',
+  running: 'sidebar.group.running',
+  active: 'sidebar.group.active',
+  settled: 'sidebar.group.settled',
+}
 
 function projectAction(className, title, icon, disabled, click) {
   const button = element('button', '', className + ' tool-icon')
@@ -82,7 +88,7 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
   }
 
   function heading(section, count) {
-    const button = element('button', headings[section], 'inbox-heading')
+    const button = element('button', t(headingKeys[section]), 'inbox-heading')
     button.dataset.group = section
     button.setAttribute('aria-expanded', String(!collapsed.has(section)))
     button.append(element('span', count), get('sidebar-chevron').content.cloneNode(true))
@@ -118,7 +124,7 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
     }
     for (const [section, entries] of Object.entries(groups)) {
       if (!entries.length) continue
-      if (!searching && headings[section]) fragment.append(heading(section, entries.length))
+      if (!searching && headingKeys[section]) fragment.append(heading(section, entries.length))
       const folded = !searching && collapsed.has(section)
       const paged = !searching && section === 'settled'
       for (const [index, entry] of entries.entries()) {
@@ -126,7 +132,7 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
         fragment.append(threadItem(entry, view, open, settle, owners.get(entry.item.id)))
       }
       if (paged && !folded && entries.slice(limit).some(entry => entry.item.id !== view.thread?.id)) {
-        const more = element('button', '显示更多', 'inbox-more')
+        const more = element('button', t('sidebar.showMoreButton'), 'inbox-more')
         more.addEventListener('click', () => {
           limit += Number(list.dataset.more)
           redraw()
@@ -135,7 +141,7 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
       }
     }
     if (!fragment.childElementCount && view.ready) {
-      fragment.append(element('p', !view.state.projects.length ? '尚未添加项目' : search.value ? '未找到会话' : '暂无会话'))
+      fragment.append(element('p', !view.state.projects.length ? t('sidebar.emptyNoProjects') : search.value ? t('sidebar.emptyNoMatch') : t('sidebar.emptyNoThreads')))
     }
     const scroll = list.scrollTop
     const previous = list.querySelector('[aria-current]')
@@ -173,9 +179,9 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
     const button = element('button', '', 'scope-option')
     button.setAttribute('aria-pressed', String(checked))
     if (project) {
-      button.title = project.path + (project.unavailable ? '（文件夹不可用）' : '') + '\n按住 Shift 多选'
+      button.title = project.path + (project.unavailable ? t('sidebar.folderUnavailableSuffix') : '') + '\n' + t('sidebar.shiftMultiSelect')
       button.append(projectMark(project), element('span', project.name, 'truncate'))
-    } else button.append(get('folder-icon').content.cloneNode(true), element('span', '全部项目', 'truncate'))
+    } else button.append(get('folder-icon').content.cloneNode(true), element('span', t('sidebar.allProjects'), 'truncate'))
     if (checked) button.append(get('sidebar-settle').content.cloneNode(true))
     button.addEventListener('click', event => chooseScope(project?.id, event.shiftKey))
     return button
@@ -194,18 +200,18 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
         (!!t.background || ['starting', 'running', 'waiting', 'cancelling'].includes(t.status)))
       const disabled = !view.ready || view.busy
       row.append(projectOption(project, scope.has(id)),
-        projectAction('project-new', '在「' + name + '」新建会话', 'new', disabled || !!project.unavailable, () => {
+        projectAction('project-new', t('sidebar.newThreadInProject', { name }), 'new', disabled || !!project.unavailable, () => {
           if (scope.size && !scope.has(id)) scope.clear()
           newSession(id)
         }))
       if (!project.scratch) row.append(
-        projectAction('project-remove', '移除项目「' + name + '」', 'remove', disabled || locked, () => {
+        projectAction('project-remove', t('sidebar.removeNamedProject', { name }), 'remove', disabled || locked, () => {
           close()
           workspace.action('removeProject', id)
         }))
       rows.append(row)
     }
-    if (!rows.childElementCount) rows.append(element('p', '未找到项目'))
+    if (!rows.childElementCount) rows.append(element('p', t('sidebar.projectNotFound')))
     options.replaceChildren(rows)
     get('addProject').disabled = !view.ready || view.busy
   }
@@ -221,7 +227,7 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
     get('choose').disabled = !ready || busy
     get('new').disabled = !ready
     // Streaming output changes messages constantly, but rarely changes a row.
-    const key = JSON.stringify([ready, busy, thread?.id, view.failed, view.drafts, state.deviceName, get('issuePage').hidden,
+    const key = JSON.stringify([currentLocale(), ready, busy, thread?.id, view.failed, view.drafts, state.deviceName, get('issuePage').hidden,
       state.supportsSettlement, state.issues, state.projects, state.threads.filter(t => !t.isDraft).map(t => [
         t.id, t.projectId, t.title, t.provider, t.lastProvider, t.usedProviders, t.status, t.unread, t.approvals?.length,
         !!t.background, t.backgroundWaiting, t.backgroundHolding, t.backgroundStopping,

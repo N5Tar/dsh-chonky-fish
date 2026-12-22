@@ -26,5 +26,5 @@ export const commands = new Map([
   ['manageFollowUp', ['threadId', 'turnId', 'inputId', 'action']],
   ['stopBackground', ['threadId', 'turnId']], ['cancel', ['threadId', 'turnId']], ['answer', ['threadId', 'turnId', 'approvalId', 'optionId']],
   ['answerQuestions', ['threadId', 'turnId', 'approvalId', 'answers']],
-  ['setNotice', ['level']],
+  ['setNotice', ['level']], ['setLocale', ['locale']],
 ])

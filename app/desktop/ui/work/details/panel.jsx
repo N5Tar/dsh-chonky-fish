@@ -1,6 +1,7 @@
 import { workspacePath } from '../workspace-path.js'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { currentLocale, t, useLocale } from '../../i18n.js'
 import { fileManagerLabel, shortcutLabel } from '../algorithms/shortcut.js'
 import { createRoot } from 'react-dom/client'
 import { Copy, Laptop, Folder, FolderGit2, ChevronDown, Check, Plus, GitBranch, GitPullRequest, FileDiff,
@@ -13,13 +14,18 @@ import { actions, Counts, DetailsDialog } from './dialogs.jsx'
 const get = id=>document.getElementById(id)
 const limits = __DETAILS__
 const scriptIcons = {play:Play,test:FlaskConical,build:Hammer,debug:Bug,configure:Wrench,lint:ListChecks}
-const options = {environment:'环境',openIn:'打开方式',terminal:'终端',scripts:'项目脚本',branch:'分支',gitActions:'Git 操作',
-  changes:'改动',servers:'服务器',agents:'子智能体',usage:'用量',context:'上下文'}
+const optionKeys = {
+  environment: 'details.option.environment', openIn: 'details.option.openIn', terminal: 'details.option.terminal',
+  scripts: 'details.option.scripts', branch: 'details.option.branch', gitActions: 'details.option.gitActions',
+  changes: 'details.option.changes', servers: 'details.option.servers', agents: 'details.option.agents',
+  usage: 'details.option.usage', context: 'details.option.context',
+}
 const defaults = ['usage']
 const empty = {servers:[],jobs:[]}
-const agentStatus = {failed:'未完成',cancelled:'已停止',unknown:'待核实'}
+const agentStatusKeys = {failed:'details.agents.failed',cancelled:'details.agents.cancelled',unknown:'details.agents.unknown'}
 const agentLabel = item=>{
-  const name = item.agentHistory ? item.summary || '子智能体' : item.title || item.summary || '子智能体'
+  const fallback = t('agent.defaultName')
+  const name = item.agentHistory ? item.summary || fallback : item.title || item.summary || fallback
   return name.replace(/^\/root\//,'') || name
 }
 const ports = window.webkit?.messageHandlers
@@ -58,29 +64,32 @@ function Row({icon:Icon,label,editor,onClick,title,disabled,extra,children,hint}
 }
 
 function Servers({items,open,execute}) {
+  useLocale()
   const [count,extend] = useState(4)
   return <section>
-    <h4>服务器</h4>
+    <h4>{t('details.servers')}</h4>
     {items.slice(0,count).map(s=><div className="dt-listener" key={s.port} onAuxClick={e=>{ if (e.button===1) open(s.url,e) }}>
-      <Row icon={Globe} label={s.host+':'+s.port} hint={s.source+' · '+s.name} title={s.url+' · '+shortcutLabel('⌘点击')+'在外部打开'}
-        onClick={e=>open(s.url,e)} extra={<button className="dt-stop" title="停止服务器" onClick={()=>
+      <Row icon={Globe} label={s.host+':'+s.port} hint={s.source+' · '+s.name}
+        title={t('details.openExternalHint', { url: s.url, key: shortcutLabel(t('details.cmdClick')) })}
+        onClick={e=>open(s.url,e)} extra={<button className="dt-stop" title={t('details.stopServer')} onClick={()=>
           execute({action:'stopServer',pid:s.pid,port:s.port})}><Square/></button>}/>
     </div>)}
     {items.length>4 && <button className="dt-more" onClick={()=>extend(count<items.length ? count+4 : 4)}>
-      {count<items.length?'显示更多':'收起'}</button>}
+      {count<items.length ? t('details.showMore') : t('details.collapse')}</button>}
   </section>
 }
 
 function Agents({items,open}) {
+  useLocale()
   const {running,finished} = groupAgents(items)
   const [expanded,setExpanded] = useState({running:true,finished:false})
   const toggle = key=>setExpanded(prev=>({...prev,[key]:!prev[key]}))
   const groups = [
-    running.length>0 && {key:'running',title:'运行中',items:running},
-    finished.length>0 && {key:'finished',title:'已结束',items:finished},
+    running.length>0 && {key:'running',title:t('details.agents.running'),items:running},
+    finished.length>0 && {key:'finished',title:t('details.agents.finished'),items:finished},
   ].filter(Boolean)
   return <section className="dt-agents">
-    <h4>子智能体</h4>
+    <h4>{t('details.option.agents')}</h4>
     {groups.map(group=>{
       const isOpen = expanded[group.key]
       return <div className="dt-agent-group" key={group.key} data-group={group.key}>
@@ -96,7 +105,7 @@ function Agents({items,open}) {
               onClick={e=>open(e.currentTarget,m)}>
               {m.status==='running'
                 ? <span className="dt-agent-dot" aria-hidden="true"/>
-                : agentStatus[m.status] && <small>{agentStatus[m.status]}</small>}
+                : agentStatusKeys[m.status] && <small>{t(agentStatusKeys[m.status])}</small>}
             </Row>
           })}
         </div>}
@@ -106,6 +115,7 @@ function Agents({items,open}) {
 }
 
 function Repositories({items,canPin,go,request,execute,busy,open,fail}) {
+  useLocale()
   const [expanded,select] = useState('')
   const [more,show] = useState(false)
   const [current,update] = useState(null)
@@ -118,27 +128,28 @@ function Repositories({items,canPin,go,request,execute,busy,open,fail}) {
   },[expanded,items])
   const git = current?.git
   return <section className="dt-repositories">
-    <h4>仓库</h4>
+    <h4>{t('details.repositories')}</h4>
     {visible.map(item=><React.Fragment key={item.name}>
       <Row icon={item.name===expanded?ChevronDown:ChevronRight} label={item.name} title={item.branch}
         onClick={()=>{update(null);select(item.name===expanded?'':item.name)}}
-        extra={canPin && <button title={item.pinned?'从此会话移除':'固定到此会话'}
+        extra={canPin && <button title={item.pinned?t('details.unpinRepo'):t('details.pinRepo')}
           onClick={()=>execute({action:'pin',repository:item.name,pinned:!item.pinned})}>{item.pinned?<PinOff/>:<Pin/>}</button>}>
-        <small>{item.dirty>0?item.dirty+' 项':item.branch}</small>
+        <small>{item.dirty>0?t('details.dirtyCount',{count:item.dirty}):item.branch}</small>
       </Row>
       {item.name===expanded && git && <div className="dt-repo-actions">
-        <Row icon={FileDiff} label={git.branch || 'HEAD'} title={'对比 '+git.compare}
+        <Row icon={FileDiff} label={git.branch || 'HEAD'} title={t('details.compareWith',{base:git.compare})}
           onClick={()=>go({type:'changes',git,repository:item.name,cwd:current.cwd})}><Counts item={git}/></Row>
         {gitOptions(git).map(op=><Row key={op} icon={actions[op][1]} label={actions[op][0]} disabled={busy}
           onClick={()=>go({type:'git',op,git,repository:item.name,cwd:current.cwd})}/>)}
         {git.pr && <Row icon={GitPullRequest} label={git.pr.title} onClick={e=>open(git.pr.url,e)}/>}
       </div>}
     </React.Fragment>)}
-    {(items.length>visible.length || more) && <button className="dt-more" onClick={()=>show(!more)}>{more?'收起':'其他仓库'}</button>}
+    {(items.length>visible.length || more) && <button className="dt-more" onClick={()=>show(!more)}>{more?t('details.collapse'):t('details.otherRepositories')}</button>}
   </section>
 }
 
 function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOnly}) {
+  useLocale()
   const {thread,project,state} = view
   const [settings,changeSettings] = useState(prefs.settings)
   const [layout,resize] = useState({inline:false})
@@ -155,7 +166,7 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
   const closed = settings[thread.id]
   const visible = layout.inline ? !closed : popup
   const hidden = settings.hidden || defaults
-  const available = terminalOnly ? {terminal:options.terminal} : options
+  const available = terminalOnly ? {terminal:t(optionKeys.terminal)} : Object.fromEntries(Object.entries(optionKeys).map(([k,key])=>[k,t(key)]))
   const has = key=>Object.hasOwn(available,key) && !hidden.includes(key)
   const {editors} = prefs
   const preferred = editors.find(e=>e.id===settings.preferred) || editors[0]
@@ -178,7 +189,7 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
   },[active])
   const request = input=>{
     const current = workspace.view().thread
-    if (!live.current || current?.id!==thread.id || current?.workspaceId!==thread.workspaceId) return Promise.reject(new Error('会话已切换。'))
+    if (!live.current || current?.id!==thread.id || current?.workspaceId!==thread.workspaceId) return Promise.reject(new Error(t('details.threadSwitched')))
     return workspace.details(input)
   }
   function save(key,value) {
@@ -334,37 +345,37 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
   const showGit = git && (git.repo || !nested) && ((git.repo && has('branch')) || changes || has('gitActions'))
   const pending = (text)=> <small>{text}</small>
   return <>
-    {visible && <aside aria-label="会话详情" ref={root} onContextMenu={menuFor('custom')}
+    {visible && <aside aria-label={t('details.panel')} ref={root} onContextMenu={menuFor('custom')}
       className={'dt-card '+(layout.inline?'inline':'popover')}>
       {(has('environment') || showEditor || showTerminal || has('scripts')) && <section>
         {has('environment') && <div className="dt-environment" onContextMenu={menuFor('directory')}>
-          <Row icon={Laptop} label={state.deviceName || '本机'} title={cwd}
+          <Row icon={Laptop} label={state.deviceName || t('details.localDevice')} title={cwd}
             disabled={get('workspacePicker').disabled || get('branchToolbar').hidden}
             onClick={e=>branches.openWorkspace(e.currentTarget)}
             extra={<button title={(prefs.folderLabel || fileManagerLabel())+' '+cwd} onClick={()=>openDirectory(prefs.folderId || 'com.apple.finder')}>
               {thread.worktreePath && !project.scratch?<FolderGit2/>:<Folder/>}</button>}/>
         </div>}
         {showEditor && <div className="dt-open"><Row editor={preferred}
-          label={preferred===terminal?'在终端中打开':'在 '+preferred.label+' 中打开'}
-          title={preferred===terminal?cwd:'打开工作目录（'+shortcutLabel('⌘O')+'）'}
-          onClick={()=>editor(preferred)} extra={extra('editors','选择编辑器')}/></div>}
-        {showTerminal && <Row icon={Terminal} label="在终端中打开" title={cwd}
-          hint={terminalOnly?'项目主目录':null} onClick={()=>openDirectory(terminal.id)}/>}
+          label={preferred===terminal?t('details.openInTerminal'):t('details.openInEditor',{editor:preferred.label})}
+          title={preferred===terminal?cwd:t('details.openWorkdir',{key:shortcutLabel('⌘O')})}
+          onClick={()=>editor(preferred)} extra={extra('editors',t('details.chooseEditor'))}/></div>}
+        {showTerminal && <Row icon={Terminal} label={t('details.openInTerminal')} title={cwd}
+          hint={terminalOnly?t('details.projectRoot'):null} onClick={()=>openDirectory(terminal.id)}/>}
         {has('scripts') && (mainScript ?
           <Row icon={scriptIcons[mainScript.icon]} label={mainScript.name} title={mainScript.command} disabled={busy}
-            onClick={()=>run(mainScript)} extra={extra('scripts','管理项目脚本')}/> :
-          <Row icon={Plus} label="添加项目脚本" onClick={()=>go({type:'script'})}
-            extra={<button className="dt-import" title="从 t3.json 导入" onClick={()=>execute({action:'imports'})}><FileDown/></button>}/>)}
+            onClick={()=>run(mainScript)} extra={extra('scripts',t('details.manageScripts'))}/> :
+          <Row icon={Plus} label={t('details.addScript')} onClick={()=>go({type:'script'})}
+            extra={<button className="dt-import" title={t('details.importT3')} onClick={()=>execute({action:'imports'})}><FileDown/></button>}/>)}
       </section>}
       {showGit && <section>
         {git.repo && has('branch') && <Row icon={GitBranch} label={base ? get('branchLabel').textContent : git.branch || 'HEAD'}
-          title={canBranch?'切换分支（'+shortcutLabel('⌘⇧G')+'）':'当前分支'} disabled={!canBranch}
+          title={canBranch?t('details.switchBranchTitle',{key:shortcutLabel('⌘⇧G')}):t('details.currentBranch')} disabled={!canBranch}
           onClick={e=>branches.openBranch(e.currentTarget)}>{(git.ahead>0 || git.behind>0) &&
             pending([git.ahead?'↑'+git.ahead:'',git.behind?'↓'+git.behind:''].join(' '))}<ChevronDown/></Row>}
         {has('gitActions') && <Row label={quick[0]} icon={quick[1]} disabled={busy || base || !choices.includes(git.quick)}
-          onClick={()=>gitAction(git.quick)} extra={!base && extra('git','更多 Git 操作')}/>}
-        {changes && <Row icon={FileDiff} label={<>改动 <small>{git.compare==='HEAD'?'工作区':'对比 '+git.compare}</small></>}
-          title={git.count+' 个文件 · 对比 '+git.compare+(git.partial?'（部分统计）':'')}
+          onClick={()=>gitAction(git.quick)} extra={!base && extra('git',t('details.moreGit'))}/>}
+        {changes && <Row icon={FileDiff} label={<>{t('details.changes')} <small>{git.compare==='HEAD'?t('details.workingTree'):t('details.compareWith',{base:git.compare})}</small></>}
+          title={t('details.changesTooltip',{count:git.count,base:git.compare})+(git.partial?t('details.changesPartial'):'')}
           onClick={()=>go({type:'changes',git})}><Counts item={git}/></Row>}
         {git.pr && has('branch') && <Row icon={GitPullRequest} label={'#'+git.pr.number+' '+git.pr.title}
           onClick={e=>open(git.pr.url,e)}><ExternalLink/></Row>}
@@ -373,7 +384,7 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
         {...{go,request,execute,busy,open,fail}}/>}
       {has('scripts') && jobs.some(j=>!j.finished) && <section>
         {jobs.filter(j=>!j.finished).map(job=><Row key={job.id} icon={Terminal} label={job.name}
-          onClick={()=>go({type:'terminal',...job})} extra={<button title="停止脚本"
+          onClick={()=>go({type:'terminal',...job})} extra={<button title={t('details.stopScript')}
             onClick={()=>execute({action:'stopJob',id:job.id})}><Square/></button>}/>)}
       </section>}
       {has('servers') && runtime.servers.length>0 && <Servers items={runtime.servers} open={open} execute={execute}/>}
@@ -381,25 +392,25 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
         open={(trigger,m)=>{timeline.openAgent(trigger,m);show(false)}}/>}
       {(usage || meter) && <section className="dt-stats">
         {has('context') && meter && <div className="dt-context" title={meter.title} data-tone={meter.tone}>
-          <ChartPie size={16}/>上下文
+          <ChartPie size={16}/>{t('details.context')}
           {meter.percent != null ? <><span><i style={{width:meter.percent+'%'}}/></span>{meter.percent}%</> : meter.label}
         </div>}
-        {has('usage') && usage?.total!=null && <Row icon={Gauge} label="用量" disabled>{pending(usage.total.toLocaleString()+' tokens')}</Row>}
-        {has('usage') && usage?.primary!=null && <Row icon={Gauge} label="已用配额" disabled>{pending([usage.primary,usage.secondary].filter(n=>n!=null).map(n=>n+'%').join(' · '))}</Row>}
+        {has('usage') && usage?.total!=null && <Row icon={Gauge} label={t('details.usage')} disabled>{pending(usage.total.toLocaleString()+' tokens')}</Row>}
+        {has('usage') && usage?.primary!=null && <Row icon={Gauge} label={t('details.quotaUsed')} disabled>{pending([usage.primary,usage.secondary].filter(n=>n!=null).map(n=>n+'%').join(' · '))}</Row>}
       </section>}
-      {!terminalOnly && !info?.cwd && !error && <p className="dt-muted">正在读取项目…</p>}
-      {info?.gitError && <button className="dt-error" title="重新读取 Git 状态" onClick={()=>refresh(x=>x+1)}><RefreshCw/>{info.gitError}</button>}
+      {!terminalOnly && !info?.cwd && !error && <p className="dt-muted">{t('details.loadingProject')}</p>}
+      {info?.gitError && <button className="dt-error" title={t('details.reloadGit')} onClick={()=>refresh(x=>x+1)}><RefreshCw/>{info.gitError}</button>}
       {error && !modal && <button className="dt-error" onClick={()=>{fail('');refresh(x=>x+1)}}><RefreshCw/>{error}</button>}
-      {Object.keys(available).every(k=>!has(k)) && <button className="dt-more" onClick={menuFor('custom')}>自定义显示项</button>}
+      {Object.keys(available).every(k=>!has(k)) && <button className="dt-more" onClick={menuFor('custom')}>{t('details.customize')}</button>}
     </aside>}
     {menu && <Menu menu={menu} dismiss={()=>pop(null)}>
       {menu.type==='directory' && <button onClick={()=>navigator.clipboard.writeText(cwd).catch(e=>fail(e.message))}>
-        <Copy/>复制完整路径</button>}
+        <Copy/>{t('details.copyPath')}</button>}
       {menu.type==='custom' && <>
         {Object.entries(available).map(([k,label])=><button role="menuitemcheckbox" aria-checked={has(k)} key={k}
           onClick={()=>save('hidden',has(k)?[...hidden,k]:hidden.filter(x=>x!==k))}>
           {has(k)?<Check/>:<span className="dt-gap"/>}{label}</button>)}
-        <hr/><button onClick={()=>{save('hidden',defaults);pop(null)}}>恢复默认显示项</button>
+        <hr/><button onClick={()=>{save('hidden',defaults);pop(null)}}>{t('details.restoreDefaults')}</button>
       </>}
       {menu.type==='editors' && editors.map(app=><button key={app.id} onClick={()=>editor(app)}>
         {asset(app)}{cut(app.label)}{app.id===preferred?.id && <Check/>}</button>)}
@@ -408,19 +419,19 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
           const [label,Icon] = actions[op]
           return <button key={op} disabled={busy} onClick={()=>gitAction(op)}><Icon/>{label}</button>
         })}
-        <hr/><button onClick={()=>{workspace.loadRefs(true);refresh(x=>x+1)}}><RefreshCw/>刷新 Git 状态</button>
+        <hr/><button onClick={()=>{workspace.loadRefs(true);refresh(x=>x+1)}}><RefreshCw/>{t('details.refreshGit')}</button>
       </>}
       {menu.type==='scripts' && <>
         {scripts.map(s=><div className="dt-line" key={s.id}>
           <button title={s.command} onClick={()=>run(s)}><Play/>{cut(s.name)}<small>{s.shortcut}</small></button>
-          <button title="编辑脚本" onClick={()=>go({type:'script',script:s})}><Pencil/></button>
-          <button title="删除脚本" onClick={()=>go({type:'delete',script:s})}><Trash2/></button>
+          <button title={t('details.editScript')} onClick={()=>go({type:'script',script:s})}><Pencil/></button>
+          <button title={t('details.deleteScript')} onClick={()=>go({type:'delete',script:s})}><Trash2/></button>
         </div>)}
-        <hr/><button onClick={()=>go({type:'script'})}><Plus/>添加项目脚本</button>
-        <button onClick={()=>execute({action:'imports'})}><FileDown/>从 t3.json 导入</button>
+        <hr/><button onClick={()=>go({type:'script'})}><Plus/>{t('details.addScript')}</button>
+        <button onClick={()=>execute({action:'imports'})}><FileDown/>{t('details.importT3')}</button>
         {jobs.length>0 && <hr/>}
         {jobs.slice().reverse().map(j=><button key={j.id} onClick={()=>go({type:'terminal',...j})}><Terminal/>{cut(j.name)}
-          <small>{j.finished?'退出码 '+j.code:'运行中'}</small></button>)}
+          <small>{j.finished?t('details.exitCode',{code:j.code}):t('details.running')}</small></button>)}
       </>}
     </Menu>}
     {modal && <DetailsDialog {...{modal,execute,busy,dismiss,error,runtime}}
@@ -449,7 +460,7 @@ export function createThreadDetails(workspace,branches,timeline) {
     // A removed checkout can retain its old path. Only Terminal falls back
     // to the project root. Never redirect Git actions or scripts there.
     const terminalOnly = !!(t.worktreeUnavailable || t.worktreeCleaned)
-    const next = JSON.stringify([view.project.id,view.project.path,t.id,t.workspaceId,terminalOnly,t.contextUsage,t.envMode,t.worktreePath,t.status,t.turnId,t.isDraft,
+    const next = JSON.stringify([currentLocale(),view.project.id,view.project.path,t.id,t.workspaceId,terminalOnly,t.contextUsage,t.envMode,t.worktreePath,t.status,t.turnId,t.isDraft,
       view.persisted,view.state.deviceName,view.git?.currentBranch,get('branchLabel').textContent,
       get('branchToolbar').hidden,get('branchPicker').disabled,get('workspacePicker').disabled,
       t.messages?.filter(m=>m.role==='agent').map(m=>[m.id,m.title,m.summary,m.status,m.agentRevision])])

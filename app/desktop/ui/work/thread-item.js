@@ -1,3 +1,4 @@
+import { t } from '../i18n.js'
 import { element, get, providerLabel, statusLabel } from './timeline.js'
 import { projectIdentity, sidebarTime } from './algorithms/sidebar.js'
 
@@ -36,16 +37,16 @@ function timestamp({ item, section, time }, failed) {
   const running = section === 'running'
   const waiting = item.status === 'waiting'
   let label = ''
-  if (failed) label = '未保存'
-  else if (item.preparingWorktree) label = '准备工作树'
-  else if (item.backgroundStopping) label = '停止中'
-  else if (item.backgroundWaiting && (!item.startedAt || item.backgroundHolding && item.status === 'running')) label = '等待中'
-  else if (running) label = item.status === 'cancelling' ? '停止中' : '运行中'
-  else if (waiting) label = item.approvals?.length > 1 ? item.approvals.length + ' 项待确认' : '待确认'
+  if (failed) label = t('composer.unsaved')
+  else if (item.preparingWorktree) label = t('sidebar.preparingWorktree')
+  else if (item.backgroundStopping) label = t('status.stopping')
+  else if (item.backgroundWaiting && (!item.startedAt || item.backgroundHolding && item.status === 'running')) label = t('status.waitingBg')
+  else if (running) label = item.status === 'cancelling' ? t('status.stopping') : t('sidebar.group.running')
+  else if (waiting) label = item.approvals?.length > 1 ? t('sidebar.waitingApprovalsCount', { count: item.approvals.length }) : t('status.waiting')
   else if ((section === 'attention' || section === 'active') && item.status === 'completed' && item.unread) {
     stamp.append(clone('sidebar-completed'))
-    stamp.title = '已完成，未读'
-    label = '完成'
+    stamp.title = t('sidebar.completedUnread')
+    label = t('sidebar.completedBadge')
   } else if ((section === 'attention' || section === 'active') && ['failed', 'unknown', 'cancelled'].includes(item.status)) label = statusLabel[item.status]
   if (label) {
     stamp.append(element('span', label))
@@ -72,20 +73,20 @@ export function threadItem(entry, view, open, settle, issue) {
   button.dataset.threadId = item.id
   if (!draft) {
     button.setAttribute('aria-keyshortcuts', 'F2 Shift+F10')
-    button.setAttribute('aria-description', '双击或按 F2 重命名')
+    button.setAttribute('aria-description', t('sidebar.renameHint'))
   }
   row.dataset.section = section
   if (pending) row.classList.add('has-draft')
   if (selected) button.setAttribute('aria-current', 'page')
-  const title = item.title || '新会话'
-  const device = view.state.deviceName || '本机'
+  const title = item.title || t('header.newSession')
+  const device = view.state.deviceName || t('details.localDevice')
   button.title = [title, project.path, item.branch, item.worktreePath, view.state.providers?.[item.provider]?.name || providerLabel[item.provider] || item.provider, statusLabel[item.status]].filter(Boolean).join(' · ')
   const top = element('span', '', 'thread-meta')
   if (pending) {
     const pen = get('new').querySelector('svg').cloneNode(true)
     pen.classList.add('draft-mark')
     pen.setAttribute('aria-hidden', 'false')
-    pen.setAttribute('aria-label', '含草稿')
+    pen.setAttribute('aria-label', t('sidebar.hasDraft'))
     top.append(pen)
   }
   const name = element('span', title, 'thread-title truncate')
@@ -103,9 +104,9 @@ export function threadItem(entry, view, open, settle, issue) {
     bottom.append(clone('sidebar-laptop'), element('span', device, 'truncate'))
     if (item.worktreePath && !project.scratch) {
       const tree = element('span', '', 'worktree-indicator')
-      tree.title = [item.worktreeCleaned && '已清理', item.branch, item.worktreePath].filter(Boolean).join(' · ')
+      tree.title = [item.worktreeCleaned && t('sidebar.worktreeCleaned'), item.branch, item.worktreePath].filter(Boolean).join(' · ')
       tree.classList.toggle('cleaned', !!item.worktreeCleaned)
-      tree.setAttribute('aria-label', '工作树 ' + tree.title)
+      tree.setAttribute('aria-label', t('sidebar.worktreeLabel', { detail: tree.title }))
       tree.append(clone('worktree-icon'))
       bottom.append(tree)
     }
@@ -116,8 +117,8 @@ export function threadItem(entry, view, open, settle, issue) {
   row.append(button)
   if (view.state.supportsSettlement && !item.background && !draft && ['completed','failed','cancelled','unknown'].includes(item.status)) {
     const action = element('button', '', 'settle-thread tool-icon')
-    action.title = settled ? '恢复会话' : '收尾'
-    action.setAttribute('aria-label', action.title + '「' + title + '」')
+    action.title = settled ? t('sidebar.restore') : t('sidebar.settleShort')
+    action.setAttribute('aria-label', t('sidebar.settleNamed', { action: action.title, title }))
     action.append(clone(settled ? 'sidebar-restore' : 'sidebar-settle'))
     action.disabled = !view.ready || view.busy
     action.addEventListener('click', () => settle(item.id, !settled))

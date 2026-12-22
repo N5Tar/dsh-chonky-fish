@@ -1,4 +1,5 @@
 import { decodeDraft, encodeDraft } from '../../work/algorithms/composer.js'
+import { currentLocale, t } from '../i18n.js'
 import { responseReference, responseLabel, moveCitations, replaceDraftText } from './algorithms/response.js'
 import { createDictation } from './dictation.js'
 import { attachmentStrip, createIntake } from './composer-files.js'
@@ -24,7 +25,7 @@ export function createComposer(workspace, { refresh, fit, submit: sendDraft, new
     const draft = encodeDraft(text, next, reply, refs, reference)
     if (draft.length > limit) {
       // The open comment editor owns its validation message, including dismissal.
-      if (get('citationComment').hidden) notice('草稿过长，请精简文字或减少附件。', true)
+      if (get('citationComment').hidden) notice(t('composer.draftTooLong'), true)
       return false
     }
     if (editor.value !== text) {
@@ -39,7 +40,7 @@ export function createComposer(workspace, { refresh, fit, submit: sendDraft, new
   function setReply(reference) {
     const view = workspace.view()
     if (!view.ready || view.sending || view.thread?.approvals?.length && reference) {
-      return notice('请等到连接恢复或当前确认结束后再回复。', true)
+      return notice(t('composer.replyBlocked'), true)
     }
     notice('')
     if (change(editor.value, files, reference)) rich.focus()
@@ -48,7 +49,7 @@ export function createComposer(workspace, { refresh, fit, submit: sendDraft, new
   get('replySource').onclick = () => replyTo && reveal(replyTo)
   function citeIssue(item, start, end) {
     const current = workspace.view().state.issues?.find(row => row.id === item.id)
-    if (!current) return notice('议题已不可用，请重新选择。', true)
+    if (!current) return notice(t('composer.issueUnavailable'), true)
     const text = editor.value.slice(0, start) + editor.value.slice(end)
     const refs = moveCitations(citations, start, end, 0)
     if (change(text, files, replyTo, refs, { id: current.id, title: current.title })) rich.focus(start)
@@ -59,7 +60,7 @@ export function createComposer(workspace, { refresh, fit, submit: sendDraft, new
   function add(incoming, start, end) {
     const merged = new Map(files.map(file => [file.path, file]))
     for (const file of incoming) merged.set(file.path, file)
-    if (merged.size > __WORK_COMPOSER__.maxFiles) return notice('每条消息最多添加 ' + __WORK_COMPOSER__.maxFiles + ' 个附件。', true)
+    if (merged.size > __WORK_COMPOSER__.maxFiles) return notice(t('composer.maxFiles', { max: __WORK_COMPOSER__.maxFiles }), true)
     const replacement = start == null ? '' : incoming[0].mention + ' '
     const text = start == null ? editor.value : editor.value.slice(0, start) + replacement + editor.value.slice(end)
     const refs = start == null ? citations : moveCitations(citations, start, end, replacement.length)
@@ -120,7 +121,7 @@ export function createComposer(workspace, { refresh, fit, submit: sendDraft, new
       if (speech.phase) speech.cancel()
     }
     const decoded = decodeDraft(view.draft)
-    const fingerprint = JSON.stringify([decoded.files, decoded.replyTo, decoded.citations, decoded.issue])
+    const fingerprint = JSON.stringify([currentLocale(), decoded.files, decoded.replyTo, decoded.citations, decoded.issue])
     if (key !== fingerprint) {
       key = fingerprint
       files = decoded.files
@@ -129,7 +130,9 @@ export function createComposer(workspace, { refresh, fit, submit: sendDraft, new
       issue = decoded.issue
       editor.maxLength = limit - encodeDraft('', files, replyTo, citations, issue).length
       banner.hidden = !replyTo
-      banner.querySelector('strong').textContent = replyTo?.agents.length ? '正在回复 ' + replyTo.agents.join('、') : '正在回复'
+      banner.querySelector('strong').textContent = replyTo?.agents.length
+        ? t('composer.replyingToAgents', { agents: replyTo.agents.join(t('composer.listSeparator')) })
+        : t('composer.replyingTo')
       get('replySource').textContent = replyTo ? responseLabel(replyTo) : ''
       get('replySource').dataset.linkTooltip = replyTo?.text || ''
       attachmentStrip(strip, files, remove)
@@ -137,18 +140,20 @@ export function createComposer(workspace, { refresh, fit, submit: sendDraft, new
     reference.render(decoded, view, switched)
     rich.sync(decoded, switched)
     if ((attachments || view.state.issues) && !view.editing && !view.running) {
-      editor.placeholder = '想问什么都可以。' + (view.state.issues ? '# 引用议题，' : '') +
-        (attachments ? '@ 引用文件，$ 使用技能，' : '') + '/ 输入命令'
+      editor.placeholder = t('composer.placeholder.rich', {
+        issues: view.state.issues ? t('composer.placeholder.issuesHint') : '',
+        attachments: attachments ? t('composer.placeholder.attachmentsHint') : '',
+      })
     }
     const unavailable = !view.thread || !view.ready || view.sending || intake.busy
     pick.disabled = Boolean(unavailable || speech.phase)
     button.disabled = Boolean(unavailable || (speech.phase && speech.phase !== 'recording'))
-    if (files.length && !attachments) notice('附件插件已关闭。请移除附件或重新启用插件。', true)
+    if (files.length && !attachments) notice(t('composer.attachmentsDisabled'), true)
     if (blocked()) send.disabled = true
     else if (speech.phase === 'recording') {
       send.hidden = false
       send.disabled = view.busy
-      send.title = '转写后发送（Enter）'
+      send.title = t('composer.dictateSend')
     } else if (speech.phase) send.disabled = true
   }
   return {
@@ -158,7 +163,7 @@ export function createComposer(workspace, { refresh, fit, submit: sendDraft, new
       const { thread, ready, sending } = workspace.view()
       if (!thread || !ready || sending || thread.approvals?.length || speech.phase || intake.busy ||
           !thread.messages.some(row => row.id === citation.messageId && row.role === 'assistant')) {
-        notice('当前无法插入引用，请稍后再试。', true)
+        notice(t('composer.citeBlocked'), true)
         return false
       }
       return rich.insert({ ...citation, threadId: thread.id }, anchor)

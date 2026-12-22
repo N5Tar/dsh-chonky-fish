@@ -511,6 +511,76 @@ await test('ChonkyFishUI.enhanceSelect 渐进增强下拉框：渲染菜单、�
   }
 })
 
+await test('/desktop/locale 支持查询、校验、切换英文并驱动主页/设置页/插件页中英切换', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'chonkyfish-locale-pages-'))
+  const changes = []
+  const server = await startPageServer({
+    homeRoot: home,
+    dshRunning: false,
+    onLocaleChange: state => changes.push(state),
+    sendTurn: async () => ({ text: '好' }),
+  })
+  try {
+    const base = `http://127.0.0.1:${server.port}`
+    const initial = await (await fetch(`${base}${DESKTOP.routes.locale}`)).json()
+    assert.equal(initial.ok, true)
+    assert.equal(initial.locale, 'system')
+
+    const bad = await fetch(`${base}${DESKTOP.routes.locale}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ locale: 'fr' }),
+    })
+    assert.equal(bad.status, 400)
+
+    const crossOrigin = await fetch(`${base}${DESKTOP.routes.locale}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin: 'https://evil.example' },
+      body: JSON.stringify({ locale: 'en' }),
+    })
+    assert.equal(crossOrigin.status, 403)
+
+    const updated = await (await fetch(`${base}${DESKTOP.routes.locale}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ locale: 'en' }),
+    })).json()
+    assert.equal(updated.ok, true)
+    assert.equal(updated.locale, 'en')
+    assert.equal(updated.resolvedLocale, 'en')
+    assert.deepEqual(changes.at(-1), { locale: 'en', resolvedLocale: 'en' })
+
+    const homeHtml = await (await fetch(`${base}${DESKTOP.routes.page}`)).text()
+    assert.equal(homeHtml.includes('<html lang="en">'), true, 'home html lang')
+    assert.equal(homeHtml.includes('<title>ChonkyFish</title>'), true, 'home title')
+    assert.equal(homeHtml.includes('Overview'), true, 'home sidebar overview')
+
+    const settingsHtml = await (await fetch(`${base}${DESKTOP.routes.settingsPage}`)).text()
+    assert.equal(settingsHtml.includes('<html lang="en">'), true, 'settings html lang')
+    assert.equal(settingsHtml.includes('id="desktop-locale-select"'), true, 'settings locale selector')
+    assert.equal(settingsHtml.includes('Interface language'), true, 'settings language heading')
+    assert.equal(settingsHtml.includes('Keep running when locked'), true, 'settings keep awake')
+
+    const pluginsHtml = await (await fetch(`${base}${DESKTOP.routes.plugins}`)).text()
+    assert.equal(pluginsHtml.includes('<html lang="en">'), true, 'plugins html lang')
+    assert.equal(pluginsHtml.includes('<title>Plugins · ChonkyFish</title>'), true, 'plugins title')
+    assert.equal(pluginsHtml.includes('All statuses'), true, 'plugins filter')
+
+    const restored = await (await fetch(`${base}${DESKTOP.routes.locale}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ locale: 'zh-CN' }),
+    })).json()
+    assert.equal(restored.resolvedLocale, 'zh-CN')
+    const homeZh = await (await fetch(`${base}${DESKTOP.routes.page}`)).text()
+    assert.equal(homeZh.includes('<html lang="zh-CN">'), true, 'home restored zh-CN')
+    assert.equal(homeZh.includes('概览主页'), true, 'home sidebar restored zh-CN')
+  } finally {
+    await server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 for (const item of results) {
   if (!item.ok) {
     console.error('FAIL', item.name)

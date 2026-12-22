@@ -2,7 +2,10 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
+import { join } from 'node:path'
 import { DESKTOP } from '../../../core/contracts/spec.js'
+import { isLocalePreference } from '../../shared/i18n/index.js'
+import { readResolvedLocale, writeLocalePreference } from '../../shared/i18n/storage.js'
 import { bindProject, validateProject } from './project.js'
 import { decodeDraft } from './algorithms/composer.js'
 import { plainDraftText } from './algorithms/citations.js'
@@ -59,6 +62,7 @@ function validField(key, value) {
   if (typeof value !== 'string') return false
   if (key === 'title') return value.isWellFormed() && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(value)
   if (key === 'mode') return value === 'queue' || value === 'steer'
+  if (key === 'locale') return isLocalePreference(value)
   if (key === 'envMode') return value === 'local' || value === 'worktree'
   if (key === 'branch') return value.length <= limits.maxPathChars && value.isWellFormed() &&
     !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(value)
@@ -99,6 +103,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
   const { db, transaction } = database
   installHistoryViews(db)
   const policy = { protectedRoots: [...protectedRoots, directory] }
+  const localeFile = join(directory, DESKTOP.files.locale)
   const scratch = scratchFolders(directory, policy)
   let publish, timer, closing = false, broken = false
   function available(project) {
@@ -244,7 +249,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         title: row.title || titleOf(row.draft) || '新会话' }
     })
     sidebar = nextSidebar
-    const state = { ...meta, projects, threads, deviceName: deviceName(), providers: health,
+    const state = { ...meta, ...readResolvedLocale(localeFile), projects, threads, deviceName: deviceName(), providers: health,
       supportsWorktrees: !detailsEnabled || !!detailsEnabled(), supportsSettlement: true, noticeEnabled: runner.notices() }
     if (panel) state.details = true
     const issueIndex = issues.index()
@@ -437,6 +442,9 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       case 'setNotice':
         if (!runner.notices() || !['off', 'attention', 'all'].includes(request.level)) reject('当前无法启用工作提醒。')
         db.prepare('UPDATE settings SET noticeLevel=?').run(request.level)
+        return {}
+      case 'setLocale':
+        writeLocalePreference(localeFile, request.locale)
         return {}
       default: reject('未识别的工作请求。')
     }

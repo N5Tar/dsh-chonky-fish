@@ -1,4 +1,6 @@
 import '../components.js'
+import { currentLocale, onLocaleChange, syncLocale, t } from '../i18n.js'
+import { shortcutLabel } from './algorithms/shortcut.js'
 import { createBackgroundView } from './background.js'
 import { pruneQuestions, questionCard } from './questions.js'
 import { createThreadDetails } from './details/panel.jsx'
@@ -81,6 +83,22 @@ for (const host of [get('reminder'), document.querySelector('.project-picker')])
   host.querySelector('.cf-dropdown-trigger').replaceChildren(...host.querySelectorAll(':scope > span, :scope > svg'))
 }
 
+function syncShortcutLabels() {
+  const newTip = t('sidebar.newThreadTooltip', {
+    newKey: shortcutLabel('⌘N'),
+    currentKey: shortcutLabel('⇧⌘N'),
+    scratchKey: shortcutLabel('⌥⌘N'),
+  })
+  get('new').title = newTip
+  get('quickNew').title = newTip
+  get('sidebarBranch').title = t('sidebar.switchBranchTooltip', { key: shortcutLabel('⌘⇧G') })
+  get('toggleDetails').title = t('header.detailsTitle', { key: shortcutLabel('⌘⇧B') })
+  get('draftScratch').title = t('draft.startWithoutProjectTitle', { key: shortcutLabel('⌥⌘N') })
+  const hint = get('followUpHint')
+  if (hint) hint.textContent = t('settings.chat.enterHint', { mod: shortcutLabel('⌘Enter').replace('Enter', '') })
+}
+onLocaleChange(syncShortcutLabels)
+
 // 定位只交给原生面板，无需工作进程回执。空白草稿落盘后才有可恢复的会话 ID。
 function rememberSelection({ ready, project, thread, persisted }) {
   if (!ready || !bridge) return
@@ -152,9 +170,9 @@ function renderDraft(view) {
   const select = get('draftProject')
   get('projectName').textContent = project.name
   get('draftHeading').classList.toggle('scratch-draft', !!project.scratch)
-  select.parentElement.title = project.scratch ? '首条消息发送时创建独立目录' : project.path
+  select.parentElement.title = project.scratch ? t('draft.scratchTooltip') : project.path
   select.disabled = !ready || busy
-  const signature = JSON.stringify([!!project.scratch, state.projects])
+  const signature = JSON.stringify([currentLocale(), !!project.scratch, state.projects])
   if (select.dataset.projects !== signature) {
     select.dataset.projects = signature
     const names = new Set(), repeated = new Set()
@@ -168,7 +186,7 @@ function renderDraft(view) {
       option.title = item.path
       return option
     })
-    select.replaceChildren(...choices, new Option('添加项目…', 'add'))
+    select.replaceChildren(...choices, new Option(t('draft.addProjectOption'), 'add'))
   }
   select.value = project.id
 }
@@ -180,7 +198,7 @@ function renderHealth({ state, ready, busy, thread, project, running }) {
   const available = health?.available === true
   for (const [id, label] of Object.entries(providerLabel)) {
     const info = state.providers?.[id]
-    const detail = !ready ? '未连接' : info?.checking ? '验证中…' : info?.available ? info.model || '已安装' : '不可用'
+    const detail = !ready ? t('health.disconnected') : info?.checking ? t('health.checking') : info?.available ? info.model || t('health.installed') : t('health.unavailable')
     const row = get(id + 'Health')
     const title = info?.reason || detail
     if (row.title !== title || row.textContent !== label + detail) {
@@ -193,32 +211,31 @@ function renderHealth({ state, ready, busy, thread, project, running }) {
   get('directory').title = workspacePath(project, thread) || ''
   const handoff = !running && thread?.lastProvider && thread.lastProvider !== provider
   const hints = []
-  if (!running && thread?.worktreeCleaned) hints.push('工作树已清理，下次发送时将从原分支恢复。')
-  if (handoff) hints.push('切换到 ' + displayName + ' 后，下次发送将附上它未收到的近期对话。')
+  if (!running && thread?.worktreeCleaned) hints.push(t('health.worktreeCleaned'))
+  if (handoff) hints.push(t('health.handoff', { provider: displayName }))
   get('handoff').hidden = !hints.length
   get('handoff').textContent = hints.join(' ')
   const ownPermissions = provider.split('.')[0] === 'dsh'
   get('permission').textContent = (available || health?.checking) && ready
-    ? ownPermissions ? '本机 CLI · DSH 授权设置' : '本机 CLI · 默认全权限'
-    : '仅保存本机草稿'
-  get('permission').title = ownPermissions ? '使用本机 DeepSeek Harness 的 ACP 配置和工具授权。'
-    : '使用本机 CLI 登录状态。默认可执行命令、联网和读写项目外的文件，无需逐次确认。'
+    ? ownPermissions ? t('health.permDsh') : t('health.permFull')
+    : t('health.permDraftOnly')
+  get('permission').title = ownPermissions ? t('health.permDshTitle') : t('health.permFullTitle')
   let reason = ''
-  if (project?.scratch && (project.unavailable || thread?.worktreeUnavailable)) reason = '无项目会话目录不可用。请恢复原目录后重试。'
-  else if (project?.unavailable) reason = '项目文件夹已变化。请重新选择文件夹以恢复会话。'
-  else if (thread?.worktreeUnavailable) reason = '工作树不可用。请恢复原工作树，或选择其他已检出的分支。'
-  else if (health?.checking) reason = '正在验证本机 ' + displayName + '，可以先写草稿。'
-  else if (!available) reason = health?.reason || '请在「插件」中启用 ' + displayName + ' 执行器。'
+  if (project?.scratch && (project.unavailable || thread?.worktreeUnavailable)) reason = t('health.scratchUnavailable')
+  else if (project?.unavailable) reason = t('health.projectUnavailable')
+  else if (thread?.worktreeUnavailable) reason = t('health.worktreeUnavailable')
+  else if (health?.checking) reason = t('health.verifying', { provider: displayName })
+  else if (!available) reason = health?.reason || t('health.enableExecutor', { provider: displayName })
   get('readiness').hidden = !reason || !ready
   get('reason').textContent = reason
   get('retry').disabled = busy
-  get('retry').textContent = project?.unavailable && !project.scratch ? '重新选择文件夹' : '重试'
+  get('retry').textContent = project?.unavailable && !project.scratch ? t('composer.rechooseFolder') : t('composer.retry')
   get('retry').hidden = !!health?.checking && !project?.unavailable
   get('refresh').disabled = busy || !bridge
   get('reminder').hidden = !state.noticeEnabled
   get('notice').disabled = !ready || busy
   get('notice').value = state.noticeLevel || 'off'
-  get('reminder').title = '鱼鱼提醒 · ' + get('notice').selectedOptions[0]?.textContent + '（只分享工作状态）'
+  get('reminder').title = t('notice.tooltip', { label: get('notice').selectedOptions[0]?.textContent || '' })
   get('reminder').classList.toggle('muted', get('notice').value === 'off')
 }
 
@@ -226,7 +243,7 @@ function renderAttention({ state, thread, project, ready, busy, canRetry }) {
   pruneQuestions(state.threads)
   const approvals = ready && thread?.status === 'waiting' ? thread.approvals || [] : []
   const identity = { threadId: thread?.id, turnId: thread?.turnId }
-  const error = thread?.error || (thread?.canRetry ? (thread.retrySuggested ? 'agy 未能启动所选模型。重试会重新发送上一条消息，保留当前草稿。' : '本轮未完成。') : '')
+  const error = thread?.error || (thread?.canRetry ? (thread.retrySuggested ? t('composer.retrySuggested') : t('composer.turnFailed')) : '')
   get('attention').hidden = !approvals.length && !error
   get('turnFailure').hidden = !error
   const retry = get('retryTurn')
@@ -235,7 +252,7 @@ function renderAttention({ state, thread, project, ready, busy, canRetry }) {
   retry.onclick = () => workspace.action('retryTurn', identity)
   if (get('turnError').textContent !== error) get('turnError').textContent = error
   const cwd = workspacePath(project, thread)
-  const key = JSON.stringify([identity, approvals, cwd])
+  const key = JSON.stringify([currentLocale(), identity, approvals, cwd])
   const list = get('approvals')
   if (key !== lastApprovals) {
     lastApprovals = key
@@ -248,7 +265,7 @@ function renderAttention({ state, thread, project, ready, busy, canRetry }) {
         continue
       }
       const card = element('section', '', 'approval')
-      card.append(element('strong', request.title || '等待你的确认'))
+      card.append(element('strong', request.title || t('composer.waitingApproval')))
       if (request.detail) card.append(request.detail.startsWith('--- ') ? patch(request.detail, cwd) : element('pre', request.detail))
       const actions = element('div', '', 'options')
       for (const option of request.options) {
@@ -267,8 +284,8 @@ function renderAttention({ state, thread, project, ready, busy, canRetry }) {
 
 function renderControls(view) {
   const { ready, busy, thread, draft, dirty, saving, saveError, running, sending } = view
-  const status = saveError || (composer.invalid ? '批注未保存' :
-    sending ? '正在发送…' : saving ? '正在保存…' : dirty ? '' : draft ? '草稿已保存' : '')
+  const status = saveError || (composer.invalid ? t('composer.commentUnsaved') :
+    sending ? t('composer.sending') : saving ? t('composer.saving') : dirty ? '' : draft ? t('composer.draftSaved') : '')
   if (get('saveStatus').textContent !== status) get('saveStatus').textContent = status
   get('saveStatus').classList.toggle('problem', !!saveError || composer.invalid)
   get('save').hidden = !saveError
@@ -284,6 +301,7 @@ function renderControls(view) {
 
 function render(reason) {
   const view = workspace.view()
+  syncLocale(view.state)
   const { ready, busy, project, thread, draft, disconnected } = view
   if (reason === 'status') { renderControls(view); return }
   rememberSelection(view)
@@ -300,13 +318,13 @@ function render(reason) {
   settings.sync(view)
   usage.sync(view)
   get('feedback').hidden = !view.error && !disconnected
-  get('error').textContent = view.error || (disconnected ? '正在重新连接…' : '')
+  get('error').textContent = view.error || (disconnected ? t('composer.reconnecting') : '')
   get('reconnect').hidden = !disconnected || !bridge
   get('reconnect').disabled = busy
   get('earlier').hidden = !thread?.historyTruncated
   get('earlier').disabled = !ready || busy
-  get('title').textContent = thread?.isDraft ? '新会话' : thread?.title || project?.name || '工作台'
-  get('location').textContent = project?.unavailable ? '文件夹不可用' : ''
+  get('title').textContent = thread?.isDraft ? t('header.newSession') : thread?.title || project?.name || t('header.work')
+  get('location').textContent = project?.unavailable ? t('header.folderUnavailable') : ''
   const cwd = workspacePath(project, thread)
   get('title').title = [get('title').textContent, cwd].filter(Boolean).join(' · ')
   get('location').title = cwd || ''
@@ -314,33 +332,33 @@ function render(reason) {
   const status = thread?.status
   get('status').hidden = !status || status === 'idle'
   get('status').className = 'cf-pill ' + (tones[status] || '')
-  const statusText = thread?.backgroundStopping ? '停止中' :
-    thread?.backgroundWaiting && (!view.running || thread.backgroundHolding && status === 'running') ? '等待中' :
-    thread?.preparingWorktree ? '正在准备工作树' : statusLabel[status] || ''
+  const statusText = thread?.backgroundStopping ? t('status.stopping') :
+    thread?.backgroundWaiting && (!view.running || thread.backgroundHolding && status === 'running') ? t('status.waitingBg') :
+    thread?.preparingWorktree ? t('status.preparingWorktree') : statusLabel[status] || ''
   get('status').title = statusText
   if (get('status').textContent !== statusText) get('status').textContent = statusText
   get('quickNew').hidden = !project
   get('quickNew').disabled = get('new').disabled
   get('remove').hidden = !view.persisted
   get('remove').disabled = !view.canRemove
-  const removal = thread?.isDraft ? '丢弃草稿' : '删除会话'
-  get('remove').title = view.canRemove ? removal : '请先结束正在运行的任务'
+  const removal = thread?.isDraft ? t('header.discardDraft') : t('header.deleteThread')
+  get('remove').title = view.canRemove ? removal : t('header.cannotRemoveRunning')
   get('remove').setAttribute('aria-label', removal)
   get('start').hidden = !!project || busy || !bridge || disconnected
-  get('start').textContent = ready ? '添加项目' : '重新读取'
+  get('start').textContent = ready ? t('empty.addProject') : t('empty.reload')
   get('startScratch').hidden = !ready || get('start').hidden
   if (!ready && !project) {
-    get('heading').textContent = view.error ? '无法读取工作记录' : '正在读取本机记录…'
-    get('hint').textContent = bridge ? '' : '请从大肥鱼应用打开工作台。'
+    get('heading').textContent = view.error ? t('empty.readFailed') : t('empty.reading')
+    get('hint').textContent = bridge ? '' : t('empty.openFromApp')
   } else if (!project) {
-    get('heading').textContent = '想从哪里开始？'
-    get('hint').textContent = '添加项目文件夹，或直接开始无项目会话。'
+    get('heading').textContent = t('empty.whereToStart')
+    get('hint').textContent = t('empty.whereToStartHint')
   } else if (!thread && project.unavailable) {
-    get('heading').textContent = '项目文件夹不可用'
-    get('hint').textContent = '仍可查看已有会话和编辑草稿。重新连接文件夹后才能新建会话。'
+    get('heading').textContent = t('empty.projectUnavailable')
+    get('hint').textContent = t('empty.projectUnavailableHint')
   } else {
-    get('heading').textContent = view.running ? statusText : '想在这里完成什么？'
-    get('hint').textContent = view.running ? '工作记录会显示在这里。' : '在下方输入任务。'
+    get('heading').textContent = view.running ? statusText : t('empty.whatToDo')
+    get('hint').textContent = view.running ? t('empty.runningHint') : t('empty.idleHint')
   }
   get('composer').hidden = !thread
   get('draftBox').hidden = !thread
@@ -422,7 +440,7 @@ get('draft').addEventListener('paste', event => {
   if (input.value.length + text.length - (input.selectionEnd - input.selectionStart) <= input.maxLength) return
   event.preventDefault()
   get('feedback').hidden = false
-  get('error').textContent = '粘贴后会超出草稿长度上限（' + input.maxLength + '），请缩短内容后重试。'
+  get('error').textContent = t('composer.pasteOverflow', { max: input.maxLength })
 })
 get('draft').addEventListener('keydown', event => {
   if (event.defaultPrevented || composing || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.shiftKey) return

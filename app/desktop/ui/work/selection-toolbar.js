@@ -1,4 +1,5 @@
 // AssistantSelectionToolbar, T3 Code v0.1.13 (MIT). See T3-LICENSE.txt.
+import { t } from '../i18n.js'
 import { captureAssistantTextSelection, citationPosition, resolveAssistantCitationRange } from './algorithms/assistant-selection.ts'
 import { observeSelectionActions } from './algorithms/selection-actions.ts'
 
@@ -19,7 +20,7 @@ export function selectionToolbar(feed, onCite, onPublish) {
     selected.issueId = issueId
     publish.hidden = button.disabled || !onPublish || !issueId
     if (!publish.hidden) {
-      publish.textContent = '发布选段到 #' + issueId
+      publish.textContent = t('message.publishSelection', { id: issueId })
       const right = toolbar.getBoundingClientRect().right
       if (right > innerWidth - 8) toolbar.style.left = Math.max(8, innerWidth - toolbar.offsetWidth - 8) + 'px'
     }
@@ -44,8 +45,8 @@ export function selectionToolbar(feed, onCite, onPublish) {
       selected = captured
       const long = captured.selector.text.length > __WORK_COMPOSER__.citationTextChars
       button.disabled = long
-      button.setAttribute('aria-label', long ? '选中文字过长，无法引用' : '在输入框中引用所选文字')
-      button.querySelector('span').textContent = long ? '缩短选区' : '引用'
+      button.setAttribute('aria-label', long ? t('message.citeTooLong') : t('message.citeSelection'))
+      button.querySelector('span').textContent = long ? t('message.shortenSelection') : t('message.cite')
       button.hidden = toolbar.hidden = false
       syncPublication()
       toolbar.style.left = Math.max(8, Math.min(point.x, innerWidth - toolbar.offsetWidth - 8)) + 'px'

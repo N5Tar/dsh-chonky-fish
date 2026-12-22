@@ -26,12 +26,20 @@ internal sealed class Panel : Window
     private CoreWebView2 Browser => view.CoreWebView2;
     private string DefaultView => host.Pages.ContainsKey("chat") ? "chat" : host.Pages.ContainsKey("home") ? "home" : "plugins";
 
+    private string L(string zh, string en) => host.IsEnglish ? en : zh;
+
+    public void ApplyLocale(string source)
+    {
+        Title = workspace is { IsVisible: true } ? L("工作台 · 大肥鱼", "Workbench · ChonkyFish") : L("大肥鱼", "ChonkyFish");
+        if (source == "work" && view.CoreWebView2 != null && !string.IsNullOrEmpty(Browser.Source)) Browser.Reload();
+    }
+
     public Panel(Companion host, Action work, Appearance? appearance)
     {
         this.host = host;
         this.work = work;
         this.appearance = appearance;
-        Title = "大肥鱼";
+        Title = L("大肥鱼", "ChonkyFish");
         Width = Math.Min(1160, SystemParameters.WorkArea.Width * .88);
         Height = Math.Min(810, SystemParameters.WorkArea.Height * .88);
         MinWidth = 720;
@@ -95,7 +103,7 @@ internal sealed class Panel : Window
         }
         view.Visibility = Visibility.Hidden;
         page.Visibility = Visibility.Visible;
-        Title = "工作台 · 大肥鱼";
+        Title = L("工作台 · 大肥鱼", "Workbench · ChonkyFish");
         Open();
     }
 
@@ -108,7 +116,7 @@ internal sealed class Panel : Window
         {
             if (workspace != null) workspace.Visibility = Visibility.Hidden;
             view.Visibility = Visibility.Visible;
-            Title = "大肥鱼";
+            Title = L("大肥鱼", "ChonkyFish");
         }
         if (target != null && host.Pages.TryGetValue(target, out var url) && Browser.Source != url)
             Browser.Navigate(url);
@@ -177,21 +185,27 @@ internal sealed class Panel : Window
         if (!Current()) return;
         var lines = new List<string>
         {
-            $"{(enabled ? "启用" : "停用")}「{plugin.Title}」  v{plugin.Version}？",
-            $"权限　{Permissions(plugin.Permissions)}"
+            host.IsEnglish ? $"{(enabled ? "Enable" : "Disable")} \"{plugin.Title}\"  v{plugin.Version}?" : $"{(enabled ? "启用" : "停用")}「{plugin.Title}」  v{plugin.Version}？",
+            host.IsEnglish ? $"Permissions: {Permissions(plugin.Permissions)}" : $"权限　{Permissions(plugin.Permissions)}"
         };
         if (enabled)
         {
             foreach (var child in plugin.Includes)
-                lines.Add($"同时启用「{child.Title}」 v{child.Version}　{Permissions(child.Permissions)}");
+                lines.Add(host.IsEnglish
+                    ? $"Also enables \"{child.Title}\" v{child.Version}: {Permissions(child.Permissions)}"
+                    : $"同时启用「{child.Title}」 v{child.Version}　{Permissions(child.Permissions)}");
             if (plugin.Permissions.Contains("work.execute") || plugin.Includes.Any(p => p.Permissions.Contains("work.execute")))
-                lines.Add("这项功能使用当前用户的完整权限，可执行命令、联网、读写或删除项目内外的文件，无需逐次确认。工作内容可能发送给模型。请只打开可信项目。");
+                lines.Add(L("这项功能使用当前用户的完整权限，可执行命令、联网、读写或删除项目内外的文件，无需逐次确认。工作内容可能发送给模型。请只打开可信项目。",
+                    "This feature runs with your full user permissions: it can run commands, access the network, and read/edit/delete files outside the project without prompting. Content may be sent to models. Only open trusted projects."));
             if (plugin.Id is "work.cua" or "connections.cua")
-                lines.Add("桌面操控可读取屏幕、操作本机应用，工具结果可能发送给模型。请仅授权可信的驱动和工具。");
+                lines.Add(L("桌面操控可读取屏幕、操作本机应用，工具结果可能发送给模型。请仅授权可信的驱动和工具。",
+                    "Desktop Control can read the screen and control local apps; tool output may be sent to models. Authorize trusted drivers and tools only."));
             if (plugin.Id == "work.dictation")
-                lines.Add("开始听写时使用麦克风。启用文本整理后，转写内容可能发送给选定的模型。");
+                lines.Add(L("开始听写时使用麦克风。启用文本整理后，转写内容可能发送给选定的模型。",
+                    "Uses the microphone while dictating. When text cleanup is enabled, transcripts may be sent to the selected model."));
             if (plugin.Id == "work.browser.automation")
-                lines.Add("执行器可读取和截图当前工作会话的内嵌网页、执行网页脚本、填写和提交表单。网页内容可能发送给模型，网页操作可能更改线上数据。登录时请先接管。");
+                lines.Add(L("执行器可读取和截图当前工作会话的内嵌网页、执行网页脚本、填写和提交表单。网页内容可能发送给模型，网页操作可能更改线上数据。登录时请先接管。",
+                    "Executors can inspect, screenshot, run scripts, and submit forms in the active conversation's embedded browser. Take over manually for logins."));
         }
         else
         {
@@ -202,12 +216,12 @@ internal sealed class Panel : Window
                 before = affected.Count;
                 foreach (var item in host.Catalog.Plugins)
                     if (item.Enabled && item.Requires.Any(affected.Contains) && affected.Add(item.Id))
-                        lines.Add($"受影响　{item.Title}");
+                        lines.Add(host.IsEnglish ? $"Affected: {item.Title}" : $"受影响　{item.Title}");
             } while (before != affected.Count);
         }
-        lines.Add("更改将在退出并重新打开大肥鱼后生效。已有资料会保留。");
+        lines.Add(L("更改将在退出并重新打开大肥鱼后生效。已有资料会保留。", "Changes take effect after quitting and reopening ChonkyFish. Existing data is preserved."));
         pending = true;
-        var result = MessageBox.Show(this, string.Join("\n\n", lines), "确认插件权限",
+        var result = MessageBox.Show(this, string.Join("\n\n", lines), L("确认插件权限", "Confirm Plugin Permissions"),
             MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
         if (result == MessageBoxResult.OK && Current())
         {
@@ -216,13 +230,13 @@ internal sealed class Panel : Window
         else pending = false;
     }
 
-    private static string Permissions(string[] permissions) => permissions.Length > 0 ? string.Join("、", permissions) : "无额外权限";
+    private string Permissions(string[] permissions) => permissions.Length > 0 ? string.Join(host.IsEnglish ? ", " : "、", permissions) : L("无额外权限", "No extra permissions");
 
     private void PluginResult(bool success)
     {
         if (!pending || exiting) return;
         pending = false;
-        if (!success) MessageBox.Show(this, "无法保存更改，请检查依赖项后重试。", "插件管理");
+        if (!success) MessageBox.Show(this, L("无法保存更改，请检查依赖项后重试。", "Unable to save changes. Check dependencies and try again."), L("插件管理", "Plugins"));
         if (Is("plugins", Browser.Source)) Browser.Reload();
     }
 

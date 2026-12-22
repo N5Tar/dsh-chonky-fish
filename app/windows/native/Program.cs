@@ -83,11 +83,20 @@ internal sealed partial class Program : Application
             host = new Companion(config, home);
             host.Available += DisplayNotice;
             host.Power += enabled => SetThreadExecutionState(Continuous | (enabled && !smoke ? SystemRequired : 0));
+            host.LocaleChanged += (_, source) => Dispatcher.InvokeAsync(() =>
+            {
+                RebuildTrayMenu();
+                panel?.ApplyLocale(source);
+                pet?.ApplyLocale();
+                if (source == "companion") workspace?.RefreshLocale();
+            });
             host.Disconnected += () => Dispatcher.InvokeAsync(async () =>
             {
                 if (exiting) return;
                 panel?.Hide();
-                if (!smoke) MessageBox.Show("桌面服务已断开。请重新打开大肥鱼，未确认的消息不会自动重发。", "大肥鱼");
+                if (!smoke) MessageBox.Show(
+                    L("桌面服务已断开。请重新打开大肥鱼，未确认的消息不会自动重发。", "Desktop service disconnected. Reopen ChonkyFish; unconfirmed messages will not be resent."),
+                    L("大肥鱼", "ChonkyFish"));
                 await Quit(true);
             });
             await host.WaitUntilReady();
@@ -141,11 +150,14 @@ internal sealed partial class Program : Application
         }
     }
 
+    private string L(string zh, string en) => host?.IsEnglish == true ? en : zh;
+
     private Workspace CreateWorkspace()
     {
         var active = host!.Activated.Where(id => id.StartsWith("work.", StringComparison.Ordinal)).ToArray();
         var window = new Workspace(home, active, host.Origin, () => panel!.ShowCompanion(), smoke, appearance);
         window.Notice += RequestNotice;
+        window.LocaleChanged += locale => host.UpdateLocale(locale, "work");
         return window;
     }
 
@@ -159,7 +171,12 @@ internal sealed partial class Program : Application
         var now = Environment.TickCount64;
         if (!CanNotify() || now < nextNotice) return;
         var requestId = Guid.NewGuid().ToString("N");
-        var text = kind switch { "completed" => "工作任务已完成。", "failed" => "工作任务未完成，请查看详情。", _ => "工作台有一项请求等待确认。" };
+        var text = kind switch
+        {
+            "completed" => L("工作任务已完成。", "Task completed."),
+            "failed" => L("工作任务未完成，请查看详情。", "Task did not finish. Open Workbench for details."),
+            _ => L("工作台有一项请求等待确认。", "Workbench has a request awaiting your confirmation."),
+        };
         pendingNotice = (requestId, text, now);
         host!.Send(new { type = "pet.availability", requestId });
     }
@@ -171,7 +188,7 @@ internal sealed partial class Program : Application
         var now = Environment.TickCount64;
         if (now - item.At > host!.Config.AvailabilityTimeoutMs || now < nextNotice) return;
         nextNotice = now + host.Config.NoticeCooldownMs;
-        tray?.ShowBalloonTip(3000, "大肥鱼工作台", item.Text, Forms.ToolTipIcon.Info);
+        tray?.ShowBalloonTip(3000, L("大肥鱼工作台", "ChonkyFish Workbench"), item.Text, Forms.ToolTipIcon.Info);
     }
 
     private void OpenWorkspace()
@@ -181,25 +198,38 @@ internal sealed partial class Program : Application
         panel!.ShowWorkspace(workspace);
     }
 
-    private void SetupTray()
+    private Forms.ContextMenuStrip BuildTrayMenu()
     {
         var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("打开面板", null, (_, _) => panel!.Open());
-        if (host!.Has("work")) menu.Items.Add("打开工作台", null, (_, _) => OpenWorkspace());
-        if (quick != null) menu.Items.Add("快速对话", null, (_, _) => quick.Open());
+        menu.Items.Add(L("打开面板", "Open Panel"), null, (_, _) => panel!.Open());
+        if (host!.Has("work")) menu.Items.Add(L("打开工作台", "Open Workbench"), null, (_, _) => OpenWorkspace());
+        if (quick != null) menu.Items.Add(L("快速对话", "Quick Chat"), null, (_, _) => quick.Open());
         if (pet != null)
         {
-            var toggle = menu.Items.Add("隐藏桌宠", null, (_, _) => { if (pet.IsVisible) pet.Hide(); else pet.Show(); });
-            menu.Opening += (_, _) => toggle.Text = pet.IsVisible ? "隐藏桌宠" : "显示桌宠";
+            var toggle = menu.Items.Add(L("隐藏桌宠", "Hide Pet"), null, (_, _) => { if (pet.IsVisible) pet.Hide(); else pet.Show(); });
+            menu.Opening += (_, _) => toggle.Text = pet.IsVisible ? L("隐藏桌宠", "Hide Pet") : L("显示桌宠", "Show Pet");
         }
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("插件管理…", null, (_, _) => panel!.Open("plugins"));
-        menu.Items.Add("退出大肥鱼", null, async (_, _) => await Quit());
+        menu.Items.Add(L("插件管理…", "Plugins…"), null, (_, _) => panel!.Open("plugins"));
+        menu.Items.Add(L("退出大肥鱼", "Quit ChonkyFish"), null, async (_, _) => await Quit());
+        return menu;
+    }
+
+    private void RebuildTrayMenu()
+    {
+        if (tray == null) return;
+        tray.Text = L("大肥鱼", "ChonkyFish");
+        tray.ContextMenuStrip?.Dispose();
+        tray.ContextMenuStrip = BuildTrayMenu();
+    }
+
+    private void SetupTray()
+    {
         tray = new Forms.NotifyIcon
         {
-            Text = "大肥鱼",
+            Text = L("大肥鱼", "ChonkyFish"),
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application,
-            ContextMenuStrip = menu, Visible = !smoke
+            ContextMenuStrip = BuildTrayMenu(), Visible = !smoke
         };
         tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) panel!.Open(); };
         tray.BalloonTipClicked += (_, _) => OpenWorkspace();
@@ -216,8 +246,9 @@ internal sealed partial class Program : Application
             catch (Exception error)
             {
                 if (smoke) Console.WriteLine(error);
-                if (!smoke && !failed && MessageBox.Show("工作台未能正常关闭，仍要退出吗？未保存的输入可能丢失。",
-                    "大肥鱼", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                if (!smoke && !failed && MessageBox.Show(
+                    L("工作台未能正常关闭，仍要退出吗？未保存的输入可能丢失。", "Workbench did not close cleanly. Quit anyway? Unsaved drafts may be lost."),
+                    L("大肥鱼", "ChonkyFish"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                 {
                     exiting = false;
                     return;

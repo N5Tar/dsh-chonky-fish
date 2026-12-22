@@ -263,10 +263,17 @@ export const DESKTOP = Object.freeze({
     archive: 'chat-archive',
     proactive: 'proactive.json',
     preferences: 'preferences.json',
+    locale: 'locale.json',
     workspace: 'workspace',
   }),
   preferences: Object.freeze({
     preventIdleSleep: true,
+  }),
+  locale: Object.freeze({
+    options: Object.freeze(['system', 'zh-CN', 'en']),
+    supported: Object.freeze(['zh-CN', 'en']),
+    defaultPreference: 'system',
+    fallback: 'zh-CN',
   }),
   work: Object.freeze({
     schema: 30,
@@ -448,6 +455,7 @@ export const DESKTOP = Object.freeze({
     plugins: '/desktop/plugins',
     hostStatus: '/desktop/host-status',
     preferences: '/desktop/preferences',
+    locale: '/desktop/locale',
     runtime: '/runtime.js',
     voiceBundle: '/desktop/voice-bundle.js',
     turn: '/desktop/turn',

@@ -1,12 +1,13 @@
 import { driverOf } from '../../work/algorithms/provider-settings.js'
+import { currentLocale, t } from '../i18n.js'
 import { element } from './elements.js'
 import { icon } from './activity.js'
 
 const byId = id => document.getElementById(id)
-const label = { completed: '已完成', failed: '未完成', cancelled: '已停止', running: '执行中', unknown: '状态待核实' }
-const nameOf = item => item.agentHistory ? item.summary || '子智能体' : item.title || '子智能体'
+const AGENT_STATUSES = new Set(['completed', 'failed', 'cancelled', 'running', 'unknown'])
+const nameOf = item => item.agentHistory ? item.summary || t('agent.defaultName') : item.title || t('agent.defaultName')
 const display = name => name.replace(/^\/root\//, '') || name
-const statusOf = item => label[item.status] || ''
+const statusOf = item => AGENT_STATUSES.has(item.status) ? t('agent.status.' + item.status) : ''
 
 function logoOf(provider, compact = false) {
   const driver = driverOf(provider || '')
@@ -72,9 +73,9 @@ export function createAgentView(read, renderChild, providers, onOpen) {
     const loading = agent === undefined
     const failed = agent === null
     retry.hidden = !failed
-    note.textContent = loading ? '正在读取子会话…' : failed ? '无法读取子会话。' :
-      !messages.length ? (agent.status === 'running' ? '等待子智能体消息…' : '执行器未提供子会话记录。') :
-      agent.truncated ? '仅显示最近的消息' : ''
+    note.textContent = loading ? t('agent.loading') : failed ? t('agent.loadFailed') :
+      !messages.length ? (agent.status === 'running' ? t('agent.waitingMessages') : t('agent.noHistory')) :
+      agent.truncated ? t('agent.truncated') : ''
     note.hidden = !note.textContent
     if (agent) renderChild(feed, view, messages)
     feed.scrollTop = bottom ? feed.scrollHeight : top
@@ -136,7 +137,7 @@ export function createAgentView(read, renderChild, providers, onOpen) {
       if (count === 1) {
         line(button, {
           name: known?.[0].name || nameOf(first),
-          subtitle: pName ? pName + ' · 子智能体' : '子智能体',
+          subtitle: pName ? t('agent.providerSubagent', { provider: pName }) : t('agent.defaultName'),
           status: known?.[0].status || first.status,
           provider,
         })
@@ -150,13 +151,13 @@ export function createAgentView(read, renderChild, providers, onOpen) {
       const done = agents.filter(a => a.status === 'completed').length
       const failed = agents.filter(a => a.status === 'failed').length
       const groupStatus = live ? 'running' : failed ? 'failed' : done === count ? 'completed' : ''
-      const badge = live ? live + ' 个执行中' : failed ? failed + ' 个未完成' : done + ' 个已完成'
+      const badge = live ? t('agent.runningCount', { count: live }) : failed ? t('agent.failedCount', { count: failed }) : t('agent.completedCount', { count: done })
       const summaryParts = [
         pName,
-        live && done ? done + ' 个已完成' : live ? '并行执行中' : failed && done ? done + ' 个已完成' : '多子智能体',
+        live && done ? t('agent.completedCount', { count: done }) : live ? t('agent.parallelRunning') : failed && done ? t('agent.completedCount', { count: done }) : t('agent.multipleSubagents'),
       ].filter(Boolean)
       line(button, {
-        name: count + ' 个子智能体',
+        name: t('agent.groupTitle', { count }),
         subtitle: summaryParts.join(' · '),
         status: groupStatus,
         count: badge,
@@ -177,7 +178,7 @@ export function createAgentView(read, renderChild, providers, onOpen) {
           list.append(entry)
         }
         line(entry, {
-          name: known ? agent.name || '子智能体' : nameOf(agent),
+          name: known ? agent.name || t('agent.defaultName') : nameOf(agent),
           status: agent.status,
           provider: agent.provider || provider,
           compact: true,
@@ -201,7 +202,7 @@ export function createAgentView(read, renderChild, providers, onOpen) {
     return { row, update(group) {
       items = group.agents
       key = 'agents:' + group.id
-      const next = JSON.stringify(items.map(item => [item.id, item.status, item.provider, nameOf(item)]))
+      const next = JSON.stringify([currentLocale(), items.map(item => [item.id, item.status, item.provider, nameOf(item)])])
       if (signature !== next) { signature = next; draw() }
     } }
   }

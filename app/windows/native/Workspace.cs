@@ -39,7 +39,14 @@ internal sealed partial class Workspace : Grid, IDisposable
     private Task? shutdown;
     private bool stopped, disconnected, navigating, running;
     public event Action<string>? Notice;
+    public event Action<string>? LocaleChanged;
     private CoreWebView2 Browser => view.CoreWebView2;
+
+    public void RefreshLocale()
+    {
+        if (stopped || disconnected) return;
+        outgoing?.Writer.TryWrite(JsonSerializer.Serialize(new { type = "snapshot", requestId = "locale-" + Guid.NewGuid().ToString("N") }));
+    }
 
     public Workspace(string home, string[] activated, string companionOrigin, Action companion, bool smoke, Appearance? appearance)
     {
@@ -141,7 +148,12 @@ internal sealed partial class Workspace : Grid, IDisposable
         starting.Clear();
         running = false;
         worker = new NativeProcess(home, "app/windows/work/host.js",
-            new() { ["CHONKYFISH_WORK_PLUGINS"] = string.Join(',', grants) });
+            new()
+            {
+                ["CHONKYFISH_WORK_PLUGINS"] = string.Join(',', grants),
+                ["CHONKYFISH_SYSTEM_LOCALE"] = Environment.GetEnvironmentVariable("CHONKYFISH_SYSTEM_LOCALE")
+                    ?? System.Globalization.CultureInfo.CurrentUICulture.Name,
+            });
         outgoing = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
         {
             SingleReader = true, SingleWriter = true, AllowSynchronousContinuations = false
@@ -203,12 +215,15 @@ internal sealed partial class Workspace : Grid, IDisposable
                     _ = ForwardBrowserCommand(child, JsonSerializer.Deserialize<JsonElement>(line));
                     continue;
                 }
-                if (running || starting.Count != 0 || ((grants.Contains("work.terminal") || grants.Contains("work.details") || grants.Contains("work.files")) && line.Contains("\"state\":", StringComparison.Ordinal)))
+                if (running || starting.Count != 0 || line.Contains("\"resolvedLocale\":", StringComparison.Ordinal) ||
+                    ((grants.Contains("work.terminal") || grants.Contains("work.details") || grants.Contains("work.files")) && line.Contains("\"state\":", StringComparison.Ordinal)))
                 {
                     using var doc = JsonDocument.Parse(line);
                     if (doc.RootElement.TryGetProperty("requestId", out var id) && id.GetString() is string key) starting.Remove(key);
                     if (doc.RootElement.TryGetProperty("state", out var state))
                     {
+                        if (state.TryGetProperty("resolvedLocale", out var loc) && loc.GetString() is string resolved)
+                            LocaleChanged?.Invoke(resolved);
                         UpdateTerminalRoots(state);
                         running = state.GetProperty("threads").EnumerateArray().Any(t =>
                             t.GetProperty("status").GetString() is "starting" or "running" or "waiting" or "cancelling");

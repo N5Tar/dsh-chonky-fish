@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { BookmarkPlus, GitFork, Pencil, RotateCw, Reply as ReplyIcon, Info, Lightbulb, MessageSquareWarning, OctagonAlert, Star, TriangleAlert } from 'lucide-react'
 import { copyableDraftText, decodeDraft, fileName } from '../../../work/algorithms/composer.js'
 import { citationParts } from '../../../work/algorithms/citations.js'
+import { t, useLocale } from '../../i18n.js'
 import { responseLabel, responseTime } from '../algorithms/response.js'
 import { fileHref } from '../composer-files.js'
 import { copyText } from './actions.js'
@@ -25,6 +26,7 @@ const Directory = createContext('')
 const Block = createContext(null)
 
 function Link({ href, children, id, 'data-footnote-ref': ref, 'data-footnote-backref': back }) {
+  useLocale()
   const cwd = useContext(Directory)
   if (href?.startsWith('#')) {
     return <a href={href} id={id} data-footnote-ref={ref} data-footnote-backref={back}
@@ -34,8 +36,8 @@ function Link({ href, children, id, 'data-footnote-ref': ref, 'data-footnote-bac
   if (!target) return <>{children}</>
   const ports = window.webkit?.messageHandlers
   if (!(target.path ? ports?.workFiles : ports?.workBrowser)) {
-    const plugin = target.path ? '文件树与预览' : '内嵌浏览器'
-    return <span data-link-tooltip={`${target.path || target.href} · 「${plugin}」未启用`}>{children}</span>
+    const plugin = t(target.path ? 'message.pluginFiles' : 'message.pluginBrowser')
+    return <span data-link-tooltip={t('message.pluginDisabled', { target: target.path || target.href, plugin })}>{children}</span>
   }
   return <a href={target.href} data-link-tooltip={target.path || target.href} data-line={target.line}
     className={target.path ? 'chat-markdown-file-link' : undefined}>{target.path && <FileIcon path={target.path} />}{children}</a>
@@ -52,12 +54,13 @@ function InlineCode({ children, node }) {
 }
 
 function Image({ src, alt, node }) {
+  useLocale()
   const cwd = useContext(Directory)
   const [failed, setFailed] = useState(null)
   const [retry, retryViewed] = useState(null)
   const [expanded, setExpanded] = useState(false)
   const original = node?.properties.dataLightSrc || src
-  const name = alt || node?.properties.dataMarkdownTitle || '图片'
+  const name = alt || node?.properties.dataMarkdownTitle || t('message.imageFallback')
   const inline = /^data:image\/(?:png|gif|webp|jpeg);base64,[a-z\d+/]+=*$/i.test(original)
   const target = inline ? null : destination(original, cwd)
   const sidebar = target?.path && window.webkit?.messageHandlers?.workFiles
@@ -72,7 +75,7 @@ function Image({ src, alt, node }) {
   }
   return <>
     <button type="button" className="markdown-image" data-preview-href={sidebar ? target.href : undefined}
-      aria-label={(sidebar ? '在侧栏打开' : '放大') + name} onClick={sidebar ? undefined : () => setExpanded(true)}>
+      aria-label={t(sidebar ? 'message.openInSidebar' : 'message.zoomImage', { name })} onClick={sidebar ? undefined : () => setExpanded(true)}>
       <img src={image} alt={name} onError={unavailable} />
     </button>
     {expanded && <Preview src={image} alt={name} close={() => setExpanded(false)} />}
@@ -96,15 +99,16 @@ function Pre({ node, children }) {
 }
 
 const alerts = {
-  note: ['说明', Info], tip: ['提示', Lightbulb], important: ['重要', MessageSquareWarning],
-  warning: ['警告', TriangleAlert], caution: ['注意', OctagonAlert], insight: ['洞察', Star],
+  note: ['message.alert.note', Info], tip: ['message.alert.tip', Lightbulb], important: ['message.alert.important', MessageSquareWarning],
+  warning: ['message.alert.warning', TriangleAlert], caution: ['message.alert.caution', OctagonAlert], insight: ['message.alert.insight', Star],
 }
 function Quote({ children, node, dir }) {
+  useLocale()
   const kind = node.properties.dataAlert
   if (!Object.hasOwn(alerts, kind)) return <blockquote dir={dir}>{children}</blockquote>
-  const [label, Icon] = alerts[kind]
+  const [labelKey, Icon] = alerts[kind]
   return <blockquote dir={dir} data-alert={kind}>
-    <div className="alert-title"><Icon aria-hidden="true" />{label}</div>{children}
+    <div className="alert-title"><Icon aria-hidden="true" />{t(labelKey)}</div>{children}
   </blockquote>
 }
 
@@ -131,11 +135,12 @@ function Markdown({ text, user = false, streaming = false, nested = false, lineB
 }
 
 function CitationCard({ citation, reveal }) {
+  useLocale()
   const flat = value => value.replace(/\s+/g, ' ')
   const { prefix, suffix, text, comment } = citation
   return <div className="sent-citation">
     <button type="button" className="response-card" dir="auto" onClick={() => reveal?.(citation)}
-      aria-label={'跳转到引用的原文 · ' + responseLabel(citation)}>
+      aria-label={t('message.jumpToCitation', { label: responseLabel(citation) })}>
       <span>{prefix && '…' + flat(prefix)}
         {prefix || suffix ? <mark>{flat(text)}</mark> : flat(text)}
         {suffix && flat(suffix) + '…'}</span>
@@ -145,6 +150,7 @@ function CitationCard({ citation, reveal }) {
 }
 
 const Reply = memo(function Reply({ text, streaming, user, lineBreaks, published, reveal }) {
+  useLocale()
   // Parse a document before Words can strip its head or turn indented CSS into code.
   const enabled = !user && !lineBreaks && window.webkit?.messageHandlers?.workVisual
   const parts = enabled && splitVisualBlocks(text, streaming)
@@ -154,10 +160,10 @@ const Reply = memo(function Reply({ text, streaming, user, lineBreaks, published
     const reply = draft.replyTo
     if (draft.files.length || reply || draft.citations || draft.issue || draft.invalidIssue) return <>
       {draft.issue && <div className="sent-issue">#{draft.issue.id} {draft.issue.title}</div>}
-      {draft.invalidIssue && <div className="sent-issue">议题引用不可用</div>}
+      {draft.invalidIssue && <div className="sent-issue">{t('message.invalidIssueRef')}</div>}
       {reply && <button type="button" className="response-card" dir="auto"
-        aria-label={'跳转到回复的回答 · ' + responseLabel(reply)} onClick={() => reveal?.(reply)}>
-        {!!reply.agents.length && <strong className="truncate">{reply.agents.join('、')}</strong>}
+        aria-label={t('message.jumpToReply', { label: responseLabel(reply) })} onClick={() => reveal?.(reply)}>
+        {!!reply.agents.length && <strong className="truncate">{reply.agents.join(t('composer.listSeparator'))}</strong>}
         <span>{reply.text}</span>
       </button>}
       {!!draft.files.length && <div className="sent-files">{draft.files.map(file => file.kind === 'image'
@@ -174,28 +180,30 @@ const Reply = memo(function Reply({ text, streaming, user, lineBreaks, published
     : <Markdown key={i} text={part.text} streaming={streaming && i === parts.length - 1} />)
 })
 
-function CopyReply({ text, title = '复制回复', className = 'copy-reply' }) {
+function CopyReply({ text, titleKey = 'message.copyReply', className = 'copy-reply' }) {
+  useLocale()
   const [status, setStatus] = useState('')
   const timer = useRef()
   useEffect(() => () => clearTimeout(timer.current), [])
   async function copy() {
-    setStatus(await copyText(text) ? '已复制' : '复制失败')
+    setStatus(await copyText(text) ? 'copied' : 'failed')
     clearTimeout(timer.current)
     timer.current = setTimeout(() => setStatus(''), 1200)
   }
-  const label = status || title
+  const label = status === 'copied' ? t('message.copied') : status === 'failed' ? t('message.copyFailed') : t(titleKey)
   return <button className={'tool-icon ' + className} type="button" aria-label={label} data-link-tooltip={label} onClick={copy}>
     <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d={status === '已复制' ? 'M4 12l5 5L20 6' : status ? 'M5 5l14 14M5 19L19 5' : 'M9 9h12v12H9zM15 6V3H3v12h3'}/>
+      <path d={status === 'copied' ? 'M4 12l5 5L20 6' : status ? 'M5 5l14 14M5 19L19 5' : 'M9 9h12v12H9zM15 6V3H3v12h3'}/>
     </svg>
   </button>
 }
 
 function UserActions({ message, actions, copyTextValue }) {
+  useLocale()
   return <div className="user-actions">
-    {copyTextValue && <CopyReply text={copyTextValue} title="复制消息" className="copy-message" />}
+    {copyTextValue && <CopyReply text={copyTextValue} titleKey="message.copyMessage" className="copy-message" />}
     {actions?.correct &&
-      <button className="tool-icon" type="button" aria-label="纠错" data-link-tooltip="纠错（从该条前分叉并编辑）"
+      <button className="tool-icon" type="button" aria-label={t('message.correct')} data-link-tooltip={t('message.correctTooltip')}
         disabled={message.forking} aria-busy={message.forking} onClick={() => actions.correct(message.id)}>
         <Pencil aria-hidden="true" />
       </button>}
@@ -203,22 +211,23 @@ function UserActions({ message, actions, copyTextValue }) {
 }
 
 function ResponseActions({ message, actions, bodyRef }) {
+  useLocale()
   const time = responseTime(message.completedAt)
-  const publishLabel = message.issue && '发布到 #' + message.issue.id + ' ' + message.issue.title
+  const publishLabel = message.issue && t('message.publishToIssue', { id: message.issue.id, title: message.issue.title })
   return <div className="response-actions">
     {actions && message.retry &&
       <button className="tool-icon retry-reply" type="button" disabled={message.retry !== 'ready'}
-        onClick={() => actions.retry(message.turnId)} data-link-tooltip="使用当前模型重新发送上一条消息">
-        <RotateCw aria-hidden="true" />重试
+        onClick={() => actions.retry(message.turnId)} data-link-tooltip={t('message.retryTooltip')}>
+        <RotateCw aria-hidden="true" />{t('message.retry')}
       </button>}
     <CopyReply text={message.text} />
     {actions && message.forkable &&
-      <button className="tool-icon" type="button" aria-label="从这条回复分叉" data-link-tooltip="从这条回复分叉"
+      <button className="tool-icon" type="button" aria-label={t('message.fork')} data-link-tooltip={t('message.fork')}
         disabled={message.forking} aria-busy={message.forking} onClick={() => actions.fork(message.id)}>
         <GitFork aria-hidden="true" />
       </button>}
     {actions && message.status !== 'continuation' &&
-      <button className="tool-icon" type="button" aria-label="回复这条回答" data-link-tooltip="回复这条回答"
+      <button className="tool-icon" type="button" aria-label={t('message.reply')} data-link-tooltip={t('message.reply')}
         onClick={() => actions.reply(message, bodyRef.current)}>
         <ReplyIcon aria-hidden="true" />
       </button>}

@@ -7,6 +7,7 @@
 NSNotificationName const ChonkyFishHostReadyNotification = @"ChonkyFishHostReadyNotification";
 NSNotificationName const ChonkyFishHostStoppedNotification = @"ChonkyFishHostStoppedNotification";
 NSNotificationName const ChonkyFishPluginResultNotification = @"ChonkyFishPluginResultNotification";
+NSNotificationName const ChonkyFishLocaleChangedNotification = @"ChonkyFishLocaleChangedNotification";
 
 static NSDictionary *ReadObject(NSString *line, NSString *prefix) {
     NSData *payload = [[line substringFromIndex:prefix.length] dataUsingEncoding:NSUTF8StringEncoding];
@@ -63,6 +64,7 @@ static NSSet<NSString *> *ActivePlugins(NSDictionary *catalog) {
     NSSet<NSString *> *_active;
     BOOL _changePending;
     BOOL _shuttingDown;
+    NSString *_currentLocale;
     NSString *_availabilityID;
     void (^_whenAvailable)(void);
 }
@@ -82,6 +84,7 @@ static NSSet<NSString *> *ActivePlugins(NSDictionary *catalog) {
         _lifecycleQueue = dispatch_queue_create("local.chonkyfish.pet.host-process", DISPATCH_QUEUE_SERIAL);
         _stateLock = [NSObject new];
         _stdoutBuffer = [NSMutableData data];
+        _currentLocale = @"zh-CN";
     }
     return self;
 }
@@ -124,6 +127,14 @@ static NSSet<NSString *> *ActivePlugins(NSDictionary *catalog) {
                 dispatch_semaphore_signal(ready);
             } else if ([line hasPrefix:@"PREF:preventIdleSleep="] && _port && [_active containsObject:@CHONKYFISH_PLUGIN_PREFERENCES]) {
                 [PetPowerGuard.shared setPreventIdleSleep:[[line substringFromIndex:@"PREF:preventIdleSleep=".length] boolValue]];
+            } else if ([line hasPrefix:@"PREF:locale="]) {
+                NSString *loc = [line substringFromIndex:@"PREF:locale=".length];
+                if ([loc isEqual:@"zh-CN"] || [loc isEqual:@"en"]) {
+                    if (![_currentLocale isEqual:loc]) {
+                        _currentLocale = [loc copy];
+                        [self post:ChonkyFishLocaleChangedNotification task:task info:@{@"locale": _currentLocale, @"source": @"companion"}];
+                    }
+                }
             } else if ([line hasPrefix:@"PET_AVAILABILITY="] && _availabilityID) {
                 NSDictionary *answer = ReadObject(line, @"PET_AVAILABILITY=");
                 if (![_availabilityID isEqual:answer[@"requestId"]]) continue;
@@ -157,6 +168,8 @@ static NSSet<NSString *> *ActivePlugins(NSDictionary *catalog) {
     task.arguments = @[@CHONKYFISH_PAGE_SERVER];
     NSMutableDictionary *environment = [NSProcessInfo.processInfo.environment mutableCopy];
     environment[@"CHONKYFISH_DESKTOP_PARENT"] = @"1";
+    NSString *systemLocale = environment[@"CHONKYFISH_SYSTEM_LOCALE"] ?: NSLocale.preferredLanguages.firstObject;
+    if (systemLocale.length) environment[@"CHONKYFISH_SYSTEM_LOCALE"] = systemLocale;
     task.environment = environment;
     NSPipe *output = [NSPipe pipe];
     NSPipe *input = [NSPipe pipe];
@@ -252,6 +265,30 @@ static NSSet<NSString *> *ActivePlugins(NSDictionary *catalog) {
     @synchronized (_stateLock) {
         // Unknown or older launch handshakes cannot enable cross-domain notices.
         return ![self currentPort] || _catalog[@"readOnly"] != (__bridge id)kCFBooleanFalse;
+    }
+}
+
+- (NSString *)currentLocale {
+    @synchronized (_stateLock) {
+        return _currentLocale ?: @"zh-CN";
+    }
+}
+
+- (BOOL)isEnglish {
+    return [[self currentLocale] isEqual:@"en"];
+}
+
+- (void)updateLocale:(NSString *)locale source:(NSString *)source {
+    if (![locale isEqual:@"zh-CN"] && ![locale isEqual:@"en"]) return;
+    BOOL changed = NO;
+    @synchronized (_stateLock) {
+        if (![_currentLocale isEqual:locale]) {
+            _currentLocale = [locale copy];
+            changed = YES;
+        }
+    }
+    if (changed) {
+        [self post:ChonkyFishLocaleChangedNotification task:nil info:@{@"locale": locale, @"source": source ?: @""}];
     }
 }
 

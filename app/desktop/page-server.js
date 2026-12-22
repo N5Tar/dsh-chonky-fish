@@ -4,13 +4,15 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
-import { DESKTOP } from '../../core/contracts/spec.js'
+import { DESKTOP, LIMITS } from '../../core/contracts/spec.js'
 import { clampToActiveWindow } from '../../core/modules/proactive/revisit.js'
+import { isLocalePreference } from '../shared/i18n/index.js'
+import { readResolvedLocale, writeLocalePreference } from '../shared/i18n/storage.js'
 import { createResources } from '../shared/resources/index.js'
 import { createMigrationRepository } from '../shared/storage/migration/repository.js'
 import { detectSharedHostMode, desktopDataDirectory } from './host-lock.js'
 import { FULL_ACCESS_NOTICE } from './pi-host.js'
-import { createDesktopRegistry } from './fish-runtime.js'
+import { createDesktopRegistry, loopbackRejection } from './fish-runtime.js'
 import { acquireDesktopLock, createPluginHost } from './plugin-host.js'
 import { desktopPlugins } from './modules/index.js'
 import { detectDesktopInstallation } from './modules/hello.js'
@@ -39,12 +41,35 @@ function withDesktopPaths(resources, desktopDir) {
   })
 }
 
-function createTransport(registry, hostMode) {
+function readJsonBody(request, limit) {
+  return new Promise((resolveBody, reject) => {
+    let size = 0
+    const chunks = []
+    request.on('data', chunk => {
+      size += chunk.length
+      if (size > limit) {
+        reject(Object.assign(new Error('too large'), { status: 413 }))
+        request.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    request.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8').trim()
+      if (!text) return resolveBody({})
+      try { resolveBody(JSON.parse(text)) }
+      catch { reject(Object.assign(new Error('invalid json'), { status: 400 })) }
+    })
+    request.on('error', reject)
+  })
+}
+
+function createTransport(registry, hostMode, localeFile, onLocaleChange) {
   const inFlight = new Set()
   async function dispatch(request, response) {
-    function reply(status, body) {
-      response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-      response.end(JSON.stringify(body))
+    function reply(status, body, head = false, headers = {}) {
+      response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers })
+      response.end(head ? undefined : JSON.stringify(body))
     }
     try {
       if (hostMode.shell?.allowRequest && !hostMode.shell.allowRequest(request)) {
@@ -52,7 +77,32 @@ function createTransport(registry, hostMode) {
       }
       const { pathname } = new URL(request.url || '/', 'http://127.0.0.1')
       if (pathname === DESKTOP.routes.hostStatus && ['GET', 'HEAD'].includes(request.method)) {
-        return reply(200, { ok: true, hostMode })
+        return reply(200, { ok: true, hostMode }, request.method === 'HEAD')
+      }
+      if (pathname === DESKTOP.routes.locale) {
+        if (request.method === 'GET' || request.method === 'HEAD') {
+          return reply(200, { ok: true, ...readResolvedLocale(localeFile) }, request.method === 'HEAD')
+        }
+        if (request.method !== 'PUT' && request.method !== 'POST') {
+          return reply(405, { ok: false, error: 'method-not-allowed' }, false, { allow: 'GET, HEAD, PUT, POST' })
+        }
+        if (loopbackRejection(request) || request.headers?.origin === 'null' ||
+          (request.headers?.origin && new URL(request.headers.origin).host !== request.headers.host)) {
+          return reply(403, { ok: false, error: 'forbidden' })
+        }
+        let payload
+        try {
+          payload = await readJsonBody(request, LIMITS.jsonBodyBytes)
+        } catch (error) {
+          return reply(error?.status === 413 ? 413 : 400, { ok: false, error: error?.status === 413 ? 'body-too-large' : 'invalid-json' })
+        }
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload) || !isLocalePreference(payload.locale)) {
+          return reply(400, { ok: false, error: 'invalid-locale' })
+        }
+        writeLocalePreference(localeFile, payload.locale)
+        const next = readResolvedLocale(localeFile)
+        try { onLocaleChange?.(next) } catch { /* best effort */ }
+        return reply(200, { ok: true, ...next })
       }
       const handler = registry.routes.match(pathname)
       if (!handler) return reply(404, { ok: false, error: 'not-found' })
@@ -77,11 +127,13 @@ function createTransport(registry, hostMode) {
 }
 
 export async function startPageServer({ homeRoot, sendTurn, port = 0, dshRunning, logger = console, onPreferenceChange,
-  definitions = desktopPlugins, shell } = {}) {
+  onLocaleChange, definitions = desktopPlugins, shell } = {}) {
   const hostMode = detectSharedHostMode({ homeRoot, dshRunning })
   if (shell) Object.defineProperty(hostMode, 'shell', { value: shell })
   const { readOnly } = hostMode
   const desktopDir = desktopDataDirectory(hostMode)
+  const localeFile = join(desktopDir, DESKTOP.files.locale)
+  Object.defineProperty(hostMode, 'localeState', { value: () => readResolvedLocale(localeFile) })
   const release = acquireDesktopLock(desktopDir)
   const running = join(desktopDir, DESKTOP.files.running)
   const registry = createDesktopRegistry({ logger, readOnly, notice: shell?.notice || FULL_ACCESS_NOTICE })
@@ -135,7 +187,7 @@ export async function startPageServer({ homeRoot, sendTurn, port = 0, dshRunning
     resume()
     await plugins.settle()
     installViewRouter({ registry, resources, hostMode, home: active.get('desktop.home'), isActive: id => active.has(id) })
-    transport = createTransport(registry, hostMode)
+    transport = createTransport(registry, hostMode, localeFile, onLocaleChange)
     const { server } = transport
     await new Promise((done, reject) => {
       server.once('error', reject)
@@ -145,6 +197,7 @@ export async function startPageServer({ homeRoot, sendTurn, port = 0, dshRunning
     return {
       port: server.address().port, notice: registry.notice, hostMode, catalog, setEnabled: plugins.setEnabled,
       preferences: modules.preferences?.get?.() || { preventIdleSleep: false },
+      locale: () => readResolvedLocale(localeFile),
       modules, runtime: active.get('companion.chat') || registry, close,
     }
   } catch (error) {
@@ -156,7 +209,8 @@ export async function startPageServer({ homeRoot, sendTurn, port = 0, dshRunning
 export async function runDesktopParent(options = {}) {
   const output = (key, value) => process.stdout.write(`${key}=${typeof value === 'object' ? JSON.stringify(value) : value}\n`)
   const onPreferenceChange = prefs => output('PREF:preventIdleSleep', prefs.preventIdleSleep ? 1 : 0)
-  const host = await startPageServer({ ...options, onPreferenceChange })
+  const onLocaleChange = state => output('PREF:locale', state.resolvedLocale)
+  const host = await startPageServer({ ...options, onPreferenceChange, onLocaleChange })
   const extension = options.shell?.attach?.(host.catalog, output)
   const control = createInterface({ input: process.stdin })
   let stopping = false
@@ -196,6 +250,7 @@ export async function runDesktopParent(options = {}) {
   output('PLUGINS', host.catalog)
   output('PORT', host.port)
   onPreferenceChange(host.preferences)
+  onLocaleChange(host.locale())
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

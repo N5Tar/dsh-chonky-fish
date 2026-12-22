@@ -3,6 +3,7 @@ import React from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { ArrowRight, ArrowRightLeft, GitFork } from 'lucide-react'
+import { t, useLocale } from '../i18n.js'
 import { element } from './elements.js'
 
 function Endpoint({ value: { driver, name, label } }) {
@@ -14,12 +15,13 @@ function Endpoint({ value: { driver, name, label } }) {
 }
 
 function Divider({ item, openThread }) {
-  if (item.role === 'fork') return <button type="button" aria-label="打开原对话"
-    data-link-tooltip="打开原对话" onClick={() => openThread(item.source)}>
-    <GitFork aria-hidden="true" />从对话分叉
+  useLocale()
+  if (item.role === 'fork') return <button type="button" aria-label={t('message.openOriginal')}
+    data-link-tooltip={t('message.openOriginal')} onClick={() => openThread(item.source)}>
+    <GitFork aria-hidden="true" />{t('message.forkDivider')}
   </button>
   return <span className="handoff-content">
-    <span><ArrowRightLeft aria-hidden="true" />上下文交接</span>
+    <span><ArrowRightLeft aria-hidden="true" />{t('message.contextHandoff')}</span>
     <span className="handoff-path">
       <Endpoint value={item.from} />
       <ArrowRight aria-hidden="true" />
