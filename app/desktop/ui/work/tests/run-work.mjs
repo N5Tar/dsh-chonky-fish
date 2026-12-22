@@ -804,17 +804,20 @@ test('收起已完成的轮次，保留结果、异步通知、失败和仍在�
   const reply = (id, text, phase) => ({ id, role: 'assistant', turnId: 'a', text, phase })
   const rows = [reply('p', '处理中'.repeat(100), 'commentary'),
     { id: 'err', turnId: 'a', role: 'activity', steps: [{ kind: 'command', status: 'failed' }] },
+    { id: 'miss-read', turnId: 'a', role: 'activity', steps: [{ kind: 'read', status: 'failed' }] },
+    { id: 'miss-search', turnId: 'a', role: 'activity', steps: [{ kind: 'search', status: 'failed' }] },
+    { id: 'miss-list', turnId: 'a', role: 'activity', steps: [{ kind: 'list', status: 'failed' }] },
     { id: 'agent', turnId: 'a', role: 'agents', agents: [{ status: 'running' }] },
     { id: 'done', turnId: 'a', role: 'agents', agents: [{ status: 'completed' }] },
     reply('page', '<html><body>成果</body></html>'),
     reply('report', '一份完整报告'.repeat(40)), reply('last', '完成'), reply('async', '提醒', 'async'),
-    { id: 'new', turnId: 'b', role: 'activity', steps: [{ kind: 'read', status: 'completed' }] }]
+    { id: 'new', turnId: 'b', role: 'activity', steps: [{ kind: 'read', status: 'failed' }] }]
   const turns = { a: { startedAt: null, completedAt: '2026-12-15T01:00:00Z' } }
   const result = foldTurns(rows, turns, new Map())
   assert.equal(result[0].text, '工作过程')
   assert.deepEqual(result.slice(1).map(row => row.id), ['err', 'agent', 'page', 'report', 'last', 'async', 'new'])
   assert.deepEqual(foldTurns(rows, turns, new Map([[result[0].id, true]])).slice(1), rows)
-  assert.deepEqual(foldTurns([rows[6]], turns, new Map()), [rows[6]])
+  assert.deepEqual(foldTurns([rows[9]], turns, new Map()), [rows[9]])
 })
 
 test('多次插话保留各自的工作段，分秒按 T3 的进位规则显示', () => {

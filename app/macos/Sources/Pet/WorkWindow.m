@@ -149,7 +149,7 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
         ![body[@"targetProjectId"] isEqual:body[@"projectId"]];
     if ([type isEqual:@"history"] || [type isEqual:@"historyIndex"]) return body.count == 4 && [body[@"before"] isKindOfClass:NSString.class] &&
         ([body[@"before"] isEqual:@"latest"] || [[NSUUID alloc] initWithUUIDString:body[@"before"]]);
-    if ([type isEqual:@"forkThread"]) return body.count == 4 && ValidWorkUUID(body[@"threadId"]) && ValidWorkUUID(body[@"messageId"]);
+    if ([type isEqual:@"forkThread"] || [type isEqual:@"correctMessage"]) return body.count == 4 && ValidWorkUUID(body[@"threadId"]) && ValidWorkUUID(body[@"messageId"]);
     if ([type isEqual:@"stepOutput"] || [type isEqual:@"agentThread"]) return body.count == 4 && ValidWorkUUID(body[@"messageId"]);
     if ([type isEqual:@"saveSessionDraft"] || [type isEqual:@"saveDraft"]) {
         if (!ValidDraft(body[@"draft"]) || (body[@"model"] && !ValidModelID(body[@"model"]))) return NO;

@@ -14,6 +14,7 @@ export const commands = new Map([
   ['setWorkspace', ['threadId','projectId','envMode','branch','isRemote','startFromOrigin','previousThreadId']],
   ['switchBranch', ['threadId','projectId','branch','isRemote','create']],
   ['forkThread', ['threadId', 'messageId']],
+  ['correctMessage', ['threadId', 'messageId']],
   ['renameThread', ['threadId', 'title']],
   ['markRead', ['threadId', 'turnId']],
   ['createThread', ['projectId', 'provider']], ['deleteThread', ['threadId']], ['setSettled', ['threadId', 'settled']],

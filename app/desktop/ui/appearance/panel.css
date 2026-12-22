@@ -36,7 +36,7 @@ html[data-fish] :is(.cf-sidebar, #desktop-access-notice.cf-toolbar, .bar, .issue
   -webkit-backdrop-filter: var(--fish-frost); backdrop-filter: var(--fish-frost);
 }
 html[data-fish] :is(.composer .cf-card, #cf-content-host .compose) { background: var(--fish-composer); }
-html[data-fish] .workspace .message.user { background: var(--fish-bubble); color: var(--cf-ink); }
+html[data-fish] .workspace .message.user > .body { background: var(--fish-bubble); color: var(--cf-ink); }
 html[data-fish] :is(.dt-menu, .dt-dialog, .dt-card.popover, .sidebar-popup) { background: var(--cf-surface-elevated); }
 html[data-fish] :is(.cf-btn.is-primary, #send:enabled) {
   background: var(--cf-accent); color: var(--fish-on-accent);

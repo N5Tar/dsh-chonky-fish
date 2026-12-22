@@ -37,6 +37,7 @@ const workspace = createWorkspace({
 })
 const timeline = createTimeline(render, workspace.readStep, workspace.readAgent, inspector.close, workspace.history, {
   fork: id => workspace.action('forkThread', id),
+  correct: id => workspace.action('correctMessage', id),
   retry(turnId) {
     const { thread, canRetry } = workspace.view()
     if (canRetry && thread.turnId === turnId) workspace.action('retryTurn', { threadId: thread.id, turnId })

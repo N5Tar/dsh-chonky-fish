@@ -1,7 +1,7 @@
 import React, { Component, createContext, memo, useContext, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BookmarkPlus, GitFork, RotateCw, Reply as ReplyIcon, Info, Lightbulb, MessageSquareWarning, OctagonAlert, Star, TriangleAlert } from 'lucide-react'
-import { decodeDraft, fileName } from '../../../work/algorithms/composer.js'
+import { BookmarkPlus, GitFork, Pencil, RotateCw, Reply as ReplyIcon, Info, Lightbulb, MessageSquareWarning, OctagonAlert, Star, TriangleAlert } from 'lucide-react'
+import { copyableDraftText, decodeDraft, fileName } from '../../../work/algorithms/composer.js'
 import { citationParts } from '../../../work/algorithms/citations.js'
 import { responseLabel, responseTime } from '../algorithms/response.js'
 import { fileHref } from '../composer-files.js'
@@ -174,7 +174,7 @@ const Reply = memo(function Reply({ text, streaming, user, lineBreaks, published
     : <Markdown key={i} text={part.text} streaming={streaming && i === parts.length - 1} />)
 })
 
-function CopyReply({ text }) {
+function CopyReply({ text, title = '复制回复', className = 'copy-reply' }) {
   const [status, setStatus] = useState('')
   const timer = useRef()
   useEffect(() => () => clearTimeout(timer.current), [])
@@ -183,12 +183,23 @@ function CopyReply({ text }) {
     clearTimeout(timer.current)
     timer.current = setTimeout(() => setStatus(''), 1200)
   }
-  const label = status || '复制回复'
-  return <button className="tool-icon copy-reply" type="button" aria-label={label} data-link-tooltip={label} onClick={copy}>
+  const label = status || title
+  return <button className={'tool-icon ' + className} type="button" aria-label={label} data-link-tooltip={label} onClick={copy}>
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d={status === '已复制' ? 'M4 12l5 5L20 6' : status ? 'M5 5l14 14M5 19L19 5' : 'M9 9h12v12H9zM15 6V3H3v12h3'}/>
     </svg>
   </button>
+}
+
+function UserActions({ message, actions, copyTextValue }) {
+  return <div className="user-actions">
+    {copyTextValue && <CopyReply text={copyTextValue} title="复制消息" className="copy-message" />}
+    {actions?.correct &&
+      <button className="tool-icon" type="button" aria-label="纠错" data-link-tooltip="纠错（从该条前分叉并编辑）"
+        disabled={message.forking} aria-busy={message.forking} onClick={() => actions.correct(message.id)}>
+        <Pencil aria-hidden="true" />
+      </button>}
+  </div>
 }
 
 function ResponseActions({ message, actions, bodyRef }) {
@@ -242,6 +253,8 @@ export function MessageBody({ message, cwd, streaming = false, lineBreaks = fals
   const user = role === 'user'
   const assistant = role === 'assistant' && !readOnly
   const showActions = assistant && !streaming && !lineBreaks && !message.hideMeta && text.trim()
+  const userCopy = user && !readOnly && !lineBreaks ? copyableDraftText(text) : ''
+  const showUserActions = user && !readOnly && !lineBreaks && Boolean(userCopy || (actions?.correct && text.trim()))
   return <>
     <div ref={body} className={user ? 'body chat-markdown user-message-markdown' : 'body chat-markdown'}
       data-streaming={streaming ? '' : undefined}
@@ -255,6 +268,7 @@ export function MessageBody({ message, cwd, streaming = false, lineBreaks = fals
       </MessageBoundary>
     </div>
     {showActions && <ResponseActions message={message} actions={actions} bodyRef={body} />}
+    {showUserActions && <UserActions message={message} actions={actions} copyTextValue={userCopy} />}
   </>
 }
 

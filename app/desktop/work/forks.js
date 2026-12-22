@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { DESKTOP } from '../../../core/contracts/spec.js'
+import { rebindDraft } from './algorithms/composer.js'
 import { now, reject } from './database.js'
 
 export function installHistoryViews(db) {
@@ -39,6 +40,57 @@ export function forkThread(db, workspaces, { threadId, messageId }) {
   db.prepare(`INSERT INTO checkout(threadId,id,mode,branch,isRemote,startFromOrigin,path,device,inode,cleaned)
     SELECT ?,?,mode,branch,isRemote,startFromOrigin,path,device,inode,cleaned FROM checkout WHERE threadId=?`)
     .run(id, randomUUID(), threadId)
+  return { threadId: id, projectId: source.projectId }
+}
+
+// Fork from the completed turn immediately before a user message (or create a
+// fresh draft if none exists) and prefill that message so the user can edit
+// and resend without mutating the original thread.
+export function correctMessage(db, workspaces, { threadId, messageId }) {
+  const source = db.prepare(`SELECT h.*,p.scratch,t.ordinal,f.rootThreadId,m.text draftText
+    FROM thread h JOIN project p ON p.id=h.projectId
+    JOIN visibleTurn t ON t.viewId=h.id JOIN message m ON m.turnId=t.id
+    LEFT JOIN threadFork f ON f.threadId=h.id
+    WHERE h.id=? AND m.id=? AND m.role='user' AND trim(m.text)<>''`).get(threadId, messageId)
+  if (!source) reject('这条消息已不可用，无法纠错。')
+  workspaces.assertReady(source.projectId, threadId)
+  const boundary = db.prepare(`SELECT id,ordinal FROM visibleTurn
+    WHERE viewId=? AND ordinal<? AND status='completed' ORDER BY ordinal DESC LIMIT 1`)
+    .get(threadId, source.ordinal)
+  const id = randomUUID()
+  const time = now()
+  const suffix = ' fork'
+  const title = boundary
+    ? Array.from(source.title || '新会话').slice(0, DESKTOP.work.maxTitleChars - suffix.length).join('') + suffix
+    : ''
+  db.prepare(`INSERT INTO thread(id,projectId,provider,instanceId,model,effort,turnId,title,draft,updatedAt)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(id, source.projectId, source.provider, source.instanceId, source.model,
+      source.effort, boundary?.id ?? null, title, '', time)
+  if (boundary) {
+    db.prepare('INSERT INTO threadFork(threadId,sourceThreadId,rootThreadId,turnId) VALUES(?,?,?,?)')
+      .run(id, threadId, source.rootThreadId || threadId, boundary.id)
+    db.prepare(`INSERT INTO forkHistory(threadId,turnId)
+      SELECT ?,id FROM visibleTurn WHERE viewId=? AND ordinal<=? AND status IN ('completed','failed','cancelled')`)
+      .run(id, threadId, boundary.ordinal)
+  }
+  if (boundary || !source.scratch) {
+    db.prepare(`INSERT INTO checkout(threadId,id,mode,branch,isRemote,startFromOrigin,path,device,inode,cleaned)
+      SELECT ?,?,mode,branch,isRemote,startFromOrigin,path,device,inode,cleaned FROM checkout WHERE threadId=?`)
+      .run(id, randomUUID(), threadId)
+  }
+  const replyCheck = boundary
+    ? db.prepare(`SELECT 1 FROM visibleMessage m JOIN turn t ON t.id=m.turnId
+        WHERE m.viewId=? AND m.id=? AND m.role='assistant' AND m.status!='continuation'
+          AND t.status IN ('completed','failed','cancelled','background')`)
+    : null
+  const citationCheck = boundary
+    ? db.prepare("SELECT 1 FROM visibleMessage WHERE viewId=? AND id=? AND role='assistant'")
+    : null
+  const draft = rebindDraft(source.draftText, id, {
+    hasReply: assistantId => !!replyCheck?.get(id, assistantId),
+    hasCitation: assistantId => !!citationCheck?.get(id, assistantId),
+  }, DESKTOP.work.maxDraftChars)
+  db.prepare('UPDATE thread SET draft=? WHERE id=?').run(draft, id)
   return { threadId: id, projectId: source.projectId }
 }
 

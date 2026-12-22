@@ -156,22 +156,23 @@ function preview(rpc, part) {
   const path = isAbsolute(part.path) ? relative(rpc.options.cwd, part.path) : part.path
   const oldText = part.oldText ?? ''
   if (oldText === part.newText) return
-  if (Buffer.byteLength(oldText) > DESKTOP.work.maxFileBytes || Buffer.byteLength(part.newText) > DESKTOP.work.maxFileBytes) {
-    throw new ProtocolError('执行器返回的文件差异过大。')
-  }
-  return changePreview(path, oldText, part.newText, part.oldText == null)
+  const text = changePreview(path, oldText, part.newText, part.oldText == null)
+  if (Buffer.byteLength(text) > DESKTOP.work.maxFileBytes) return { oversized: true }
+  return { text }
 }
 
 function describeContent(rpc, content, reports) {
   const lines = []
+  let oversized = false
   for (const part of content) {
-    const text = preview(rpc, part)
-    if (text) {
-      reports?.push(text)
-      lines.push(text)
+    const diff = preview(rpc, part)
+    if (diff?.oversized) oversized = true
+    else if (diff?.text) {
+      reports?.push(diff.text)
+      lines.push(diff.text)
     } else if (part?.type === 'content' && part.content?.type === 'text') lines.push(part.content.text)
   }
-  return lines.join('\n')
+  return oversized ? null : lines.join('\n')
 }
 
 const unsafeDisplay = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u

@@ -7,7 +7,7 @@ import { Copy, Laptop, Folder, FolderGit2, ChevronDown, Check, Plus, GitBranch, 
   Pin, PinOff, ChevronRight, Globe, Square, Play, Hammer, Bug, Wrench, FlaskConical, ListChecks, Terminal, Pencil, Trash2,
   FileDown, Bot, Gauge, ChartPie, RefreshCw, ExternalLink } from 'lucide-react'
 import { contextMeter } from '../algorithms/context.js'
-import { cardLayout, gitOptions, keyChord } from '../algorithms/details.js'
+import { cardLayout, gitOptions, groupAgents, keyChord } from '../algorithms/details.js'
 import { actions, Counts, DetailsDialog } from './dialogs.jsx'
 
 const get = id=>document.getElementById(id)
@@ -17,6 +17,11 @@ const options = {environment:'环境',openIn:'打开方式',terminal:'终端',sc
   changes:'改动',servers:'服务器',agents:'子智能体',usage:'用量',context:'上下文'}
 const defaults = ['usage']
 const empty = {servers:[],jobs:[]}
+const agentStatus = {failed:'未完成',cancelled:'已停止',unknown:'待核实'}
+const agentLabel = item=>{
+  const name = item.agentHistory ? item.summary || '子智能体' : item.title || item.summary || '子智能体'
+  return name.replace(/^\/root\//,'') || name
+}
 const ports = window.webkit?.messageHandlers
 const native = body=>ports.workDetails.postMessage(body)
 const asset = editor=><img src={editor.icon} alt="" width="16" height="16"/>
@@ -63,6 +68,40 @@ function Servers({items,open,execute}) {
     </div>)}
     {items.length>4 && <button className="dt-more" onClick={()=>extend(count<items.length ? count+4 : 4)}>
       {count<items.length?'显示更多':'收起'}</button>}
+  </section>
+}
+
+function Agents({items,open}) {
+  const {running,finished} = groupAgents(items)
+  const [expanded,setExpanded] = useState({running:true,finished:false})
+  const toggle = key=>setExpanded(prev=>({...prev,[key]:!prev[key]}))
+  const groups = [
+    running.length>0 && {key:'running',title:'运行中',items:running},
+    finished.length>0 && {key:'finished',title:'已结束',items:finished},
+  ].filter(Boolean)
+  return <section className="dt-agents">
+    <h4>子智能体</h4>
+    {groups.map(group=>{
+      const isOpen = expanded[group.key]
+      return <div className="dt-agent-group" key={group.key} data-group={group.key}>
+        <button type="button" className="dt-agent-toggle" aria-expanded={isOpen} onClick={()=>toggle(group.key)}>
+          {isOpen ? <ChevronDown/> : <ChevronRight/>}
+          {cut(group.title)}
+          <small>{group.items.length}</small>
+        </button>
+        {isOpen && <div className="dt-agent-list">
+          {group.items.map(m=>{
+            const label = agentLabel(m)
+            return <Row icon={Bot} key={m.id} label={label} title={label}
+              onClick={e=>open(e.currentTarget,m)}>
+              {m.status==='running'
+                ? <span className="dt-agent-dot" aria-hidden="true"/>
+                : agentStatus[m.status] && <small>{agentStatus[m.status]}</small>}
+            </Row>
+          })}
+        </div>}
+      </div>
+    })}
   </section>
 }
 
@@ -338,9 +377,8 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
             onClick={()=>execute({action:'stopJob',id:job.id})}><Square/></button>}/>)}
       </section>}
       {has('servers') && runtime.servers.length>0 && <Servers items={runtime.servers} open={open} execute={execute}/>}
-      {has('agents') && agents.length>0 && <section className="dt-agents"><h4>子智能体</h4>
-        {agents.map(m=><Row icon={Bot} key={m.id} label={m.summary || m.title || '子智能体'}
-          onClick={e=>{timeline.openAgent(e.currentTarget,m);show(false)}}/>)}</section>}
+      {has('agents') && agents.length>0 && <Agents items={agents}
+        open={(trigger,m)=>{timeline.openAgent(trigger,m);show(false)}}/>}
       {(usage || meter) && <section className="dt-stats">
         {has('context') && meter && <div className="dt-context" title={meter.title} data-tone={meter.tone}>
           <ChartPie size={16}/>上下文

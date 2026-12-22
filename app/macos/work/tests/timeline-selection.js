@@ -4,14 +4,17 @@
     { id: 'q', role: 'user', text: '检查分支' },
     { id: 's1', role: 'step', kind: 'reasoning', status: 'completed', title: '分析' },
     { id: 's2', role: 'step', kind: 'command', status: 'completed', title: '执行命令', summary: 'git status' },
-    { id: 'a', role: 'assistant', text: '当前分支是 `main`。\n\n已完成检查。' },
+    { id: 'a', role: 'assistant', text: '当前分支是 `main`。\n\n已完成检查。\n\n- **新表场景**：“给用户角色同步功能设计 `user_role_sync_configs` 和 `user_role_sync_locks` 两张新表的存储与迁移方案”\n  - 预期通过检查' },
   ] }
   const state = { revision: 1, projects: [{ id: 'p', name: '项目', path: '/tmp/project' }], threads: [thread],
     providers: { codex: { available: true } } }
   window.receiveWork({ requestId: window.calls.shift().requestId, ok: true, state: structuredClone(state) })
   const messages = document.getElementById('messages')
+  const nestedLi = messages.querySelector('.chat-markdown li')
+  check(nestedLi && [...nestedLi.childNodes].every(n => n.nodeType !== Node.TEXT_NODE || !/\S/.test(n.data)),
+    'bare text in mixed block list item would miss WebKit ::highlight()')
   const first = messages.querySelector('.user p').firstChild
-  const last = messages.querySelector('article:last-child p:last-child').lastChild
+  const last = messages.querySelector('article:last-child li li').lastChild
   const selection = getSelection()
   function select(...points) {
     const changed = new Promise(resolve => document.addEventListener('selectionchange', resolve, { once: true }))
@@ -21,7 +24,7 @@
   }
   const supported = window.Highlight && CSS.highlights && CSS.supports('selector(::highlight(work-text))')
   function checkRange() {
-    check(selection.toString().replace(/\s/g, '') === '检查分支分析1次、执行1条命令2步当前分支是main。已完成检查。', 'wrong cross-row text')
+    check(selection.toString().replace(/\s/g, '').startsWith('检查分支分析1次、执行1条命令2步当前分支是main。已完成检查。新表场景'), 'wrong cross-row text')
     if (supported) {
       check(document.documentElement.classList.contains('timeline-selection') && CSS.highlights.get('work-text')?.has(selection.getRangeAt(0)),
         'highlight does not follow the native range')

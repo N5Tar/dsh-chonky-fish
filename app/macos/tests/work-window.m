@@ -805,12 +805,14 @@ static int runSettlementBridge(WKWebView *web) {
     CHECK([request(web,@{@"type":@"renameThread", @"threadId":key, @"title":@"新标题", @"extra":@YES})[@"ok"] isEqual:@NO]);
     CHECK([request(web,@{@"type":@"renameThread", @"threadId":key, @"title":@"新的会话标题"})[@"ok"] boolValue]);
     CHECK([[[CurrentWork thread:key] objectForKey:@"title"] isEqual:@"新的会话标题"] && prompts == before);
-    NSDictionary *fork = @{@"type":@"forkThread", @"threadId":key, @"messageId":NSUUID.UUID.UUIDString.lowercaseString};
-    CHECK([request(web,fork)[@"ok"] boolValue] && prompts == before);
-    for (NSDictionary *fields in @[@{@"threadId":@"wrong"}, @{@"messageId":@"wrong"}, @{@"path":@"/tmp"}]) {
-        NSMutableDictionary *invalid = [fork mutableCopy];
-        [invalid addEntriesFromDictionary:fields];
-        CHECK([request(web,invalid)[@"error"] isEqual:@"工作台请求无效。"]);
+    for (NSString *op in @[@"forkThread", @"correctMessage"]) {
+        NSDictionary *fork = @{@"type":op, @"threadId":key, @"messageId":NSUUID.UUID.UUIDString.lowercaseString};
+        CHECK([request(web,fork)[@"ok"] boolValue] && prompts == before);
+        for (NSDictionary *fields in @[@{@"threadId":@"wrong"}, @{@"messageId":@"wrong"}, @{@"path":@"/tmp"}]) {
+            NSMutableDictionary *invalid = [fork mutableCopy];
+            [invalid addEntriesFromDictionary:fields];
+            CHECK([request(web,invalid)[@"error"] isEqual:@"工作台请求无效。"]);
+        }
     }
     NSLog(@"PASS settle and restore preserve follow-up drafts, require foreground and reject pending or forged requests");
     return 0;

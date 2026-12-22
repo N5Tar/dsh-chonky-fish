@@ -1,6 +1,8 @@
 import { splitVisualBlocks } from '../markdown/algorithms/visual-blocks.js'
 import { findTerminalTurnFoldAssistantIndex, selectRetainedTurnFoldAssistantIds } from './turn-fold-replies.ts'
 
+const exploratory = new Set(['read', 'search', 'list'])
+
 // T3's orchestrationTimingCopy.formatDuration, with Chinese units.
 export function duration(ms) {
   if (ms < 1000) return Math.max(1, ms) + ' 毫秒'
@@ -47,7 +49,7 @@ function hiddenRows(rows) {
       return row.id !== terminal?.id && !retained.has(row.id) && !splitVisualBlocks(row.text)
     }
     if (row.role === 'activity') return row.steps.every(step =>
-      step.kind && step.status !== 'failed' && step.status !== 'running')
+      step.kind && step.status !== 'running' && (step.status !== 'failed' || exploratory.has(step.kind)))
     if (row.role === 'agents') return row.agents.every(agent => agent.status === 'completed')
     return row.role === 'diff'
   }))

@@ -15,7 +15,7 @@ import { issueBridge } from '../issue-bridge.js'
 import { petAvailable } from '../../page-server.js'
 import { openWorkspace } from '../store.js'
 import { projectTools } from '../files.js'
-import { encodeDraft, decodeDraft, draftSummary } from '../algorithms/composer.js'
+import { encodeDraft, decodeDraft, draftSummary, copyableDraftText } from '../algorithms/composer.js'
 import { matchesIssueSelection } from '../algorithms/issue-selection.js'
 import { promptBlocks } from '../protocol/attachments.js'
 import { defersHistory, handoffBudget, handoffText } from '../algorithms/handoff.js'
@@ -2544,4 +2544,60 @@ test('同轮复用同一子智能体携带新 invocationId 时在最新步骤位
     ['agent', 'running', 'Worker'],
   ])
   calls[0].finish()
+})
+
+test('用户消息纠错：首条新建草稿，后续消息从前序已完成轮次分叉并回填（含附件、引用与重绑）', async t => {
+  const { request, thread, calls, draft, create, project } = fixture(t)
+  const source = create()
+  const file = join(project, 'notes.md')
+  writeFileSync(file, 'hello')
+  const firstDraft = encodeDraft('第一问写错了 @notes.md', [{ path: file, kind: 'file', mention: '@notes.md' }])
+  assert.equal(copyableDraftText(firstDraft), '第一问写错了 @notes.md')
+  request('startTurn', draft(source, firstDraft))
+  await setImmediate()
+  calls[0].onEvent({ type: 'delta', text: '第一答内容很完整' })
+  const [firstUser, firstAnswer] = thread(source).messages
+  // Even while the first turn is still running, correcting it opens a clean draft with the original prompt & files.
+  const freshId = request('correctMessage', { threadId: source, messageId: firstUser.id }).threadId
+  const fresh = thread(freshId)
+  assert.equal(fresh.isDraft, true)
+  assert.equal(fresh.turnId, null)
+  assert.deepEqual(fresh.messages, [])
+  assert.equal(fresh.draft, firstDraft)
+  assert.equal(fresh.forkedFrom, undefined)
+  // Reject non-user messages and cross-thread ids.
+  request('correctMessage', { threadId: source, messageId: firstAnswer.id }, false)
+  request('correctMessage', { threadId: create(), messageId: firstUser.id }, false)
+
+  calls[0].finish()
+  await setImmediate()
+  const citation = { version: 1, threadId: source, messageId: firstAnswer.id, text: '内容', prefix: '第一答', suffix: '很完整', start: 3, end: 5, comment: '改这里' }
+  const replyTo = { messageId: firstAnswer.id, text: '第一答内容很完整', agents: [] }
+  const secondDraft = encodeDraft('看 \uFFFC 再改', [{ path: file, kind: 'file', mention: '@notes.md' }], replyTo, [{ offset: 2, citation }])
+  assert.equal(copyableDraftText(secondDraft), '看 内容\n批注：改这里 再改')
+  assert.equal(copyableDraftText(encodeDraft('', [], replyTo)), '回复 · 第一答内容很完整')
+  request('startTurn', draft(source, secondDraft))
+  await setImmediate()
+  const secondUser = thread(source).messages.filter(m => m.role === 'user').at(-1)
+  calls[1].onEvent({ type: 'delta', text: '第二答进行中' })
+
+  // Correcting the second turn forks after the first completed turn and rebinds citation.threadId to the fork.
+  const correctedId = request('correctMessage', { threadId: source, messageId: secondUser.id }).threadId
+  const corrected = thread(correctedId)
+  assert.equal(corrected.isDraft, false)
+  assert.deepEqual(corrected.forkedFrom, { threadId: source, turnId: firstAnswer.turnId })
+  assert.deepEqual(corrected.messages.map(m => m.id), [firstUser.id, firstAnswer.id])
+  const decoded = decodeDraft(corrected.draft)
+  assert.equal(decoded.text, '看 \uFFFC 再改')
+  assert.deepEqual(decoded.files, [{ path: file, kind: 'file', mention: '@notes.md' }])
+  assert.deepEqual(decoded.replyTo, replyTo)
+  assert.equal(decoded.citations[0].citation.threadId, correctedId)
+  // Editing and sending the rebound draft must succeed without rejecting citations/replyTo.
+  const edited = encodeDraft('看 \uFFFC 改成正确写法', decoded.files, decoded.replyTo, decoded.citations)
+  request('startTurn', draft(correctedId, edited))
+  await setImmediate()
+  assert.match(calls[2].handoff, /第一答内容很完整/)
+  assert.doesNotMatch(calls[2].handoff, /第二答进行中/)
+  calls[1].finish()
+  calls[2].finish()
 })

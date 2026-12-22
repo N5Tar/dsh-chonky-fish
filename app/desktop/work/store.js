@@ -6,7 +6,7 @@ import { DESKTOP } from '../../../core/contracts/spec.js'
 import { bindProject, validateProject } from './project.js'
 import { decodeDraft } from './algorithms/composer.js'
 import { plainDraftText } from './algorithms/citations.js'
-import { forkThread, installHistoryViews } from './forks.js'
+import { correctMessage, forkThread, installHistoryViews } from './forks.js'
 import { checkouts } from './checkouts.js'
 import { scratchFolders } from './scratch.js'
 import { now, openDatabase, reject, WorkError } from './database.js'
@@ -346,6 +346,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         return { threadId, projectId: targetProjectId }
       }
       case 'forkThread': return forkThread(db, workspaces, request)
+      case 'correctMessage': return correctMessage(db, workspaces, request)
       case 'renameThread': {
         const title = request.title.trim()
         if (!title) reject('会话标题不能为空。')
@@ -563,7 +564,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         after = afterCommit
         const state = snapshot()
         // Reserve space for future live requests. A large saved draft cannot break an approval.
-        if (['saveDraft', 'saveSessionDraft', 'createThread', 'forkThread', 'renameThread', 'openProject', 'openScratch', 'followUp', 'manageFollowUp', 'issues'].includes(request.type)) {
+        if (['saveDraft', 'saveSessionDraft', 'createThread', 'forkThread', 'correctMessage', 'renameThread', 'openProject', 'openScratch', 'followUp', 'manageFollowUp', 'issues'].includes(request.type)) {
           const base = state.threads.map(({ messages, approvals, ...thread }) => thread)
           if (size([base, state.projects, state.issues]) > limits.maxResponseBytes - limits.maxApprovalBytes - limits.maxRequestBytes) {
             reject('工作记录空间不足，请清理不需要的草稿。')

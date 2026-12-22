@@ -50,6 +50,13 @@
 }
 .dt-gap { width: 16px; }
 .dt-repo-actions { margin: 2px 0 5px 12px; border-left: 1px solid var(--cf-ring-strong); padding-left: 4px; }
+.dt-agents h4 { margin-bottom: 6px; }
+.dt-agent-toggle { width: 100%; font-size: 12.5px; color: var(--cf-ink-secondary); }
+.dt-card .dt-agent-toggle[aria-expanded=true]:not(:hover,:focus-visible) { background: none; color: var(--cf-ink-secondary); }
+.dt-agent-toggle svg { width: 14px; height: 14px; flex: none; color: var(--cf-ink-secondary); }
+.dt-agent-toggle small { margin-left: auto; font-variant-numeric: tabular-nums; }
+.dt-agent-list { margin: 2px 0 4px 12px; padding-left: 4px; border-left: 1px solid var(--cf-ring-strong); max-height: 156px; overflow-y: auto; overscroll-behavior: contain; }
+.dt-agent-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--cf-accent); }
 .dt-repositories small { max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dt-menu > button, .dt-diff button { width: 100%; }
 .dt-menu hr { border: 0; border-bottom: 1px solid var(--cf-ring); margin: 4px; }

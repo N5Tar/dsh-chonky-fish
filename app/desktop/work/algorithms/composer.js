@@ -1,7 +1,7 @@
 // Keep draft, queued prompt and delivery key byte-identical. Only metadata
 // travels on the work pipe. Text typed or pasted into the editor cannot
 // manufacture a file reference.
-import { validCitations, plainDraftText, expandCitations } from './citations.js'
+import { citationMark, validCitations, plainDraftText, expandCitations } from './citations.js'
 const separator = '\x1efish-files:'
 // Workbench metadata uses native local paths in both the renderer and worker.
 export const drivePath = path => (globalThis.process?.platform === 'win32' || globalThis.navigator?.platform === 'Win32') &&
@@ -60,6 +60,42 @@ export function draftSummary(draft) {
   const { files, replyTo, issue } = decoded
   return [plainDraftText(decoded).trim() || (replyTo && '回复 · ' + replyTo.text),
     issue && '#' + issue.id + ' ' + issue.title, ...files.filter(file => !file.mention).map(fileName)].filter(Boolean).join(' · ')
+}
+
+export function copyableDraftText(draft) {
+  const decoded = decodeDraft(draft)
+  const body = plainDraftText(decoded)
+  return body.trim() ? body : draftSummary(draft)
+}
+
+export function rebindDraft(draft, threadId, { hasReply, hasCitation }, maxChars) {
+  const decoded = decodeDraft(draft)
+  if (decoded.invalidIssue) return decoded.text
+  if (!decoded.files.length && !decoded.replyTo && !decoded.citations && !decoded.issue) return draft
+  const replyTo = decoded.replyTo && hasReply(decoded.replyTo.messageId) ? decoded.replyTo : undefined
+  let text = decoded.text
+  let citations
+  if (decoded.citations) {
+    const kept = []
+    let shift = 0
+    for (const entry of decoded.citations) {
+      const pos = entry.offset + shift
+      if (hasCitation(entry.citation.messageId)) {
+        kept.push({ offset: pos, citation: { ...entry.citation, threadId } })
+      } else {
+        const fallback = entry.citation.comment
+          ? entry.citation.text + '\n批注：' + entry.citation.comment
+          : entry.citation.text
+        text = text.slice(0, pos) + fallback + text.slice(pos + 1)
+        shift += fallback.length - 1
+      }
+    }
+    if (kept.length) citations = kept
+  }
+  const encoded = encodeDraft(text, decoded.files, replyTo, citations, decoded.issue)
+  if (!maxChars || encoded.length <= maxChars) return encoded
+  const plain = encodeDraft(decoded.text.replaceAll(citationMark, ''), decoded.files, replyTo, undefined, decoded.issue)
+  return plain.length <= maxChars ? plain : decoded.text.replaceAll(citationMark, '').slice(0, maxChars)
 }
 
 export function promptText(draft, readReply) {

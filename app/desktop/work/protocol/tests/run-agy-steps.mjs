@@ -494,3 +494,52 @@ test('agy preserves live subagents when handing off active background group at e
   assert.equal(latestAfterDispose.status, 'completed')
   resolvePrompt?.()
 })
+
+test('ACP renders trimmed diff for >128KB file edits and degrades oversized diff reports without failing turn or permitting blind approval', async () => {
+  const events = []
+  const handled = []
+  const approved = []
+  const pad = 'line of unchanged context\n'.repeat(6000) // ~156 KB > DESKTOP.work.maxFileBytes
+  const smallEdit = { type: 'diff', path: '/project/big.js', oldText: pad + 'const v = 1\n' + pad, newText: pad + 'const v = 2\n' + pad }
+  const hugeRewrite = { type: 'diff', path: '/project/generated.json', oldText: '', newText: 'x'.repeat(DESKTOP.work.maxFileBytes + 2048) }
+  const queue = [
+    { method: 'session/update', params: { sessionId: 'local', update: start({
+      toolCallId: 'edit-big', name: 'edit_file', title: 'Edit big.js', kind: 'edit', content: [smallEdit],
+    }) } },
+    { method: 'session/update', params: { sessionId: 'local', update: end({ toolCallId: 'edit-big' }) } },
+    { method: 'session/update', params: { sessionId: 'local', update: start({
+      toolCallId: 'edit-huge', name: 'write_file', title: 'Write generated.json', kind: 'edit', content: [hugeRewrite],
+    }) } },
+    { id: 9, method: 'session/request_permission', params: {
+      sessionId: 'local',
+      toolCall: { toolCallId: 'edit-huge', kind: 'edit', title: 'Write generated.json' },
+      options: [{ optionId: 'allow', kind: 'allow_once', name: 'Allow' }],
+    } },
+    { method: 'session/update', params: { sessionId: 'local', update: end({ toolCallId: 'edit-huge' }) } },
+    { id: 1, result: { stopReason: 'end_turn' } },
+  ]
+  const rpc = {
+    identity: { sessionId: 'local' },
+    options: { provider: 'agy', text: 'edit large files', cwd: '/project', approve: p => { approved.push(p); return 'allow' } },
+    start: () => 1,
+    send: () => 2,
+    notify() {},
+    emit: e => events.push(e),
+    handle: (msg, fallback, fn) => { handled.push(Promise.resolve().then(fn)) },
+    setup: async method => method === 'initialize'
+      ? { protocolVersion: 1, agentCapabilities: {} } : { sessionId: 'local' },
+    session: sessionId => { rpc.identity = { sessionId } },
+    next: async () => queue.shift(),
+  }
+  const result = await agy(rpc)
+  assert.equal(result.status, 'completed')
+  const diffs = events.filter(e => e.type === 'diff')
+  assert.equal(diffs.length, 1, 'small edit in >128KB file emits trimmed diff; oversized rewrite omits inline diff without failing')
+  assert.match(diffs[0].text, /-const v = 1\n\+const v = 2/)
+  assert.ok(diffs[0].text.length < 512)
+  const steps = events.filter(e => e.type === 'step')
+  assert.ok(steps.some(s => s.summary === 'generated.json' && s.status === 'completed'))
+  const outcomes = await Promise.all(handled)
+  assert.deepEqual(outcomes[0], { outcome: { outcome: 'cancelled' } })
+  assert.equal(approved.length, 0, 'oversized diff must never prompt for incomplete approval')
+})

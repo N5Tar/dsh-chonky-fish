@@ -154,5 +154,21 @@
   await choose('协议','SSH')
   await click('.dt-dialog header button')
   check(!callsSeen.some(m=>['git','saveScript'].includes(m.input?.action)), 'changing dropdown submitted the form')
+  await checkout({messages:[
+    {id:'ag1',role:'agent',title:'旧任务 A',status:'completed'},
+    {id:'ag2',role:'agent',title:'运行任务',status:'running'},
+    {id:'ag3',role:'agent',title:'旧任务 B',status:'failed'},
+  ]})
+  const runningGroup = find('.dt-agent-group[data-group="running"]')
+  const finishedGroup = find('.dt-agent-group[data-group="finished"]')
+  check(runningGroup && runningGroup.querySelector('.dt-agent-toggle')?.getAttribute('aria-expanded')==='true' &&
+    runningGroup.textContent.includes('运行中1') && runningGroup.textContent.includes('运行任务'), 'running agent group expanded by default')
+  check(finishedGroup && finishedGroup.querySelector('.dt-agent-toggle')?.getAttribute('aria-expanded')==='false' &&
+    finishedGroup.textContent.includes('已结束2') && !finishedGroup.textContent.includes('旧任务 A'), 'finished agent group collapsed by default')
+  finishedGroup.querySelector('.dt-agent-toggle').click()
+  await settle()
+  const finishedLabels = [...finishedGroup.querySelectorAll('.dt-agent-list .dt-row button')].map(b=>b.textContent)
+  check(finishedGroup.querySelector('.dt-agent-toggle').getAttribute('aria-expanded')==='true' &&
+    finishedLabels[0]==='旧任务 B未完成' && finishedLabels[1]==='旧任务 A', 'finished group expands newest-first with status')
   return true
 })()

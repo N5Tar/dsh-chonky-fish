@@ -71,6 +71,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
       current.projectId === body.projectId
     if (type === 'removeProject') return !state.threads.some(t => t.projectId === body.projectId && locked(t))
     if (type === 'forkThread') return current?.messages.some(row => row.id === body.messageId && row.role === 'assistant')
+    if (type === 'correctMessage') return current?.messages.some(row => row.id === body.messageId && row.role === 'user')
     if (type === 'deleteThread') return current && !locked(current)
     if (type === 'renameThread') return current && !current.isDraft
     if (type === 'setSettled') return state.supportsSettlement && current && !current.isDraft && !locked(current)
@@ -383,7 +384,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
     if (type === 'setSettled') {
       if (typeof value?.settled !== 'boolean') return
       Object.assign(body, { threadId: value.threadId, settled: value.settled })
-    } else if (type === 'forkThread' && current) {
+    } else if ((type === 'forkThread' || type === 'correctMessage') && current) {
       Object.assign(body, { threadId, messageId: value })
     } else if (type === 'deleteThread' && current) body.threadId = threadId
     else if (type === 'removeProject' && project()) body.projectId = value ?? projectId
@@ -604,12 +605,12 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
         }
       }
       if (inPlace) {
-        if (type === 'forkThread') {
+        if (type === 'forkThread' || type === 'correctMessage') {
           const fork = stored(reply.threadId)
           if (fork && fork.projectId === task.projectId && fork.id !== body.threadId) {
             activate(fork.projectId, fork.id)
             focus = true
-          } else fail(body, '已创建分叉，请刷新后从侧栏打开。')
+          } else fail(body, type === 'correctMessage' ? '已创建纠错会话，请刷新后从侧栏打开。' : '已创建分叉，请刷新后从侧栏打开。')
         } else if (type === 'chooseProject' || type === 'openScratch') {
           if (task.movingDraftId) {
             if (thread()?.isDraft && threadId === task.movingDraftId) moveDraft(reply.projectId)
@@ -635,7 +636,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
       }
       if (!confirmed) {
         const index = queue.findIndex(item => item.body.threadId === body.threadId &&
-          (changingCheckout(item) || ['setSettled', 'moveSessionDraft', 'manageFollowUp', 'forkThread', 'retryTurn'].includes(item.type) || (submitting(item) && item.body.draft === body.draft)))
+          (changingCheckout(item) || ['setSettled', 'moveSessionDraft', 'manageFollowUp', 'forkThread', 'correctMessage', 'retryTurn'].includes(item.type) || (submitting(item) && item.body.draft === body.draft)))
         if (index !== -1) {
           queue.splice(index, 1)
           fail(body, '草稿未保存，已取消操作。')
@@ -770,7 +771,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
       const draft = edit?.draft ?? sending?.body.draft ?? current?.draft ?? ''
       return {
         state: scopedState(state, projectId), project: project(), thread: current, ready, busy: busy(), disconnected,
-        forking: outstanding().find(task => task?.type === 'forkThread' && task.body.threadId === threadId)?.body.messageId,
+        forking: outstanding().find(task => (task?.type === 'forkThread' || task?.type === 'correctMessage') && task.body.threadId === threadId)?.body.messageId,
         git: { ...repositories.get(projectId), busy: outstanding().some(task => changingCheckout(task) && task.body.threadId === threadId) },
         localDrafts: [...local.values()], drafts: listedDrafts(), persisted: !!stored(threadId),
         error: error || errors.get(threadId) || '', draft, dirty: Boolean(edit), saving, sending: Boolean(sending),

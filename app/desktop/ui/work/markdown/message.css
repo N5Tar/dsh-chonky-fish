@@ -76,18 +76,19 @@
 .chat-markdown table [data-markdown-math] { max-width: none; overflow: visible; }
 .chat-markdown .markdown-image { display: inline-block; max-width: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; vertical-align: middle; }
 .markdown-image img { display: block; max-width: 100%; max-height: 48vh; border-radius: 7px; object-fit: contain; }
-.response-actions {
-  display: flex; align-items: center; gap: 8px; margin: 6px 0 -8px -2px;
-  color: var(--cf-ink-secondary);
+.response-actions, .user-actions {
+  display: flex; align-items: center; color: var(--cf-ink-secondary);
 }
-.response-actions .tool-icon { width: 24px; height: 24px; padding: 0; border-radius: 8px; }
+.response-actions { gap: 8px; margin: 6px 0 -8px -2px; }
+.user-actions { justify-content: flex-end; gap: 6px; margin: 4px -2px -8px 0; }
+:is(.response-actions, .user-actions) .tool-icon { width: 24px; height: 24px; padding: 0; border-radius: 8px; }
 .response-actions .retry-reply { width: auto; gap: 4px; padding: 0 7px; font-size: 12px; color: var(--cf-ink); background: var(--cf-ring); }
-.response-actions .tool-icon svg { width: 12px; height: 12px; stroke-width: 2; }
-.response-actions .tool-icon:enabled:hover { color: var(--cf-ink); background: var(--cf-ring); }
+:is(.response-actions, .user-actions) .tool-icon svg { width: 12px; height: 12px; stroke-width: 2; }
+:is(.response-actions, .user-actions) .tool-icon:enabled:hover { color: var(--cf-ink); background: var(--cf-ring); }
 .response-actions time { font: 12px/16px var(--cf-font); font-variant-numeric: tabular-nums; }
 .response-actions time::before { content: attr(data-time); }
 @media (prefers-reduced-motion: no-preference) {
-  .response-actions [aria-busy=true] svg { animation: fork-pulse .85s ease-in-out infinite alternate; }
+  :is(.response-actions, .user-actions) [aria-busy=true] svg { animation: fork-pulse .85s ease-in-out infinite alternate; }
   @keyframes fork-pulse { to { opacity: .25; } }
 }
 .response-card {

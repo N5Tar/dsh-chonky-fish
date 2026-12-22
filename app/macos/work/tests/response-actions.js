@@ -105,5 +105,24 @@
   await new Promise(resolve => setTimeout(resolve, 40))
   check(actions().length === 2 && (CSS.highlights?.has('fish-response') || document.querySelector('.revealed-response')),
     'reveal across history pages')
+  const userActions = () => [...get('messages').querySelectorAll('.user-actions')]
+  check(userActions().length === 3 && userActions().every(row => getComputedStyle(row).opacity === '1'),
+    'user message action bars visible without hover')
+  check([...userActions()[0].querySelectorAll('button')].map(button => button.getAttribute('aria-label')).join('/') === '复制消息/纠错',
+    'user toolbar order and labels')
+  const copied = []
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { copied.push(value) } } })
+  userActions()[2].querySelector('[aria-label="复制消息"]').click()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  check(copied.length === 1 && copied[0].startsWith('回复 · ') && !copied[0].includes('\x1e'), 'copy user message decodes draft')
+  const correctButton = userActions()[1].querySelector('[aria-label="纠错"]')
+  correctButton.click()
+  check(correctButton.disabled, 'pending correction disabled')
+  state.threads.unshift({ ...thread, id: 'c', title: '长会话 fork', messages: thread.messages.slice(0, 4), status: 'completed',
+    turnId: 't', draft: '后来', forkedFrom: { threadId: paged.id, turnId: 't' } })
+  const corrected = ack('correctMessage', { threadId: 'c', projectId: 'p' })
+  check(corrected.threadId === paged.id && corrected.messageId === 'q2', 'correct message request')
+  check(get('title').textContent === '长会话 fork' && editor.value === '后来' && document.activeElement === editor,
+    'open corrected fork with prefilled draft and focus')
   return true
 })()

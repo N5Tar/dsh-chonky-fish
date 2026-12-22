@@ -12,6 +12,7 @@ export function responseRows(rows, thread, forking, canRetry) {
   }
   const last = new Set(terminal.values())
   return rows.map(row => {
+    if (row.role === 'user') return { ...row, forking: row.id === forking }
     if (row.role !== 'assistant') return row
     const current = !row.turnId || row.turnId === thread.turnId
     if (!last.has(row) || (current && active.has(thread.status))) return { ...row, hideMeta: true }

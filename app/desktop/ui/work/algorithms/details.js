@@ -30,3 +30,13 @@ export function keyChord(event) {
   return [event.metaKey && 'cmd',event.ctrlKey && 'ctrl',event.altKey && 'alt',event.shiftKey && 'shift',
     event.key.toLowerCase()].filter(Boolean).join('+')
 }
+
+export function groupAgents(messages) {
+  const running = [], finished = []
+  for (const item of messages || []) {
+    if (item.role !== 'agent') continue
+    if (item.status === 'running') running.push(item)
+    else finished.push(item)
+  }
+  return { running, finished: finished.reverse() }
+}

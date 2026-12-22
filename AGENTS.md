@@ -1,6 +1,6 @@
 # AGENTS.md · ChonkyFish（大肥鱼）
 
-给在本仓库工作的 Agent 用的操作约定。产品文档见 [README.md](README.md)；目录与依赖边界见 [docs/architecture-refactoring-design-v1.md](docs/architecture-refactoring-design-v1.md)。
+给在本仓库工作的 Agent 用的操作约定。产品文档见 [README.md](README.md)；个人协作偏好见 [docs/preferences.md](docs/preferences.md)；代码审查规范见 [docs/code-review-guide.md](docs/code-review-guide.md)；目录与依赖边界见 [docs/architecture-refactoring-design-v1.md](docs/architecture-refactoring-design-v1.md)。
 
 ## 这是什么
 
@@ -132,8 +132,10 @@ DSH 插件与桌面端各自拥有 UI；macOS 与 Windows 桌面端共享 `app/d
 | 路径路由常量 | `core/contracts/spec.js` |
 | 平台 / 存储适配 | `app/shared/**` |
 | 目录与依赖边界 | `docs/architecture-refactoring-design-v1.md` |
+| 个人协作偏好 | `docs/preferences.md` |
+| Code Review 规范与清单 | `docs/code-review-guide.md` |
 | 功能设计说明 | `docs/*-design-v1.md` / `*-technical-v1.md` |
 
 ## 沟通
 
-用户规则若要求中文回复，用中文。改动保持小而完整；不要顺手大重构或写无关文档。
+遵循 [docs/preferences.md](docs/preferences.md)：默认中文、简洁直给、证据优先；Review 时遵守 [docs/code-review-guide.md](docs/code-review-guide.md) 先审后改。改动保持小而完整；不要顺手大重构或写无关文档。
