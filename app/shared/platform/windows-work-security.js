@@ -69,6 +69,30 @@ function authorize(request) {
   throw new Error('Windows 私有目录或文件权限无法确认。')
 }
 
+function fileIdentity(stat) {
+  const file = typeof stat.isFile === 'function' ? stat.isFile() : stat.file
+  const directory = typeof stat.isDirectory === 'function' ? stat.isDirectory() : stat.directory
+  return { dev: stat.dev, ino: stat.ino, file, directory, nlink: stat.nlink,
+    size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs }
+}
+
+export function sameWindowsPrivateIdentity(expected, actual) {
+  return !!expected && !!actual && expected.dev === actual.dev && expected.ino === actual.ino &&
+    expected.file === actual.file && expected.directory === actual.directory && expected.nlink === actual.nlink
+}
+
+export function sameWindowsPrivateSnapshot(expected, actual) {
+  const before = fileIdentity(expected), after = fileIdentity(actual)
+  return sameWindowsPrivateIdentity(before, after) && before.size === after.size &&
+    before.mtimeMs === after.mtimeMs && before.ctimeMs === after.ctimeMs
+}
+
+function privatePathIdentity(path) {
+  const stat = lstatSync(path)
+  if (stat.isSymbolicLink() || (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1))) throw new Error()
+  return fileIdentity(stat)
+}
+
 function local(path, create) {
   if (typeof path !== 'string' || !/^[A-Za-z]:[\\/]/.test(path) || path.slice(2).includes(':') ||
       path.split(/[\\/]/).some(part => /[. ]$/.test(part)) || dirname(path) === path) throw new Error()
@@ -78,20 +102,42 @@ function local(path, create) {
   }
 }
 
+function sameApprovedEntry(expected, actual) {
+  return expected.directory ? sameWindowsPrivateIdentity(expected, actual) : sameWindowsPrivateSnapshot(expected, actual)
+}
+
 export function requireWindowsPrivateDirectory(path, { create = false } = {}) {
   local(path, create)
+  const prior = lstatSync(path, { throwIfNoEntry: false }) ? privatePathIdentity(path) : null
   authorize({ paths: [path], create })
-  if (!lstatSync(path).isDirectory()) throw new Error()
+  const after = privatePathIdentity(path)
+  if (!after.directory || (prior && !sameWindowsPrivateIdentity(prior, after))) throw new Error()
   return path
+}
+
+export function requireWindowsPrivatePaths(paths) {
+  if (!Array.isArray(paths) || !paths.length || paths.some(path => typeof path !== 'string')) throw new Error()
+  for (const path of paths) local(path)
+  const before = new Map(paths.map(path => [path, privatePathIdentity(path)]))
+  authorize({ paths })
+  const verified = new Map()
+  for (const path of paths) {
+    const after = privatePathIdentity(path)
+    if (!sameApprovedEntry(before.get(path), after)) throw new Error()
+    verified.set(path, after)
+  }
+  return verified
 }
 
 // Also compare an already-open handle to the named file. O_NOFOLLOW is not
 // available on Windows and a path controlled by a reparse point is unsafe.
-export function requireWindowsPrivateFile(path, opened) {
-  local(path)
-  authorize({ paths: [path] })
-  const stat = lstatSync(path)
-  if (!stat.isFile() || stat.nlink !== 1 || (opened && (stat.dev !== opened.dev || stat.ino !== opened.ino))) throw new Error()
+export function requireWindowsPrivateFile(path, opened, approved) {
+  const expected = approved?.get?.(path) ?? requireWindowsPrivatePaths([path]).get(path)
+  const named = privatePathIdentity(path)
+  if (!expected?.file || expected.directory || expected.nlink !== 1 ||
+      !sameWindowsPrivateSnapshot(expected, named) ||
+      (opened && !sameWindowsPrivateSnapshot(expected, fileIdentity(opened)))) throw new Error()
+  return expected
 }
 
 export function windowsCodex(provider, configured) {

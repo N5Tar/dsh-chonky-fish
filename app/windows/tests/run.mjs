@@ -23,6 +23,8 @@ for (const test of [
   'app/windows/work/tests/run-git.mjs',
   'app/desktop/work/protocol/tests/run-codex-approval.mjs',
   'app/desktop/work/tests/run-background.mjs',
+  'app/desktop/work/tests/run-memories.mjs',
+  'app/desktop/work/tests/run-memory-pipeline.mjs',
   'app/desktop/work/jev/tests/run-jev.mjs',
   'app/desktop/work/jev/tests/run-jev-choice.mjs',
   'app/desktop/work/jev/tests/run-jev-installer.mjs',

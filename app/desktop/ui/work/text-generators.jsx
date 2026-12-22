@@ -4,14 +4,19 @@ import { Dropdown } from './dropdown.jsx'
 import { Switch, Tool } from './provider-models.jsx'
 import { drivers } from '../../work/drivers.js'
 import { providerNames } from '../../work/algorithms/provider-settings.js'
+import { t, useLocale } from '../i18n.js'
 
 const presets = { openai: 'OpenAI', anthropic: 'Anthropic', compatible: '兼容 OpenAI 的 API' }
-const tasks = [
-  ['title','文本生成','会话标题等短文本'],
-  ['git','版本控制','分支名称、提交信息和 PR 描述'],
-  ['speech','语音后处理','整理转写文本，保留原意'],
-]
 
+function generatorChoices(data, providers) {
+  return [
+    ...(data?.generators || []),
+    ...Object.entries(providers || {}).filter(([, provider]) => drivers[provider.driver]?.text && provider.enabled).map(([id, provider]) => ({
+      id, cli: true, name: provider.name || providerNames[provider.driver] || id,
+      models: (provider.models || []).filter(model => !model.hidden).map(model => model.id),
+    })),
+  ]
+}
 function Connection({ entry, busy, run, done }) {
   const [kind, setKind] = useState(entry.kind || 'openai')
   const [name, setName] = useState(entry.name || presets.openai)
@@ -47,6 +52,7 @@ function Connection({ entry, busy, run, done }) {
 }
 
 function ModelRow({ task:[name,label,hint], data, choices, run, busy }) {
+  useLocale()
   const selected = data.selections[name]
   const value = selected ? JSON.stringify([selected.provider, selected.model]) : ''
   const effective = selected || data.selections.title
@@ -62,20 +68,27 @@ function ModelRow({ task:[name,label,hint], data, choices, run, busy }) {
         setTested('')
         run({ op:'select', name, provider, model })
       }}>
-        <option value="">{name === 'title' ? '自动 · 当前 CLI' : '跟随文本生成'}</option>
-        {!listed && <option value={value} disabled={!valid}>{valid ? current.name : '不可用'} · {selected.model}</option>}
+        <option value="">{name === 'title' ? t('textGeneration.autoCurrentCli') : t('textGeneration.followTitle')}</option>
+        {!listed && <option value={value} disabled={!valid}>{valid ? current.name : t('textGeneration.unavailable')} · {selected.model}</option>}
         {choices.map(c=><optgroup key={c.id} label={c.name}>{c.models.map(model=>
           <option key={model} value={JSON.stringify([c.id,model])}>{c.name} · {model}</option>)}</optgroup>)}
       </Dropdown>
-      {effective && <button disabled={busy || !valid} aria-label={'测试'+label} onClick={async()=>{
+      {effective && <button disabled={busy || !valid} aria-label={t('textGeneration.testModel', { label })} onClick={async()=>{
         setTested('')
         if (await run({ op:'test', ...effective })) setTested(JSON.stringify(effective))
-      }}>{tested === JSON.stringify(effective) ? <><Check/>可用</> : '测试'}</button>}
+      }}>{tested === JSON.stringify(effective) ? <><Check/>{t('textGeneration.modelReady')}</> : t('textGeneration.test')}</button>}
     </div>
   </div>
 }
 
 export function TextGenerators({ workspace, providers }) {
+  useLocale()
+  const tasks = [
+    ['title','文本生成','会话标题等短文本'],
+    ['git','版本控制','分支名称、提交信息和 PR 描述'],
+    ['memory',t('memories.textTask'),t('memories.textTaskHelp')],
+    ['speech','语音后处理','整理转写文本，保留原意'],
+  ]
   const [data, setData] = useState(null)
   const [edit, setEdit] = useState(null)
   const [recent, setRecent] = useState('')
@@ -93,12 +106,7 @@ export function TextGenerators({ workspace, providers }) {
     } catch (e) { fail(e.message) } finally { setBusy(false) }
   }
   useEffect(()=>{ run({ op:'read' }) }, [])
-  const choices = [
-    ...(data?.generators || []),
-    ...Object.entries(providers || {}).filter(([,p])=>drivers[p.driver]?.text && p.enabled).map(([id,p])=>({
-      id, cli:true, name:p.name || providerNames[p.driver] || id, models:(p.models || []).filter(m=>!m.hidden).map(m=>m.id),
-    })),
-  ]
+  const choices = generatorChoices(data, providers)
   function open(entry) { setRecent(''); setRemove(null); setEdit(entry); fail('') }
   return <section className="tg">
     <div className="pr-head"><h2 className="pr-grow">文本生成器</h2>
@@ -127,4 +135,32 @@ export function TextGenerators({ workspace, providers }) {
     </div>
     <small>适用于本机所有项目。选用 API 后，对应用途的首条消息、代码差异或转写文本会发送至该服务。上下文压缩由对话 CLI 负责。</small>
   </section>
+}
+
+export function MemoryModelSelector({ workspace, onModelChange, refreshKey = 0 }) {
+  useLocale()
+  const [data, setData] = useState(null)
+  const [error, fail] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function run(input) {
+    if (busy) return null
+    setBusy(true)
+    fail('')
+    try {
+      const next = await workspace.providers({ action:'textGenerators', ...input })
+      if (Array.isArray(next?.generators) && next?.selections && typeof next.selections === 'object') {
+        setData(next)
+        if (input.op === 'select') await onModelChange?.()
+      }
+      return next
+    } catch (cause) { fail(cause.message); return null }
+    finally { setBusy(false) }
+  }
+  useEffect(() => { run({ op:'read' }) }, [refreshKey])
+  const choices = generatorChoices(data, workspace.view().state.providers)
+  const task = ['memory', t('memories.textTask'), t('memories.textTaskHelp')]
+  return <div className="memory-model-selector">
+    {data ? <ModelRow {...{ task, data, choices, run, busy }} /> : <small role="status">{t('textGeneration.loading')}</small>}
+    {error && <small className="pr-error" role="alert">{error}</small>}
+  </div>
 }

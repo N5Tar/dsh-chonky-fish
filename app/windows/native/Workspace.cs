@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using System.Windows;
@@ -38,6 +39,8 @@ internal sealed partial class Workspace : Grid, IDisposable
     private Task writer = Task.CompletedTask;
     private Task? shutdown;
     private bool stopped, disconnected, navigating, running;
+    private string locale = "zh-CN";
+    private string? memoryResetRequest;
     public event Action<string>? Notice;
     public event Action<string>? LocaleChanged;
     private CoreWebView2 Browser => view.CoreWebView2;
@@ -222,8 +225,12 @@ internal sealed partial class Workspace : Grid, IDisposable
                     if (doc.RootElement.TryGetProperty("requestId", out var id) && id.GetString() is string key) starting.Remove(key);
                     if (doc.RootElement.TryGetProperty("state", out var state))
                     {
-                        if (state.TryGetProperty("resolvedLocale", out var loc) && loc.GetString() is string resolved)
+                        if (state.TryGetProperty("resolvedLocale", out var loc) && loc.GetString() is string resolved &&
+                            resolved is "zh-CN" or "en")
+                        {
+                            locale = resolved;
                             LocaleChanged?.Invoke(resolved);
+                        }
                         UpdateTerminalRoots(state);
                         running = state.GetProperty("threads").EnumerateArray().Any(t =>
                             t.GetProperty("status").GetString() is "starting" or "running" or "waiting" or "cancelling");
@@ -240,6 +247,92 @@ internal sealed partial class Workspace : Grid, IDisposable
     {
         if (!stopped && Browser.Source == Page)
             Browser.PostWebMessageAsJson(JsonSerializer.Serialize(message));
+    }
+
+    private static bool ValidMemoryFile(JsonElement value, int maxPathChars)
+    {
+        if (value.ValueKind != JsonValueKind.String) return false;
+        string? path = value.GetString();
+        if (path is null || path.Length > maxPathChars || !path.EndsWith(".md", StringComparison.Ordinal)) return false;
+        string stem = path[..^3];
+        if (stem.Length == 0 || stem.StartsWith("/", StringComparison.Ordinal) ||
+            stem.EndsWith("/", StringComparison.Ordinal) || stem.Contains("//", StringComparison.Ordinal)) return false;
+        foreach (char character in stem)
+        {
+            if (!(character is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-' or '/')) return false;
+        }
+        return true;
+    }
+
+    private static bool ValidMemoriesRequest(JsonElement message, int maxPathChars)
+    {
+        if (message.ValueKind != JsonValueKind.Object || message.EnumerateObject().Count() != 3 ||
+            !message.TryGetProperty("input", out var input) || input.ValueKind != JsonValueKind.Object ||
+            !input.TryGetProperty("action", out var actionValue) || actionValue.ValueKind != JsonValueKind.String)
+            return false;
+        string? action = actionValue.GetString();
+        if (action is "status" or "runNow" or "reset") return input.EnumerateObject().Count() == 1;
+        if (action == "readFile") return input.EnumerateObject().Count() == 2 &&
+            input.TryGetProperty("path", out var path) && ValidMemoryFile(path, maxPathChars);
+        if (action != "setSettings") return false;
+        int count = input.EnumerateObject().Count();
+        if (count is < 2 or > 3) return false;
+        bool hasSetting = false;
+        foreach (var property in input.EnumerateObject())
+        {
+            if (property.Name == "action") continue;
+            if (property.Name is not ("useMemories" or "generateMemories") ||
+                property.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return false;
+            hasSetting = true;
+        }
+        return hasSetting;
+    }
+
+    private static bool ValidThreadMemoryMode(JsonElement message)
+    {
+        if (message.ValueKind != JsonValueKind.Object || message.EnumerateObject().Count() != 4 ||
+            !message.TryGetProperty("threadId", out var id) || id.ValueKind != JsonValueKind.String ||
+            !Guid.TryParseExact(id.GetString(), "D", out var parsed) ||
+            parsed.ToString("D").ToLowerInvariant() != id.GetString() ||
+            !message.TryGetProperty("mode", out var mode) || mode.ValueKind != JsonValueKind.String)
+            return false;
+        return mode.GetString() is "enabled" or "disabled";
+    }
+
+    private string L(string zh, string en) => locale == "en" ? en : zh;
+
+    private void ConfirmMemoryReset(string requestId, string json)
+    {
+        NativeProcess? child = worker;
+        if (memoryResetRequest != null || !CanPrompt || child == null || !grants.Contains("work.memories"))
+        {
+            Reply(new { requestId, ok = false, cancelled = true });
+            return;
+        }
+        memoryResetRequest = requestId;
+        try
+        {
+            bool confirmed = !smoke && MessageBox.Show(Window.GetWindow(this),
+                L("这会清空全部工作台记忆提炼记录与 MEMORY.md。原始会话记录不会受到影响。",
+                  "This clears all workbench memory extractions and MEMORY.md. Original conversation history will not be affected."),
+                L("重置全部工作台记忆？", "Reset all Workbench memories?"),
+                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+            bool current = confirmed && memoryResetRequest == requestId && child == worker && CanPrompt &&
+                grants.Contains("work.memories");
+            if (!current)
+            {
+                Reply(new { requestId, ok = false, cancelled = true });
+                return;
+            }
+            var message = JsonNode.Parse(json)?.AsObject() ?? throw new JsonException();
+            message["nativeConfirmedReset"] = true;
+            Write(message.ToJsonString());
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException)
+        {
+            Reply(new { requestId, ok = false, cancelled = true });
+        }
+        finally { memoryResetRequest = null; }
     }
 
     private void Receive(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -272,6 +365,12 @@ internal sealed partial class Workspace : Grid, IDisposable
             var requestId = msg.GetProperty("requestId").GetString();
             if (string.IsNullOrEmpty(requestId) || requestId.Length > limits.GetProperty("maxRequestIdChars").GetInt32()
                 || requestId.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_' or ':' or '.'))) return;
+            if ((type == "memories" && !ValidMemoriesRequest(msg, limits.GetProperty("maxPathChars").GetInt32())) ||
+                (type == "setThreadMemoryMode" && !ValidThreadMemoryMode(msg)))
+            {
+                Reply(new { requestId, ok = false, error = "工作台记忆请求无效。" });
+                return;
+            }
             if (type == "dictation" && grants.Contains("work.dictation"))
             {
                 Dispatcher.InvokeAsync(() => Dictate(requestId, msg.GetProperty("input")));
@@ -333,6 +432,8 @@ internal sealed partial class Workspace : Grid, IDisposable
                     op.ValueKind == JsonValueKind.String && (op.GetString() == "status" || CanPrompt),
                 "startTurn" or "followUp" or "retryTurn" => shutdown == null && limits.GetProperty("providers").EnumerateArray().Any(p => grants.Contains(p.GetString())),
                 "stopBackground" => grants.Contains("work.background"),
+                "memories" => msg.GetProperty("input").GetProperty("action").GetString() == "status" || grants.Contains("work.memories"),
+                "setThreadMemoryMode" => grants.Contains("work.memories"),
                 "setNotice" => grants.Contains("work.notice"),
                 "issues" => grants.Contains("work.issues"),
                 "suggestFiles" => grants.Contains("work.attachments"),
@@ -348,6 +449,11 @@ internal sealed partial class Workspace : Grid, IDisposable
             if (type is "removeProject" or "deleteThread")
             {
                 Dispatcher.InvokeAsync(() => ConfirmRemoval(type, requestId, json));
+                return;
+            }
+            if (type == "memories" && msg.GetProperty("input").GetProperty("action").GetString() == "reset")
+            {
+                Dispatcher.InvokeAsync(() => ConfirmMemoryReset(requestId, json));
                 return;
             }
             if (type is "startTurn" or "retryTurn" or "followUp") starting.Add(requestId);

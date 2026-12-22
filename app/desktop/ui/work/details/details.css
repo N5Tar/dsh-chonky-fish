@@ -112,3 +112,12 @@
 .dt-context i { display: block; background: var(--cf-accent); height: 5px; }
 .dt-context[data-tone=warning] i { background: #d59026; }
 .dt-context[data-tone=high] i { background: #d55555; }
+.dt-memory-toggle {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 9px; border-radius: 9px; background: var(--prefs-side);
+}
+.dt-memory-toggle > span { min-width: 0; }
+.dt-memory-toggle strong { display: block; font-size: 12px; font-weight: 580; }
+.dt-memory-toggle small { display: block; margin-top: 3px; color: var(--cf-ink-secondary); font-size: 11px; line-height: 1.4; }
+.dt-memory-toggle input { flex: none; width: 36px; height: 20px; accent-color: var(--cf-accent); }
+.dt-memory-section .dt-error { margin: 5px 0 0; }

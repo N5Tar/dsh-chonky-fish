@@ -285,6 +285,7 @@ export async function agy(rpc) {
   if (rpc.options.effort != null && rpc.options.effort !== '') {
     throw new ProtocolError('请使用 agy 模型对应的思考强度。')
   }
+  const newUnderlyingSession = !rpc.options.sessionId && !rpc.options.transport?.session
   const { supportsSteer, images } = await openSession(rpc)
   const input = (text) => promptBlocks(text, rpc.options.provider, { ...rpc.options, images })
   const compactions = new Map()
@@ -292,6 +293,9 @@ export async function agy(rpc) {
   const compact = rpc.options.text.trim() === '/compact'
   const prompt = []
   // ACP has no developer context field. Leave native slash commands first.
+  if ((newUnderlyingSession || rpc.options.injectMemory) && rpc.options.memoryInstructions && !rpc.options.text.trimStart().startsWith('/')) {
+    prompt.push({ type: 'text', text: '<fish_memory>\n' + rpc.options.memoryInstructions + '\n</fish_memory>\n\n' })
+  }
   if (rpc.options.waitInstructions && !rpc.options.text.trimStart().startsWith('/')) {
     prompt.push({ type: 'text', text: '<fish_wait>\n' + rpc.options.waitInstructions + '\n</fish_wait>\n\n' })
   }

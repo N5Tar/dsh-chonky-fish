@@ -212,6 +212,7 @@ export class Connection {
       this.assertIdle()
       return { ...this.identity, ...outcome }
     } catch (error) {
+      if (signal?.aborted) return { ...this.identity, status: 'cancelled' }
       const message = error instanceof ProtocolError ? error.message : '工作执行器通信失败。'
       // Once start() writes a prompt the CLI may already have acted on it.
       const retrySetup = !this.submitted && !this.identity.sessionId && error instanceof ConnectionError &&

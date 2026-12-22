@@ -235,7 +235,7 @@ export async function agyModelOutput(signal, runtime) {
 
 // Text generation is separate from a full-access work turn. Pin every
 // capability probe and the final invocation to the same signed installation.
-export async function codexBranchNameOutput({ cwd, model, prompt, schema, output, signal, runtime, source }) {
+export async function codexBranchNameOutput({ cwd, model, prompt, schema, output, signal, runtime, source, timeoutMs = work.branchNameTimeoutMs }) {
   if (!isAbsolute(cwd)) throw new Error()
   signal.throwIfAborted()
   const target = executable('codex', runtime?.binaryPath)
@@ -246,9 +246,11 @@ export async function codexBranchNameOutput({ cwd, model, prompt, schema, output
     if (path !== target.path || executable('codex', runtime?.binaryPath).key !== target.key) throw new Error()
     return new Promise((resolve, reject) => {
       const child = execFile(path, args, { cwd, env, signal, windowsHide: true, killSignal: 'SIGKILL',
-        timeout: input ? work.branchNameTimeoutMs : work.branchListTimeoutMs,
+        timeout: input ? timeoutMs : work.branchListTimeoutMs,
         maxBuffer: work.maxFrameBytes, encoding: 'utf8' },
-        (error, stdout) => error ? reject(new Error()) : resolve(stdout))
+        (error, stdout) => error
+          ? reject(new Error(error.killed || signal?.aborted ? 'Codex 文本生成超时。' : 'Codex 文本生成执行失败。'))
+          : resolve(stdout))
       child.stdin.on('error', () => child.kill('SIGKILL'))
       child.stdin.end(input)
     })

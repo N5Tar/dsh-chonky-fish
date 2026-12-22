@@ -16,7 +16,7 @@ export function generationPrompt(task, text, max) {
 export function cleanGeneration(task, value, max) {
   if (typeof value !== 'string' || value.length > max || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)) return
   const text = value.trim()
-  if (!text || text.startsWith('```')) return
+  if (!text || (task !== 'memory' && text.startsWith('```'))) return
   return ['title','branch','commit'].includes(task)
     ? text.split(/\r?\n/)[0].trim().replace(/^["“]|["”]$/g,'') : text
 }

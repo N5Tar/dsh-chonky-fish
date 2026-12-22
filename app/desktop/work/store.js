@@ -22,6 +22,8 @@ import { driverOf, providerId } from './algorithms/provider-settings.js'
 import { providers } from './manifest.js'
 import { isEffort, isModelId } from './models.js'
 import { workIssues } from './issues.js'
+import { createMemories } from './memories/index.js'
+import { parseMemoryCitations } from './memories/algorithms/citations.js'
 
 const limits = DESKTOP.work
 // macOS's display name can contain spaces and Unicode that its DNS name loses.
@@ -52,7 +54,8 @@ const disabled = {
   notices: () => false,
 }
 
-function validField(key, value) {
+function validField(key, value, request) {
+  if (key === 'nativeConfirmedReset') return value === true
   if (key === 'answers') return Array.isArray(value) && value.length <= limits.maxApprovalOptions && size(value) < limits.maxRequestBytes
   if (key === 'input') return value && typeof value === 'object' && !Array.isArray(value) && identifier(value.action) && size(value) < limits.maxRequestBytes / 2
   if (key === 'workspaceId' && !value) return value === ''
@@ -61,7 +64,8 @@ function validField(key, value) {
   if (['startFromOrigin', 'isRemote', 'create', 'deleteWorktree', 'settled', 'pinned'].includes(key)) return typeof value === 'boolean'
   if (typeof value !== 'string') return false
   if (key === 'title') return value.isWellFormed() && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(value)
-  if (key === 'mode') return value === 'queue' || value === 'steer'
+  if (key === 'mode') return request.type === 'setThreadMemoryMode'
+    ? value === 'enabled' || value === 'disabled' : value === 'queue' || value === 'steer'
   if (key === 'locale') return isLocalePreference(value)
   if (key === 'envMode') return value === 'local' || value === 'worktree'
   if (key === 'branch') return value.length <= limits.maxPathChars && value.isWellFormed() &&
@@ -82,12 +86,14 @@ function validate(request) {
     keys = keys.concat('threadId')
   } else if (request.type === 'deleteThread' && request.deleteWorktree === true) {
     keys = keys.concat(['deleteWorktree','expectedWorkspaceId'])
+  } else if (request.type === 'memories' && request.input?.action === 'reset' && request.nativeConfirmedReset === true) {
+    keys = keys.concat('nativeConfirmedReset')
   } else if (['saveSessionDraft', 'saveDraft'].includes(request.type)) {
     keys = keys.concat(['model', 'effort'].filter(key => Object.hasOwn(request, key)))
     if (request.type === 'saveDraft' && Object.hasOwn(request, 'provider')) keys.push('provider')
   }
   if (!keys || Object.keys(request).length !== keys.length + 2 ||
-      !keys.every(key => Object.hasOwn(request, key) && validField(key, request[key]))) reject('工作请求格式不正确。')
+      !keys.every(key => Object.hasOwn(request, key) && validField(key, request[key], request))) reject('工作请求格式不正确。')
   if ('provider' in request && !providerId(request.provider)) reject('请选择已登记的智能体提供方。')
   if (['saveSessionDraft', 'moveSessionDraft'].includes(request.type) &&
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(request.threadId)) {
@@ -98,7 +104,8 @@ function validate(request) {
   }
 }
 
-export function openWorkspace({ directory, protectedRoots, runner = disabled, details, detailsEnabled, issuesEnabled = () => false, providerDrivers, allowTextGeneration = true, quick }) {
+export function openWorkspace({ directory, protectedRoots, runner = disabled, details, detailsEnabled, issuesEnabled = () => false,
+  memoriesEnabled = () => false, providerDrivers, allowTextGeneration = true, quick }) {
   const database = openDatabase(directory)
   const { db, transaction } = database
   installHistoryViews(db)
@@ -136,21 +143,22 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
   const settings = runner.configure && providerSettings({ ...database, directory }, runner, providerDrivers)
   const inspect = (id, projectId) => settings ? settings.inspect(id, projectId) : runner.inspect(id)
   const generators = settings && allowTextGeneration ? textGeneration({ ...database, directory, runner, inspect, push }) : null
+  const memories = createMemories({ ...database, directory, textGeneration: generators, enabled: memoriesEnabled, push })
   const workspaces = checkouts({ ...database, directory, policy, scratch, available, push, runner, generators })
   workspaces.generators = generators
   const panel = details?.({ db, workspaces, enabled: detailsEnabled, runner })
   workspaces.details = panel
   const issues = workIssues(db, issuesEnabled)
-  const turns = timeline({ ...database, available, runner, inspect, push, notice, workspaces, issues })
+  const turns = timeline({ ...database, available, runner, inspect, push, notice, workspaces, issues, memories })
   runner.onHealthChange?.(() => push())
   // Stream live output. Once settled, fetch longer logs only on expansion.
-  const recent = db.prepare(`SELECT m.id,m.turnId,m.role,m.title,m.status,m.steeredAt,m.phase,t.provider,
+  const recent = db.prepare(`SELECT m.id,m.turnId,m.role,m.title,m.status,m.steeredAt,m.phase,t.provider,t.status turnStatus,
     coalesce(src.instanceId,src.provider) fromProvider,src.selectedModel fromModel,
     coalesce(t.instanceId,t.provider) toProvider,t.selectedModel toModel,
     t.startedAt AS turnStart,CASE WHEN t.status='completed' THEN t.updatedAt END AS turnEnd,
     ${legacyAgent} AS agentHistory, a.revision agentRevision,
     CASE WHEN s.kind='agent' THEN '' WHEN m.role='step' AND s.kind!='compaction' AND m.status!='running' AND length(m.text)>${limits.inlineStepChars}
-      THEN NULL ELSE m.text END AS text, s.kind,s.summary,s.startedAt,s.exitCode,s.durationMs,s.viewedImagePath,s.appId
+      THEN NULL ELSE m.text END AS text, s.kind,s.summary,s.startedAt,s.exitCode,s.durationMs,s.viewedImagePath,s.appId,m.memoryCitations
     FROM message m JOIN turn t ON t.id=m.turnId LEFT JOIN stepInfo s ON s.messageId=m.id
     LEFT JOIN turn src ON src.id=t.forkHandoffFrom AND m.role='user' AND m.steeredAt IS NULL
     LEFT JOIN agentThread a ON a.messageId=m.id
@@ -192,6 +200,10 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     const messages = [], completedTurns = {}
     let historyTruncated = false
     for (const { turnStart, turnEnd, fromProvider, fromModel, toProvider, toModel, ...item } of recent.iterate(threadId, seq, limits.historyRows + 1)) {
+      if (item.memoryCitations) {
+        try { item.memoryCitations = JSON.parse(item.memoryCitations) }
+        catch { delete item.memoryCitations }
+      } else delete item.memoryCitations
       if (fromProvider) item.forkHandoff = {
         from: { provider: fromProvider, model: fromModel }, to: { provider: toProvider, model: toModel },
       }
@@ -205,7 +217,32 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       messages.push(item)
       bytes -= length
     }
-    return { messages: messages.reverse(), historyTruncated, completedTurns }
+    const ordered = messages.reverse()
+    const hideCitationTag = !!memoriesEnabled()
+    for (let index = 0; index < ordered.length;) {
+      const activeTurn = ['starting', 'running', 'waiting', 'cancelling'].includes(ordered[index].turnStatus)
+      if (!hideCitationTag || !activeTurn || ordered[index].role !== 'assistant') {
+        delete ordered[index].turnStatus
+        index++
+        continue
+      }
+      let end = index + 1
+      while (end < ordered.length && ordered[end].role === 'assistant' && ordered[end].turnId === ordered[index].turnId) end++
+      const group = ordered.slice(index, end)
+      const body = group.map(item => item.text || '').join('')
+      const parsed = parseMemoryCitations(body, DESKTOP.files.workMemoryFiles, limits.memories, { streaming: true })
+      if (parsed.text !== body) {
+        let offset = 0
+        for (const item of group) {
+          const length = (item.text || '').length
+          item.text = parsed.text.slice(offset, offset + length)
+          offset += length
+        }
+      }
+      for (const item of group) delete item.turnStatus
+      index = end
+    }
+    return { messages: ordered, historyTruncated, completedTurns }
   }
 
   const providerHistory = db.prepare(`SELECT coalesce(instanceId,provider) provider FROM visibleTurn WHERE viewId=?
@@ -223,7 +260,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     const questions = db.prepare('SELECT body FROM pending WHERE turnId=? ORDER BY rowid')
     const projectThread = workspaces.projectThreads(projects)
     const nextSidebar = new Map()
-    const threads = db.prepare(`SELECT t.id,t.projectId,coalesce(t.instanceId,t.provider) provider,t.draft,t.title,t.updatedAt,t.settledAt,t.model,t.effort,t.turnId,t.unread,
+    const threads = db.prepare(`SELECT t.id,t.projectId,coalesce(t.instanceId,t.provider) provider,t.draft,t.title,t.updatedAt,t.settledAt,t.model,t.effort,t.turnId,t.unread,t.memoryMode,
       CASE WHEN turn.status IN ('completed','background') THEN coalesce(turn.instanceId,turn.provider)
         WHEN turn.id IS NOT NULL THEN
           (SELECT coalesce(instanceId,provider) FROM visibleTurn WHERE viewId=t.id AND status IN ('completed','background') ORDER BY ordinal DESC LIMIT 1)
@@ -251,6 +288,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     sidebar = nextSidebar
     const state = { ...meta, ...readResolvedLocale(localeFile), projects, threads, deviceName: deviceName(), providers: health,
       supportsWorktrees: !detailsEnabled || !!detailsEnabled(), supportsSettlement: true, noticeEnabled: runner.notices() }
+    state.memoryStatus = memories.status()
     if (panel) state.details = true
     const issueIndex = issues.index()
     if (issueIndex) state.issues = issueIndex
@@ -298,6 +336,10 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     const { type, projectId, threadId, provider, draft } = request
     switch (type) {
       case 'issues': return issues.handle(request)
+      case 'setThreadMemoryMode': {
+        if (!memoriesEnabled()) reject('记忆插件未启用。')
+        return memories.setThreadMode(threadId, request.mode)
+      }
       case 'pinProject': {
         if (!db.prepare('UPDATE project SET pinned=? WHERE id=?').run(Number(request.pinned), projectId).changes) reject('项目已移除。')
         return { projectId }
@@ -421,8 +463,10 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
           : db.prepare('DELETE FROM project WHERE id=?').run(projectId)
         if (!result.changes) reject('此记录已不存在。')
         return { afterCommit: () => {
+          const resumeManualMemory = memories.invalidateSources()
           for (const id of ids) runner.release?.(id)
           panel?.removed(ids)
+          memories.schedule(resumeManualMemory ? { immediate: true, manual: true } : undefined).catch(() => {})
         } }
       }
       case 'setFollowUpMode':
@@ -479,6 +523,15 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       if (request.provider && !(settings?.has(request.provider) ?? Object.hasOwn(providers, request.provider))) reject('提供方不存在。')
       if (request.type === 'issues' && ['read', 'preview', 'visuals'].includes(request.input.action)) {
         return { requestId, ok: true, ...issues.handle(request) }
+      }
+      if (request.type === 'memories') {
+        if (request.input.action !== 'status' && !memoriesEnabled()) reject('记忆插件未启用。')
+        if (request.input.action === 'reset' && request.nativeConfirmedReset !== true) reject('重置记忆需要原生确认。')
+        const data = memories.handle(request.input)
+        const finish = value => ({ requestId, ok: true, data: value,
+          ...(!['status', 'readFile'].includes(request.input.action) && { state: snapshot() }) })
+        return data instanceof Promise ? data.then(finish, error => ({ requestId, ok: false,
+          error: error instanceof WorkError ? error.message : '无法访问本机工作记录。' })) : finish(data)
       }
       if (request.type === 'providerSettings') {
         if (!settings) reject('提供方设置不可用。')
@@ -539,12 +592,19 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         if (detailsEnabled && !detailsEnabled()) reject('会话详情与项目操作插件未启用。')
         turns.assertIdle([request.threadId])
         runner.release?.(request.threadId)
+        const removingThread = request.type === 'deleteThread'
         return workspaces.update(request)
           .then(result => {
-            if (request.type === 'deleteThread') panel?.removed([request.threadId])
+            if (removingThread) {
+              const resumeManualMemory = memories.invalidateSources()
+              panel?.removed([request.threadId])
+              memories.schedule(resumeManualMemory ? { immediate: true, manual: true } : undefined).catch(() => {})
+            }
             return { requestId, ok: true, ...result, state: snapshot() }
           })
-          .catch(error => ({ requestId, ok: false, error: error instanceof WorkError ? error.message : '无法更新工作区，请核对 Git 状态。' }))
+          .catch(error => {
+            return { requestId, ok: false, error: error instanceof WorkError ? error.message : '无法更新工作区，请核对 Git 状态。' }
+          })
       }
       if (request.type === 'agentThread') return readAgent(request).catch(() => ({ requestId, ok: false }))
       if (request.type === 'stepOutput') {
@@ -595,11 +655,12 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       clearTimeout(timer)
       // Cancel discovery and ongoing turns together within the native quit timeout.
       const stopping = turns.shutdown()
+      const closingMemories = memories.close()
       generators?.close()
       const closingPanel = panel?.close()
       try { await runner.close?.() }
       finally {
-        await Promise.allSettled([stopping, closingPanel, workspaces.close()])
+        await Promise.allSettled([stopping, closingMemories, closingPanel, workspaces.close()])
         database.close()
       }
     },

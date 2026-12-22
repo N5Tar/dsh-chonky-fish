@@ -299,19 +299,6 @@ export function openDatabase(directory) {
       if (!columns.has('pinned')) db.exec('ALTER TABLE project ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0')
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS one_scratch_project ON project(scratch) WHERE scratch=1')
     }
-    db.exec(`
-      -- Transfer storage ownership before the existing cascading delete. Only
-      -- shared turns survive. No provider session, draft, or task changes hands.
-      CREATE TEMP TRIGGER retain_fork_history BEFORE DELETE ON thread
-      WHEN EXISTS(SELECT 1 FROM turn t JOIN forkHistory h ON h.turnId=t.id WHERE t.threadId=OLD.id)
-      BEGIN
-        UPDATE turn SET threadId=(SELECT threadId FROM forkHistory WHERE turnId=turn.id LIMIT 1)
-          WHERE threadId=OLD.id AND EXISTS(SELECT 1 FROM forkHistory WHERE turnId=turn.id);
-        UPDATE message SET threadId=(SELECT threadId FROM turn WHERE id=message.turnId)
-          WHERE threadId=OLD.id AND EXISTS(SELECT 1 FROM forkHistory WHERE turnId=message.turnId);
-        DELETE FROM forkHistory WHERE (threadId,turnId) IN (SELECT threadId,id FROM turn);
-      END;
-    `)
     if (version < 26 && !db.prepare('PRAGMA table_info(stepInfo)').all().some(c => c.name === 'appId')) {
       db.exec('ALTER TABLE stepInfo ADD COLUMN appId TEXT')
     }
@@ -363,6 +350,70 @@ export function openDatabase(directory) {
     if (version < 30 && !db.prepare('PRAGMA table_info(agentThread)').all().some(c => c.name === 'nativeSessionId')) {
       db.exec('ALTER TABLE agentThread ADD COLUMN nativeSessionId TEXT')
     }
+    if (version < 31) {
+      const memoryColumns = [
+        ['settings', 'useMemories', 'INTEGER NOT NULL DEFAULT 1 CHECK(useMemories IN (0,1))'],
+        ['settings', 'generateMemories', 'INTEGER NOT NULL DEFAULT 1 CHECK(generateMemories IN (0,1))'],
+        ['thread', 'memoryMode', "TEXT NOT NULL DEFAULT 'enabled' CHECK(memoryMode IN ('enabled','disabled'))"],
+        ['message', 'memoryCitations', 'TEXT'],
+        ['turn', 'memoryGeneration', 'INTEGER NOT NULL DEFAULT 0 CHECK(memoryGeneration>=0)'],
+        ['turn', 'memoryEligible', 'INTEGER NOT NULL DEFAULT 1 CHECK(memoryEligible IN (0,1))'],
+      ]
+      for (const [table, name, definition] of memoryColumns) {
+        if (!db.prepare('PRAGMA table_info(' + table + ')').all().some(column => column.name === name)) {
+          db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + name + ' ' + definition)
+        }
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS memoryStage1(
+          threadId TEXT PRIMARY KEY REFERENCES thread(id) ON DELETE CASCADE,
+          status TEXT NOT NULL CHECK(status IN ('pending','succeeded','succeeded_no_output','failed')),
+          sourceTurnId TEXT,
+          sourceUpdatedAt TEXT NOT NULL,
+          rolloutSlug TEXT NOT NULL DEFAULT '',
+          rolloutSummary TEXT NOT NULL DEFAULT '',
+          rawMemory TEXT NOT NULL DEFAULT '',
+          usageCount INTEGER NOT NULL DEFAULT 0,
+          lastUsageAt TEXT,
+          selectedForPhase2 INTEGER NOT NULL DEFAULT 0 CHECK(selectedForPhase2 IN (0,1)),
+          selectedSourceUpdatedAt TEXT,
+          generatedAt TEXT,
+          attemptStatus TEXT CHECK(attemptStatus IS NULL OR attemptStatus IN ('pending','failed')),
+          attemptSourceTurnId TEXT,
+          attemptSourceUpdatedAt TEXT,
+          retryCount INTEGER NOT NULL DEFAULT 0,
+          retryAfter TEXT,
+          lastError TEXT NOT NULL DEFAULT ''
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS memory_stage1_phase2 ON memoryStage1(status,usageCount DESC,lastUsageAt DESC);
+        CREATE TABLE IF NOT EXISTS memoryJob(
+          id TEXT PRIMARY KEY,
+          status TEXT NOT NULL DEFAULT 'idle' CHECK(status IN ('idle','running','succeeded','failed')),
+          generation INTEGER NOT NULL DEFAULT 0 CHECK(generation>=0),
+          watermark TEXT NOT NULL DEFAULT '',
+          lastRunAt TEXT,
+          lastSuccessAt TEXT,
+          lastError TEXT NOT NULL DEFAULT ''
+        ) STRICT;
+        INSERT OR IGNORE INTO memoryJob(id,status) VALUES('phase2','idle');
+      `)
+    }
+    // Refresh on every open so deleting an owning thread always fences
+    // inherited fork history before transferring ownership.
+    db.exec(`DROP TRIGGER IF EXISTS temp.retain_fork_history;
+      CREATE TEMP TRIGGER retain_fork_history BEFORE DELETE ON thread
+      WHEN EXISTS(SELECT 1 FROM turn t JOIN forkHistory h ON h.turnId=t.id WHERE t.threadId=OLD.id)
+      BEGIN
+        DELETE FROM memoryStage1 WHERE sourceTurnId IN (
+          SELECT t.id FROM turn t JOIN forkHistory h ON h.turnId=t.id WHERE t.threadId=OLD.id
+        );
+        UPDATE turn SET threadId=(SELECT threadId FROM forkHistory WHERE turnId=turn.id LIMIT 1),memoryEligible=0
+          WHERE threadId=OLD.id AND EXISTS(SELECT 1 FROM forkHistory WHERE turnId=turn.id);
+        UPDATE message SET threadId=(SELECT threadId FROM turn WHERE id=message.turnId)
+          WHERE threadId=OLD.id AND EXISTS(SELECT 1 FROM forkHistory WHERE turnId=message.turnId);
+        DELETE FROM forkHistory WHERE (threadId,turnId) IN (SELECT threadId,id FROM turn);
+      END;
+    `)
     if (version < DESKTOP.work.schema) db.exec(`PRAGMA user_version = ${DESKTOP.work.schema}`)
     // Crash recovery is a view-only transition. Replaying a prompt or old approval is unsafe.
     db.exec(`

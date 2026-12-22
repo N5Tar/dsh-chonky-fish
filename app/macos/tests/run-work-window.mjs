@@ -102,6 +102,9 @@ try {
   console.log('PASS single macOS panel with isolated companion and work pages, authorization, navigation, RPC, draft and shutdown')
 
   await configure('work.workspace')
+  await configure('work.memories')
+  run('memories')
+  await configure('work.memories', false)
   await configure('work.codex', false)
   await configure('work.terminal', false)
   await configure('work.browser', false)

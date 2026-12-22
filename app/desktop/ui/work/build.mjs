@@ -34,7 +34,7 @@ export function buildWorkPage(outputFile, { bridge, style = '' } = {}) {
   const css = [read('../tokens.css'), read('../components.css'),
     read('work.css').replace('{{TOOLBAR_HEIGHT}}', String(DESKTOP.work.inspectorToolbarHeight)),
     read('details/details.css'), read('composer.css'), read('activity.css'), read('background.css'), read('timeline-minimap.css'), read('branch-toolbar.css'), read('../settings/shell.css'), read('settings.css'), read('provider-panel.css'), read('../mcp-panel.css'), read('../cua-panel.css'), read('usage.css'), read('sidebar.css'), read('new-thread.css'),
-    read('inspector.css'), read('preview-content.css'), read('issues.css'),
+    read('inspector.css'), read('preview-content.css'), read('issues.css'), read('memory-settings.css'),
     ...['message', 'code-block', 'table', 'diagram', 'visual-frame'].map(name => read('markdown/' + name + '.css'))].join('\n')
   const bundle = buildSync({
     metafile: true,

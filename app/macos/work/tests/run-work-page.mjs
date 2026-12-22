@@ -28,6 +28,7 @@ try {
   execFileSync(binary, [page, local('background.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('questions.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('usage.js')], { timeout: 25000, stdio: 'inherit' })
+  execFileSync(binary, [page, local('memories.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('minimap.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('timeline-scroll.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('timeline-selection.js')], { timeout: 25000, stdio: 'inherit' })

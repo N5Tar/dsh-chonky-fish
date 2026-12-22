@@ -27,6 +27,7 @@ const factories = {
   workDictation: 'WORK_DICTATION',
   workDetails: 'WORK_DETAILS',
   workIssues: 'WORK_ISSUES',
+  workMemories: 'WORK_MEMORIES',
   workTerminal: 'WORK_TERMINAL',
   workBackground: 'WORK_BACKGROUND',
   workFiles: 'WORK_FILES',

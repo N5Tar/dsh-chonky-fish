@@ -36,11 +36,15 @@ export async function generateBranchName({ cwd, text, signal, runtime, models = 
   return value && formatBranchName(value, work.maxBranchFragmentChars)
 }
 
-export async function generateCodexText({ cwd, model, prompt, signal, runtime, field = 'text' }) {
+export async function generateCodexText({ cwd, model, prompt, signal, runtime, field = 'text',
+  timeoutMs = work.branchNameTimeoutMs, throwOnError = false }) {
   let dir
   try {
-    if (!isModelId(model) || /claude[\s_.:/-]*code/i.test(model)) return null
-    const timeout = AbortSignal.timeout(work.branchNameTimeoutMs)
+    if (!isModelId(model) || /claude[\s_.:/-]*code/i.test(model)) {
+      if (throwOnError) throw new Error('所选 Codex 模型不支持文本生成。')
+      return null
+    }
+    const timeout = AbortSignal.timeout(timeoutMs)
     const bounded = signal ? AbortSignal.any([signal, timeout]) : timeout
     dir = await mkdtemp(join(tmpdir(), files.branchTempPrefix))
     const schemaPath = join(dir, files.branchSchema)
@@ -49,19 +53,29 @@ export async function generateCodexText({ cwd, model, prompt, signal, runtime, f
     const generated = await codexBranchNameOutput({
       cwd: cwd || dir, model, runtime, prompt: field === 'branch' ? prompt :
         'Return the requested text in the JSON field "text".\n' + prompt,
-      source: field === 'branch' ? 'branch_name' : 'text_generation', schema: schemaPath, output, signal: bounded,
+      source: field === 'branch' ? 'branch_name' : 'text_generation', schema: schemaPath, output, signal: bounded, timeoutMs,
     })
-    if (!generated || bounded.aborted) return null
+    if (!generated || bounded.aborted) {
+      if (throwOnError) throw new Error(bounded.aborted ? 'Codex 文本生成超时或已取消。' : 'Codex CLI 版本或沙箱能力不支持隔离文本生成。')
+      return null
+    }
     const file = await open(output, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       const stat = await file.stat()
-      if (!stat.isFile() || stat.size > work.maxFileBytes) return null
+      if (!stat.isFile() || stat.size > work.maxFileBytes) {
+        if (throwOnError) throw new Error('Codex 文本生成输出文件超过上限。')
+        return null
+      }
       const result = JSON.parse(await file.readFile('utf8'))
       if (bounded.aborted || typeof result?.[field] !== 'string' || !result[field].trim() ||
-          Object.keys(result).length !== 1) return null
+          Object.keys(result).length !== 1) {
+        if (throwOnError) throw new Error('Codex 文本生成未返回有效结果。')
+        return null
+      }
       return result[field]
     } finally { await file.close() }
-  } catch {
+  } catch (error) {
+    if (throwOnError) throw error instanceof Error && error.message ? error : new Error('Codex 文本生成失败。')
     return null
   } finally {
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {})

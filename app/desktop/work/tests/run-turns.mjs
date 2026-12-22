@@ -1832,8 +1832,14 @@ test('纯附件草稿重启后可发，排队时保留文件，工作提醒不�
 })
 
 test('按指定回答分叉，分叉之间共享历史，独立续聊和删除，原生标识仅留在工作宿主', async t => {
-  const { request, thread, calls, draft, create, close, open, handle } = fixture(t)
+  const { request, thread, calls, draft, create, close, open, handle, directory } = fixture(t)
   const source = create()
+  assert.equal(thread(source).memoryMode, 'enabled')
+  const database = new DatabaseSync(join(directory, DESKTOP.files.workDirectory, DESKTOP.files.workStore))
+  database.prepare("UPDATE thread SET memoryMode='disabled' WHERE id=?").run(source)
+  database.close()
+  assert.equal(thread(create()).memoryMode, 'enabled', 'ordinary new sessions keep memory participation enabled')
+  assert.equal(thread(source).memoryMode, 'disabled')
   const fork = (threadId, messageId, ok = true) => request('forkThread', { threadId, messageId }, ok).threadId
   request('startTurn', draft(source, '第一问'))
   await setImmediate()
@@ -1859,6 +1865,7 @@ test('按指定回答分叉，分叉之间共享历史，独立续聊和删除�
   const id = fork(source, answer.id)
   const child = thread(id)
   assert.deepEqual(child.forkedFrom, { threadId: source, turnId: answer.turnId })
+  assert.equal(child.memoryMode, 'disabled', 'a fork inherits its source memory mode')
   assert.equal(thread(source).forkedFrom, undefined)
   assert.deepEqual(child.messages, first.messages)
   assert.deepEqual(child.completedTurns, first.completedTurns)
@@ -1872,6 +1879,7 @@ test('按指定回答分叉，分叉之间共享历史，独立续聊和删除�
   assert.doesNotMatch(JSON.stringify(child), /private-native-turn|private-agent|cli-|后续/)
   const grandchild = fork(id, answer.id)
   assert.deepEqual(thread(grandchild).forkedFrom, { threadId: id, turnId: answer.turnId })
+  assert.equal(thread(grandchild).memoryMode, 'disabled', 'nested forks preserve the inherited memory mode')
   request('deleteThread', { threadId: source })
   request('deleteThread', { threadId: id })
   await close()
@@ -2547,8 +2555,11 @@ test('同轮复用同一子智能体携带新 invocationId 时在最新步骤位
 })
 
 test('用户消息纠错：首条新建草稿，后续消息从前序已完成轮次分叉并回填（含附件、引用与重绑）', async t => {
-  const { request, thread, calls, draft, create, project } = fixture(t)
+  const { request, thread, calls, draft, create, project, directory } = fixture(t)
   const source = create()
+  const database = new DatabaseSync(join(directory, DESKTOP.files.workDirectory, DESKTOP.files.workStore))
+  database.prepare("UPDATE thread SET memoryMode='disabled' WHERE id=?").run(source)
+  database.close()
   const file = join(project, 'notes.md')
   writeFileSync(file, 'hello')
   const firstDraft = encodeDraft('第一问写错了 @notes.md', [{ path: file, kind: 'file', mention: '@notes.md' }])
@@ -2564,6 +2575,7 @@ test('用户消息纠错：首条新建草稿，后续消息从前序已完成�
   assert.equal(fresh.turnId, null)
   assert.deepEqual(fresh.messages, [])
   assert.equal(fresh.draft, firstDraft)
+  assert.equal(fresh.memoryMode, 'disabled', 'a correction draft inherits its source memory mode')
   assert.equal(fresh.forkedFrom, undefined)
   // Reject non-user messages and cross-thread ids.
   request('correctMessage', { threadId: source, messageId: firstAnswer.id }, false)
@@ -2585,6 +2597,7 @@ test('用户消息纠错：首条新建草稿，后续消息从前序已完成�
   const correctedId = request('correctMessage', { threadId: source, messageId: secondUser.id }).threadId
   const corrected = thread(correctedId)
   assert.equal(corrected.isDraft, false)
+  assert.equal(corrected.memoryMode, 'disabled', 'a correction fork inherits its source memory mode')
   assert.deepEqual(corrected.forkedFrom, { threadId: source, turnId: firstAnswer.turnId })
   assert.deepEqual(corrected.messages.map(m => m.id), [firstUser.id, firstAnswer.id])
   const decoded = decodeDraft(corrected.draft)

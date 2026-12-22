@@ -721,6 +721,39 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
       }
       return reply.data
     },
+    async memories(input) {
+      if (!ready || !input || typeof input.action !== 'string') throw new Error('请重新连接工作台。')
+      const requestId = prefix + '-' + ++serial
+      const reply = await new Promise(resolve => {
+        reads.set(requestId, { resolve })
+        try { post({ type: 'memories', input, requestId }) }
+        catch { reads.delete(requestId); resolve(null) }
+      })
+      if (!reply?.ok) {
+        if (reply?.cancelled) return { cancelled: true }
+        throw new Error(reply?.error || '工作台连接已断开。')
+      }
+      if (validState(reply.state)) {
+        apply(reply.state)
+        changed()
+      }
+      return reply.data
+    },
+    async setThreadMemoryMode(id, mode) {
+      if (!ready || !stored(id) || !['enabled', 'disabled'].includes(mode)) throw new Error('当前会话已不可用。')
+      const requestId = prefix + '-' + ++serial
+      const reply = await new Promise(resolve => {
+        reads.set(requestId, { resolve })
+        try { post({ type: 'setThreadMemoryMode', threadId: id, mode, requestId }) }
+        catch { reads.delete(requestId); resolve(null) }
+      })
+      if (!reply?.ok) throw new Error(reply?.error || '工作台连接已断开。')
+      if (validState(reply.state)) {
+        apply(reply.state)
+        changed()
+      }
+      return reply.data
+    },
     async issues(input, sourceId) {
       if (!ready || !state.issues) throw new Error('议题插件不可用。')
       if (sourceId) {

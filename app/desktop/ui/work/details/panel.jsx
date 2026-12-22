@@ -160,6 +160,8 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
   const [runtime,update] = useState(empty)
   const [error,fail] = useState('')
   const [busy,lock] = useState(false)
+  const [memoryBusy,setMemoryBusy] = useState(false)
+  const [memoryError,setMemoryError] = useState('')
   const [revision,refresh] = useState(0)
   const root = useRef()
   const live = useRef(true)
@@ -181,6 +183,7 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
   const cwd = terminalOnly ? project.path : thread.worktreePath || project.path
   const base = thread.envMode==='worktree' && !thread.worktreePath
   const changes = git?.repo && has('changes')
+  const memoryEnabled = !!state.memoryStatus?.enabled
   const active = !terminalOnly && (visible || !!modal)
   useEffect(()=>{
     const resume = ()=>{ if (!document.hidden && active) refresh(x=>x+1) }
@@ -191,6 +194,14 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
     const current = workspace.view().thread
     if (!live.current || current?.id!==thread.id || current?.workspaceId!==thread.workspaceId) return Promise.reject(new Error(t('details.threadSwitched')))
     return workspace.details(input)
+  }
+  async function toggleMemory(enabled) {
+    if (memoryBusy) return
+    setMemoryBusy(true)
+    setMemoryError('')
+    try { await workspace.setThreadMemoryMode(thread.id, enabled ? 'enabled' : 'disabled') }
+    catch (cause) { setMemoryError(cause.message || t('details.memoryModeFailed')) }
+    finally { setMemoryBusy(false) }
   }
   function save(key,value) {
     prefs.settings = {...prefs.settings,[key]:value}
@@ -390,6 +401,15 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
       {has('servers') && runtime.servers.length>0 && <Servers items={runtime.servers} open={open} execute={execute}/>}
       {has('agents') && agents.length>0 && <Agents items={agents}
         open={(trigger,m)=>{timeline.openAgent(trigger,m);show(false)}}/>}
+      {memoryEnabled && <section className="dt-memory-section">
+        <h4>{t('details.memory')}</h4>
+        <label className="dt-memory-toggle">
+          <span><strong>{t('details.memoryMode')}</strong><small>{t('details.memoryModeHelp')}</small></span>
+          <input type="checkbox" role="switch" checked={thread.memoryMode !== 'disabled'} disabled={memoryBusy}
+            onChange={event=>toggleMemory(event.target.checked)}/>
+        </label>
+        {memoryError && <p role="alert" className="dt-error">{memoryError}</p>}
+      </section>}
       {(usage || meter) && <section className="dt-stats">
         {has('context') && meter && <div className="dt-context" title={meter.title} data-tone={meter.tone}>
           <ChartPie size={16}/>{t('details.context')}
@@ -460,8 +480,8 @@ export function createThreadDetails(workspace,branches,timeline) {
     // A removed checkout can retain its old path. Only Terminal falls back
     // to the project root. Never redirect Git actions or scripts there.
     const terminalOnly = !!(t.worktreeUnavailable || t.worktreeCleaned)
-    const next = JSON.stringify([currentLocale(),view.project.id,view.project.path,t.id,t.workspaceId,terminalOnly,t.contextUsage,t.envMode,t.worktreePath,t.status,t.turnId,t.isDraft,
-      view.persisted,view.state.deviceName,view.git?.currentBranch,get('branchLabel').textContent,
+    const next = JSON.stringify([currentLocale(),view.project.id,view.project.path,t.id,t.workspaceId,terminalOnly,t.contextUsage,t.envMode,t.worktreePath,t.status,t.turnId,t.isDraft,t.memoryMode,
+      view.persisted,view.state.deviceName,view.state.memoryStatus?.enabled,view.git?.currentBranch,get('branchLabel').textContent,
       get('branchToolbar').hidden,get('branchPicker').disabled,get('workspacePicker').disabled,
       t.messages?.filter(m=>m.role==='agent').map(m=>[m.id,m.title,m.summary,m.status,m.agentRevision])])
     if (signature===next) return

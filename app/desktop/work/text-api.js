@@ -49,9 +49,9 @@ export function generatorApi({ kind, endpoint, key }, signal) {
       if (!models.length) reject('此生成器没有可用模型。')
       return models
     },
-    async generate(model, prompt) {
+    async generate(model, prompt, maxTokens = limits.maxTokens) {
       const data = await request(anthropic ? '/messages' : '/chat/completions', {
-        model, messages: [{ role: 'user', content: prompt }], ...(anthropic && { max_tokens: limits.maxTokens }),
+        model, messages: [{ role: 'user', content: prompt }], ...(anthropic && { max_tokens: maxTokens }),
       })
       const choice = data.choices?.[0]
       if (data.stop_reason === 'max_tokens' || choice?.finish_reason === 'length') reject('生成结果被截断。')

@@ -3,6 +3,7 @@ import { mountCuaPanel } from '../cua-panel.js'
 import { createSettingsShell } from '../settings/shell.js'
 import { onLocaleChange, t } from '../i18n.js'
 import { providerPanel } from './provider-panel.jsx'
+import { mountMemorySettings } from './memory-settings.jsx'
 import { mountQuickDecision } from './quick-decision.js'
 import { element, get } from './timeline.js'
 
@@ -19,6 +20,7 @@ export function createWorkSettings(workspace, beforeOpen) {
 
   const general = dialog.querySelector('[data-panel=general]')
   const chat = dialog.querySelector('[data-panel=chat]')
+  const memoriesPane = dialog.querySelector('[data-panel=memories]')
   const providers = providerPanel(dialog.querySelector('[data-panel=providers]'), workspace)
   const trees = dialog.querySelector('[data-panel=worktrees]')
   const mcp = dialog.querySelector('[data-panel=mcp]')
@@ -39,11 +41,15 @@ export function createWorkSettings(workspace, beforeOpen) {
   const quickPane = dialog.querySelector('[data-panel=quickDecision]')
   const quick = quickBridge && mountQuickDecision(quickPane, input => quickBridge.postMessage(input))
   if (!quickBridge) quickPane.remove()
-  const shell = createSettingsShell({
+  let shell
+  const memorySettings = mountMemorySettings(get('memorySettings'), workspace, () => shell?.open('providers'))
+  shell = createSettingsShell({
     entry, dialog, beforeOpen,
+    extraSections: [['memories', 'settings.section.memories', '记忆 memories 工作台 会话 偏好 memory summaries 记忆提炼 引用']],
     onSelect(id) {
       providers.show(id === 'providers')
       quick?.show(id === 'quickDecision')
+      memorySettings.show(id === 'memories')
       if (id === 'worktrees') scan()
     },
     afterClose() {
@@ -53,10 +59,17 @@ export function createWorkSettings(workspace, beforeOpen) {
       target.focus({ preventScroll: true })
     },
   })
+  window.addEventListener('fish-memory-citation', event => {
+    const entry = event.detail
+    if (!entry || typeof entry.path !== 'string') return
+    shell.open('memories')
+    memorySettings.openFile(entry.path, entry.startLine, entry.endLine)
+  })
   const language = get('settingsLanguage')
   language?.addEventListener('change', () => workspace.action('setLocale', language.value))
   const notice = get('settingsNotice')
   const noticeGroup = get('noticeSettingsGroup')
+  let syncedMemoryStatus, syncedMemoryRevision
   function syncNoticeOptions() {
     const selected = notice.value
     notice.replaceChildren(...Array.from(get('notice').options, option => option.cloneNode(true)))
@@ -68,6 +81,11 @@ export function createWorkSettings(workspace, beforeOpen) {
   const mode = get('followUpMode')
   mode.addEventListener('change', () => workspace.action('setFollowUpMode', mode.value))
   function sync({ ready, busy, state }) {
+    if (state.memoryStatus !== syncedMemoryStatus || state.revision !== syncedMemoryRevision) {
+      syncedMemoryStatus = state.memoryStatus
+      syncedMemoryRevision = state.revision
+      memorySettings.syncStatus(state.memoryStatus, state.revision)
+    }
     get('followUpSetting').hidden = !state.followUpMode
     mode.disabled = !ready || busy
     mode.value = state.followUpMode || 'steer'
@@ -80,6 +98,7 @@ export function createWorkSettings(workspace, beforeOpen) {
     if (noticeGroup) noticeGroup.hidden = !state.noticeEnabled
     general.dataset.available = 'true'
     chat.dataset.available = String(!!state.followUpMode)
+    memoriesPane.dataset.available = String(!!ready)
     trees.dataset.available = String(!!state.supportsWorktrees && ready)
     if (quick) quickPane.dataset.available = String(!!ready)
     providers.sync(ready, state)

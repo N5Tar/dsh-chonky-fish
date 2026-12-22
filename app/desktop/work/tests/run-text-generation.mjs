@@ -9,6 +9,8 @@ import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { openWorkspace } from '../store.js'
 import { contextMeter } from '../../ui/work/algorithms/context.js'
 import { textReply } from '../agy-text-generation.js'
+import { ProtocolError } from '../protocol/rpc.js'
+import { generatorApi } from '../text-api.js'
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'fish-text-tests-')))
@@ -150,12 +152,12 @@ test('API model discovery and test, encrypted credentials, per-purpose routing, 
   assert.equal((await f.generator('speech',dictation)).text,undefined)
 })
 
-test('agy helper uses default mode, an empty workspace and refuses tool work',async t=>{
+test('agy helper uses default mode, forwards maxTokens and preserves protocol failures',async t=>{
   const cwd = realpathSync(mkdtempSync(join(tmpdir(),'fish-helper-')))
   t.after(()=>rmSync(cwd,{force:true,recursive:true}))
   const messages = []
   const rpc = {
-    options:{cwd,prompt:'生成文字',textOnly:true},
+    options:{cwd,prompt:'生成文字',textOnly:true,maxTokens:8192},
     async setup(method,params) {
       if (method==='initialize') return {protocolVersion:1,agentCapabilities:{}}
       if (method==='session/new') {
@@ -166,12 +168,25 @@ test('agy helper uses default mode, an empty workspace and refuses tool work',as
       assert.equal(params.value,'default')
       return {}
     },
-    session(sessionId){this.identity={sessionId}},start:()=>1,
+    session(sessionId){this.identity={sessionId}},start(_method,params){assert.equal(params.maxTokens,8192); return 1},
     next:async()=>messages.shift(),
   }
   const notify = update=>({method:'session/update',params:{sessionId:'s',update}})
   messages.push(notify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'标题'}}),{id:1,result:{stopReason:'end_turn'}})
   assert.equal((await textReply(rpc)).text,'标题')
   messages.push(notify({sessionUpdate:'tool_call'}))
-  await assert.rejects(()=>textReply(rpc))
+  await assert.rejects(()=>textReply(rpc), ProtocolError)
+})
+
+test('API text generation keeps the ordinary 4096 token cap and accepts the memory-specific cap', async t => {
+  const bodies = []
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    bodies.push(JSON.parse(options.body))
+    return Response.json({ content: [{ type: 'text', text: 'ok' }] })
+  })
+  const api = generatorApi({ kind: 'anthropic', endpoint: 'https://example.test/v1', key: 'test' }, new AbortController().signal)
+  await api.generate('model', 'short')
+  await api.generate('model', 'memory', DESKTOP.work.memories.maxTokens)
+  assert.equal(bodies[0].max_tokens, 4096)
+  assert.equal(bodies[1].max_tokens, 8192)
 })

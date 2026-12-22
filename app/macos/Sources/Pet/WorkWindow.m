@@ -59,6 +59,28 @@ static BOOL ValidWorkFlag(id value) {
     return value == (__bridge id)kCFBooleanTrue || value == (__bridge id)kCFBooleanFalse;
 }
 
+static BOOL ValidMemoryPath(id value) {
+    if (![value isKindOfClass:NSString.class] || [value length] > CHONKYFISH_WORK_MAX_PATH) return NO;
+    return [value rangeOfString:@"\\A[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*\\.md\\z"
+        options:NSRegularExpressionSearch].location == 0;
+}
+
+static BOOL ValidMemoriesInput(NSDictionary *input) {
+    NSString *action = input[@"action"];
+    if (![action isKindOfClass:NSString.class]) return NO;
+    if ([@[@"status", @"runNow", @"reset"] containsObject:action]) return input.count == 1;
+    if ([action isEqual:@"readFile"]) return input.count == 2 && ValidMemoryPath(input[@"path"]);
+    if ([action isEqual:@"setSettings"]) {
+        if (input.count < 2 || input.count > 3) return NO;
+        for (id key in input) if (![@[@"action", @"useMemories", @"generateMemories"] containsObject:key]) return NO;
+        BOOL hasUse = input[@"useMemories"] != nil;
+        BOOL hasGenerate = input[@"generateMemories"] != nil;
+        return (hasUse || hasGenerate) && (!hasUse || ValidWorkFlag(input[@"useMemories"])) &&
+            (!hasGenerate || ValidWorkFlag(input[@"generateMemories"]));
+    }
+    return NO;
+}
+
 // Ref names may contain slashes and Unicode. Only the work host resolves
 // them against Git and maps a selection to a checkout on disk.
 static BOOL ValidBranch(id value) {
@@ -109,6 +131,10 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
     if ([type isEqual:@"openCompanion"] && body.count == 1) return YES;
     if (!ValidIdentifier(body[@"requestId"])) return NO;
     if ([type isEqual:@"issues"]) return ValidIssueMessage(body);
+    if ([type isEqual:@"memories"]) return body.count == 3 && [body[@"input"] isKindOfClass:NSDictionary.class] &&
+        ValidMemoriesInput(body[@"input"]);
+    if ([type isEqual:@"setThreadMemoryMode"]) return body.count == 4 && ValidWorkUUID(body[@"threadId"]) &&
+        [@[@"enabled", @"disabled"] containsObject:body[@"mode"]];
     if (body.count == 2) return [@[@"snapshot", @"loadModels", @"refreshModels", @"chooseProject", @"openScratch", @"openCompanion", @"listWorktrees"] containsObject:type];
     if ([type isEqual:@"pinProject"]) return body.count == 4 && ValidWorkUUID(body[@"projectId"]) && ValidWorkFlag(body[@"pinned"]);
     if ([type isEqual:@"cleanWorktrees"]) {
@@ -182,12 +208,14 @@ static NSString *WorkL(NSString *zh, NSString *en) {
     return PetHostProcess.shared.isEnglish ? en : zh;
 }
 
-static BOOL ConfirmWorkAction(NSString *title, NSString *detail, NSString *action) {
+static BOOL ConfirmWorkAction(NSString *title, NSString *detail, NSString *action, BOOL destructive) {
     NSAlert *alert = [NSAlert new];
+    if (destructive) alert.alertStyle = NSAlertStyleWarning;
     alert.messageText = title;
     alert.informativeText = detail;
     [alert addButtonWithTitle:WorkL(@"取消", @"Cancel")];
-    [alert addButtonWithTitle:action];
+    NSButton *button = [alert addButtonWithTitle:action];
+    if (destructive) button.hasDestructiveAction = YES;
     return [alert runModal] == NSAlertSecondButtonReturn;
 }
 
@@ -239,6 +267,7 @@ static BOOL ConfirmWorktreeCleanup(NSArray<NSString *> *paths) {
 @property(nonatomic, strong) NSMutableDictionary<NSString *, void (^)(id, NSString *)> *quickReplies;
 @property(nonatomic, copy) NSString *worktreeScan;
 @property(nonatomic, copy) NSString *worktreeCleanup;
+@property(nonatomic, copy) NSString *memoryResetRequest;
 @property(nonatomic, copy) NSDictionary<NSString *, NSString *> *cleanablePaths;
 - (BOOL)hasLiveWork;
 @end
@@ -617,7 +646,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
             WorkL(@"从工作台移除这个项目？", @"Remove this project from Workbench?"),
             WorkL(@"工作台会删除这个项目下的会话和草稿。项目文件和本机 CLI 登录状态不受影响，CLI 和云端历史需另行管理。",
                   @"Workbench will delete conversations and drafts under this project. Project files and local CLI logins are untouched; manage CLI/cloud history separately."),
-            WorkL(@"移除项目", @"Remove Project")) ? body : nil;
+            WorkL(@"移除项目", @"Remove Project"), NO) ? body : nil;
     }
     NSDictionary *thread = [self thread:body[@"threadId"]];
     NSString *path = thread[@"worktreePath"];
@@ -650,13 +679,13 @@ static void (^NoticeHandler)(WorkNoticeKind);
         return ConfirmWorkAction(
             WorkL(@"丢弃这份草稿？", @"Discard this draft?"),
             WorkL(@"工作台会永久删除这份草稿。项目文件会保留。", @"Workbench will permanently delete this draft. Project files are untouched."),
-            WorkL(@"丢弃草稿", @"Discard Draft")) ? body : nil;
+            WorkL(@"丢弃草稿", @"Discard Draft"), NO) ? body : nil;
     }
     return ConfirmWorkAction(
         WorkL(@"删除这条工作会话？", @"Delete this conversation?"),
         WorkL(@"工作台会删除这条会话和草稿。项目文件和本机 CLI 登录状态不受影响，CLI 和云端历史需另行管理。",
               @"Workbench will delete this conversation and draft. Project files and local CLI logins are untouched; manage CLI/cloud history separately."),
-        WorkL(@"删除会话", @"Delete Conversation")) ? body : nil;
+        WorkL(@"删除会话", @"Delete Conversation"), NO) ? body : nil;
 }
 
 - (BOOL)canAnswer:(NSDictionary *)request {
@@ -825,7 +854,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
                (self.isForeground || [@[@"close", @"resize"] containsObject:body[@"action"]])) {
         if ([body[@"action"] isEqual:@"confirmClose"] && [body[@"count"] isKindOfClass:NSNumber.class]) {
             NSString *title = [NSString stringWithFormat:@"关闭 %@ 个终端？", body[@"count"]];
-            reply(@(ConfirmWorkAction(title, WorkL(@"关闭将断开终端，正在运行的命令可能会停止。", @"Closing disconnects the terminal and may stop running commands."), WorkL(@"关闭", @"Close"))), nil);
+            reply(@(ConfirmWorkAction(title, WorkL(@"关闭将断开终端，正在运行的命令可能会停止。", @"Closing disconnects the terminal and may stop running commands."), WorkL(@"关闭", @"Close"), NO)), nil);
         } else {
             NSString *directory = [body[@"action"] isEqual:@"open"] ? self.workLinkRoots.lastObject : nil;
             [_terminals handle:body web:_web directory:directory reply:reply];
@@ -887,6 +916,17 @@ static void (^NoticeHandler)(WorkNoticeKind);
         }
     }
     NSDictionary *input = [body[@"input"] isKindOfClass:NSDictionary.class] ? body[@"input"] : nil;
+    BOOL memoryStatus = [type isEqual:@"memories"] && [input[@"action"] isEqual:@"status"];
+    if ([type isEqual:@"memories"] && !memoryStatus &&
+        ![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_MEMORIES]) {
+        [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"工作台记忆插件未启用。"}];
+        return;
+    }
+    if ([type isEqual:@"setThreadMemoryMode"] &&
+        ![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_MEMORIES]) {
+        [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"工作台记忆插件未启用。"}];
+        return;
+    }
     if ([type isEqual:@"threadDetails"]) {
         NSDictionary *selected = [NSUserDefaults.standardUserDefaults dictionaryForKey:LastWorkSelection];
         if (![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_DETAILS] ||
@@ -916,7 +956,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
     // A draft save may finish after the user switches windows.
     BOOL starting = [type isEqual:@"startTurn"] || [type isEqual:@"retryTurn"];
     BOOL delivery = starting || [@[@"followUp", @"cancel", @"stopBackground"] containsObject:type];
-    BOOL passive = readProviders || readDetails || scan || [type isEqual:@"snapshot"] || [type isEqual:@"loadRefs"] || [type isEqual:@"loadModels"] || [type isEqual:@"refreshModels"] || [type isEqual:@"saveSessionDraft"] ||
+    BOOL passive = readProviders || readDetails || scan || memoryStatus || [type isEqual:@"snapshot"] || [type isEqual:@"loadRefs"] || [type isEqual:@"loadModels"] || [type isEqual:@"refreshModels"] || [type isEqual:@"saveSessionDraft"] ||
         [type isEqual:@"saveDraft"] || [type isEqual:@"history"] || [type isEqual:@"stepOutput"] || [type isEqual:@"agentThread"];
     if ((_disconnected && ![type isEqual:@"snapshot"]) || (!passive && (_quitting || (!delivery && !self.isForeground)))) {
         [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":_disconnected ? @"请先重新连接工作台。" : @"请在工作台前台操作。"}];
@@ -952,6 +992,30 @@ static void (^NoticeHandler)(WorkNoticeKind);
         NSURL *folder = [self chooseDirectory];
         allowed = folder.isFileURL;
         if (allowed) body = @{@"requestId":identifier, @"type":@"openProject", @"path":folder.path};
+    } else if ([type isEqual:@"memories"] && [input[@"action"] isEqual:@"reset"]) {
+        if (_memoryResetRequest) {
+            [self respond:@{@"requestId":identifier, @"ok":@NO, @"cancelled":@YES}];
+            return;
+        }
+        _memoryResetRequest = identifier;
+        WorkHostProcess *host = _host;
+        WKWebView *webView = _web;
+        BOOL confirmed = ConfirmWorkAction(
+            WorkL(@"重置全部工作台记忆？", @"Reset all Workbench memories?"),
+            WorkL(@"这会清空全部工作台记忆提炼记录与 MEMORY.md。原始会话记录不会受到影响。",
+                  @"This clears all workbench memory extractions and MEMORY.md. Original conversation history will not be affected."),
+            WorkL(@"重置记忆", @"Reset Memories"), YES);
+        BOOL current = self == CurrentWork && host == _host && webView == _web && WorkEnabled() &&
+            [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_MEMORIES] &&
+            self.isForeground && !_quitting && !_disconnected && [webView.URL isEqual:_document] &&
+            [_memoryResetRequest isEqual:identifier];
+        _memoryResetRequest = nil;
+        allowed = confirmed && current;
+        if (allowed) {
+            NSMutableDictionary *confirmedBody = [body mutableCopy];
+            confirmedBody[@"nativeConfirmedReset"] = @YES;
+            body = confirmedBody;
+        }
     } else if (remove || [type isEqual:@"deleteThread"]) {
         body = [self confirmedRemoval:body];
         allowed = body != nil;
@@ -1050,7 +1114,7 @@ BOOL ConfirmWorkQuit(void) {
             WorkL(@"还有工作正在进行", @"Tasks are still running"),
             WorkL(@"退出会请求停止所有工作并保存草稿。未确认停止的任务会显示为「结果未知」。",
                   @"Quitting requests all running tasks to stop and saves drafts. Unconfirmed tasks will appear as Unknown."),
-            WorkL(@"停止工作并退出", @"Stop & Quit"))) return NO;
+            WorkL(@"停止工作并退出", @"Stop & Quit"), NO)) return NO;
     CurrentWork.quitting = YES;
     return YES;
 }

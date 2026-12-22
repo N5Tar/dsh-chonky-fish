@@ -93,9 +93,11 @@ async function openCodex(t, options = {}, result = codexThread, input = [{ type:
   const prompt = await f.take('turn/start')
   assert.deepEqual(prompt.params, {
     threadId: sessionId, input, ...(options.effort && { effort: options.effort }),
-    ...((options.visualInstructions || options.browserInstructions) && { additionalContext: {
+    ...((options.visualInstructions || options.browserInstructions || (options.memoryInstructions && (!options.sessionId || options.injectMemory) && options.text !== '/compact')) && { additionalContext: {
       ...(options.visualInstructions && { fish_visual: { kind: 'application', value: options.visualInstructions } }),
       ...(options.browserInstructions && { fish_browser: { kind: 'application', value: options.browserInstructions } }),
+      ...(options.memoryInstructions && (!options.sessionId || options.injectMemory) && options.text !== '/compact' &&
+        !String(options.text ?? '测试').trimStart().startsWith('/') && { fish_memory: { kind: 'application', value: options.memoryInstructions } }),
     } }),
   })
   return { ...f, prompt, thread }
@@ -106,8 +108,9 @@ async function openAgy(t, options = {}, helloResult = acpHello, expected) {
   const hello = await f.take('initialize')
   assert.deepEqual(hello.params.clientCapabilities, { session: { notices: {}, compaction: {} }, ...(options.ask && { elicitation: { form: {} } }) })
   f.reply(hello, helloResult)
-  const req = await f.take('session/new')
-  assert.deepEqual(req.params, { cwd, mcpServers: [] })
+  const method = options.sessionId ? 'session/resume' : 'session/new'
+  const req = await f.take(method)
+  assert.deepEqual(req.params, { cwd, mcpServers: [], ...(options.sessionId && { sessionId: options.sessionId }) })
   f.reply(req, { sessionId })
   const prompt = await f.take('session/prompt')
   if (expected) assert.deepEqual(prompt.params.prompt, expected)
@@ -177,6 +180,35 @@ test('Codex and agy receive the browser command for the current turn without new
   assert.equal(agy.prompt.params.prompt[1].text, '<fish_browser>\n' + browserInstructions + '\n</fish_browser>\n\n')
   agy.reply(agy.prompt, { stopReason: 'end_turn' })
   assert.equal((await agy.done).status, 'completed')
+})
+
+test('memory instructions stay separate from user input and only enter a fresh underlying session', async t => {
+  const memoryInstructions = 'historical evidence'
+  for (const options of [
+    { memoryInstructions, expect: true },
+    { memoryInstructions, sessionId, expect: false },
+    { memoryInstructions, sessionId, injectMemory: true, expect: true },
+  ]) {
+    const f = await openCodex(t, options)
+    assert.equal(f.prompt.params.input.at(-1).text, '测试')
+    assert.equal(f.prompt.params.additionalContext?.fish_memory?.value, options.expect ? memoryInstructions : undefined)
+    f.reply(f.prompt, { turn: { id: turnId } })
+    f.send(codexEnd('completed'))
+    assert.equal((await f.done).status, 'completed')
+  }
+  const resumeHello = { ...acpHello, agentCapabilities: { sessionCapabilities: { resume: {} } } }
+  for (const options of [
+    { memoryInstructions, expect: true },
+    { memoryInstructions, sessionId, expect: false },
+    { memoryInstructions, sessionId, injectMemory: true, expect: true },
+  ]) {
+    const a = await openAgy(t, options, resumeHello)
+    const chunks = a.prompt.params.prompt.map(part => part.text)
+    assert.equal(chunks.at(-1), '测试')
+    assert.equal(chunks.includes('<fish_memory>\n' + memoryInstructions + '\n</fish_memory>\n\n'), options.expect)
+    a.reply(a.prompt, { stopReason: 'end_turn' })
+    assert.equal((await a.done).status, 'completed')
+  }
 })
 
 test('Codex applies explicit reasoning effort to new and resumed turns, leaving CLI defaults unset', async t => {

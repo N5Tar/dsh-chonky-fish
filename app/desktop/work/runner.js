@@ -107,17 +107,17 @@ export function workRunner(directory, enabled, muted, broker, mcpFile, cuaFile) 
     },
     background: () => enabled(workBackground),
     notices: () => !muted && enabled(workNotice),
-    async generateText({ provider, model, prompt, signal }) {
+    async generateText({ provider, model, prompt, signal, timeoutMs, maxOutputChars, maxTokens }) {
       const runtime = catalog.runtime(provider)
       const info = catalog.inspect(provider)
       if (!info.available || signal.aborted) return
       if (provider.split('.')[0] === 'agy') {
         const { generateAgyText } = await import('./agy-text-generation.js')
-        return generateAgyText({ runtime, model, prompt, signal })
+        return generateAgyText({ runtime, model, prompt, signal, maxOutputChars, maxTokens })
       }
       if (provider.split('.')[0] !== 'codex') return
       const { generateCodexText } = await import('./branch-name.js')
-      return generateCodexText({ runtime, model: model || branchModel(info.models), prompt, signal })
+      return generateCodexText({ runtime, model: model || branchModel(info.models), prompt, signal, timeoutMs, throwOnError: true })
     },
     async branchName(options) {
       const id = options.instanceId || 'codex'

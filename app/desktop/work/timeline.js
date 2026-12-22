@@ -1,4 +1,5 @@
 import { decodeDraft, draftSummary } from './algorithms/composer.js'
+import { plainDraftText } from './algorithms/citations.js'
 import { validAnswers } from './algorithms/answers.js'
 import { randomUUID } from 'node:crypto'
 import { DESKTOP } from '../../../core/contracts/spec.js'
@@ -10,6 +11,7 @@ import { stepContent } from './algorithms/step.js'
 import { followUps } from './follow-ups.js'
 import { backgroundGroup, backgroundQueue } from './background.js'
 import { recordAgents } from './agent-threads.js'
+import { parseMemoryCitations } from './memories/algorithms/citations.js'
 
 const limits = DESKTOP.work
 const terminal = new Set(['completed', 'cancelled', 'failed', 'unknown'])
@@ -17,7 +19,7 @@ export const titleOf = draft => Array.from(draftSummary(draft).split(/\r?\n/, 1)
 
 // Only the current, live driver can attach a callback to a persisted pending item.
 // Replies and cancellation are dispatched after COMMIT, never while rolling back.
-export function timeline({ db, transaction, available, runner, inspect = runner.inspect, push, notice, workspaces, issues }) {
+export function timeline({ db, transaction, available, runner, inspect = runner.inspect, push, notice, workspaces, issues, memories }) {
   const live = new Map()
   const follow = followUps({ db, transaction, live, push, prepareFollowIssue, referencedIssue })
   const message = db.prepare('INSERT INTO message(id,threadId,turnId,role,title,text,status) VALUES(?,?,?,?,?,?,?)')
@@ -130,7 +132,8 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
       }
     }
     const turnId = randomUUID(), time = now()
-    db.prepare("INSERT INTO turn(id,threadId,inputId,provider,instanceId,status,updatedAt,startedAt,selectedModel) VALUES(?,?,?,?,?,'starting',?,?,?)")
+    db.prepare(`INSERT INTO turn(id,threadId,inputId,provider,instanceId,status,updatedAt,startedAt,selectedModel,memoryGeneration)
+      VALUES(?,?,?,?,?,'starting',?,?,?,coalesce((SELECT generation FROM memoryJob WHERE id='phase2'),0))`)
       .run(turnId, threadId, inputId, provider, instanceId === provider ? null : instanceId, time, time, model || null)
     db.prepare("UPDATE thread SET draft=?,turnId=?,updatedAt=?,settledAt=NULL,unread=0,title=CASE WHEN title='' THEN ? ELSE title END WHERE id=?")
       .run(preserveDraft ? thread.draft : '', turnId, time, titleOf(draft), threadId)
@@ -145,12 +148,20 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
       task.wake = !!wake
       live.set(turnId, task)
       task.done = new Promise(resolve => setImmediate(resolve)).then(() => execute(task))
+      if (!thread.turnId && !wake) memories?.schedule().catch(() => {})
     } }
   }
 
   function clearPending(turnId) {
     db.prepare("UPDATE message SET status='failed' WHERE id IN (SELECT id FROM pending WHERE turnId=?)").run(turnId)
     db.prepare('DELETE FROM pending WHERE turnId=?').run(turnId)
+  }
+
+  function hasPriorNormalTurn(threadId, turnId, instanceId) {
+    const rows = db.prepare(`SELECT m.text FROM turn t JOIN message m ON m.turnId=t.id
+      WHERE t.threadId=? AND t.id!=? AND coalesce(t.instanceId,t.provider)=?
+        AND t.status='completed' AND m.role='user' AND m.steeredAt IS NULL`).all(threadId, turnId, instanceId)
+    return rows.some(row => !plainDraftText(decodeDraft(row.text)).trimStart().startsWith('/'))
   }
 
   function control(request) {
@@ -192,7 +203,7 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
     const { signal } = controller
     let assistant, events = 0, chars = 0, fault = false, usageRevision = 0
     const contextCount = () => db.prepare('SELECT used FROM contextUsage WHERE threadId=?').get(threadId)?.used
-    const steps = new Map(), diffs = new Map(), replies = new Map()
+    const steps = new Map(), diffs = new Map(), replies = new Map(), allReplies = new Set()
     const recordAgent = recordAgents(db, message, threadId, turnId)
     function check() {
       signal.throwIfAborted()
@@ -247,7 +258,11 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
           // Keep native message ids local to this turn. Commentary and the
           // answer can be adjacent, and a late snapshot can correct either.
           const keyed = event.id != null
-          const reply = (keyed ? replies.get(event.id) : assistant) ?? { ids: [], size: 0, tail: 0 }
+          let reply = keyed ? replies.get(event.id) : assistant
+          if (!reply) {
+            reply = { ids: [], size: 0, tail: 0, body: '' }
+            allReplies.add(reply)
+          }
           if (keyed) replies.set(event.id, reply)
           else assistant = reply
           account(text.length, event.replace ? reply.size : 0)
@@ -255,7 +270,8 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
             for (const id of reply.ids.splice(1)) db.prepare('DELETE FROM message WHERE id=?').run(id)
             if (reply.ids.length) db.prepare("UPDATE message SET text='' WHERE id=?").run(reply.ids[0])
             reply.size = reply.tail = 0
-          }
+            reply.body = text
+          } else reply.body += text
           for (const segment of segments(text)) {
             if (!reply.ids.length || reply.tail + segment.length > limits.maxMessageChars) {
               const id = randomUUID()
@@ -381,9 +397,14 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
             provider: task.instanceId, projectId: task.projectId, signal,
           }).catch(() => {})
         }
+        const memoryFirstTurn = !sessionId || !hasPriorNormalTurn(threadId, turnId, task.instanceId)
+        const memory = memories?.readForTurn({ threadId, newSession: memoryFirstTurn, wake: task.wake, text })
+        task.memoryThreadIds = memory?.threadIds ?? memories?.readForTurn?.citableIds?.(threadId) ?? []
         result = await runner.run({
           background: task.background, wake: task.wake, onBackgroundChange: push,
           provider, instanceId: task.instanceId, project, threadId, turnId, model, effort, sessionId, changeModel: task.changeModel, handoff: task.handoff, text, signal, onEvent, approve, ask,
+          memoryInstructions: memory?.instructions,
+          ...(memory?.instructions && sessionId && { injectMemory: true }),
           canApprove: () => !signal.aborted && inspect(task.instanceId, task.projectId).available,
           fork: task.fork, handoffError: task.handoffError,
           onNativeFork: () => { task.deferHistory = false },
@@ -442,6 +463,23 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
     abandon()
     const advance = result.status === 'completed' && !signal.aborted
     const retained = advance && background.retain(task, result)
+    const memoryCitationWrites = [], memoryUsageIds = new Set()
+    if (result.status === 'completed') {
+      const currentIds = new Set(memories?.readForTurn?.citableIds?.(threadId) ?? [])
+      const allowed = new Set((task.memoryThreadIds ?? []).filter(id => currentIds.has(id)))
+      for (const reply of allReplies) {
+        if (!reply.ids.length) continue
+        const parsed = parseMemoryCitations(reply.body, DESKTOP.files.workMemoryFiles, limits.memories)
+        if (parsed.text === reply.body && !parsed.entries.length) continue
+        const entries = allowed.size && parsed.entries.length ? memories?.readForTurn?.validCitations?.(parsed.entries) ?? [] : []
+        const threadIds = entries.length
+          ? [...new Set(parsed.threadIds.filter(id => allowed.has(id)))].slice(0, limits.memories.maxCitations)
+          : []
+        const citations = entries.length ? { entries, threadIds } : null
+        memoryCitationWrites.push({ ids: reply.ids, text: parsed.text, citations })
+        if (citations) for (const id of threadIds) memoryUsageIds.add(id)
+      }
+    }
     let continued = false
     try {
       transaction(() => {
@@ -457,6 +495,23 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
           db.prepare("UPDATE message SET status='failed' WHERE turnId=? AND status='running' AND id NOT IN (SELECT value FROM json_each(?))").run(turnId, ids)
         } else db.prepare("UPDATE message SET status='failed' WHERE turnId=? AND status='running'").run(turnId)
         if (result.retrySuggested) db.prepare('UPDATE turn SET retrySuggested=1 WHERE id=?').run(turnId)
+        for (const { ids, text, citations } of memoryCitationWrites) {
+          const chunks = [...segments(text)]
+          if (!chunks.length) chunks.push('')
+          for (let index = 0; index < ids.length; index++) {
+            if (index < chunks.length) db.prepare('UPDATE message SET text=? WHERE id=?').run(chunks[index], ids[index])
+            else db.prepare('DELETE FROM message WHERE id=?').run(ids[index])
+          }
+          if (citations) db.prepare('UPDATE message SET memoryCitations=? WHERE id=? AND memoryCitations IS NOT ?')
+            .run(JSON.stringify(citations), ids[0], JSON.stringify(citations))
+          else db.prepare('UPDATE message SET memoryCitations=NULL WHERE id=? AND memoryCitations IS NOT NULL').run(ids[0])
+        }
+        if (memoryUsageIds.size) {
+          const use = db.prepare(`UPDATE memoryStage1 SET usageCount=usageCount+1,lastUsageAt=? WHERE threadId=?
+            AND status='succeeded' AND selectedForPhase2=1 AND selectedSourceUpdatedAt=sourceUpdatedAt
+            AND EXISTS(SELECT 1 FROM thread t WHERE t.id=memoryStage1.threadId AND t.memoryMode='enabled')`)
+          for (const id of memoryUsageIds) use.run(now(), id)
+        }
         setStatus.run(retained ? 'background' : result.status, result.error || '', now(), turnId)
         // A failed handshake or prompt must not consume the pending context.
         if (result.status === 'completed' && !task.deferHistory) {
@@ -475,6 +530,7 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
     }
     push()
     background.schedule()
+    if (result.status === 'completed') memories?.schedule().catch(() => {})
     if (!continued && !background.snapshot(threadId).backgroundWaiting && (result.status === 'completed' || result.status === 'failed')) notice(result.status)
   }
 

@@ -210,6 +210,29 @@ function UserActions({ message, actions, copyTextValue }) {
   </div>
 }
 
+function MemoryCitations({ citations }) {
+  useLocale()
+  const [expanded, setExpanded] = useState(false)
+  const entries = Array.isArray(citations?.entries) ? citations.entries : []
+  if (!entries.length) return null
+  function open(entry) {
+    window.dispatchEvent(new CustomEvent('fish-memory-citation', { detail: entry }))
+  }
+  return <span className="memory-citations">
+    <button type="button" className="memory-citations-toggle" aria-expanded={expanded}
+      onClick={() => setExpanded(value => !value)}>
+      {t('message.memoryCitations', { count: entries.length })}
+    </button>
+    {expanded && <span className="memory-citations-list">
+      {entries.map((entry, index) => <button type="button" className="memory-citation-entry" key={entry.path + entry.startLine + index}
+        onClick={() => open(entry)}>
+        <strong>{entry.path}:{entry.startLine}{entry.endLine && entry.endLine !== entry.startLine ? `-${entry.endLine}` : ''}</strong>
+        {entry.note && <small>{entry.note}</small>}
+      </button>)}
+    </span>}
+  </span>
+}
+
 function ResponseActions({ message, actions, bodyRef }) {
   useLocale()
   const time = responseTime(message.completedAt)
@@ -236,6 +259,7 @@ function ResponseActions({ message, actions, bodyRef }) {
         onClick={() => actions.publish(message.issue.id, message.id, message.text)}>
         <BookmarkPlus aria-hidden="true" />
       </button>}
+    <MemoryCitations citations={message.memoryCitations} />
     {time && <time dateTime={message.completedAt} data-link-tooltip={time.title} aria-label={time.title} data-time={time.text} />}
   </div>
 }

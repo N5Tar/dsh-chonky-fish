@@ -9,7 +9,7 @@ import { createResources } from '../../shared/resources/index.js'
 import { setGitProgramResolver } from './git-worktrees.js'
 import { workRunner } from './runner.js'
 import { createPluginGrantReader } from '../plugin-host.js'
-import { workAutomation, workCua, workDetails, workIssues, workMcp, workPlugins, workWindow } from './manifest.js'
+import { workAutomation, workCua, workDetails, workIssues, workMemories, workMcp, workPlugins, workWindow } from './manifest.js'
 import { createQuickDecisions, withQuickDecisions } from './jev/index.js'
 import { openWorkspace } from './store.js'
 
@@ -106,6 +106,7 @@ export async function startWorkHost(platform = {}) {
   const workspace = openWorkspace({
     details, detailsEnabled: () => enabled(workWindow) && enabled(workDetails),
     issuesEnabled: () => enabled(workIssues),
+    memoriesEnabled: () => enabled(workMemories),
     directory, runner, quick,
     protectedRoots: [
       join(mode.homeRoot, HOME_DIR), join(resolve(resolveDefaultDshHome()), HOME_DIR),

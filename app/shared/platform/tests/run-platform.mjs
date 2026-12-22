@@ -12,6 +12,7 @@ import {
   platform,
   platformNameFor,
 } from '../index.js'
+import { sameWindowsPrivateIdentity, sameWindowsPrivateSnapshot } from '../windows-work-security.js'
 
 let passed = 0
 async function test(name, fn) { await fn(); passed++; console.log(`ok ${passed} - ${name}`) }
@@ -43,6 +44,25 @@ try {
     // A path that cannot exist proves the call is a no-op instead of a swallowed error.
     await win32.syncDirectory(join(root, 'definitely', 'missing'))
     await assert.rejects(stat(join(root, 'definitely')), (error) => error.code === 'ENOENT')
+  })
+
+  await test('Windows private snapshots bind ACL approval to the same single-link file identity', async () => {
+    const approved = { dev: 3, ino: 9, file: true, directory: false, nlink: 1,
+      size: 20, mtimeMs: 30, ctimeMs: 40 }
+    assert.equal(sameWindowsPrivateIdentity(approved, { ...approved }), true)
+    assert.equal(sameWindowsPrivateIdentity(approved, { ...approved, mtimeMs: 99, ctimeMs: 100 }), true)
+    assert.equal(sameWindowsPrivateIdentity(approved, { ...approved, ino: 10 }), false)
+    assert.equal(sameWindowsPrivateIdentity(approved, { ...approved, file: false, directory: true }), false)
+    assert.equal(sameWindowsPrivateIdentity(approved, { ...approved, nlink: 2 }), false)
+    assert.equal(sameWindowsPrivateSnapshot(approved, { ...approved }), true)
+    assert.equal(sameWindowsPrivateSnapshot(approved, { ...approved, size: approved.size + 1 }), false)
+    assert.equal(sameWindowsPrivateSnapshot(approved, { ...approved, mtimeMs: approved.mtimeMs + 1 }), false)
+    const dirApproved = { dev: 3, ino: 12, file: false, directory: true, nlink: 2,
+      size: 0, mtimeMs: 30, ctimeMs: 40 }
+    assert.equal(sameWindowsPrivateIdentity(dirApproved, { ...dirApproved, mtimeMs: 55, ctimeMs: 60 }), true)
+    const securitySource = await readFile(new URL('../windows-work-security.js', import.meta.url), 'utf8')
+    assert.match(securitySource, /requireWindowsPrivateDirectory[\s\S]*?sameWindowsPrivateIdentity\(prior, after\)/)
+    assert.doesNotMatch(securitySource, /requireWindowsPrivateDirectory[\s\S]*?sameWindowsPrivateSnapshot\(prior, after\)/)
   })
 
   await test('posix flushes the directory handle and always closes it', async () => {

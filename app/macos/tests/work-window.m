@@ -582,6 +582,11 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK(waitUntil(^BOOL { return !PetHostProcess.shared.isEnglish && [HomeWindow.title isEqual:@"大肥鱼 · 工作台"]; }, 3));
     response = request(work,@{@"type":@"setLocale", @"locale":@"system"});
     CHECK([response[@"ok"] boolValue] && [response[@"state"][@"locale"] isEqual:@"system"] && [response[@"state"][@"resolvedLocale"] isEqual:@"zh-CN"]);
+    NSUInteger memoryPrompts = prompts;
+    response = request(work,@{@"type":@"memories", @"input":@{@"action":@"status"}});
+    CHECK([response[@"ok"] boolValue] && ![response[@"data"][@"enabled"] boolValue] && prompts == memoryPrompts);
+    response = request(work,@{@"type":@"memories", @"input":@{@"action":@"reset"}});
+    CHECK(![response[@"ok"] boolValue] && prompts == memoryPrompts);
     testWindowKey = NO;
     response = request(work,@{@"type":@"refreshModels"});
     CHECK([response[@"ok"] boolValue] && ![response[@"state"][@"threads"] count]);
@@ -941,7 +946,7 @@ static int runBridge(BOOL muted) {
     NSTask *worker = [CurrentWork.host valueForKey:@"task"];
     CHECK([worker.environment[@"CHONKYFISH_WORK_MUTE"] boolValue] == muted);
     CHECK(!worker.environment[@"FIXTURE_MODE"] && !worker.environment[@"COMPANION_TEST_ONLY"]);
-    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.background,work.usage,work.codex,work.agy,work.dsh,work.grok,work.cursor,work.notice,work.attachments,work.dictation,work.details,work.terminal,work.issues"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.memories,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.background,work.usage,work.codex,work.agy,work.dsh,work.grok,work.cursor,work.notice,work.attachments,work.dictation,work.details,work.terminal,work.issues"]);
 
     __block NSUInteger count = 0;
     __block WorkNoticeKind received;
@@ -1229,6 +1234,40 @@ static int runChatRestore(void) {
     return 0;
 }
 
+static int runMemories(void) {
+    CHECK(PetHostProcess.shared.ensureRunningPort > 0 && WorkEnabled());
+    OpenWorkWindow();
+    CHECK(waitUntil(^BOOL { return CurrentWork.web.URL && !CurrentWork.web.loading &&
+        [script(CurrentWork.web,@"!!document.querySelector('#choose:not(:disabled)')") boolValue]; }, 7));
+    WKWebView *web = CurrentWork.web;
+    CHECK([script(web,@"const receive=window.receiveWork;window.receiveWork=r=>{if(r.requestId==='integration')window.sample=r;else receive(r)};true") boolValue]);
+    NSDictionary *response = request(web,@{@"type":@"memories", @"input":@{@"action":@"status"}});
+    CHECK([response[@"ok"] boolValue] && [response[@"data"][@"enabled"] boolValue]);
+    NSUInteger baseline = prompts;
+    response = request(web,@{@"type":@"memories", @"input":@{@"action":@"reset"}, @"nativeConfirmedReset":@YES});
+    CHECK(![response[@"ok"] boolValue] && prompts == baseline);
+    confirm = NO;
+    response = request(web,@{@"type":@"memories", @"input":@{@"action":@"reset"}});
+    CHECK(prompts == baseline + 1 && [promptTitle isEqual:@"重置全部工作台记忆？"] &&
+        [promptDetail containsString:@"MEMORY.md"] && [promptDetail containsString:@"原始会话记录"]);
+    CHECK([response[@"cancelled"] boolValue] || ![response[@"ok"] boolValue]);
+    response = request(web,@{@"type":@"memories", @"input":@{@"action":@"status"}});
+    CHECK([response[@"ok"] boolValue] && [response[@"data"][@"enabled"] boolValue]);
+
+    response = request(web,@{@"type":@"setLocale", @"locale":@"en"});
+    CHECK([response[@"ok"] boolValue] && [response[@"state"][@"resolvedLocale"] isEqual:@"en"]);
+    baseline = prompts;
+    confirm = YES;
+    response = request(web,@{@"type":@"memories", @"input":@{@"action":@"reset"}});
+    CHECK(prompts == baseline + 1 && [promptTitle isEqual:@"Reset all Workbench memories?"] &&
+        [promptDetail containsString:@"MEMORY.md"] &&
+        [[promptDetail lowercaseString] containsString:@"original"]);
+    CHECK([response[@"ok"] boolValue]);
+    confirm = NO;
+    NSLog(@"PASS bilingual memory reset confirmation and cancelled reset preservation");
+    return 0;
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyProhibited];
@@ -1236,6 +1275,7 @@ int main(int argc, const char *argv[]) {
         int result;
         if (strcmp(argv[1],"restore") == 0) result = runRestore();
         else if (strcmp(argv[1],"chat") == 0) result = runChatRestore();
+        else if (strcmp(argv[1],"memories") == 0) result = runMemories();
         else if (strcmp(argv[1],"files") == 0) result = runPanelPlugins(YES, NO);
         else if (strcmp(argv[1],"manual") == 0) result = runPanelPlugins(NO, YES);
         else if (strcmp(argv[1],"none") == 0) result = runPanelPlugins(NO, NO);
