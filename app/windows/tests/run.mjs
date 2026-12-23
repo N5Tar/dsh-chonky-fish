@@ -29,6 +29,7 @@ for (const test of [
   'app/desktop/work/jev/tests/run-jev-choice.mjs',
   'app/desktop/work/jev/tests/run-jev-installer.mjs',
   'app/desktop/work/jev/tests/run-jev-interact.mjs',
+  'app/desktop/work/jev/tests/run-jev-goal.mjs',
   'app/desktop/work/jev/tests/run-jev-manager.mjs',
   'app/desktop/work/jev/tests/run-jev-parallel.mjs',
   'app/desktop/tests/run-plugins.mjs',

@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { chooseAction } from '../algorithms/jev-choice.js'
+import { compressAccessibilityTree, frameSignature } from '../algorithms/jev-compress.js'
 import { accessCheck, safeActions, webAddress } from '../algorithms/jev-policy.js'
 
 const limits = DESKTOP.work.browserControl.jev
@@ -9,27 +10,6 @@ const manual = () => Object.assign(Error('用户已接管或需要人工验证�
 const actionTitles = { click: '点击', type: '输入', select: '选择', press: '按键', hover: '悬停', scroll: '滚动' }
 const kindFor = action => action === 'type' ? 'editable' : action === 'select' ? 'selectable'
   : (action === 'press' || action === 'scroll') ? 'all' : 'clickable'
-
-function textHash(value) {
-  let h = 2166136261
-  const text = String(value || '')
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i)
-    h = Math.imul(h, 16777619)
-  }
-  return h >>> 0
-}
-
-function frameSignature(frame) {
-  if (!frame) return ''
-  return JSON.stringify([
-    frame.url,
-    frame.title,
-    textHash(frame.text),
-    // Exclude ephemeral per-snapshot ref prefixes so identical pages stabilize promptly.
-    (frame.nodes || []).map(n => [n.role, n.name, n.href, n.value, n.checked]),
-  ])
-}
 
 // Single general-purpose JEV browser execution engine (supports open + steps, act + steps, and single-step semantic act).
 // Works identically on any http/https page (localhost, dev servers, authenticated SPAs, public sites).
@@ -40,6 +20,7 @@ export async function interactTurn({ options, steps, firstOpen, tabId, dispatch,
   let frame
   let jevSteps = 0
   let inferenceMs = 0
+  let batches = 0
   const results = []
 
   function check() {
@@ -63,6 +44,7 @@ export async function interactTurn({ options, steps, firstOpen, tabId, dispatch,
         steps: jevSteps,
         inferenceMs: Math.round(inferenceMs),
         elapsedMs: Math.round(performance.now() - started),
+        batches,
       },
     }
   }
@@ -88,9 +70,18 @@ export async function interactTurn({ options, steps, firstOpen, tabId, dispatch,
     const budget = expectChange ? Math.min(limits.settleMs, 2500) : limits.settleMs
     const end = performance.now() + budget
     let last, stableSig = '', stableCount = 0
+    let firstPoll = true
     do {
       let r
-      try { r = await call({ operation: 'snapshot', localControls: true }) }
+      try {
+        const snapCmd = {
+          operation: 'snapshot',
+          localControls: true,
+          ...(expectChange && firstPoll ? { settle: { quietMs: limits.settleQuietMs, maxMs: budget } } : {}),
+        }
+        firstPoll = false
+        r = await call(snapCmd)
+      }
       catch (e) {
         if (e.human || signal.aborted || !/navigation|context|loading|snapshot|tab or control changed/i.test(e.message)) throw e
       }
@@ -173,9 +164,14 @@ export async function interactTurn({ options, steps, firstOpen, tabId, dispatch,
       }
 
       const kind = kindFor(step.action)
-      let candidates = safeActions(frame, { kind })
+      const shouldCompress = (frame.nodes || []).length > limits.maxOptions
+      const effectiveFrame = shouldCompress
+        ? { ...frame, nodes: compressAccessibilityTree(frame, { target: step.target, limits }).nodes }
+        : frame
+      let candidates = safeActions(effectiveFrame, { kind })
+      if (!candidates.length && shouldCompress) candidates = safeActions(frame, { kind })
       if (!candidates.length && kind === 'clickable') {
-        candidates = safeActions(frame, { kind: 'all' })
+        candidates = safeActions(effectiveFrame, { kind: 'all' })
       }
       if (!candidates.length) {
         return finish('needs_agent', '第 ' + (i + 1) + ' 步在当前页面未找到匹配的可见控件。')
@@ -187,10 +183,23 @@ export async function interactTurn({ options, steps, firstOpen, tabId, dispatch,
       const stateText = 'Page: ' + (frame.title || '') + ' (' + (frame.url || '') + '). Action: ' + step.action + detailHint
       const question = 'Which accessibilityTree element best matches "' + step.target + '" for ' + step.action +
         '? Choose the matching control, or defer if it is not on this page.'
-      const picked = await chooseAction(lease.worker, { state: stateText, question, choices: [...candidates, defer] }, signal)
+      let picked = await chooseAction(lease.worker, { state: stateText, question, choices: [...candidates, defer] }, signal)
       check()
       jevSteps++
       inferenceMs += picked.ms
+      batches += picked.batches || 0
+      // If lexical compression deferred (e.g. cross-language semantic target with no literal overlap),
+      // retry once against the full uncompressed control set before handing back to the main agent.
+      if (picked.action.op === 'defer' && shouldCompress) {
+        const fullCandidates = safeActions(frame, { kind })
+        if (fullCandidates.length > candidates.length) {
+          picked = await chooseAction(lease.worker, { state: stateText, question, choices: [...fullCandidates, defer] }, signal)
+          check()
+          inferenceMs += picked.ms
+          batches += picked.batches || 0
+          candidates = fullCandidates
+        }
+      }
       const choice = picked.action
       onEvent?.({
         type: 'step', kind: 'tool', id: 'jev-' + turnId + '-' + sequence + '-' + jevSteps,

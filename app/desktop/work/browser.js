@@ -9,10 +9,11 @@ import { DESKTOP } from '../../../core/contracts/spec.js'
 import { parallelInstructions, runBrowserTasks } from './browser-scheduler.js'
 import { browserViewport } from './algorithms/browser.js'
 import { actionSteps, hasSemanticTarget } from './algorithms/jev-policy.js'
+import { hasGoalRequest, validateGoalRequest } from './algorithms/jev-goal.js'
 
 const { files, work } = DESKTOP
 const limits = work.browserControl
-const operations = new Set(['status', 'open', 'navigate', 'snapshot', 'act', 'wait_for', 'evaluate', 'close', 'handoff',
+const operations = new Set(['status', 'open', 'navigate', 'snapshot', 'act', 'execute', 'wait_for', 'evaluate', 'close', 'handoff',
   'resize', 'set_appearance'])
 const actions = new Set(['click', 'type', 'press', 'scroll', 'hover', 'select', 'drag', 'upload', 'back', 'forward', 'reload'])
 
@@ -59,10 +60,12 @@ export function browserBroker(write, onCancel) {
   return { request, receive }
 }
 
-function normalize(command, allowBatchedAct = false) {
-  const batchedAct = allowBatchedAct && command?.operation === 'act' && !command.action &&
-    Array.isArray(command.steps) && command.steps.length > 0
+function normalize(command, allowJev = false) {
+  const batchedAct = allowJev && command?.operation === 'act' && !command.action &&
+    ((Array.isArray(command.steps) && command.steps.length > 0) || hasGoalRequest(command))
+  const goalOp = allowJev && command?.operation === 'execute'
   if (!operations.has(command?.operation) ||
+    (!allowJev && command.operation === 'execute') ||
     (command.operation === 'act' && !batchedAct && !actions.has(command.action)) ||
     (command.tabId != null && typeof command.tabId !== 'string')) throw new Error('Invalid browser command')
   if (command.operation === 'resize') command.viewport = browserViewport(command, limits)
@@ -72,7 +75,7 @@ function normalize(command, allowBatchedAct = false) {
   if (command.operation === 'set_appearance' && !['dark','light','system'].includes(command.colorScheme)) {
     throw new Error('Invalid color scheme')
   }
-  if (['open', 'navigate'].includes(command.operation)) {
+  if (['open', 'navigate'].includes(command.operation) || (goalOp && (command.url !== undefined || command.target?.kind === 'environment-port'))) {
     if (command.target?.kind === 'environment-port') {
       const { port, path = '/', protocol = 'http' } = command.target
       if (!Number.isInteger(port) || port <= 0 || port > 65535 || !['http', 'https'].includes(protocol) ||
@@ -134,23 +137,31 @@ export function browserDispatcher(broker, scope, signal, quickBrowser) {
   }
   function validate(input) {
     if (input?.research !== undefined) throw Error('Unsupported browser parameter: research')
+    if ((input?.goal !== undefined || input?.doneWhen !== undefined) &&
+        !['execute', 'open', 'act'].includes(input?.operation)) {
+      throw Error('goal/doneWhen is only supported on execute, open or act')
+    }
+    const isGoal = hasGoalRequest(input)
+    if (isGoal && input?.steps !== undefined) throw Error('Use either goal/doneWhen or steps, not both')
     if (input?.steps !== undefined) {
       if (!['act', 'open'].includes(input.operation)) throw Error('steps is only supported on act or open')
       if (!Array.isArray(input.steps) || !input.steps.length) throw Error('Expected 1 or more interaction steps')
     }
-    const hasSteps = Array.isArray(input?.steps) && input.steps.length > 0
-    const semanticTarget = !hasSteps && hasSemanticTarget(input)
-    const semanticAct = (input?.operation === 'act' && (hasSteps || semanticTarget)) ||
+    const hasSteps = !isGoal && Array.isArray(input?.steps) && input.steps.length > 0
+    const semanticTarget = !isGoal && !hasSteps && hasSemanticTarget(input)
+    const semanticAct = isGoal ||
+      (input?.operation === 'act' && (hasSteps || semanticTarget)) ||
       (input?.operation === 'open' && hasSteps)
     if (semanticAct && !quickBrowser) {
       throw Error('Local quick decision unavailable. Use ordinary browser actions with locator.')
     }
-    if (hasSteps) actionSteps(input.steps)
+    const normalized = normalize({ ...input }, true)
+    if (isGoal) validateGoalRequest(normalized)
+    else if (hasSteps) actionSteps(input.steps)
     else if (semanticTarget) {
       const { operation, tabId, ...rest } = input
       actionSteps([rest])
     }
-    normalize({ ...input }, true)
   }
   return async (input, caller, onStart) => {
     const active = caller ? AbortSignal.any([signal, caller]) : signal
@@ -165,12 +176,14 @@ export function browserDispatcher(broker, scope, signal, quickBrowser) {
     let announced=false
     const started=()=>{ if (!announced) { announced=true; onStart?.() } }
     function submit(raw, mark) {
-      const { dock, localControls, parallelTask, retire, poll, steps, ...command } = raw
+      const { dock, localControls, settle, parallelTask, retire, poll, steps, ...command } = raw
       validate(raw)
-      const independent=pool && !mark && command.operation==='open' && command.url && !command.tabId &&
+      const hasUrlOrTarget = Boolean(command.url) || command.target?.kind === 'environment-port'
+      const openingOp = command.operation === 'open' || (command.operation === 'execute' && hasUrlOrTarget)
+      const independent=pool && !mark && openingOp && hasUrlOrTarget && !command.tabId &&
         command.reuseExistingTab===undefined && selected.size>1
-      if(independent || command.operation==='open' && command.keepTab && !command.tabId) command.reuseExistingTab=false
-      const fresh=command.operation==='open' && !command.tabId && command.reuseExistingTab===false
+      if(independent || openingOp && command.keepTab && !command.tabId) command.reuseExistingTab=false
+      const fresh=openingOp && !command.tabId && command.reuseExistingTab===false
       if (!fresh && !command.tabId && command.operation!=='status') {
         if (selected.size>1) throw Error('Multiple browser tabs. Specify tabId.')
         if (selected.size===1) command.tabId=selected.values().next().value
@@ -203,7 +216,7 @@ export function browserDispatcher(broker, scope, signal, quickBrowser) {
         return withTab(lane,!!mark || !!independent,step=>quickBrowser ?
           quickBrowser.run(normalize(steps ? { ...command, steps } : command, true),step,active,started,steps) : step(command))
       }
-      if (pool && (fresh || command.tabId || command.operation==='open'))
+      if (pool && (fresh || command.tabId || openingOp))
         return pool.schedule(command.tabId || Symbol(),active,execute,stats)
       if (implicit && !implicit.aborted) throw Error('Browser busy. Specify a distinct tabId.')
       implicit=active
@@ -242,6 +255,7 @@ export async function createBrowserSession(tool, broker, { threadId, turnId, sig
       const path = join(directory, randomUUID() + '.png')
       writeFileSync(path, bytes, { mode: 0o600, flag: 'wx' })
       result.screenshotPath = path
+      if (result.page && typeof result.page === 'object') result.page.screenshotPath = path
     }
     return result
   }

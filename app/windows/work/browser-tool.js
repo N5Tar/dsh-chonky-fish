@@ -44,15 +44,26 @@ const steps = {
   },
 }
 
+const goalFields = {
+  goal: { type: 'string', description: 'Natural-language UI goal for local JEV autonomous Observe->Decide->Act->Settle execution.' },
+  doneWhen: { type: 'string', description: 'Explicit visual/page-state completion condition for JEV to stop.' },
+  constraints: { type: 'array', items: string, description: 'Optional region or navigation constraints.' },
+  allowWrite: { type: 'boolean', description: 'Default false. When false, blocks destructive/state-mutating actions while allowing read/nav/expand/filter/login.' },
+  maxSteps: { type: 'integer', description: 'Maximum micro-loop steps (default 10, max 20).' },
+  returnScreenshot: { type: 'boolean', description: 'Attach final settled page screenshot on completion.' },
+  inputs: { type: 'object', additionalProperties: string, description: 'Optional key-value text inputs for form fields.' },
+}
+
 function browserSpec(quick) {
-  const properties={...spec.inputSchema.properties,...(quick && {steps})}
+  const properties={...spec.inputSchema.properties,...(quick && {steps,...goalFields})}
   const step={id:string,dependsOn:{type:'array',items:string}}
-  for(const name of ['url','text','tabId','locator','target','key','action','clear','values','timeoutMs','urlIncludes','steps','keepTab'])
+  for(const name of ['url','text','tabId','locator','target','key','action','clear','values','timeoutMs','urlIncludes','steps','keepTab',
+    'goal','doneWhen','constraints','allowWrite','maxSteps','inputs'])
     if(properties[name]) step[name]=properties[name]
-  step.operation={type:'string',enum:['open','navigate','snapshot','act','wait_for']}
-  const tasks={type:'array',description:'Independent objectives. One unique id per task. Open uses an idle work tab where possible. Other operations require tabId.',
+  step.operation={type:'string',enum:['open','navigate','snapshot','act','wait_for',...(quick?['execute']:[])]}
+  const tasks={type:'array',description:'Independent objectives. One unique id per task. Open or execute(url) uses an idle work tab where possible. Other operations require tabId.',
     items:{type:'object',required:['id','operation'],additionalProperties:false,properties:step}}
-  const operation={type:'string',enum:[...properties.operation.enum,'parallel']}
+  const operation={type:'string',enum:[...properties.operation.enum,...(quick?['execute']:[]),'parallel']}
   return {...spec,description:spec.description+parallelInstructions,
     inputSchema:{...spec.inputSchema,properties:{...properties,operation,tasks}}}
 }
@@ -120,7 +131,7 @@ export function browserTool(broker, { threadId, turnId, signal, quickBrowser, on
           durationMs:result.elapsedMs,status:result.results.every(r=>r.status==='completed')?'completed':'failed'})
       }
       const contentItems = [{ type: 'inputText', text: JSON.stringify(result) }]
-      if (png && command.operation === 'snapshot' && command.includeImage === true) {
+      if (png && ((command.operation === 'snapshot' && command.includeImage === true) || command.returnScreenshot === true)) {
         const bytes = Buffer.from(png, 'base64')
         if (bytes.length > DESKTOP.work.maxImageBytes || bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a')
           throw new Error('Invalid screenshot')

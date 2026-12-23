@@ -22,9 +22,11 @@ function page(elements, innerText = 'page') {
   const document = {
     body: { innerText }, readyState: 'complete',
     querySelectorAll: selector => all.filter(el => el.matches(selector)),
+    querySelector: selector => all.find(el => el.matches(selector)) || null,
+    documentElement: {},
     defaultView: {
       innerWidth: 1280, innerHeight: 800,
-      getComputedStyle: el => ({ visibility: el.visibility || 'visible' }),
+      getComputedStyle: el => ({ visibility: el.visibility || 'visible', overflowY: el.style?.overflowY || 'visible', overflowX: el.style?.overflowX || 'visible' }),
       Event: class { constructor(type, init) { Object.assign(this, { type, ...init }) } },
       MouseEvent: class { constructor(type, init) { Object.assign(this, { type, ...init }) } },
       PointerEvent: class { constructor(type, init) { Object.assign(this, { type, ...init }) } },
@@ -41,7 +43,7 @@ function page(elements, innerText = 'page') {
     if (el.citation) children.push({ ...el.citation, localName: 'cite' })
     if (el.heading) children.push({ ...el.heading, localName: 'h2' })
     Object.assign(el, {
-      children, parentElement, ownerDocument: document, isConnected: true, getClientRects: () => [1],
+      nodeType: 1, children, parentElement, ownerDocument: document, isConnected: true, getClientRects: () => [1],
       getBoundingClientRect: () => ({ left: 10, right: 110, top: 10, bottom: 30, x: 10, y: 10, width: 100, height: 20 }),
       scrollIntoView() {}, dispatchEvent() { return true },
       matches: selector => selector.split(',').some(s => selectors.includes(s)),
@@ -56,13 +58,13 @@ function page(elements, innerText = 'page') {
   }
   for (const el of elements) install(el)
   const world = {
-    document, location, URL, TextEncoder,
+    document, location, URL, TextEncoder, performance, setTimeout,
     crypto: { getRandomValues: () => [++seed] },
-    window: { webkit: { messageHandlers: { agentPointer: { postMessage: async () => {} } } } },
+    window: { scrollBy() {}, webkit: { messageHandlers: { agentPointer: { postMessage: async () => {} } } } },
   }
   const execute = vm.runInNewContext(source, world)
   return {
-    snapshot: async (localControls = true) => structuredClone(await execute({ operation: 'snapshot', localControls }, limits, 1)),
+    snapshot: async (localControls = true, extra = {}) => structuredClone(await execute({ operation: 'snapshot', localControls, ...extra }, limits, 1)),
     wait: (ref, generation = 1) => execute({ operation: 'wait_for', locator: 'aria-ref=' + ref }, limits, generation),
     act: (command, generation = 1) => execute({ operation: 'act', ...command }, limits, generation),
     node: ref => world.fishReferences.refs.get(ref),
@@ -167,4 +169,67 @@ test('shadowed or malformed form attributes never crash snapshot and typing into
     doc.act({ action: 'type', locator: 'aria-ref=' + ref, text: 'x' }),
     /Target is not editable/,
   )
+})
+
+test('localControls snapshot tags semantic regions, list containers, open modals, headings and supports smart settle', async () => {
+  const sidebarList = block('ul', link('历史会话 1', '/c/1'), link('历史会话 2', '/c/2'))
+  const sidebar = block('aside', sidebarList)
+  const nav = block('nav', link('控制台', '/console'))
+  const modal = { localName: 'div', attrs: { role: 'dialog' }, children: [
+    { localName: 'h2', innerText: '编辑配置' },
+    button('关闭弹窗'),
+  ] }
+  const main = block('main', { localName: 'h1', innerText: '核心看板' }, button('展开卡片'))
+  const doc = page([nav, sidebar, main, modal])
+  const result = await doc.snapshot(true, { settle: { quietMs: 80, maxMs: 250 } })
+  assert.equal(result.hasModal, true)
+  assert.ok(result.headings.some(h => h.region === 'modal' && h.text === '编辑配置'))
+  assert.ok(result.headings.some(h => h.region === 'main' && h.text === '核心看板'))
+  const byName = Object.fromEntries(result.nodes.map(n => [n.name, n]))
+  assert.equal(byName['控制台'].region, 'nav')
+  assert.equal(byName['历史会话 1'].region, 'sidebar')
+  assert.equal(byName['历史会话 1'].listKey, byName['历史会话 2'].listKey)
+  assert.ok(byName['历史会话 1'].listKey)
+  assert.equal(byName['关闭弹窗'].region, 'modal')
+  assert.equal(byName['展开卡片'].region, undefined)
+})
+
+test('sensitive inputs, non-modal sheets/progressbars, and scrollable ancestor scroll work safely', async () => {
+  const pwd = { localName: 'input', type: 'text', value: 'topsecret', autocomplete: 'current-password', attrs: { 'aria-label': '安全口令' } }
+  const sheet = { localName: 'div', attrs: { class: 'spreadsheet-panel' }, children: [button('导出表格')] }
+  const progress = { localName: 'div', attrs: { role: 'progressbar', 'aria-valuenow': '50' } }
+  const hiddenModal = { localName: 'div', attrs: { role: 'dialog', 'aria-hidden': 'true' }, children: [button('已关闭弹窗按钮')] }
+  const hiddenSpinner = { localName: 'div', attrs: { role: 'progressbar', 'aria-hidden': 'true' } }
+  const itemLink = link('侧栏条目', '/item/1')
+  let scrolledTop = 0
+  let innerScrolled = 0
+  const horizInner = {
+    localName: 'div',
+    scrollWidth: 600,
+    clientWidth: 200,
+    style: { overflowX: 'auto' },
+    scrollBy: () => { innerScrolled++ },
+    children: [itemLink],
+  }
+  const aside = {
+    localName: 'aside',
+    scrollHeight: 1200,
+    clientHeight: 400,
+    style: { overflowY: 'auto' },
+    scrollBy: ({ top }) => { scrolledTop += top },
+    children: [horizInner],
+  }
+  const heading = { localName: 'h1', innerText: '小页标题' }
+  const doc = page([heading, pwd, sheet, progress, hiddenModal, hiddenSpinner, aside])
+  const snap = await doc.snapshot(true)
+  assert.equal(snap.truncated, false, 'non-interactive headings must not falsely mark localControls snapshot truncated')
+  assert.equal(snap.hasModal, false, 'spreadsheet class and aria-hidden dialogs must never trigger hasModal')
+  assert.equal(snap.busy, false, 'determinate or aria-hidden progressbars must not trigger busy')
+  const pwdNode = snap.nodes.find(n => n.name === '安全口令')
+  assert.equal(pwdNode.sensitive, true)
+  assert.equal(pwdNode.value, undefined)
+  const linkNode = snap.nodes.find(n => n.name === '侧栏条目')
+  await doc.act({ action: 'scroll', locator: 'aria-ref=' + linkNode.ref, deltaY: 320 })
+  assert.equal(innerScrolled, 0, 'horizontal-only inner wrapper must not swallow vertical scroll')
+  assert.equal(scrolledTop, 320, 'scrolling a child link must scroll its nearest vertical scrollable ancestor container')
 })

@@ -2,7 +2,7 @@ import { DESKTOP } from '../../../../core/contracts/spec.js'
 
 // The native worker is shared across turns. Stop waiting on cancellation, but
 // still consume its eventual reply (including rejection) without acting on it.
-async function ask(worker, state, question, labels, signal) {
+export async function ask(worker, state, question, labels, signal) {
   signal?.throwIfAborted()
   let abort
   try {
@@ -28,6 +28,8 @@ export async function chooseAction(worker, { state, question, choices }, signal)
   let width = DESKTOP.work.browserControl.jev.maxOptions - 1
   const concurrency = Math.max(1, Number.isInteger(worker?.capacity) ? worker.capacity : 1)
   let ms = 0
+  let batches = 0
+  let deferProb = 0
 
   while (candidates.length) {
     const winners = []
@@ -55,25 +57,32 @@ export async function chooseAction(worker, { state, question, choices }, signal)
         // Retry from the current offset with smaller chunks, never skip an option.
         if (error?.code !== 'JEV_INPUT') throw error
         const largest = Math.max(...wave.map(g => g.length))
-        if (largest <= 1) return { action: defer, ms }
+        if (largest <= 1) return { action: defer, ms, batches, confidence: 0, deferProb: 1 }
         width = Math.ceil(largest / 2)
         continue
       }
       signal?.throwIfAborted()
+      batches += Math.ceil(outcomes.length / concurrency)
       for (const { group, labels, answer } of outcomes) {
-        const { index } = answer
+        const { index, probabilities } = answer
         if (!Number.isInteger(index) || index < 0 || index >= labels.length) throw Error('本地决策返回无效选项')
         ms += answer.ms ?? 0
-        if (index < group.length) winners.push(group[index])
+        const winProb = Array.isArray(probabilities) && Number.isFinite(probabilities[index]) ? probabilities[index] : 1
+        const dProb = Array.isArray(probabilities) && Number.isFinite(probabilities[labels.length - 1]) ? probabilities[labels.length - 1] : 0
+        if (index < group.length) winners.push({ action: group[index], prob: winProb, deferProb: dProb })
+        else deferProb = Math.max(deferProb, dProb)
       }
       offset = end
     }
-    if (winners.length < 2) return { action: winners[0] ?? defer, ms }
+    if (winners.length === 0) return { action: defer, ms, batches, confidence: deferProb || 1, deferProb: deferProb || 1 }
+    if (winners.length === 1) {
+      return { action: winners[0].action, ms, batches, confidence: winners[0].prob, deferProb: winners[0].deferProb }
+    }
     // Even two alternatives plus defer may not fit. If every single-option
     // comparison passed, there is no fair winner and repeating cannot help.
     if (winners.length === candidates.length) break
     width = Math.max(2, width)
-    candidates = winners
+    candidates = winners.map(w => w.action)
   }
-  return { action: defer, ms }
+  return { action: defer, ms, batches, confidence: 0, deferProb: 1 }
 }

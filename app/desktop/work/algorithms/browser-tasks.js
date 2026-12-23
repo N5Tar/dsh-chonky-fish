@@ -7,10 +7,12 @@ export function browserTasks(tasks, validate) {
     const { id, dependsOn = [], ...command } = item ?? {}
     if (typeof id !== 'string' || !id.trim() || byId.has(id) || !Array.isArray(dependsOn))
       throw Error('Invalid or duplicate browser task ID')
-    if (!['open','navigate','act','snapshot','wait_for'].includes(command.operation) ||
-        command.includeImage || command.action === 'upload' || command.paths || command.tasks)
+    if (!['open','navigate','act','execute','snapshot','wait_for'].includes(command.operation) ||
+        command.includeImage || command.returnScreenshot || command.action === 'upload' || command.paths || command.tasks)
       throw Error('Use a single browser command for this operation')
-    if (command.operation === 'open') {
+    const opensFreshTab = command.operation === 'open' ||
+      (command.operation === 'execute' && (typeof command.url === 'string' || command.target?.kind === 'environment-port') && !command.tabId)
+    if (opensFreshTab) {
       if (command.tabId != null || command.reuseExistingTab === true) throw Error('Parallel open requires a new tab')
       command.reuseExistingTab = false
     } else if (!command.tabId) throw Error('Specify an explicit tabId for each task')

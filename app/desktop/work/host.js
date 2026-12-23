@@ -94,34 +94,38 @@ export async function startWorkHost(platform = {}) {
     browser, mcpFile, cuaFile)
   const quickHome = platform.quickHome ? platform.quickHome({ homeRoot, directory }) : directory
   const quick = enabled(workAutomation) ? createQuickDecisions(quickHome, enabled) : null
-  platform.wrapRunner?.(runner, enabled, browser)
-  if (browser && quick) {
-    const { browserPool } = await import('./browser-scheduler.js')
-    browser.pool = browserPool(() => quick.parallelism)
-    browser.reclaim = true
-    quick.onCapacityChange = browser.pool.drain
-    withQuickDecisions(runner, browser, quick)
+  let workspace
+  try {
+    platform.wrapRunner?.(runner, enabled, browser)
+    if (browser && quick) {
+      const { browserPool } = await import('./browser-scheduler.js')
+      browser.pool = browserPool(() => quick.parallelism)
+      browser.reclaim = true
+      quick.onCapacityChange = browser.pool.drain
+      withQuickDecisions(runner, browser, quick)
+    }
+    const details = enabled(workDetails) ? (await import('./details/index.js')).createDetails : null
+    workspace = openWorkspace({
+      details, detailsEnabled: () => enabled(workWindow) && enabled(workDetails),
+      issuesEnabled: () => enabled(workIssues),
+      memoriesEnabled: () => enabled(workMemories),
+      directory, runner, quick,
+      protectedRoots: [
+        join(mode.homeRoot, HOME_DIR), join(resolve(resolveDefaultDshHome()), HOME_DIR),
+        join(homedir(), ...DESKTOP.sharedDataDir),
+        join(quickHome, DESKTOP.work.jevModel.directory),
+        ...(platform.protectedRoots?.({ mode, resolveDefaultDshHome }) ?? []),
+      ],
+    })
+    const stop = () => process.stdin.destroy()
+    process.once('SIGTERM', stop)
+    process.once('SIGINT', stop)
+    process.stdout.on('error', stop)
+    const activeWorkspace = platform.wrapWorkspace ? platform.wrapWorkspace(workspace, enabled) : workspace
+    await serveWorkspace(process.stdin, process.stdout, activeWorkspace, browser)
+  } finally {
+    await Promise.allSettled([workspace?.close(), quick?.close()])
   }
-  const details = enabled(workDetails) ? (await import('./details/index.js')).createDetails : null
-  const workspace = openWorkspace({
-    details, detailsEnabled: () => enabled(workWindow) && enabled(workDetails),
-    issuesEnabled: () => enabled(workIssues),
-    memoriesEnabled: () => enabled(workMemories),
-    directory, runner, quick,
-    protectedRoots: [
-      join(mode.homeRoot, HOME_DIR), join(resolve(resolveDefaultDshHome()), HOME_DIR),
-      join(homedir(), ...DESKTOP.sharedDataDir),
-      join(quickHome, DESKTOP.work.jevModel.directory),
-      ...(platform.protectedRoots?.({ mode, resolveDefaultDshHome }) ?? []),
-    ],
-  })
-  const stop = () => process.stdin.destroy()
-  process.once('SIGTERM', stop)
-  process.once('SIGINT', stop)
-  process.stdout.on('error', stop)
-  const activeWorkspace = platform.wrapWorkspace ? platform.wrapWorkspace(workspace, enabled) : workspace
-  try { await serveWorkspace(process.stdin, process.stdout, activeWorkspace, browser) }
-  finally { await Promise.all([workspace.close(), quick?.close()]) }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

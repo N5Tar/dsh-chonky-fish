@@ -6,15 +6,20 @@ async (command, limits, generation) => {
   const visible = el => el?.isConnected && el.getClientRects().length &&
     el.ownerDocument.defaultView.getComputedStyle(el).visibility !== 'hidden'
   const hidden = '[aria-hidden=true],[inert],[aria-disabled=true],[hidden]'
-  const roots = [document]
-  for (const root of roots) {
-    for (const el of root.querySelectorAll('*')) {
-      const child = el.shadowRoot || (el.localName === 'iframe' && el.contentDocument)
-      if (child && (!command.localControls || (visible(el) && !el.closest(hidden)))) roots.push(child)
+  let roots = []
+  const refreshRoots = () => {
+    roots = [document]
+    for (const root of roots) {
+      for (const el of root.querySelectorAll('*')) {
+        const child = el.shadowRoot || (el.localName === 'iframe' && el.contentDocument)
+        if (child && (!command.localControls || (visible(el) && !el.closest(hidden)))) roots.push(child)
+      }
     }
   }
+  refreshRoots()
   const query = selector => roots.flatMap(root => [...root.querySelectorAll(selector)])
     .filter(el => visible(el) || (action === 'upload' && el.matches('input[type=file]')))
+  const queryActive = selector => query(selector).filter(el => !el.closest(hidden))
   const label = el => clean(el.getAttribute('aria-label') ||
     el.getAttribute('aria-labelledby')?.split(/\s+/).map(id => el.getRootNode().getElementById(id)?.textContent).join(' ') ||
     el.labels?.[0]?.innerText || el.getAttribute('placeholder') || el.alt || el.title ||
@@ -27,6 +32,74 @@ async (command, limits, generation) => {
   const state = globalThis.fishReferences
   const pageText = () => roots.map(root => root.body?.innerText || root.host?.innerText || '').join('\n')
   const headings = 'h1,h2,h3,h4,h5,h6,[role=heading]'
+  const statusNodes = '[role=status],[role=alert],[aria-live]'
+  const modalSelector = 'dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]'
+  const drawerSelector = '[data-drawer],[data-slideover],[class*="slideover" i],[class*="drawer" i]:not([class*="sidebar" i]):not([class*="navigation-drawer" i])'
+  const sidebarSelector = 'aside,[role=complementary],[class*="sidebar" i],[class*="sider" i],[class*="navigation-drawer" i],[data-sidebar]'
+  const navSelector = 'nav,[role=navigation],header,[role=banner]'
+  const footerSelector = 'footer,[role=contentinfo]'
+  const mainSelector = 'main,[role=main],article,[role=region]'
+  const listContainerSelector = 'ul,ol,tbody,[role=list],[role=listbox],[role=menu],[role=tree],[role=table],[role=grid]'
+  const busySelector = '[aria-busy=true],[role=progressbar]:not([aria-valuenow]),[data-loading=true]'
+
+  function regionOf(el) {
+    if (el.closest(modalSelector)) return 'modal'
+    if (el.closest(drawerSelector)) return 'drawer'
+    if (el.closest(sidebarSelector)) return 'sidebar'
+    if (el.closest(navSelector)) return 'nav'
+    if (el.closest(footerSelector)) return 'footer'
+    if (el.closest(mainSelector)) return 'main'
+    return 'main'
+  }
+
+  function isOverlayPointerNode(node) {
+    return Boolean(node?.nodeType === 1 && node.getAttribute?.('aria-hidden') === 'true' && node.style?.pointerEvents === 'none')
+  }
+
+  async function waitForSettle(settle) {
+    const jev = limits?.jev || {}
+    const quietMs = Math.max(80, Math.min(1000, Number(settle?.quietMs) || jev.settleQuietMs || 300))
+    const maxMs = Math.max(quietMs, Math.min(5000, Number(settle?.maxMs) || jev.goalSettleMs || 3000))
+    const pollStep = Math.max(30, Math.min(200, Number(jev.settlePollMs) || 60))
+    const start = performance.now()
+    let lastMutation = start
+    const observeRoot = document.documentElement || document.body
+    let observer
+    if (observeRoot && typeof MutationObserver === 'function') {
+      observer = new MutationObserver(records => {
+        for (const record of records) {
+          if (isOverlayPointerNode(record.target)) continue
+          if (record.type === 'childList') {
+            const changed = [...record.addedNodes, ...record.removedNodes]
+            if (changed.length && changed.every(isOverlayPointerNode)) continue
+          }
+          lastMutation = performance.now()
+          break
+        }
+      })
+      observer.observe(observeRoot, { childList: true, subtree: true, attributes: true, characterData: true })
+    }
+    const resourceCount = () => {
+      try { return performance.getEntriesByType('resource').length } catch { return 0 }
+    }
+    let lastResources = resourceCount()
+    try {
+      while (performance.now() - start < maxMs) {
+        await new Promise(resolve => setTimeout(resolve, pollStep))
+        const now = performance.now()
+        const currentResources = resourceCount()
+        if (currentResources !== lastResources) {
+          lastResources = currentResources
+          lastMutation = now
+        }
+        refreshRoots()
+        const loading = document.readyState !== 'complete' || queryActive(busySelector).length > 0
+        if (!loading && now - lastMutation >= quietMs) break
+      }
+    } finally {
+      observer?.disconnect()
+    }
+  }
 
   function calendarValue(el) {
     if (!el.matches('time,[datetime]') || el.matches('input,textarea,select') || el.closest(hidden)) return ''
@@ -40,13 +113,26 @@ async (command, limits, generation) => {
   // Single unified snapshot extractor shared by the main Agent and local JEV.
   // Both read the exact same accessibilityTree nodes and aria-ref identities.
   if (operation === 'snapshot') {
+    if (command.settle) {
+      await waitForSettle(command.settle)
+      refreshRoots()
+    }
     const refs = new Map()
     globalThis.fishReferences = { refs, generation }
     const prefix = crypto.getRandomValues(new Uint32Array(1))[0].toString(36)
     const interactive = query('a[href],button,input,textarea,select,summary,[role],[contenteditable=true],[tabindex],[onclick],time,[datetime],' + headings)
     const lines = [], nodes = []
+    const listIds = new WeakMap()
+    let nextListId = 0
+    const listKeyOf = el => {
+      const container = el.closest(listContainerSelector)
+      if (!container) return ''
+      let key = listIds.get(container)
+      if (!key) { key = 'L' + nextListId++; listIds.set(container, key) }
+      return key
+    }
     const encoder = new TextEncoder()
-    let length = 0, nodeBytes = 0
+    let length = 0, nodeBytes = 0, controlsTruncated = false
     const maxNodeBytes = Math.floor(limits.maxBytes * 0.75)
     for (const el of interactive) {
       if (command.localControls && (el.disabled || el.matches(':disabled') || el.closest(hidden))) continue
@@ -75,11 +161,16 @@ async (command, limits, generation) => {
       if (!command.localControls && (length + line.length > limits.snapshotChars || refs.size >= limits.maxControls)) break
       if (command.localControls) {
         if (!isClickable && !isEditable && !isSelectable) continue
-        if (refs.size >= limits.maxControls) break
+        if (refs.size >= limits.maxControls) { controlsTruncated = true; break }
         const item = { ref, role: elRole, name }
+        const region = regionOf(el)
+        if (region !== 'main') item.region = region
+        const listKey = listKeyOf(el)
+        if (listKey) item.listKey = listKey
         if (isLink) item.href = el.href
         if (isClickable) item.clickable = true
         if (isEditable) item.editable = true
+        if (sensitiveInput) item.sensitive = true
         if (isSelectable) {
           item.selectable = true
           const opts = [...(el.options || [])].filter(o => !o.disabled).map(o => clean(o.label || o.value)).filter(Boolean).slice(0, 20)
@@ -91,13 +182,15 @@ async (command, limits, generation) => {
         }
         if (value && (isEditable || isSelectable)) item.value = value
         const cost = encoder.encode(JSON.stringify(item)).length + 1
-        if (nodeBytes + cost > maxNodeBytes) continue
+        if (nodeBytes + cost > maxNodeBytes) { controlsTruncated = true; continue }
         nodeBytes += cost
         refs.set(ref, el)
         nodes.push(item)
         if (length + line.length <= limits.snapshotChars) {
           length += line.length
           lines.push(line)
+        } else {
+          controlsTruncated = true
         }
       } else {
         length += line.length
@@ -109,12 +202,21 @@ async (command, limits, generation) => {
     const base = {
       text: text.slice(0, limits.snapshotChars),
       accessibilityTree: lines.join('\n'),
-      truncated: text.length > limits.snapshotChars || interactive.length > refs.size,
+      truncated: text.length > limits.snapshotChars || (command.localControls ? controlsTruncated : interactive.length > refs.size),
     }
     if (!command.localControls) return base
+    const hasModal = Boolean(queryActive(modalSelector).length)
+    const pageHeadings = queryActive(headings + ',' + statusNodes)
+      .map(el => ({ region: regionOf(el), text: clean(el.innerText || el.textContent).slice(0, 120) }))
+      .filter(item => item.text)
+      .slice(0, 12)
+    const busy = Boolean(queryActive(busySelector).length)
     return {
       ...base,
       nodes,
+      hasModal,
+      headings: pageHeadings,
+      busy,
       readyState: document.readyState,
       pageUrl: location.href,
     }
@@ -162,11 +264,24 @@ async (command, limits, generation) => {
     }
   }
   if (action === 'scroll') {
-    const root = (locator || point) ? target : window
+    const dx = Number(command.deltaX || 0)
+    const dy = Number(command.deltaY || 0)
+    const findScrollable = el => {
+      for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement || cur.getRootNode?.()?.host) {
+        const cs = cur.ownerDocument?.defaultView?.getComputedStyle?.(cur)
+        const canY = cur.scrollHeight > cur.clientHeight + 1 && /(auto|scroll|overlay)/.test(cs?.overflowY || '')
+        const canX = cur.scrollWidth > cur.clientWidth + 1 && /(auto|scroll|overlay)/.test(cs?.overflowX || '')
+        if ((dy !== 0 && canY) || (dx !== 0 && canX) || (dx === 0 && dy === 0 && (canY || canX))) {
+          return cur
+        }
+      }
+      return el?.ownerDocument?.defaultView || window
+    }
+    const root = (locator || point) ? (target ? findScrollable(target) : null) : window
     if (!root) return { pending: true }
     if (target) await pointer(target)
     else await pointer(document.documentElement, 'move', { x: innerWidth / 2, y: innerHeight / 2 })
-    root.scrollBy({ left: Number(command.deltaX || 0), top: Number(command.deltaY || 0), behavior: 'instant' })
+    root.scrollBy({ left: dx, top: dy, behavior: 'instant' })
     return { done: true }
   }
   const el = action === 'drag' ? find(command.source) : target ||
