@@ -44,7 +44,7 @@ static NSDictionary *ImportFile(NSString *directory, NSString *name, NSData *byt
     return Reference(path, NO);
 }
 
-static NSArray *Search(NSString *root, NSString *query, BOOL skills, BOOL agy, NSOperation *operation) {
+static NSArray *Search(NSString *root, NSString *query, BOOL skills, BOOL agy, BOOL builtinSkills, NSOperation *operation) {
     NSMutableArray *matches = [NSMutableArray array];
     NSFileManager *fm = NSFileManager.defaultManager;
     if (skills) {
@@ -66,6 +66,18 @@ static NSArray *Search(NSString *root, NSString *query, BOOL skills, BOOL agy, N
                     [matches addObject:@{@"path":path, @"kind":@"skill", @"label":name}];
                     if (matches.count == CHONKYFISH_WORK_SUGGESTIONS) return matches;
                 }
+            }
+        }
+        if (builtinSkills && matches.count < CHONKYFISH_WORK_SUGGESTIONS) {
+            NSString *dir = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@CHONKYFISH_WORK_BUILTIN_SKILLS];
+            for (NSString *name in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+                if (operation.cancelled) return @[];
+                if ([seen containsObject:name] || (query.length && ![name localizedCaseInsensitiveContainsString:query])) continue;
+                NSString *path = [[dir stringByAppendingPathComponent:name] stringByAppendingPathComponent:@"SKILL.md"];
+                if (![fm isReadableFileAtPath:path]) continue;
+                [seen addObject:name];
+                [matches addObject:@{@"path":path, @"kind":@"skill", @"label":name}];
+                if (matches.count == CHONKYFISH_WORK_SUGGESTIONS) break;
             }
         }
     } else {
@@ -107,7 +119,7 @@ static NSArray *Search(NSString *root, NSString *query, BOOL skills, BOOL agy, N
 }
 
 - (void)handle:(NSDictionary *)body window:(NSWindow *)window roots:(NSArray<NSString *> *)roots
-         reply:(void (^)(id, NSString *))reply {
+ builtinSkills:(BOOL)builtinSkills reply:(void (^)(id, NSString *))reply {
     NSString *action = body[@"action"];
     if ([action isEqual:@"pick"]) {
         NSOpenPanel *picker = [NSOpenPanel openPanel];
@@ -160,7 +172,7 @@ static NSArray *Search(NSString *root, NSString *query, BOOL skills, BOOL agy, N
         __weak NSOperation *weakJob = job;
         __block NSArray *result;
         [job addExecutionBlock:^{
-            result = Search(body[@"root"], body[@"query"], [body[@"trigger"] isEqual:@"$"], [body[@"provider"] isEqual:@"agy"], weakJob);
+            result = Search(body[@"root"], body[@"query"], [body[@"trigger"] isEqual:@"$"], [body[@"provider"] isEqual:@"agy"], builtinSkills, weakJob);
         }];
         job.completionBlock = ^{ dispatch_async(dispatch_get_main_queue(), ^{ reply(result ?: @[], nil); }); };
         [_search addOperation:job];

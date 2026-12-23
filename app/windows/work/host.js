@@ -15,11 +15,28 @@ export function startWindowsWorkHost() {
     resolveHomeRoot: requireWindowsDesktopHome,
     gitProgramResolver: windowsGitTool,
     quickHome: ({ homeRoot }) => homeRoot,
+    storageRoots: ({ mode }) => ({
+      appearanceDir: join(mode.homeRoot, DESKTOP.appearance.directory),
+      attachmentsDir: join(mode.homeRoot, DESKTOP.files.workAttachments),
+      cacheDirs: [
+        join(mode.homeRoot, DESKTOP.windows.webDataDir),
+        join(mode.homeRoot, DESKTOP.windows.workWebDataDir),
+        join(mode.homeRoot, DESKTOP.windows.browserWebDataDir),
+      ],
+    }),
     prepareEnvironment() {
       for (const [id, name] of Object.entries({ ISSUE: DESKTOP.files.workIssue, BROWSER: DESKTOP.files.workBrowser,
         WAIT: DESKTOP.files.workWait, VISUAL: DESKTOP.files.workVisual })) {
         const path = fileURLToPath(new URL('../../../' + name, import.meta.url))
         if (existsSync(path)) process.env['CHONKYFISH_WORK_' + id] = path
+      }
+      if ((process.env.CHONKYFISH_WORK_PLUGINS || '').split(',').includes('work.background')) {
+        const agent = fileURLToPath(new URL('../../../' + DESKTOP.files.workAgent, import.meta.url))
+        if (existsSync(agent)) process.env.CHONKYFISH_WORK_AGENT = agent
+        process.env.CHONKYFISH_NODE = process.execPath
+      } else {
+        delete process.env.CHONKYFISH_WORK_AGENT
+        delete process.env.CHONKYFISH_NODE
       }
     },
     wrapRunner: withWindowsTools,

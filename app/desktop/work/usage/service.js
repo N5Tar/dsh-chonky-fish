@@ -164,6 +164,15 @@ export function usageService(directory, { readQuota = readLimits, clock = Date.n
       }
       worker?.postMessage({clear:true})
     },
+    async resetCache() {
+      epoch++
+      summaries.clear()
+      const active = worker
+      worker = null
+      for (const job of jobs.values()) job.reject(new Error())
+      jobs.clear()
+      await active?.terminate()
+    },
     async close() { closed = true; controller.abort(); await worker?.terminate() },
   }
 }

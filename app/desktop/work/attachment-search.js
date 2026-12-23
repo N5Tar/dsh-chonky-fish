@@ -1,6 +1,7 @@
 import { opendir, lstat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 
 const { work, files } = DESKTOP
@@ -9,7 +10,7 @@ const plain = name => !/[\x00-\x1f\x7f]/.test(name)
 
 // Search names only. The caller supplies a verified project root, never a path
 // from a message. Cancellation and the traversal budget also cover skill roots.
-export async function attachmentSuggestions(root, { query, trigger }, signal) {
+export async function attachmentSuggestions(root, { query, trigger }, signal, { builtinSkills = false } = {}) {
   if (typeof query !== 'string' || query.length > work.maxPathChars || !['@', '$'].includes(trigger)) throw new Error()
   const term = query.toLowerCase(), rows = [], seen = new Set()
   let remaining = work.composer.searchEntries
@@ -38,6 +39,21 @@ export async function attachmentSuggestions(root, { query, trigger }, signal) {
           seen.add(label)
         }
       } catch { /* Optional local skills directory. */ }
+    }
+    if (builtinSkills && !full()) {
+      const parent = fileURLToPath(new URL('./skills', import.meta.url))
+      try {
+        for await (const item of await children(parent)) {
+          if (full()) break
+          remaining--
+          const label = item.name
+          if (!item.isDirectory() || !plain(label) || seen.has(label) || !label.toLowerCase().includes(term)) continue
+          const path = join(parent, label, skills.entry)
+          if (path.length > work.maxPathChars || !await lstat(path).then(s => s.isFile(), () => false)) continue
+          rows.push({ label, path, kind: 'skill' })
+          seen.add(label)
+        }
+      } catch { /* Built-in skills may be absent in development checkouts. */ }
     }
     return rows
   }

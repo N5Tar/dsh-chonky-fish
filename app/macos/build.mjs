@@ -10,6 +10,7 @@ import { buildWorkShell } from './build-work-shell.mjs'
 import { buildWorkFiles } from './build-work-files.mjs'
 import { buildWorkVisual } from './build-work-visual.mjs'
 import { buildWorkWait } from '../desktop/work/tools/build-work-wait.mjs'
+import { buildWorkAgent } from '../desktop/work/tools/build-work-agent.mjs'
 import { buildWorkIssue } from '../desktop/work/tools/build-work-issue.mjs'
 import { buildWorkBrowser } from '../desktop/work/tools/build-work-browser.mjs'
 import { buildWorkJev } from './build-work-jev.mjs'
@@ -72,6 +73,8 @@ buildWorkVisual(macos)
 buildWorkBrowser(macos)
 buildWorkJev(macos, resources, contents)
 buildWorkWait(macos)
+buildWorkAgent(macos)
+cpSync(join(root, 'app/desktop/work/skills'), join(resources, 'skills'), { recursive: true })
 buildWorkIssue(macos)
 buildWorkPage(join(resources, 'work.html'))
 buildAppearance(resources)

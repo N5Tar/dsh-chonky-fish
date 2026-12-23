@@ -67,3 +67,36 @@ export function resetText(ms, now) {
   return min <= 0 ? '等待额度更新' : (min >= 1440 ? Math.floor(min/1440) + ' 天 ' : '') +
     (min >= 60 ? Math.floor(min/60)%24 + ' 小时' : min + ' 分钟')
 }
+
+export function visibleQuotaProviders(providers, hidden = []) {
+  const hiddenSet = new Set(hidden)
+  return (providers || []).filter(p => p && p.access && p.plugin && !hiddenSet.has(p.id))
+}
+
+export function quotaStripItem(provider) {
+  const notice = typeof provider?.notice === 'string' ? provider.notice : ''
+  const windows = (provider?.windows || [])
+    .filter(w => w && Number.isFinite(w.remaining))
+    .map(w => {
+      const remaining = Math.round(Math.min(100, Math.max(0, w.remaining)))
+      return { label: w.label || '', used: 100 - remaining, remaining, resetsAt: w.resetsAt }
+    })
+  if (windows.length) {
+    const used = Math.max(...windows.map(w => w.used))
+    return { kind: 'percent', used, tone: used >= 95 ? 'danger' : 'normal', windows, notice }
+  }
+  const balances = (provider?.balances || []).filter(b => b && b.remaining != null)
+  if (balances.length) {
+    const primary = balances.find(b => b.currency === 'CNY') || balances[0]
+    const symbol = primary.currency === 'CNY' ? '¥' : '$'
+    return {
+      kind: 'balance',
+      text: symbol + primary.remaining,
+      unavailable: provider?.available === false,
+      balances,
+      notice,
+    }
+  }
+  if (provider?.pending) return { kind: 'pending', notice: '' }
+  return { kind: 'warning', notice }
+}

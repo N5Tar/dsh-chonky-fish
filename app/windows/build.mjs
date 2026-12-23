@@ -18,6 +18,7 @@ import { commands } from '../desktop/work/commands.js'
 import { buildWorkIssue } from '../desktop/work/tools/build-work-issue.mjs'
 import { buildWorkBrowser } from '../desktop/work/tools/build-work-browser.mjs'
 import { buildWorkWait } from '../desktop/work/tools/build-work-wait.mjs'
+import { buildWorkAgent } from '../desktop/work/tools/build-work-agent.mjs'
 import { buildWindowsWorkPage } from './build-work.mjs'
 import { copyJevRuntime } from './build-jev.mjs'
 
@@ -123,7 +124,7 @@ export function copyRuntime(stage, config) {
   copy('app/desktop/ui/work/folder.svg')
   copy('app/desktop/ui/work/T3-LICENSE.txt', 'notices/T3-LICENSE.txt')
   copyJevRuntime(res, cache)
-  for (const build of [buildWorkIssue, buildWorkBrowser, buildWorkWait]) build(res)
+  for (const build of [buildWorkIssue, buildWorkBrowser, buildWorkWait, buildWorkAgent]) build(res)
   writeFileSync(join(res, DESKTOP.files.workVisual), "import './app/windows/work/visual-cli.js'\n")
   buildAppearance(res, readFileSync(join(here, 'ui/appearance.js'), 'utf8'))
   buildWindowsWorkPage(join(res, 'app/windows/ui/index.html'))

@@ -11,6 +11,7 @@ import { workRunner } from './runner.js'
 import { createPluginGrantReader } from '../plugin-host.js'
 import { workAutomation, workCua, workDetails, workIssues, workMemories, workMcp, workPlugins, workWindow } from './manifest.js'
 import { createQuickDecisions, withQuickDecisions } from './jev/index.js'
+import { createStorageService } from '../storage/service.js'
 import { openWorkspace } from './store.js'
 
 const invalid = { requestId: '', ok: false, error: '工作请求格式无效或过长。' }
@@ -94,6 +95,15 @@ export async function startWorkHost(platform = {}) {
     browser, mcpFile, cuaFile)
   const quickHome = platform.quickHome ? platform.quickHome({ homeRoot, directory }) : directory
   const quick = enabled(workAutomation) ? createQuickDecisions(quickHome, enabled) : null
+  const storageRoots = platform.storageRoots?.({ mode, homeRoot, directory }) || {}
+  const storage = createStorageService({
+    desktopDir: directory,
+    homeRoot: mode.homeRoot,
+    sharedWithDsh: mode.sharedWithDsh,
+    quickHome,
+    ...storageRoots,
+    onClearUsageCache: () => runner.resetUsageCache?.(),
+  })
   let workspace
   try {
     platform.wrapRunner?.(runner, enabled, browser)
@@ -109,7 +119,7 @@ export async function startWorkHost(platform = {}) {
       details, detailsEnabled: () => enabled(workWindow) && enabled(workDetails),
       issuesEnabled: () => enabled(workIssues),
       memoriesEnabled: () => enabled(workMemories),
-      directory, runner, quick,
+      directory, runner, quick, storage,
       protectedRoots: [
         join(mode.homeRoot, HOME_DIR), join(resolve(resolveDefaultDshHome()), HOME_DIR),
         join(homedir(), ...DESKTOP.sharedDataDir),
@@ -124,7 +134,7 @@ export async function startWorkHost(platform = {}) {
     const activeWorkspace = platform.wrapWorkspace ? platform.wrapWorkspace(workspace, enabled) : workspace
     await serveWorkspace(process.stdin, process.stdout, activeWorkspace, browser)
   } finally {
-    await Promise.allSettled([workspace?.close(), quick?.close()])
+    await Promise.allSettled([workspace?.close(), quick?.close(), storage.close()])
   }
 }
 

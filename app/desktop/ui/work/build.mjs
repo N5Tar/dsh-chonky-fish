@@ -34,7 +34,7 @@ export function buildWorkPage(outputFile, { bridge, style = '' } = {}) {
   const css = [read('../tokens.css'), read('../components.css'),
     read('work.css').replace('{{TOOLBAR_HEIGHT}}', String(DESKTOP.work.inspectorToolbarHeight)),
     read('details/details.css'), read('composer.css'), read('activity.css'), read('background.css'), read('timeline-minimap.css'), read('branch-toolbar.css'), read('../settings/shell.css'), read('settings.css'), read('provider-panel.css'), read('../mcp-panel.css'), read('../cua-panel.css'), read('usage.css'), read('sidebar.css'), read('new-thread.css'),
-    read('inspector.css'), read('preview-content.css'), read('issues.css'), read('memory-settings.css'),
+    read('inspector.css'), read('preview-content.css'), read('issues.css'), read('memory-settings.css'), read('storage-settings.css'), read('agent-roles-settings.css'),
     ...['message', 'code-block', 'table', 'diagram', 'visual-frame'].map(name => read('markdown/' + name + '.css'))].join('\n')
   const bundle = buildSync({
     metafile: true,
@@ -55,6 +55,7 @@ export function buildWorkPage(outputFile, { bridge, style = '' } = {}) {
       __IMAGE_SCHEME__: JSON.stringify(DESKTOP.work.imageScheme),
       __DETAILS__: JSON.stringify(DESKTOP.work.details),
       __USAGE_PERIODS__: JSON.stringify(DESKTOP.work.usage.periods),
+      __USAGE_LIMITS_REFRESH_MS__: String(DESKTOP.work.usage.limitsRefreshMs),
       __WORK_COMPOSER__: JSON.stringify(DESKTOP.work.composer),
       __WORK_TITLE_CHARS__: String(DESKTOP.work.maxTitleChars),
       __PROVIDER_ID_LENGTH__: String(DESKTOP.work.providerSettings.name),

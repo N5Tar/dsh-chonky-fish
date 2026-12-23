@@ -118,6 +118,8 @@ export function petBuildConfig() {
     WORK_BROWSER_MAX_DIMENSION: DESKTOP.work.browserControl.maxDimension,
     WORK_BROWSER_MAX_AREA: DESKTOP.work.browserControl.maxArea,
     WORK_WAIT_TOOL: DESKTOP.files.workWait,
+    WORK_AGENT_TOOL: DESKTOP.files.workAgent,
+    WORK_BUILTIN_SKILLS: DESKTOP.files.workBuiltinSkills,
     WORK_ISSUE_TOOL: DESKTOP.files.workIssue,
     WORK_BROWSER_TOOL: DESKTOP.files.workBrowser,
     WORK_JEV_TOOL: DESKTOP.files.workJev,

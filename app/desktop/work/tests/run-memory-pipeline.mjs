@@ -752,3 +752,99 @@ test('openWorkspace stores split reply citations, strips control blocks uncondit
     assert.equal(persisted.db.prepare('SELECT count(*) count FROM memoryStage1 WHERE threadId=?').get(otherId).count, 0)
   } finally { persisted.close() }
 })
+
+test('auto triggers stay quiet on settings/mode/small turn, fire on incremental threshold, and deletion prunes only source references', async t => {
+  const f = fixture(t)
+  const prompts = []
+  const textGeneration = {
+    configured: () => true,
+    async runPrompt(_task, prompt) {
+      prompts.push(prompt)
+      return prompt.startsWith('Extract durable') ? stage1 : stage2
+    },
+  }
+  const service = createMemories({ ...f, textGeneration, enabled: () => true })
+  t.after(() => service.close())
+
+  // Turning off & on generateMemories, changing thread mode, and a small fresh turn do not run the model.
+  service.handle({ action: 'setSettings', generateMemories: false })
+  service.handle({ action: 'setSettings', generateMemories: true })
+  assert.equal(await service.noteActivity(), false)
+  assert.equal(prompts.length, 0)
+
+  const disabled = service.setThreadMode(threadId, 'disabled')
+  disabled.afterCommit?.()
+  const enabled = service.setThreadMode(threadId, 'enabled')
+  enabled.afterCommit?.()
+  assert.equal(prompts.length, 0)
+
+  // Manual runNow extracts & publishes consolidated memory.
+  const published = await service.handle({ action: 'runNow' })
+  assert.equal(published.phase2.status, 'succeeded')
+  assert.equal(published.files.hasMemoryMd, true)
+  assert.equal(prompts.length, 2)
+
+  // Record a citation referencing both MEMORY.md and the source thread's rollout file.
+  const prefix = threadId.replaceAll('-', '').slice(0, DESKTOP.work.memories.rolloutIdChars)
+  const rolloutRef = `${files.rollouts}/2026-12-23-${prefix}-durable-preference.md`
+  const otherThread = '00000000-0000-4000-8000-000000000077'
+  const now = new Date().toISOString()
+  f.transaction(() => {
+    f.db.prepare(`INSERT INTO thread(id,projectId,provider,draft,updatedAt,turnId,memoryMode)
+      VALUES(?,'memory-project','codex','',?,?,'enabled')`).run(otherThread, now, 'other-turn')
+    f.db.prepare(`INSERT INTO turn(id,threadId,inputId,status,error,updatedAt,startedAt,memoryEligible)
+      VALUES('other-turn',?,?,'completed','',?,?,0)`).run(otherThread, 'other-input', now, now)
+    f.db.prepare(`INSERT INTO message(id,threadId,turnId,role,title,text,status,memoryCitations)
+      VALUES('other-msg',?,?,'assistant','','Cited reply.','completed',?)`).run(
+      otherThread, 'other-turn',
+      JSON.stringify({
+        entries: [
+          { path: files.index, startLine: 1, endLine: 2, note: 'keep doc ref' },
+          { path: rolloutRef, startLine: 1, endLine: 2, note: 'drop source ref' },
+        ],
+        threadIds: [threadId],
+      }),
+    )
+    // Delete the source thread (CASCADE removes memoryStage1 row).
+    f.db.prepare('DELETE FROM thread WHERE id=?').run(threadId)
+  })
+
+  // Pruning source references preserves MEMORY.md & memory_summary.md with zero LLM calls.
+  service.pruneSources([threadId])
+  assert.equal(prompts.length, 2, 'deleting a thread must not trigger an LLM consolidation call')
+  assert.equal(service.status().selectedCount, 0)
+  assert.equal(service.status().files.hasMemoryMd, true)
+  assert.match(service.handle({ action: 'readFile', path: files.index }).text, /verified preference/)
+  const injectedAfterDelete = service.readForTurn({ threadId: otherThread, newSession: true, wake: false, text: '继续工作' })
+  assert.match(injectedAfterDelete.instructions, /verified workbench preference/)
+  const prunedCitations = JSON.parse(f.db.prepare("SELECT memoryCitations FROM message WHERE id='other-msg'").get().memoryCitations)
+  assert.deepEqual(prunedCitations, {
+    entries: [{ path: files.index, startLine: 1, endLine: 2, note: 'keep doc ref' }],
+    threadIds: [],
+  })
+
+  // A subsequent runNow with no eligible threads keeps preserved memory intact.
+  await service.handle({ action: 'runNow' })
+  assert.equal(prompts.length, 2)
+  assert.equal(service.status().files.hasMemoryMd, true)
+
+  // A small eligible turn stays below the incremental threshold.
+  f.transaction(() => {
+    f.db.prepare(`INSERT INTO turn(id,threadId,inputId,status,error,updatedAt,startedAt,memoryEligible)
+      VALUES('small-turn',?,?,'completed','',?,?,1)`).run(otherThread, 'small-input', now, now)
+    f.db.prepare('UPDATE thread SET turnId=?,updatedAt=? WHERE id=?').run('small-turn', now, otherThread)
+    f.db.prepare(`INSERT INTO message(id,threadId,turnId,role,title,text,status)
+      VALUES('small-msg',?,?,'user','short','short turn','completed')`).run(otherThread, 'small-turn')
+  })
+  assert.equal(await service.noteActivity(), false)
+  assert.equal(prompts.length, 2)
+
+  // Crossing the incremental char threshold triggers automatic consolidation on noteActivity().
+  f.transaction(() => {
+    f.db.prepare(`INSERT INTO message(id,threadId,turnId,role,title,text,status)
+      VALUES('big-msg',?,?,'user','',?,'completed')`)
+      .run(otherThread, 'small-turn', 'A'.repeat(DESKTOP.work.memories.incrementalCharThreshold))
+  })
+  assert.equal(await service.noteActivity(), true)
+  assert.equal(prompts.length, 4)
+})

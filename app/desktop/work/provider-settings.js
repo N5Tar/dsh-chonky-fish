@@ -231,6 +231,7 @@ export function providerSettings({ db, transaction, directory }, runner, drivers
       }
       if (action === 'delete') {
         db.prepare('DELETE FROM textTask WHERE provider=?').run(id)
+        db.prepare("UPDATE agentRole SET providerId='',model='',effort='',updatedAt=? WHERE providerId=?").run(new Date().toISOString(), id)
         db.prepare("UPDATE thread SET instanceId=NULL,model='',effort='' WHERE instanceId=?").run(id)
         db.prepare('DELETE FROM workProvider WHERE id=?').run(id)
       } else {

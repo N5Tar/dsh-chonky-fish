@@ -28,6 +28,12 @@ const agentLabel = item=>{
   const name = item.agentHistory ? item.summary || fallback : item.title || item.summary || fallback
   return name.replace(/^\/root\//,'') || name
 }
+const agentEditor = item=>{
+  const provider = item.agentInstanceId || ''
+  const driver = provider.split('.')[0]
+  const image = driver && document.getElementById('sidebar-'+driver)?.content?.querySelector('img')
+  return image?.src ? { icon: image.src } : null
+}
 const ports = window.webkit?.messageHandlers
 const native = body=>ports.workDetails.postMessage(body)
 const asset = editor=><img src={editor.icon} alt="" width="16" height="16"/>
@@ -101,8 +107,12 @@ function Agents({items,open}) {
         {isOpen && <div className="dt-agent-list">
           {group.items.map(m=>{
             const label = agentLabel(m)
-            return <Row icon={Bot} key={m.id} label={label} title={label}
+            const editor = agentEditor(m)
+            const model = m.agentModel || ''
+            const title = [label,m.agentInstanceId,model].filter(Boolean).join(' · ')
+            return <Row icon={Bot} editor={editor} key={m.id} label={label} title={title}
               onClick={e=>open(e.currentTarget,m)}>
+              {model && <small>{model}</small>}
               {m.status==='running'
                 ? <span className="dt-agent-dot" aria-hidden="true"/>
                 : agentStatusKeys[m.status] && <small>{t(agentStatusKeys[m.status])}</small>}

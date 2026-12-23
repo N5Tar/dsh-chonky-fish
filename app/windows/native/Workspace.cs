@@ -288,6 +288,53 @@ internal sealed partial class Workspace : Grid, IDisposable
         return hasSetting;
     }
 
+    private static bool ValidAgentRolesRequest(JsonElement message)
+    {
+        if (message.ValueKind != JsonValueKind.Object || message.EnumerateObject().Count() != 3 ||
+            !message.TryGetProperty("input", out var input) || input.ValueKind != JsonValueKind.Object ||
+            !input.TryGetProperty("action", out var actionValue) || actionValue.ValueKind != JsonValueKind.String) return false;
+        string? action = actionValue.GetString();
+        int count = input.EnumerateObject().Count();
+        if (action is "read" or "reset") return count == 1;
+        if (action == "delete") return count == 2 && input.TryGetProperty("id", out var id) && ValidRoleId(id);
+        if (action != "save" || count != 2 || !input.TryGetProperty("role", out var role) || role.ValueKind != JsonValueKind.Object) return false;
+        var allowed = new HashSet<string>(StringComparer.Ordinal) { "id", "title", "providerId", "model", "effort", "whenToUse", "locked" };
+        if (role.EnumerateObject().Any(property => !allowed.Contains(property.Name)) || role.EnumerateObject().Count() is < 6 or > 7) return false;
+        bool Text(string name, int max, bool required = false) => role.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String &&
+            value.GetString()!.Length <= max && (!required || value.GetString()!.Length > 0);
+        if (!role.TryGetProperty("id", out var roleId) || !ValidRoleId(roleId) || !Text("title", 240, true) ||
+            !Text("providerId", 128) || !Text("model", 512) || !Text("effort", 32) || !Text("whenToUse", 500)) return false;
+        if (role.TryGetProperty("locked", out var locked))
+        {
+            bool validLocked = locked.ValueKind is JsonValueKind.True or JsonValueKind.False ||
+                (locked.ValueKind == JsonValueKind.Number && locked.TryGetInt32(out int n) && n is 0 or 1);
+            if (!validLocked) return false;
+        }
+        string provider = role.GetProperty("providerId").GetString()!;
+        return provider.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(provider, @"\A[a-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?\z");
+    }
+
+    private static bool ValidRoleId(JsonElement value) => value.ValueKind == JsonValueKind.String &&
+        System.Text.RegularExpressions.Regex.IsMatch(value.GetString()!, @"\A[a-z0-9][a-z0-9_-]{0,31}\z");
+
+    private static bool ValidStorageRequest(JsonElement message)
+    {
+        if (message.ValueKind != JsonValueKind.Object || message.EnumerateObject().Count() != 3 ||
+            !message.TryGetProperty("input", out var input) || input.ValueKind != JsonValueKind.Object ||
+            !input.TryGetProperty("action", out var actionEl) || actionEl.ValueKind != JsonValueKind.String)
+            return false;
+        string? action = actionEl.GetString();
+        int count = input.EnumerateObject().Count();
+        if (action is "status" or "cancel" or "clearCache") return count == 1;
+        if (action == "scan")
+        {
+            if (count == 1) return true;
+            return count == 2 && input.TryGetProperty("force", out var forceEl) &&
+                forceEl.ValueKind is JsonValueKind.True or JsonValueKind.False;
+        }
+        return false;
+    }
+
     private static bool ValidThreadMemoryMode(JsonElement message)
     {
         if (message.ValueKind != JsonValueKind.Object || message.EnumerateObject().Count() != 4 ||
@@ -366,9 +413,15 @@ internal sealed partial class Workspace : Grid, IDisposable
             if (string.IsNullOrEmpty(requestId) || requestId.Length > limits.GetProperty("maxRequestIdChars").GetInt32()
                 || requestId.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_' or ':' or '.'))) return;
             if ((type == "memories" && !ValidMemoriesRequest(msg, limits.GetProperty("maxPathChars").GetInt32())) ||
+                (type == "agentRoles" && !ValidAgentRolesRequest(msg)) ||
                 (type == "setThreadMemoryMode" && !ValidThreadMemoryMode(msg)))
             {
-                Reply(new { requestId, ok = false, error = "工作台记忆请求无效。" });
+                Reply(new { requestId, ok = false, error = type == "agentRoles" ? "子智能体分工请求无效。" : "工作台记忆请求无效。" });
+                return;
+            }
+            if (type == "storage" && !ValidStorageRequest(msg))
+            {
+                Reply(new { requestId, ok = false, error = "存储空间请求无效。" });
                 return;
             }
             if (type == "dictation" && grants.Contains("work.dictation"))
@@ -433,6 +486,8 @@ internal sealed partial class Workspace : Grid, IDisposable
                 "startTurn" or "followUp" or "retryTurn" => shutdown == null && limits.GetProperty("providers").EnumerateArray().Any(p => grants.Contains(p.GetString())),
                 "stopBackground" => grants.Contains("work.background"),
                 "memories" => msg.GetProperty("input").GetProperty("action").GetString() == "status" || grants.Contains("work.memories"),
+                "agentRoles" => msg.GetProperty("input").GetProperty("action").GetString() == "read" || CanPrompt,
+                "storage" => shutdown == null && (msg.GetProperty("input").GetProperty("action").GetString() != "clearCache" || CanPrompt),
                 "setThreadMemoryMode" => grants.Contains("work.memories"),
                 "setNotice" => grants.Contains("work.notice"),
                 "issues" => grants.Contains("work.issues"),

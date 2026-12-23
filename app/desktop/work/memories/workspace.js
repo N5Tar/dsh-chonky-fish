@@ -316,6 +316,30 @@ export function memoryWorkspace(desktopDir) {
     })
   }
 
+  function pruneSources(records, { generation = 0 } = {}) {
+    if (!Number.isSafeInteger(generation) || generation < 0) return null
+    inspectPrivateDirectory(basePath)
+    const baseline = currentBaseline(true)
+    if (!baseline || baseline.generation !== generation || !liveFilesMatch(baseline)) return null
+    const entries = snapshotEntries(records)
+    const nextWatermark = memoryFingerprint(entries)
+    if (baseline.watermark === nextWatermark) return nextWatermark
+    const documents = baseline.hasDocuments
+      ? {
+          index: readPrivateFile(join(basePath, files.index), fileLimit(files.index)),
+          summary: readPrivateFile(join(basePath, files.summary), fileLimit(files.summary)),
+        }
+      : { index: '', summary: '' }
+    writeLiveEntries(entries, documents)
+    const value = {
+      version: 1, generation, watermark: nextWatermark, hasDocuments: !!documents.index,
+      documentsFingerprint: documentsFingerprint(documents.index, documents.summary), files: entries,
+    }
+    atomicWrite(baselinePath, JSON.stringify(value) + '\n')
+    invalidateCache()
+    return nextWatermark
+  }
+
   function reset() {
     resetGeneration++
     invalidateCache()
@@ -326,6 +350,6 @@ export function memoryWorkspace(desktopDir) {
   }
 
   return Object.freeze({
-    basePath, baselineKey, status, readFile, isPublished, publishedThreadIds, watermark, prepare, reset,
+    basePath, baselineKey, status, readFile, isPublished, publishedThreadIds, watermark, prepare, pruneSources, reset,
   })
 }

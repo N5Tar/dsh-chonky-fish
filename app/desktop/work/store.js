@@ -24,6 +24,7 @@ import { isEffort, isModelId } from './models.js'
 import { workIssues } from './issues.js'
 import { createMemories } from './memories/index.js'
 import { parseMemoryCitations } from './memories/algorithms/citations.js'
+import { defaultAgentRoles, normalizeAgentRole } from './algorithms/agent-routing.js'
 
 const limits = DESKTOP.work
 // macOS's display name can contain spaces and Unicode that its DNS name loses.
@@ -105,9 +106,13 @@ function validate(request) {
 }
 
 export function openWorkspace({ directory, protectedRoots, runner = disabled, details, detailsEnabled, issuesEnabled = () => false,
-  memoriesEnabled = () => false, providerDrivers, allowTextGeneration = true, quick }) {
+  memoriesEnabled = () => false, providerDrivers, allowTextGeneration = true, quick, storage }) {
   const database = openDatabase(directory)
   const { db, transaction } = database
+  if (defaultAgentRoles.some(role => !db.prepare('SELECT 1 FROM agentRole WHERE id=?').get(role.id))) transaction(() => {
+    const insert = db.prepare(`INSERT OR IGNORE INTO agentRole(id,title,whenToUse,locked,updatedAt) VALUES(?,?,?,0,?)`)
+    for (const role of defaultAgentRoles) insert.run(role.id, role.title, role.whenToUse, now())
+  })
   installHistoryViews(db)
   const policy = { protectedRoots: [...protectedRoots, directory] }
   const localeFile = join(directory, DESKTOP.files.locale)
@@ -143,20 +148,88 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
   const settings = runner.configure && providerSettings({ ...database, directory }, runner, providerDrivers)
   const inspect = (id, projectId) => settings ? settings.inspect(id, projectId) : runner.inspect(id)
   const generators = settings && allowTextGeneration ? textGeneration({ ...database, directory, runner, inspect, push }) : null
-  const memories = createMemories({ ...database, directory, textGeneration: generators, enabled: memoriesEnabled, push })
+  const roleModels = id => {
+    return settings?.inspect(id)?.models ?? []
+  }
+  const resolveAgentProvider = value => {
+    if (settings?.has(value)) return value
+    const match = settings?.handle({ action: 'read' }).find(item => item.driver === value)
+    return match?.id ?? ''
+  }
+  const normalizeRole = role => normalizeAgentRole(role, {
+    now, driverOf, resolveProvider: resolveAgentProvider, models: roleModels, isEffort,
+  })
+  const agentRoleContext = () => {
+    const catalog = settings?.handle({ action: 'read' }) ?? []
+    return {
+      roles: db.prepare('SELECT id,title,providerId,model,effort,whenToUse,locked FROM agentRole ORDER BY id').all(),
+      providers: catalog.map(item => ({ id: item.id, driver: item.driver, name: item.name, enabled: item.enabled, available: item.available,
+        models: (item.models ?? roleModels(item.id)).map(model => ({ id: model.id, name: model.name, efforts: model.efforts, defaultEffort: model.defaultEffort })) })),
+      normalize: role => {
+        if (!role?.providerId || !settings?.has(resolveAgentProvider(role.providerId))) return null
+        return normalizeRole(role)
+      },
+      maxRoles: DESKTOP.work.crossAgents.maxRoles,
+      now,
+    }
+  }
+  const memories = createMemories({ ...database, directory, textGeneration: generators, enabled: memoriesEnabled, push, agentRoleContext })
+  function agentRoles(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) reject('分工配置无效。')
+    const action = input.action
+    if (action === 'read') {
+      if (Object.keys(input).length !== 1) reject('分工配置无效。')
+      if (defaultAgentRoles.some(role => !db.prepare('SELECT 1 FROM agentRole WHERE id=?').get(role.id))) {
+        const insert = db.prepare(`INSERT OR IGNORE INTO agentRole(id,title,whenToUse,locked,updatedAt) VALUES(?,?,?,0,?)`)
+        for (const role of defaultAgentRoles) insert.run(role.id, role.title, role.whenToUse, now())
+      }
+    } else if (action === 'save') {
+      if (Object.keys(input).length !== 2 || !input.role || typeof input.role !== 'object' || Array.isArray(input.role) ||
+          Object.keys(input.role).some(key => !['id','title','providerId','model','effort','whenToUse','locked'].includes(key)) ||
+          !['id','title','providerId','model','effort','whenToUse'].every(key => Object.hasOwn(input.role,key)) ||
+          (Object.hasOwn(input.role,'locked') && ![false,0,true,1].includes(input.role.locked))) reject('分工配置无效。')
+      const normalized = normalizeRole(input.role)
+      if (!normalized) reject('分工配置无效。')
+      if (normalized.providerId && !settings?.has(normalized.providerId)) reject('请选择已登记的提供方实例。')
+      const exists = db.prepare('SELECT id FROM agentRole WHERE id=?').get(normalized.id)
+      if (!exists && db.prepare('SELECT count(*) count FROM agentRole').get().count >= DESKTOP.work.crossAgents.maxRoles) reject('分工角色数量已达到上限。')
+      db.prepare(`INSERT INTO agentRole(id,title,providerId,model,effort,whenToUse,locked,updatedAt) VALUES(?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET title=excluded.title,providerId=excluded.providerId,model=excluded.model,
+        effort=excluded.effort,whenToUse=excluded.whenToUse,locked=excluded.locked,updatedAt=excluded.updatedAt`)
+        .run(normalized.id,normalized.title,normalized.providerId,normalized.model,normalized.effort,normalized.whenToUse,normalized.locked,normalized.updatedAt)
+    } else if (action === 'delete') {
+      if (Object.keys(input).length !== 2 || typeof input.id !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(input.id)) reject('分工配置无效。')
+      if (defaultAgentRoles.some(role => role.id === input.id)) reject('预置角色不能删除。')
+      db.prepare('DELETE FROM agentRole WHERE id=?').run(input.id)
+    } else if (action === 'reset') {
+      if (Object.keys(input).length !== 1) reject('分工配置无效。')
+      db.prepare('DELETE FROM agentRole').run()
+      const insert = db.prepare(`INSERT INTO agentRole(id,title,providerId,model,effort,whenToUse,locked,updatedAt) VALUES(?,?,'','','',?,0,?)`)
+      for (const role of defaultAgentRoles) insert.run(role.id,role.title,role.whenToUse,now())
+    } else reject('未知的分工配置操作。')
+    const catalog = settings?.handle({ action: 'read' }) ?? []
+    return { roles: db.prepare('SELECT * FROM agentRole ORDER BY id').all(), maxRoles: DESKTOP.work.crossAgents.maxRoles,
+      providers: catalog.map(item => ({ id:item.id,driver:item.driver,name:item.name,enabled:item.enabled,available:item.available,
+        models:(item.models ?? roleModels(item.id)).map(model => ({ id:model.id,name:model.name,efforts:model.efforts,defaultEffort:model.defaultEffort })) })) }
+  }
   const workspaces = checkouts({ ...database, directory, policy, scratch, available, push, runner, generators })
   workspaces.generators = generators
   const panel = details?.({ db, workspaces, enabled: detailsEnabled, runner })
   workspaces.details = panel
   const issues = workIssues(db, issuesEnabled)
-  const turns = timeline({ ...database, available, runner, inspect, push, notice, workspaces, issues, memories })
+  const agentProviders = projectId => (settings?.handle({ action:'read' }) ?? []).flatMap(item => {
+    const info = inspect(item.id, projectId)
+    return info?.available && runner.agentEnabled(item.driver)
+      ? [{ id:item.id, driver:item.driver, name:item.name, model:info.model || '' }] : []
+  })
+  const turns = timeline({ ...database, available, runner, inspect, agentProviders, push, notice, workspaces, issues, memories })
   runner.onHealthChange?.(() => push())
   // Stream live output. Once settled, fetch longer logs only on expansion.
   const recent = db.prepare(`SELECT m.id,m.turnId,m.role,m.title,m.status,m.steeredAt,m.phase,t.provider,t.status turnStatus,
     coalesce(src.instanceId,src.provider) fromProvider,src.selectedModel fromModel,
     coalesce(t.instanceId,t.provider) toProvider,t.selectedModel toModel,
     t.startedAt AS turnStart,CASE WHEN t.status='completed' THEN t.updatedAt END AS turnEnd,
-    ${legacyAgent} AS agentHistory, a.revision agentRevision,
+    ${legacyAgent} AS agentHistory, a.revision agentRevision,a.instanceId agentInstanceId,a.model agentModel,
     CASE WHEN s.kind='agent' THEN '' WHEN m.role='step' AND s.kind!='compaction' AND m.status!='running' AND length(m.text)>${limits.inlineStepChars}
       THEN NULL ELSE m.text END AS text, s.kind,s.summary,s.startedAt,s.exitCode,s.durationMs,s.viewedImagePath,s.appId,m.memoryCitations
     FROM message m JOIN turn t ON t.id=m.turnId LEFT JOIN stepInfo s ON s.messageId=m.id
@@ -209,6 +282,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       }
       if (item.agentHistory) { item.agentHistory = true; item.role = 'agent' }
       else delete item.agentHistory
+      if (!item.agentInstanceId) { delete item.agentInstanceId; delete item.agentModel }
       for (const key of ['kind', 'summary', 'startedAt', 'exitCode', 'durationMs', 'viewedImagePath', 'appId', 'agentRevision', 'steeredAt', 'phase']) if (item[key] === null) delete item[key]
       const timing = turnEnd && !completedTurns[item.turnId] ? { startedAt: turnStart, completedAt: turnEnd } : null
       const length = size(item) + 1 + (timing ? size({ [item.turnId]: timing }) : 0)
@@ -335,6 +409,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
   function mutate(request) {
     const { type, projectId, threadId, provider, draft } = request
     switch (type) {
+      case 'agentRoles': return { data: agentRoles(request.input) }
       case 'issues': return issues.handle(request)
       case 'setThreadMemoryMode': {
         if (!memoriesEnabled()) reject('记忆插件未启用。')
@@ -463,10 +538,9 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
           : db.prepare('DELETE FROM project WHERE id=?').run(projectId)
         if (!result.changes) reject('此记录已不存在。')
         return { afterCommit: () => {
-          const resumeManualMemory = memories.invalidateSources()
           for (const id of ids) runner.release?.(id)
           panel?.removed(ids)
-          memories.schedule(resumeManualMemory ? { immediate: true, manual: true } : undefined).catch(() => {})
+          memories.pruneSources(ids)
         } }
       }
       case 'setFollowUpMode':
@@ -523,6 +597,24 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       if (request.provider && !(settings?.has(request.provider) ?? Object.hasOwn(providers, request.provider))) reject('提供方不存在。')
       if (request.type === 'issues' && ['read', 'preview', 'visuals'].includes(request.input.action)) {
         return { requestId, ok: true, ...issues.handle(request) }
+      }
+      if (request.type === 'storage') {
+        if (!storage) reject('存储空间统计暂不可用。')
+        const action = request.input?.action
+        if (!['status', 'scan', 'cancel', 'clearCache'].includes(action)) reject('存储空间请求无效。')
+        if (action === 'status') return { requestId, ok: true, data: storage.status() }
+        if (action === 'cancel') return { requestId, ok: true, data: storage.cancel() }
+        if (action === 'scan') {
+          if (request.input.force !== undefined && typeof request.input.force !== 'boolean') reject('存储空间请求无效。')
+          return storage.scan({ force: request.input.force === true })
+            .then(report => ({ requestId, ok: true, data: { scanning: false, report } }))
+            .catch(error => error?.cancelled
+              ? { requestId, ok: true, data: { cancelled: true, ...storage.status() } }
+              : { requestId, ok: false, error: error?.message || '计算磁盘占用失败。' })
+        }
+        return storage.clearCache()
+          .then(result => ({ requestId, ok: true, data: result }))
+          .catch(error => ({ requestId, ok: false, error: error?.message || '清理缓存失败。' }))
       }
       if (request.type === 'memories') {
         if (request.input.action !== 'status' && !memoriesEnabled()) reject('记忆插件未启用。')
@@ -596,9 +688,8 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         return workspaces.update(request)
           .then(result => {
             if (removingThread) {
-              const resumeManualMemory = memories.invalidateSources()
               panel?.removed([request.threadId])
-              memories.schedule(resumeManualMemory ? { immediate: true, manual: true } : undefined).catch(() => {})
+              memories.pruneSources([request.threadId])
             }
             return { requestId, ok: true, ...result, state: snapshot() }
           })
@@ -660,7 +751,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       const closingPanel = panel?.close()
       try { await runner.close?.() }
       finally {
-        await Promise.allSettled([stopping, closingMemories, closingPanel, workspaces.close()])
+        await Promise.allSettled([stopping, closingMemories, closingPanel, workspaces.close(), storage?.close()])
         database.close()
       }
     },

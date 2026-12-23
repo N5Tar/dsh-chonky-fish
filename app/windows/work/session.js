@@ -57,7 +57,8 @@ export function windowsWorkspace(workspace, enabled) {
         search?.abort()
         search = new AbortController()
       }
-      const data = suggest ? { data: await attachmentSuggestions(binding.path, request, search.signal) }
+      const data = suggest ? { data: await attachmentSuggestions(binding.path, request, search.signal,
+        { builtinSkills: enabled(workBackground) }) }
         : git ? { text: await (await import('./git.js')).gitPreview(binding.path) }
         : await preview(binding, path, type === 'readFile')
       if (current() !== binding.path || !validateProject(binding, policy)) throw new Error()

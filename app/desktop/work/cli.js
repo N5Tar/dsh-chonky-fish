@@ -308,8 +308,13 @@ function spawnCli(provider, cwd, signal, tools, runtime, args) {
   const path = verifiedPath(provider, runtime?.binaryPath)
   signal?.throwIfAborted()
   const env = environment(provider, runtime)
+  if (runtime?.subagent) {
+    delete env.CHONKYFISH_AGENT
+    delete env.CHONKYFISH_AGENT_SOCKET
+  }
   for (const key of ['CHONKYFISH_VISUAL', 'CHONKYFISH_VISUAL_DIR', 'CHONKYFISH_BROWSER', 'CHONKYFISH_BROWSER_SOCKET',
-    'CHONKYFISH_WORK_THREAD', 'CHONKYFISH_WAIT', 'CHONKYFISH_WAIT_SOCKET', 'CHONKYFISH_ISSUE', 'CHONKYFISH_ISSUE_SOCKET']) {
+    'CHONKYFISH_WORK_THREAD', 'CHONKYFISH_WAIT', 'CHONKYFISH_WAIT_SOCKET', 'CHONKYFISH_ISSUE', 'CHONKYFISH_ISSUE_SOCKET',
+    'CHONKYFISH_AGENT', 'CHONKYFISH_AGENT_SOCKET']) {
     if (tools?.[key]) env[key] = tools[key]
   }
   if (process.platform === 'win32' && tools) env.CHONKYFISH_NODE = process.execPath

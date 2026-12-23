@@ -4,7 +4,7 @@ import { plainDraftText } from '../algorithms/citations.js'
 import { memoryTranscript, stage1Prompt } from './algorithms/prompts.js'
 import { parseStage1 } from './algorithms/parse.js'
 import { redactSecrets } from './algorithms/redact.js'
-import { selectStage1 } from './algorithms/select.js'
+import { nextWakeDelayMs, selectStage1, shouldTriggerIncremental } from './algorithms/select.js'
 import { currentThreadSource } from './sources.js'
 
 const files = DESKTOP.files.workMemoryFiles
@@ -51,8 +51,33 @@ export function runStage1({ db, transaction, textGeneration, enabled, guard }) {
       AND m.role IN ('user','assistant','step')
     ORDER BY m.seq DESC LIMIT 256`)
   const projectPath = db.prepare('SELECT p.path FROM thread t JOIN project p ON p.id=t.projectId WHERE t.id=?')
+  const modelSelectionRows = db.prepare(`SELECT DISTINCT coalesce(instanceId,provider) providerId,selectedModel model,selectedEffort effort
+    FROM turn WHERE threadId=? AND status='completed' AND memoryEligible=1 AND memoryGeneration>=? AND selectedModel IS NOT NULL
+    ORDER BY providerId,model,effort`)
   const currentSource = db.prepare(`SELECT 1 ${currentThreadSource}
       AND t.id=? AND t.memoryMode='enabled' AND source.id=? AND source.updatedAt=?`)
+  const deltaCharCount = db.prepare(`SELECT coalesce(sum(length(m.text)), 0) chars
+    FROM message m JOIN turn t ON t.id=m.turnId
+    WHERE m.threadId=? AND t.status='completed' AND t.memoryEligible=1 AND t.memoryGeneration>=?
+      AND m.role IN ('user','assistant') AND (? IS NULL OR t.updatedAt>?)`)
+
+  function loadCandidates() {
+    return candidateRows.all().map(({
+      stageStatus, stageTurnId, stageUpdatedAt, attemptStatus, attemptSourceTurnId, attemptSourceUpdatedAt, ...candidate
+    }) => ({
+      ...candidate,
+      updatedAt: candidate.sourceUpdatedAt,
+      acceptedUpdatedAt: stageStatus === 'succeeded' || stageStatus === 'succeeded_no_output' ? stageUpdatedAt : null,
+      retryCount: attemptSourceTurnId === candidate.sourceTurnId && attemptSourceUpdatedAt === candidate.sourceUpdatedAt
+        ? candidate.retryCount : 0,
+      stage1: attemptStatus || stageStatus ? {
+        status: attemptStatus ?? stageStatus,
+        sourceUpdatedAt: attemptStatus ? attemptSourceUpdatedAt : stageUpdatedAt,
+        sourceTurnId: attemptStatus ? attemptSourceTurnId : stageTurnId,
+        retryAfter: candidate.retryAfter,
+      } : null,
+    }))
+  }
 
   function transcript(threadId, generation) {
     const messages = []
@@ -82,20 +107,7 @@ export function runStage1({ db, transaction, textGeneration, enabled, guard }) {
   async function run({ immediate = false, token, manual = false, signal } = {}) {
     if (!stillValid(null, token, manual, signal) || !textGeneration?.configured?.('memory')) return 0
     const current = clock()
-    const candidates = candidateRows.all().map(({
-      stageStatus, stageTurnId, stageUpdatedAt, attemptStatus, attemptSourceTurnId, attemptSourceUpdatedAt, ...candidate
-    }) => ({
-      ...candidate,
-      updatedAt: candidate.sourceUpdatedAt,
-      retryCount: attemptSourceTurnId === candidate.sourceTurnId &&
-        attemptSourceUpdatedAt === candidate.sourceUpdatedAt ? candidate.retryCount : 0,
-      stage1: attemptStatus || stageStatus ? {
-        status: attemptStatus ?? stageStatus,
-        sourceUpdatedAt: attemptStatus ? attemptSourceUpdatedAt : stageUpdatedAt,
-        sourceTurnId: attemptStatus ? attemptSourceTurnId : stageTurnId,
-        retryAfter: candidate.retryAfter,
-      } : null,
-    }))
+    const candidates = loadCandidates()
     const chosen = selectStage1(candidates, current, limits, { immediate })
     if (!chosen.length) return 0
     const claimed = []
@@ -130,7 +142,8 @@ export function runStage1({ db, transaction, textGeneration, enabled, guard }) {
         if (!stillValid(item, token, manual, signal)) continue
         let errorText = ''
         try {
-          const prompt = stage1Prompt({ transcript: transcript(item.threadId, item.generation), projectPath: projectPath.get(item.threadId)?.path ?? '' })
+          const prompt = stage1Prompt({ transcript: transcript(item.threadId, item.generation), projectPath: projectPath.get(item.threadId)?.path ?? '',
+            modelSelections: modelSelectionRows.all(item.threadId, item.generation) })
           let helperError = ''
           const output = await textGeneration.runPrompt('memory', prompt, {
             timeoutMs: limits.timeoutMs,
@@ -190,28 +203,23 @@ export function runStage1({ db, transaction, textGeneration, enabled, guard }) {
     return completed
   }
 
-  run.nextWakeDelay = () => {
+  run.shouldTriggerIncremental = () => {
     if (!textGeneration?.configured?.('memory')) return false
     const current = clock()
-    const candidates = candidateRows.all().map(({
-      stageStatus, stageTurnId, stageUpdatedAt, attemptStatus, attemptSourceTurnId, attemptSourceUpdatedAt, ...candidate
-    }) => ({
-      ...candidate,
-      updatedAt: candidate.sourceUpdatedAt,
-      retryCount: attemptSourceTurnId === candidate.sourceTurnId && attemptSourceUpdatedAt === candidate.sourceUpdatedAt
-        ? candidate.retryCount : 0,
-      stage1: attemptStatus || stageStatus ? {
-        status: attemptStatus ?? stageStatus,
-        sourceUpdatedAt: attemptStatus ? attemptSourceUpdatedAt : stageUpdatedAt,
-        sourceTurnId: attemptStatus ? attemptSourceTurnId : stageTurnId,
-        retryAfter: candidate.retryAfter,
-      } : null,
+    const candidates = loadCandidates()
+    const eligible = selectStage1(candidates, current, { ...limits, phase1BatchLimit: Number.MAX_SAFE_INTEGER }, { immediate: true })
+    if (!eligible.length) return false
+    if (eligible.length >= limits.incrementalThreadThreshold) return true
+    const enriched = eligible.map(item => ({
+      ...item,
+      deltaChars: deltaCharCount.get(item.threadId, item.generation, item.acceptedUpdatedAt, item.acceptedUpdatedAt)?.chars ?? 0,
     }))
-    if (selectStage1(candidates, current, limits, { immediate: false }).length) return limits.idleDelayMs
-    const retryAt = candidates.filter(item => item.stage1?.status === 'failed' &&
-      item.stage1.sourceTurnId === item.sourceTurnId && item.stage1.sourceUpdatedAt === item.sourceUpdatedAt)
-      .map(item => Date.parse(item.stage1.retryAfter)).filter(value => Number.isFinite(value) && value > current)
-    return retryAt.length ? Math.min(...retryAt) - current : null
+    return shouldTriggerIncremental(enriched, current, limits)
+  }
+
+  run.nextWakeDelay = () => {
+    if (!textGeneration?.configured?.('memory')) return null
+    return nextWakeDelayMs(loadCandidates(), clock(), limits)
   }
   return run
 }

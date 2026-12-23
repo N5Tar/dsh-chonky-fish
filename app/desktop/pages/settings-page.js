@@ -105,6 +105,50 @@ export function settingsPageHtml({ notice, hostMode }) {
     padding: 8px 12px; border-radius: 10px; background: var(--surface-subtle);
     box-shadow: inset 0 0 0 1px rgba(23, 43, 70, 0.065); font-size: 12px; color: var(--ink-secondary);
   }
+  .storage-summary {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .storage-total { font-size: 24px; font-weight: 680; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--ink); }
+  .storage-meta { font-size: 12px; color: var(--ink-tertiary); margin-top: 2px; }
+  .storage-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .storage-bar {
+    display: flex; height: 10px; border-radius: 999px; overflow: hidden;
+    background: rgba(23, 43, 70, 0.08); gap: 2px; margin-bottom: 14px;
+  }
+  .storage-bar-seg { height: 100%; min-width: 4px; transition: width 220ms var(--ease-out); }
+  .storage-list { display: grid; gap: 8px; }
+  .storage-row {
+    border-radius: 12px; background: var(--surface-subtle);
+    box-shadow: inset 0 0 0 1px rgba(23, 43, 70, 0.065); overflow: hidden;
+  }
+  .storage-row-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 11px 14px;
+  }
+  .storage-row-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .storage-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .storage-row-copy { display: grid; gap: 2px; min-width: 0; }
+  .storage-row-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; font-weight: 620; color: var(--ink); }
+  .storage-row-desc { font-size: 11.5px; color: var(--ink-secondary); }
+  .storage-row-right { display: flex; align-items: center; gap: 10px; flex: none; }
+  .storage-size { font-size: 13px; font-weight: 620; font-variant-numeric: tabular-nums; color: var(--ink); text-align: right; }
+  .storage-sub { font-size: 11px; color: var(--ink-tertiary); font-variant-numeric: tabular-nums; text-align: right; }
+  .storage-toggle {
+    border: 0; background: transparent; color: var(--ink-secondary); cursor: pointer;
+    font: inherit; font-size: 11.5px; padding: 4px 8px; border-radius: 8px;
+  }
+  .storage-toggle:hover { background: rgba(23, 43, 70, 0.06); color: var(--ink); }
+  .storage-children {
+    border-top: 1px solid rgba(23, 43, 70, 0.065); padding: 8px 14px 10px 33px;
+    display: grid; gap: 6px; background: rgba(255, 255, 255, 0.5);
+  }
+  .storage-child {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    font-size: 12px; color: var(--ink-secondary);
+  }
+  .storage-child-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .storage-child-size { flex: none; font-variant-numeric: tabular-nums; font-weight: 560; color: var(--ink); }
   @media (hover: hover) and (pointer: fine) {
     .provider-card:hover:not(:disabled) { border-color: rgba(44, 109, 178, 0.35); background: #f4f8fd; }
   }
@@ -164,6 +208,29 @@ ${preferences ? `  <section class="card section-main" aria-label="${escapeHtml(t
       </div>
       <button type="button" class="switch-btn" role="switch" id="desktop-sleep-switch" aria-checked="false" aria-label="${escapeHtml(t('companion.settings.keepAwake'))}" disabled></button>
     </div>
+  </section>
+
+  <section class="card section-main" id="desktop-storage-section" aria-label="${escapeHtml(t('settings.storage.title'))}">
+    <div class="card-head">
+      <div>
+        <h2>${escapeHtml(t('settings.storage.title'))}</h2>
+        <p class="lead" style="margin-top:3px;font-size:12.5px">${escapeHtml(t('settings.storage.description'))}</p>
+      </div>
+      <div class="storage-actions">
+        <button type="button" class="btn btn-ghost btn-compact" id="desktop-storage-refresh">${escapeHtml(t('settings.storage.recalculate'))}</button>
+        <button type="button" class="btn btn-primary btn-compact" id="desktop-storage-clean" disabled>${escapeHtml(t('settings.storage.cleanCache'))}</button>
+      </div>
+    </div>
+    <div id="desktop-storage-error" class="error-banner" role="alert" hidden style="margin-bottom:12px"></div>
+    <div id="desktop-storage-notice" class="info-banner" role="status" hidden style="margin-bottom:12px"></div>
+    <div class="storage-summary">
+      <div>
+        <div class="storage-total" id="desktop-storage-total">—</div>
+        <div class="storage-meta" id="desktop-storage-meta">${escapeHtml(t('settings.storage.loading'))}</div>
+      </div>
+    </div>
+    <div class="storage-bar" id="desktop-storage-bar" role="img" aria-label="${escapeHtml(t('settings.storage.title'))}"></div>
+    <div class="storage-list" id="desktop-storage-list"></div>
   </section>` : ''}
 
 ${tabs.length ? `  <section class="card section-sub" aria-label="详细设置">
@@ -338,8 +405,39 @@ ${transfer ? `    <!-- Tab 3: 资料导入 / 导出 -->
     keepAwakeFailed: t('companion.settings.keepAwakeFailed'),
     languageSaveFailed: t('companion.settings.languageSaveFailed'),
     refreshed: t('companion.settings.refreshed'),
+    storage: {
+      loading: t('settings.storage.loading'),
+      scanning: t('settings.storage.scanning'),
+      recalculate: t('settings.storage.recalculate'),
+      stop: t('settings.storage.stop'),
+      cleanCache: t('settings.storage.cleanCache'),
+      cleanCacheWithSize: t('settings.storage.cleanCacheWithSize'),
+      cleaning: t('settings.storage.cleaning'),
+      cleaned: t('settings.storage.cleaned'),
+      nothingToClean: t('settings.storage.nothingToClean'),
+      cleanFailed: t('settings.storage.cleanFailed'),
+      scanFailed: t('settings.storage.scanFailed'),
+      sharedWithDsh: t('settings.storage.sharedWithDsh'),
+      partial: t('settings.storage.partial'),
+      filesCount: t('settings.storage.filesCount'),
+      details: t('settings.storage.details'),
+      hideDetails: t('settings.storage.hideDetails'),
+      updatedAt: t('settings.storage.updatedAt'),
+      categories: {
+        worktrees: { title: t('settings.storage.cat.worktrees.title'), desc: t('settings.storage.cat.worktrees.desc') },
+        companion: { title: t('settings.storage.cat.companion.title'), desc: t('settings.storage.cat.companion.desc') },
+        jevModel: { title: t('settings.storage.cat.jevModel.title'), desc: t('settings.storage.cat.jevModel.desc') },
+        scratch: { title: t('settings.storage.cat.scratch.title'), desc: t('settings.storage.cat.scratch.desc') },
+        workData: { title: t('settings.storage.cat.workData.title'), desc: t('settings.storage.cat.workData.desc') },
+        browserCache: { title: t('settings.storage.cat.browserCache.title'), desc: t('settings.storage.cat.browserCache.desc') },
+        attachments: { title: t('settings.storage.cat.attachments.title'), desc: t('settings.storage.cat.attachments.desc') },
+        appearance: { title: t('settings.storage.cat.appearance.title'), desc: t('settings.storage.cat.appearance.desc') },
+        other: { title: t('settings.storage.cat.other.title'), desc: t('settings.storage.cat.other.desc') },
+      },
+    },
   })}
-${preferences ? `  var DESKTOP_PREFS_URL = ${safeJsonScript(DESKTOP.routes.preferences)}` : ''}
+${preferences ? `  var DESKTOP_PREFS_URL = ${safeJsonScript(DESKTOP.routes.preferences)}
+  var DESKTOP_STORAGE_URL = ${safeJsonScript(DESKTOP.routes.storage)}` : ''}
 
 ${voice ? `  var VOICE_SETTINGS_URL = ${safeJsonScript(ROUTES.voiceSettings)}
   var VOICE_CAPABILITIES_URL = ${safeJsonScript(ROUTES.voiceCapabilities)}
@@ -501,6 +599,164 @@ ${preferences ? `  /* ---------------- 桌面端防休眠开关 ----------------
         desktopPrefState.busy = false
         renderDesktopSleepSwitch()
       }
+    })
+  }
+
+  /* ---------------- 磁盘空间使用情况 ---------------- */
+  var storageState = { scanning: false, cleaning: false, report: null, expanded: {} }
+  function formatStorageBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+    var units = ['B', 'KB', 'MB', 'GB', 'TB']
+    var v = bytes, u = 0
+    while (v >= 1024 && u < units.length - 1) { v /= 1024; u++ }
+    var d = u === 0 ? 0 : v >= 100 ? 0 : v >= 10 ? 1 : 2
+    return Number(v.toFixed(d)) + ' ' + units[u]
+  }
+  function fmtStorage(tpl, vars) {
+    return String(tpl || '').replace(/\\{(\\w+)\\}/g, function (_, k) { return vars && vars[k] != null ? String(vars[k]) : '' })
+  }
+  function renderDesktopStorage() {
+    var totalEl = document.getElementById('desktop-storage-total')
+    var metaEl = document.getElementById('desktop-storage-meta')
+    var barEl = document.getElementById('desktop-storage-bar')
+    var listEl = document.getElementById('desktop-storage-list')
+    var refreshBtn = document.getElementById('desktop-storage-refresh')
+    var cleanBtn = document.getElementById('desktop-storage-clean')
+    if (!totalEl || !listEl) return
+    var L = SETTINGS_L.storage
+    var rep = storageState.report
+    refreshBtn.textContent = storageState.scanning ? L.stop : L.recalculate
+    refreshBtn.disabled = storageState.cleaning
+    var reclaimable = rep ? rep.reclaimableBytes : 0
+    cleanBtn.textContent = storageState.cleaning
+      ? L.cleaning
+      : (reclaimable > 0 ? fmtStorage(L.cleanCacheWithSize, { size: formatStorageBytes(reclaimable) }) : L.cleanCache)
+    cleanBtn.disabled = storageState.scanning || storageState.cleaning || !rep || reclaimable <= 0
+    if (!rep) {
+      totalEl.textContent = '—'
+      metaEl.textContent = storageState.scanning ? L.scanning : L.loading
+      barEl.innerHTML = ''
+      listEl.innerHTML = ''
+      return
+    }
+    totalEl.textContent = formatStorageBytes(rep.totalBytes)
+    var stamp = new Date(rep.scannedAt).toLocaleTimeString()
+    metaEl.textContent = (storageState.scanning ? L.scanning + ' · ' : '')
+      + fmtStorage(L.updatedAt, { time: stamp })
+      + (rep.partial ? ' · ' + L.partial : '')
+    barEl.innerHTML = (rep.segments || []).map(function (seg) {
+      var cat = L.categories[seg.id] || { title: seg.id }
+      return '<div class="storage-bar-seg" style="width:' + Math.max(seg.percent, 1) + '%;background:' + esc(seg.color) + '" title="' + esc(cat.title + ' · ' + formatStorageBytes(seg.bytes) + ' (' + seg.percent + '%)') + '"></div>'
+    }).join('')
+    listEl.innerHTML = (rep.categories || []).map(function (item) {
+      var cat = L.categories[item.id] || { title: item.id, desc: '' }
+      var hasChildren = Array.isArray(item.topItems) && item.topItems.length > 0
+      var open = Boolean(storageState.expanded[item.id])
+      var badges = ''
+      if (item.sharedWithDsh) badges += '<span class="pill is-muted">' + esc(L.sharedWithDsh) + '</span>'
+      if (item.partial) badges += '<span class="pill is-muted">' + esc(L.partial) + '</span>'
+      var childrenHtml = ''
+      if (hasChildren && open) {
+        childrenHtml = '<div class="storage-children">' + item.topItems.map(function (child) {
+          return '<div class="storage-child"><span class="storage-child-name" title="' + esc(child.name) + '">' + esc(child.name) + '</span>'
+            + '<span class="storage-child-size">' + esc(formatStorageBytes(child.bytes)) + '</span></div>'
+        }).join('') + '</div>'
+      }
+      return '<div class="storage-row">'
+        + '<div class="storage-row-head">'
+        + '<div class="storage-row-left"><span class="storage-dot" style="background:' + esc(item.color) + '"></span>'
+        + '<div class="storage-row-copy"><div class="storage-row-title"><span>' + esc(cat.title) + '</span>' + badges + '</div>'
+        + '<span class="storage-row-desc">' + esc(cat.desc) + '</span></div></div>'
+        + '<div class="storage-row-right">'
+        + (hasChildren ? '<button type="button" class="storage-toggle" data-storage-toggle="' + esc(item.id) + '">' + esc(open ? L.hideDetails : L.details) + '</button>' : '')
+        + '<div><div class="storage-size">' + esc(formatStorageBytes(item.bytes)) + '</div>'
+        + '<div class="storage-sub">' + esc(fmtStorage(L.filesCount, { count: item.files })) + (item.percent > 0 ? ' · ' + item.percent + '%' : '') + '</div></div>'
+        + '</div></div>' + childrenHtml + '</div>'
+    }).join('')
+  }
+  async function loadDesktopStorage(force) {
+    var errEl = document.getElementById('desktop-storage-error')
+    var noticeEl = document.getElementById('desktop-storage-notice')
+    if (errEl) errEl.hidden = true
+    if (force && noticeEl) noticeEl.hidden = true
+    storageState.scanning = true
+    renderDesktopStorage()
+    try {
+      var res = await fetch(DESKTOP_STORAGE_URL + (force ? '?refresh=1' : ''), { cache: 'no-store' })
+      var data = null
+      try { data = await res.json() } catch (_) { data = null }
+      if (!res.ok || !data || data.ok !== true) {
+        if (errEl) { errEl.textContent = SETTINGS_L.storage.scanFailed; errEl.hidden = false }
+        return
+      }
+      if (data.report) storageState.report = data.report
+    } catch (_) {
+      if (errEl) { errEl.textContent = SETTINGS_L.storage.scanFailed; errEl.hidden = false }
+    } finally {
+      storageState.scanning = false
+      renderDesktopStorage()
+    }
+  }
+  var storageRefreshBtn = document.getElementById('desktop-storage-refresh')
+  if (storageRefreshBtn) {
+    storageRefreshBtn.addEventListener('click', async function () {
+      if (storageState.scanning) {
+        try {
+          await fetch(DESKTOP_STORAGE_URL, {
+            method: 'POST', cache: 'no-store',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action: 'cancel' }),
+          })
+        } catch (_) {}
+        return
+      }
+      loadDesktopStorage(true)
+    })
+  }
+  var storageCleanBtn = document.getElementById('desktop-storage-clean')
+  if (storageCleanBtn) {
+    storageCleanBtn.addEventListener('click', async function () {
+      if (storageState.cleaning || storageState.scanning) return
+      var errEl = document.getElementById('desktop-storage-error')
+      var noticeEl = document.getElementById('desktop-storage-notice')
+      if (errEl) errEl.hidden = true
+      if (noticeEl) noticeEl.hidden = true
+      storageState.cleaning = true
+      renderDesktopStorage()
+      try {
+        var res = await fetch(DESKTOP_STORAGE_URL, {
+          method: 'POST', cache: 'no-store',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action: 'clearCache' }),
+        })
+        var data = null
+        try { data = await res.json() } catch (_) { data = null }
+        if (!res.ok || !data || data.ok !== true) {
+          if (errEl) { errEl.textContent = SETTINGS_L.storage.cleanFailed; errEl.hidden = false }
+          return
+        }
+        if (data.report) storageState.report = data.report
+        var msg = data.removedCount > 0
+          ? fmtStorage(SETTINGS_L.storage.cleaned, { size: formatStorageBytes(data.freedBytes), count: data.removedCount })
+          : SETTINGS_L.storage.nothingToClean
+        if (noticeEl) { noticeEl.textContent = msg; noticeEl.hidden = false }
+        showToast(msg)
+      } catch (_) {
+        if (errEl) { errEl.textContent = SETTINGS_L.storage.cleanFailed; errEl.hidden = false }
+      } finally {
+        storageState.cleaning = false
+        renderDesktopStorage()
+      }
+    })
+  }
+  var storageListEl = document.getElementById('desktop-storage-list')
+  if (storageListEl) {
+    storageListEl.addEventListener('click', function (event) {
+      var btn = event.target.closest('[data-storage-toggle]')
+      if (!btn) return
+      var id = btn.getAttribute('data-storage-toggle')
+      storageState.expanded[id] = !storageState.expanded[id]
+      renderDesktopStorage()
     })
   }` : ''}
 
@@ -1150,7 +1406,7 @@ ${migration ? `  /* ---------------- 导入导出 ---------------- */
 
   function refreshSettings() {
     loadConfig()
-    ${preferences ? 'loadDesktopPreferences()' : ''}
+    ${preferences ? 'loadDesktopPreferences(); loadDesktopStorage(false)' : ''}
     ${voice ? 'loadVoice()' : ''}
     if (activeTab) switchTab(activeTab)
   }

@@ -8,11 +8,13 @@ const paths = {
   appearance: '<path d="M12 22a10 10 0 1 1 10-10c0 3-2 4-4.5 4H14a2 2 0 0 0-2 3c1 1 2 3 0 3Z"/><circle cx="6" cy="12" r=".7"/><circle cx="9" cy="7" r=".7"/><circle cx="14" cy="6" r=".7"/><circle cx="18" cy="10" r=".7"/>',
   chat: '<path d="M21 15a3 3 0 0 1-3 3H7l-4 3V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3ZM7 8h10M7 13h6"/>',
   providers: '<rect x="3" y="7" width="18" height="14" rx="4"/><path d="M12 7V3H8M8 12v3m8-3v3M3 14H1m22 0h-2"/>',
+  agentRoles: '<circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="17" cy="9.5" r="2.2"/><path d="M15.5 14.5a4.5 4.5 0 0 1 5 4.5"/>',
   memories: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 1 4 17.5ZM4 5.5v12M8 7h8M8 11h8M8 15h5"/>',
   mcp: '<path d="M9 6v7m6-7v7M6 10h12v4a6 6 0 0 1-12 0v-4ZM12 20v2M9 2v4M15 2v4"/>',
   cua: '<rect x="3" y="4" width="18" height="12" rx="2.2"/><path d="M8 20h8M12 16v4"/><path d="m10.5 8 4.8 2.4-2.1.7-.7 2.1Z"/>',
   quickDecision: '<path d="M13.5 2 4 14h7l-.5 8L20 10h-7Z"/>',
   worktrees: '<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M6 8v8M6 9c0 5 12 1 12 7"/>',
+  storage: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
 }
 const icon = name => '<svg aria-hidden="true" viewBox="0 0 24 24">' + paths[name] + '</svg>'
@@ -25,6 +27,7 @@ const sections = [
   ['cua', 'settings.section.cua', '桌面操控 desktop control Cua cua-driver 桌面 辅助功能 录屏 无障碍 自动化'],
   ['quickDecision', 'settings.section.quickDecision', '快速决策 quick decision 内嵌浏览器 browser 网页自动化 本地模型 Turion Jev CPU GPU Metal Vulkan Apple Silicon 显卡 推理设备 闲置 卸载 休眠 预加载 Hugging Face 下载 安装 开启 启用'],
   ['worktrees', 'settings.section.worktrees', '工作树 worktrees Git Worktree 清理 clean 分支 branch 项目 目录'],
+  ['storage', 'settings.section.storage', '存储空间 磁盘 占用 storage disk usage space cache 缓存 清理 clean worktrees 模型 资料'],
 ]
 
 export function createSettingsShell({ dialog, entry, beforeOpen, afterClose, onSelect, extraSections = [] }) {

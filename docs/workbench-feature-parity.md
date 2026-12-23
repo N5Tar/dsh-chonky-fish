@@ -19,7 +19,7 @@
 | `work.files` | 文件树、文件链接、行号定位、选择文件或目录、预览、系统打开与定位 | 部分 | 支持项目文件、系统选择、资源管理器定位、文本、图片、音视频、分页 PDF 及现代 Office 文本。预览限额和可读格式仍有系统差异 |
 | `work.browser` | 打开链接、地址栏、多标签、前进后退、刷新停止、保留页面、外部打开 | 共用 | 共用面板与标签状态，WebView2 隔离网站数据。用户可在系统默认浏览器打开 HTTP(S) 链接 |
 | `work.browser.automation` | FishBrowser 快照、元素引用、操作、等待、脚本、截图、上传、视口、外观、指针、浮窗、接管和交还；以及快速决策（Turion Jev 0.8B 本地决策、Metal/CPU 推理与并行检索调度） | 共用 | 共用命令、页面脚本、并行调度、模型安装校验与决策编排（`app/desktop/work/jev/`）；macOS 原生 `FishJev` 使用 Metal/CPU，Windows 使用 Vulkan/CPU；Windows Codex 另提供动态工具直连，其他执行器两端均经 FishBrowser 访问本轮网页 |
-| `work.background` | 后台命令及子任务、进度和输出、停止、结束后自动续跑、断线恢复提示 | 共用 | 共用原生后台事件、FishWait、停止和自动续跑。Windows 通过本轮命名管道通信，退出时回收进程树 |
+| `work.background` | 后台命令及子任务、进度和输出、停止、结束后自动续跑、断线恢复提示；工作台授权后支持 `$CHONKYFISH_AGENT` 跨 CLI 子任务 | 共用 | 共用原生后台事件、FishWait 与 FishAgent 协议、停止和自动续跑。Windows 通过本轮命名管道通信，退出时回收进程树；跨 CLI 继承当前会话目录，子进程不获得递归调用工具 |
 | `work.usage` | 按实例授权、额度、用量历史、费用估算、时间范围、模型单价和刷新 | 共用 | 复用用量服务、缓存和界面，仅能查询已接入的提供方。实例默认不允许用量访问 |
 | `work.codex` | 官方 CLI、登录、模型、执行、审批、会话恢复、分叉、子智能体 | 共用 | 共用提供方、模型、参数、环境变量、账号、任务及恢复。Windows 对独立安装路径和 Authenticode 签名单独校验 |
 | `work.agy` | Antigravity，ACP、Google 账号与密钥认证、云项目设置、模型和任务 | 部分 | 复用 ACP、认证和模型流程，探测 Windows 版 agy.exe。官方二进制实测待补 |
@@ -27,7 +27,7 @@
 | `work.grok` | Grok CLI 登录、模型、ACP 执行和用量 | 部分 | 复用 ACP、认证和用量流程，检查本机 grok.exe 安装和签名，待实测 |
 | `work.cursor` | Cursor Agent 登录、模型、ACP 执行和用量 | 部分 | 检查 Windows 版本目录、签名和运行时入口，复用 ACP 和账号管理，待实测 |
 | `work.notice` | 鱼鱼提醒、需要关注或完成与失败通知、返回工作台 | 共用 | 共用提醒事件、触发条件及等级。Windows 使用托盘通知，点击返回工作台，实际显示由系统通知设置决定 |
-| `work.attachments` | 文件与文件夹选择、拖放、粘贴、长文本转附件、图片、文件及技能引用、移除和预览 | 部分 | 支持文件和目录选择、预览、附件图片、拖放、粘贴、@ 项目文件和 $ 技能。重启后项目外原文件可能需要重新选择 |
+| `work.attachments` | 文件与文件夹选择、拖放、粘贴、长文本转附件、图片、文件及技能引用、移除和预览 | 部分 | 支持文件和目录选择、预览、附件图片、拖放、粘贴、@ 项目文件和 $ 技能；`work.background` 启用时可补全内置 `$orchestration`，项目和用户同名技能优先。重启后项目外原文件可能需要重新选择 |
 | `work.dictation` | 麦克风授权、录音、取消、转写、可选文本整理与插入 | 部分 | 共用听写界面和文本整理，Windows 使用本机语音识别语言包。陪伴语音独立 |
 | `work.details` | 环境、打开方式、终端、脚本、Git、改动、服务器、子智能体、用量与上下文 | 部分 | 共用 Git、脚本、服务、上下文和用量。Windows 侧接入资源管理器、PowerShell 和会话进程树。尚未发现已脱离父进程的服务，远端 PR 依赖本机工具和账号 |
 | `work.terminal` | 工作目录中的交互式登录 Shell、独立终端标签、输入输出、调整大小和结束进程 | 共用 | 共用 Ghostty 界面和标签生命周期。Windows 通过 ConPTY 运行 PowerShell |
@@ -61,5 +61,5 @@
 
 - [页面构建](../app/windows/build-work.mjs) 直接调用 [桌面公共工作台构建器](../app/desktop/ui/work/build.mjs)。[桌面公共界面](../app/desktop/ui/) 统一存放工作台、外观、设置面板和对话框，两端共用页面、React 组件、交互逻辑和样式。不同原生视图通过消息接口适配。
 - [桌面工作台](../app/desktop/work/) 负责存储、执行器、模型、账号、用量、任务、协议和本地 JEV 快速决策编排（`app/desktop/work/jev/`）。新增跨平台桌面能力时，必须双向对照 macOS 与 Windows：配置常量进 `core/contracts/spec.js` 的公共节点，编排与状态管理进 `app/desktop/work/`，原生壳目录（`app/macos/`、`app/windows/`）只放薄桥接和本机推理/系统适配，禁止把通用工作台功能做成单系统专属。
-- [Windows 会话适配](../app/windows/work/session.js) 只接入已授权的本机能力。[公共工具](../app/desktop/work/tools/) 统一构建 FishBrowser、FishIssue 和 FishWait。新增功能先复用桌面服务，再补平台差异，如签名验证、文件访问、WebView2、终端和麦克风。保留 macOS 默认值与用户已有选择。
+- [Windows 会话适配](../app/windows/work/session.js) 只接入已授权的本机能力。[公共工具](../app/desktop/work/tools/) 统一构建 FishBrowser、FishIssue、FishWait 和 FishAgent。FishAgent 的 `guide` 离线输出与打包版本一致的内置编排技能；`spawn`、`send`、`read`、`stop` 通过本轮本地工具通道请求宿主。两端的 FishAgent 都在 `work.background` 授权后注入，Windows 用随包 Node 执行工具入口。新增功能先复用桌面服务，再补平台差异，如签名验证、文件访问、WebView2、终端和麦克风。保留 macOS 默认值与用户已有选择。
 - `npm run test:windows` 核对清单、页面构建、授权、账号操作、用量、会话、浏览器与后台任务。`node app/windows/tests/run-package.mjs --installer --codex` 验证安装包与隔离的本机 Codex。真实登录、真实账号额度、macOS 原生窗口和未接入项另行验收。

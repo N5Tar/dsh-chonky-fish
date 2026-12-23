@@ -6,8 +6,9 @@ import { stepContent } from './algorithms/step.js'
 
 const limits = DESKTOP.work
 const title = value => stepContent({ title: value || '子智能体' }, limits).title
-const publicItem = ({ role, text, kind, title, summary, status, exitCode, durationMs, viewedImagePath, appId }) =>
-  role === 'step' ? { role, text, kind, title, summary, status, exitCode, durationMs, viewedImagePath, appId } : { role, text }
+const publicItem = ({ role, text, kind, title, summary, status, exitCode, durationMs, viewedImagePath, appId, truncated }) =>
+  role === 'step' ? { role, text, kind, title, summary, status, exitCode, durationMs, viewedImagePath, appId } :
+    { role, text, ...(truncated && { truncated:true }) }
 
 export function recordAgents(db, insert, threadId, turnId) {
   const children = new Map()
@@ -29,16 +30,21 @@ export function recordAgents(db, insert, threadId, turnId) {
     const name = title(rawName)
     if (!prior) {
       insert.run(child.id, threadId, turnId, 'agent', name, '', status)
-      db.prepare('INSERT INTO agentThread(messageId,nativeTurnId,childId,revision,nativeSessionId) VALUES(?,?,?,1,?)')
-        .run(child.id, nativeTurnId || null, agentId, event.nativeSessionId || null)
+      db.prepare('INSERT INTO agentThread(messageId,nativeTurnId,childId,revision,nativeSessionId,instanceId,model) VALUES(?,?,?,1,?,?,?)')
+        .run(child.id, nativeTurnId || null, agentId, event.nativeSessionId || null, event.instanceId || '', event.model || '')
       children.set(key, child)
     } else {
       db.prepare('UPDATE message SET title=?,status=? WHERE id=?').run(name, status, child.id)
       if ('nativeSessionId' in event) {
-        db.prepare('UPDATE agentThread SET revision=revision+1,nativeSessionId=? WHERE messageId=?')
-          .run(event.nativeSessionId || null, child.id)
+        db.prepare(`UPDATE agentThread SET revision=revision+1,nativeSessionId=coalesce(nullif(?,''),nativeSessionId),
+          instanceId=CASE WHEN ?<>'' THEN ? ELSE instanceId END,
+          model=CASE WHEN ?<>'' THEN ? ELSE model END WHERE messageId=?`)
+          .run(event.nativeSessionId || '', event.instanceId || '', event.instanceId || '', event.model || '', event.model || '', child.id)
       } else {
-        db.prepare('UPDATE agentThread SET revision=revision+1 WHERE messageId=?').run(child.id)
+        db.prepare(`UPDATE agentThread SET revision=revision+1,
+          instanceId=CASE WHEN ?<>'' THEN ? ELSE instanceId END,
+          model=CASE WHEN ?<>'' THEN ? ELSE model END WHERE messageId=?`)
+          .run(event.instanceId || '', event.instanceId || '', event.model || '', event.model || '', child.id)
       }
     }
     child.name = name
@@ -72,8 +78,8 @@ function visibleAgent(agent, budget) {
 }
 
 export function agentReader(db, runner, active) {
-  const find = db.prepare(`SELECT m.threadId,m.title,m.status,m.turnId,t.provider,t.status turnStatus,
-    a.nativeTurnId,a.childId,a.nativeSessionId,t.instanceId FROM visibleMessage m JOIN turn t ON t.id=m.turnId
+  const find = db.prepare(`SELECT m.threadId,m.title,m.status,m.turnId,m.seq,t.provider,t.status turnStatus,
+    a.nativeTurnId,a.childId,a.nativeSessionId,a.instanceId agentInstanceId,a.model agentModel,t.instanceId FROM visibleMessage m JOIN turn t ON t.id=m.turnId
     LEFT JOIN stepInfo s ON s.messageId=m.id LEFT JOIN agentThread a ON a.messageId=m.id
     WHERE m.viewId=? AND m.id=? AND (m.role='agent' OR (${legacyAgent}))`)
   const agyBinding = db.prepare(`SELECT t.instanceId,coalesce(c.path,j.path) cwd
@@ -93,6 +99,9 @@ export function agentReader(db, runner, active) {
     WHERE m.viewId=? AND coalesce(t.instanceId,t.provider)=? AND a.childId=? AND (m.id=? OR
       (a.nativeTurnId IS NOT NULL AND m.seq<(SELECT seq FROM message WHERE id=?)))
     ORDER BY i.seq DESC LIMIT ?`)
+  const crossItems = db.prepare(`SELECT i.body,i.messageId FROM agentItem i JOIN agentThread a ON i.messageId=a.messageId
+    JOIN visibleMessage m ON m.id=a.messageId WHERE m.viewId=? AND a.childId=? AND a.instanceId<>'' AND m.seq<=?
+    ORDER BY m.seq DESC,i.seq DESC LIMIT ?`)
   const legacy = db.prepare(`SELECT 1 FROM visibleMessage m JOIN turn t ON t.id=m.turnId
     LEFT JOIN stepInfo s ON s.messageId=m.id
     WHERE m.viewId=? AND t.provider='codex' AND t.status='completed'
@@ -105,10 +114,13 @@ export function agentReader(db, runner, active) {
     if (!row) return unavailable
     let local
     if (row.childId) {
-      const messages = items.all(threadId, row.instanceId || row.provider, row.childId, messageId, messageId, limits.historyRows + 1)
+      const cross = !!row.agentInstanceId
+      const messages = cross ? crossItems.all(threadId,row.childId,row.seq,limits.historyRows + 1) :
+        items.all(threadId, row.instanceId || row.provider, row.childId, messageId, messageId, limits.historyRows + 1)
       local = reply([{ name: row.title, status: row.status,
         messages: messages.slice(0, limits.historyRows).reverse().map(item => JSON.parse(item.body)) }])
       if (messages.length > limits.historyRows) local.agents[0].truncated = true
+      if (cross) return local
       if (row.provider === 'agy' && row.nativeSessionId && runner.agentThreads) {
         const info = agyBinding.get(row.turnId)
         if (info?.cwd) {

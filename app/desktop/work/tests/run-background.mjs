@@ -210,7 +210,9 @@ test('关闭后台任务插件不注入工具，不截留未完成事件', async
   const f = fixture(t, 'codex', false)
   await f.start('普通会话')
   assert.equal(f.env().CHONKYFISH_WAIT, undefined)
-  assert.equal(f.prompts[0].params.additionalContext, undefined)
+  assert.equal(f.prompts[0].params.additionalContext?.fish_wait, undefined)
+  assert.equal(f.prompts[0].params.additionalContext?.fish_agents, undefined)
+  assert.match(f.prompts[0].params.additionalContext?.fish_instructions?.value ?? '', /ChonkyFish Workbench/)
   f.event('item/started', { item: f.command })
   f.end()
   await until(() => f.thread().status === 'completed')
@@ -238,6 +240,32 @@ test('agy 在 end_turn 之后自己唤醒，接收命令、回复和 usage，不
   f.end(2)
   await until(() => f.thread().status === 'completed')
   assert.equal(f.children.length, 1)
+})
+
+test('agy 在等待原生后台任务挂起期间，外部 helper（子智能体/等待命令）失败或完成立即通知主会话', async t => {
+  const f = fixture(t, 'agy')
+  const update = update => f.send({ method:'session/update', params:{ sessionId:f.session, update } })
+  await f.start('并行任务')
+  update({ sessionUpdate:'tool_call', toolCallId:'native-wait', kind:'execute', status:'in_progress',
+    title:'long native task', rawInput:{ CommandLine:'sleep 60', WaitMsBeforeAsync:10000 } })
+  const { taskId } = await f.run('run', process.execPath, '-e', 'setTimeout(()=>{console.error("helper boom");process.exitCode=2},250)')
+  assert.ok(taskId)
+  f.end()
+  await until(() => f.thread().backgroundHolding)
+  // Helper fails while native-wait is still running: agy must receive the failure prompt immediately.
+  await until(() => f.prompts.length === 2)
+  const wakeText = f.prompts[1].params.prompt.at(-1).text
+  assert.match(wakeText, /"status":"failed"/)
+  assert.match(wakeText, /helper boom/)
+  // After handling the failure, agy resumes holding for the still-running native task.
+  f.end(2)
+  await until(() => f.thread().backgroundHolding)
+  update({ sessionUpdate:'tool_call_update', toolCallId:'native-wait', status:'completed', rawOutput:{ output:'done', exit_code:0 } })
+  update({ sessionUpdate:'agent_message_chunk', content:{ type:'text', text:'全部完成' } })
+  update({ sessionUpdate:'usage_update', used:100, size:10000 })
+  await until(() => f.thread().messages.at(-1).text === '全部完成')
+  await delay(3000)
+  await until(() => f.thread().status === 'completed')
 })
 
 test('agy 的原生定时任务可停止，不会等一个不存在的第二次提示响应', async t => {

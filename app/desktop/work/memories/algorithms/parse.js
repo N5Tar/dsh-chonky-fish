@@ -1,4 +1,5 @@
 import { redactSecrets } from './redact.js'
+import { validModelPreferences } from './model-preferences.js'
 
 const invalid = '记忆模型返回的 JSON 格式无效。'
 
@@ -47,11 +48,19 @@ export function parseStage1(text, { maxSummaryBytes, maxRawMemoryBytes, maxSlugC
 }
 
 export function parseStage2(text, { maxMemoryMdBytes, maxSummaryMdBytes }) {
-  const { noOp, memoryMd: index, memorySummaryMd: summary } = objectWithKeys(text, ['noOp', 'memoryMd', 'memorySummaryMd'])
+  let value
+  try { value = JSON.parse(stripJsonFence(text)) } catch { throw new Error(invalid) }
+  const keys = ['noOp', 'memoryMd', 'memorySummaryMd']
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      (Object.keys(value).length !== 3 && Object.keys(value).length !== 4) ||
+      keys.some(key => !Object.hasOwn(value, key)) ||
+      (Object.keys(value).length === 4 && !Object.hasOwn(value, 'modelPreferences')) ||
+      (Object.hasOwn(value, 'modelPreferences') && !validModelPreferences(value.modelPreferences))) throw new Error(invalid)
+  const { noOp, memoryMd: index, memorySummaryMd: summary, modelPreferences } = value
   const memoryMd = truncateUtf8(clean(index), maxMemoryMdBytes).trimEnd()
   const memorySummaryMd = truncateUtf8(clean(summary), maxSummaryMdBytes).trimEnd()
   if (typeof noOp !== 'boolean' || (noOp ? memoryMd || memorySummaryMd : !memoryMd || !memorySummaryMd)) {
     throw new Error(invalid)
   }
-  return { noOp, memoryMd, memorySummaryMd }
+  return { noOp, memoryMd, memorySummaryMd, ...(Object.hasOwn(value, 'modelPreferences') && { modelPreferences }) }
 }

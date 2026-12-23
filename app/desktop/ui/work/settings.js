@@ -4,6 +4,8 @@ import { createSettingsShell } from '../settings/shell.js'
 import { onLocaleChange, t } from '../i18n.js'
 import { providerPanel } from './provider-panel.jsx'
 import { mountMemorySettings } from './memory-settings.jsx'
+import { mountStorageSettings } from './storage-settings.jsx'
+import { mountAgentRolesSettings } from './agent-roles-settings.js'
 import { mountQuickDecision } from './quick-decision.js'
 import { element, get } from './timeline.js'
 
@@ -22,7 +24,10 @@ export function createWorkSettings(workspace, beforeOpen) {
   const chat = dialog.querySelector('[data-panel=chat]')
   const memoriesPane = dialog.querySelector('[data-panel=memories]')
   const providers = providerPanel(dialog.querySelector('[data-panel=providers]'), workspace)
+  const agentRolesPane = dialog.querySelector('[data-panel=agentRoles]')
+  const agentRoles = mountAgentRolesSettings(get('agentRolesSettings'), workspace)
   const trees = dialog.querySelector('[data-panel=worktrees]')
+  const storagePane = dialog.querySelector('[data-panel=storage]')
   const mcp = dialog.querySelector('[data-panel=mcp]')
   const bridge = window.webkit?.messageHandlers?.workMcp
   if (bridge) {
@@ -43,18 +48,30 @@ export function createWorkSettings(workspace, beforeOpen) {
   if (!quickBridge) quickPane.remove()
   let shell
   const memorySettings = mountMemorySettings(get('memorySettings'), workspace, () => shell?.open('providers'))
+  const storageSettings = mountStorageSettings(
+    get('storageSettings'),
+    workspace,
+    section => shell?.open(section),
+    section => dialog.querySelector(`[data-panel="${section}"]`)?.dataset.available === 'true',
+  )
   shell = createSettingsShell({
     entry, dialog, beforeOpen,
-    extraSections: [['memories', 'settings.section.memories', '记忆 memories 工作台 会话 偏好 memory summaries 记忆提炼 引用']],
+    extraSections: [
+      ['agentRoles', 'settings.section.agentRoles', '子智能体 分工 agent roles coding ui review provider model effort 自动 跟随 记忆 固定'],
+      ['memories', 'settings.section.memories', '记忆 memories 工作台 会话 偏好 memory summaries 记忆提炼 引用'],
+    ],
     onSelect(id) {
       providers.show(id === 'providers')
+      agentRoles.show(id === 'agentRoles')
       quick?.show(id === 'quickDecision')
       memorySettings.show(id === 'memories')
+      storageSettings.show(id === 'storage')
       if (id === 'worktrees') scan()
     },
     afterClose() {
       providers.show(false)
       quick?.show(false)
+      storageSettings.show(false)
       const target = entry.offsetWidth && !entry.disabled ? entry : get('menu').offsetWidth ? get('menu') : get('new')
       target.focus({ preventScroll: true })
     },
@@ -99,7 +116,9 @@ export function createWorkSettings(workspace, beforeOpen) {
     general.dataset.available = 'true'
     chat.dataset.available = String(!!state.followUpMode)
     memoriesPane.dataset.available = String(!!ready)
+    agentRolesPane.dataset.available = String(!!ready)
     trees.dataset.available = String(!!state.supportsWorktrees && ready)
+    if (storagePane) storagePane.dataset.available = String(!!ready)
     if (quick) quickPane.dataset.available = String(!!ready)
     providers.sync(ready, state)
     shell.sync()
@@ -132,7 +151,8 @@ export function createWorkSettings(workspace, beforeOpen) {
     const path = element('span', tree.path, 'tree-path')
     details.append(branch, path)
     const state = element('div', '', 'tree-state')
-    const tone = tree.status === 'dirty' || tree.status === 'unavailable' ? 'is-warn' : tree.canClean ? 'is-ok' : ''
+    const tone = ['dirty', 'unavailable', 'locked', 'running'].includes(tree.status)
+      ? 'is-warn' : ['clean', 'linked'].includes(tree.status) ? 'is-ok' : ''
     state.append(element('span', t(statusKey(tree.status)), 'cf-pill ' + tone),
       element('small', tree.threadCount ? t('settings.worktrees.threadCount', { count: tree.threadCount }) : t('settings.worktrees.noThreads')))
     const button = element('button', t('settings.worktrees.clean'), 'cf-btn is-ghost is-sm')

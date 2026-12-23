@@ -182,9 +182,13 @@ export async function codex(rpc) {
   if (handoff && !forked) input.push({ type: 'text', text: handoff + '\n\nUser message:\n' })
   input.push(...promptBlocks(text, 'codex', rpc.options))
   const context = {}
+  if (!compact && !rpc.options.sessionId && rpc.options.workbenchInstructions && !text.trimStart().startsWith('/')) {
+    context.fish_instructions = { kind: 'application', value: rpc.options.workbenchInstructions }
+  }
   if (rpc.options.waitInstructions) context.fish_wait = { kind: 'application', value: rpc.options.waitInstructions }
   if (rpc.options.visualInstructions) context.fish_visual = { kind: 'application', value: rpc.options.visualInstructions }
   if (rpc.options.browserInstructions) context.fish_browser = { kind: 'application', value: rpc.options.browserInstructions }
+  if (rpc.options.agentInstructions) context.fish_agents = { kind: 'application', value: rpc.options.agentInstructions }
   if (!compact && (!rpc.options.sessionId || rpc.options.injectMemory) && rpc.options.memoryInstructions && !text.trimStart().startsWith('/')) {
     context.fish_memory = { kind: 'application', value: rpc.options.memoryInstructions }
   }

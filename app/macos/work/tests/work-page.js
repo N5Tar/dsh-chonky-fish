@@ -41,9 +41,10 @@
   check(get('readiness').hidden && !get('login') && !window.calls.length, 'unexpected per-session login')
   check(get('permission').textContent === '本机 CLI · 默认全权限' && !get('reminder').hidden, 'local CLI and notice controls')
   if (narrow) get('menu').click()
-  const pages = query('.page-switch').getBoundingClientRect()
-  check(pages.width && pages.top + pages.height / 2 === query('.bar').offsetHeight / 2 &&
-    query('#sidebar #companion') && query('.thread-footer #notice') && query('.thread-footer #refresh'), 'global tools not in sidebar')
+  const rail = query('.activity-rail').getBoundingClientRect()
+  const listBox = query('#projects').getBoundingClientRect()
+  check(rail.width && rail.right <= listBox.left + 1 &&
+    query('.activity-rail #companion') && query('.activity-rail #notice') && query('.activity-rail #refresh'), 'global tools not in activity rail')
   const bell = query('#reminder .cf-dropdown-trigger')
   check(bell?.offsetWidth && bell.querySelector('svg'), 'missing reminder menu')
   bell.click()

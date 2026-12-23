@@ -1,7 +1,7 @@
 /** Only the Windows parent starts this entry. The existing Mac entry keeps its own defaults. */
 import { Console } from 'node:console'
 import { readFileSync, unlinkSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runDesktopParent } from '../../desktop/page-server.js'
 import { requireWindowsDesktopHome } from '../../shared/platform/windows-desktop-home.js'
@@ -45,12 +45,23 @@ function allowRequest(request) {
 
 let voice
 export function windowsHostOptions(env = process.env) {
+  const homeRoot = requireWindowsDesktopHome(env)
   return {
-    homeRoot: requireWindowsDesktopHome(env),
+    homeRoot,
     definitions: windowsPlugins,
     logger: new Console({ stdout: process.stderr, stderr: process.stderr }),
     shell: {
       name: 'Windows', webview2: true, attach, allowRequest,
+      storageRoots: {
+        quickHome: homeRoot,
+        appearanceDir: join(homeRoot, DESKTOP.appearance.directory),
+        attachmentsDir: join(homeRoot, DESKTOP.files.workAttachments),
+        cacheDirs: [
+          join(homeRoot, DESKTOP.windows.webDataDir),
+          join(homeRoot, DESKTOP.windows.workWebDataDir),
+          join(homeRoot, DESKTOP.windows.browserWebDataDir),
+        ],
+      },
       maxControlBytes: DESKTOP.windows.maxControlBytes,
       requirePanelSession: true,
       clearRunningMarker(path) {

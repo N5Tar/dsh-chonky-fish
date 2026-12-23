@@ -3,6 +3,8 @@ import { parseStage2 } from './algorithms/parse.js'
 import { stage2Prompt } from './algorithms/prompts.js'
 import { redactSecrets } from './algorithms/redact.js'
 import { selectedMemorySources } from './sources.js'
+import { mergeModelPreferences } from '../algorithms/agent-routing.js'
+import { cleanModelPreferences } from './algorithms/model-preferences.js'
 
 const files = DESKTOP.files.workMemoryFiles
 const limits = DESKTOP.work.memories
@@ -13,7 +15,7 @@ function sourceSet(records) {
     .sort((a, b) => a[0] < b[0] ? -1 : Number(a[0] > b[0])))
 }
 
-export function runStage2({ db, transaction, workspace, textGeneration, enabled, guard }) {
+export function runStage2({ db, transaction, workspace, textGeneration, enabled, guard, agentRoleContext }) {
   const nowIso = () => iso(Date.now())
   const currentRecords = () => selectedMemorySources(db, limits)
 
@@ -37,7 +39,7 @@ export function runStage2({ db, transaction, workspace, textGeneration, enabled,
     return workspace.watermark(records) === expectedWatermark
   }
 
-  function markPublished(generation, watermark, records) {
+  function markPublished(generation, watermark, records, modelPreferences) {
     const selected = db.prepare(`SELECT threadId,sourceTurnId,sourceUpdatedAt FROM memoryStage1
       WHERE selectedForPhase2=1 AND selectedSourceUpdatedAt=sourceUpdatedAt`).all()
     if (sourceSet(selected) !== sourceSet(records)) {
@@ -46,8 +48,24 @@ export function runStage2({ db, transaction, workspace, textGeneration, enabled,
         WHERE threadId=? AND status='succeeded' AND sourceTurnId=? AND sourceUpdatedAt=?`)
       for (const row of records) mark.run(row.sourceUpdatedAt, row.threadId, row.sourceTurnId, row.sourceUpdatedAt)
     }
+    if (!records.length) syncAgentRoles([])
+    else syncAgentRoles(modelPreferences)
     return db.prepare(`UPDATE memoryJob SET status='succeeded',watermark=?,lastSuccessAt=?,lastError=''
       WHERE id='phase2' AND generation=? AND status='running'`).run(watermark, nowIso(), generation).changes === 1
+  }
+
+  function syncAgentRoles(preferences) {
+    if (preferences === undefined) return
+    const context = agentRoleContext?.()
+    if (!context) return
+    const existing = db.prepare('SELECT * FROM agentRole ORDER BY id').all()
+    const merged = mergeModelPreferences(existing, cleanModelPreferences(preferences), context)
+    const save = db.prepare(`INSERT INTO agentRole(id,title,providerId,model,effort,whenToUse,locked,updatedAt)
+      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,providerId=excluded.providerId,
+      model=excluded.model,effort=excluded.effort,whenToUse=excluded.whenToUse,locked=excluded.locked,updatedAt=excluded.updatedAt`)
+    const keep = new Set(merged.map(row => row.id))
+    for (const row of merged) save.run(row.id,row.title,row.providerId,row.model,row.effort,row.whenToUse,row.locked,row.updatedAt)
+    for (const row of existing) if (!keep.has(row.id) && !row.locked) db.prepare('DELETE FROM agentRole WHERE id=? AND locked=0').run(row.id)
   }
 
   function release(generation, failed, message = '') {
@@ -86,29 +104,45 @@ export function runStage2({ db, transaction, workspace, textGeneration, enabled,
       const removedEvidence = (prepared.publishedThreadIds ?? []).some(id => !nextThreadIds.has(id))
       const fresh = prepared.requiresFreshMemory || !priorPublished || removedEvidence
 
-      const publish = documents => {
+      const publish = (documents, modelPreferences) => {
         if (!matching(token, manual, generation, expectedSet, prepared.watermark)) return false
         prepared.publish(documents)
         transaction(() => {
           if (!matching(token, manual, generation, expectedSet, prepared.watermark)) return
-          finished = markPublished(generation, prepared.watermark, records)
+          finished = markPublished(generation, prepared.watermark, records, modelPreferences)
         })
         return finished
       }
 
       if (!prepared.diff && !fresh && priorWatermark === prepared.watermark) {
         prepared.commit()
+        transaction(() => {
+          db.prepare("UPDATE memoryJob SET status='succeeded' WHERE id='phase2' AND generation=? AND status='running'")
+            .run(generation)
+        })
         finished = true
         return false
       }
-      if (!records.length) return publish({ memoryMd: '', memorySummaryMd: '' })
+      if (!records.length) {
+        if (priorPublished && !removedEvidence && workspace.status().hasMemoryMd) {
+          prepared.commit()
+          transaction(() => {
+            db.prepare("UPDATE memoryJob SET status='succeeded' WHERE id='phase2' AND generation=? AND status='running'")
+              .run(generation)
+          })
+          finished = true
+          return false
+        }
+        return publish({ memoryMd: '', memorySummaryMd: '' })
+      }
 
       const diff = fresh ? prepared.fullDiff() : prepared.diff
       if (!textGeneration?.configured?.('memory')) return false
 
       const memoryMd = fresh ? '' : workspace.readFile(files.index, { generation, watermark: priorWatermark })
       const memorySummaryMd = fresh ? '' : workspace.readFile(files.summary, { generation, watermark: priorWatermark })
-      const prompt = stage2Prompt({ diff, memoryMd, memorySummaryMd }, files, limits)
+      const roleContext = agentRoleContext?.() ?? { roles: [], providers: [] }
+      const prompt = stage2Prompt({ diff, memoryMd, memorySummaryMd, roles: roleContext.roles, providers: roleContext.providers }, files, limits)
       let helperError = ''
       const output = await textGeneration.runPrompt('memory', prompt, {
         timeoutMs: limits.timeoutMs,
@@ -124,7 +158,7 @@ export function runStage2({ db, transaction, workspace, textGeneration, enabled,
       const nextDocs = parsed.noOp
         ? fresh ? { memoryMd: '', memorySummaryMd: '' } : { memoryMd, memorySummaryMd }
         : { memoryMd: parsed.memoryMd, memorySummaryMd: parsed.memorySummaryMd }
-      return publish(nextDocs)
+      return publish(nextDocs, parsed.modelPreferences)
     } catch (error) {
       failed = true
       failureMessage = redactSecrets(String(error?.message || '记忆整合失败。')).slice(0, 300)

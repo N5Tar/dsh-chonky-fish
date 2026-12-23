@@ -151,6 +151,10 @@ export function checkouts({ db, transaction, directory, policy, scratch, availab
       transaction(() => {
         if (checkout.get(task.threadId)?.id !== row.id || !available(base) || !available(binding)) reject(changed)
         save(task.threadId, { envMode: 'local', branch: created.branch }, binding)
+        if (row.cleaned) {
+          db.prepare('UPDATE checkout SET cleaned=0,device=?,inode=? WHERE path=? AND branch=? AND cleaned=1')
+            .run(binding.device, binding.inode, binding.path, created.branch)
+        }
         const notice = text => db.prepare(`INSERT INTO message(id,threadId,turnId,role,title,text,status)
           VALUES(?,?,?,'notice','',?,'')`).run(randomUUID(), task.threadId, task.turnId, text)
         if (task.branchWarning) notice('工作树分支未能自动命名，保留了临时名称。')

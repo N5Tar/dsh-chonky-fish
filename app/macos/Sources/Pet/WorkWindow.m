@@ -81,6 +81,32 @@ static BOOL ValidMemoriesInput(NSDictionary *input) {
     return NO;
 }
 
+static BOOL ValidProviderID(id value);
+
+static BOOL ValidAgentRolesInput(NSDictionary *input) {
+    NSString *action = input[@"action"];
+    if (![action isKindOfClass:NSString.class]) return NO;
+    if ([@[@"read", @"reset"] containsObject:action]) return input.count == 1;
+    if ([action isEqual:@"delete"]) return input.count == 2 && ValidIdentifier(input[@"id"]);
+    if (![action isEqual:@"save"] || input.count != 2 || ![input[@"role"] isKindOfClass:NSDictionary.class]) return NO;
+    NSDictionary *role = input[@"role"];
+    if (role.count < 6 || role.count > 7) return NO;
+    NSSet *allowed = [NSSet setWithArray:@[@"id", @"title", @"providerId", @"model", @"effort", @"whenToUse", @"locked"]];
+    for (id key in role) if (![allowed containsObject:key]) return NO;
+    NSString *identifier = role[@"id"], *title = role[@"title"], *effort = role[@"effort"], *whenToUse = role[@"whenToUse"];
+    id provider = role[@"providerId"];
+    id locked = role[@"locked"];
+    BOOL validLocked = !locked || ([locked isKindOfClass:NSNumber.class] && ([locked integerValue] == 0 || [locked integerValue] == 1));
+    BOOL validProvider = [provider isEqual:@""] || ValidProviderID(provider);
+    BOOL validEffort = [effort isKindOfClass:NSString.class] && [effort length] <= 32 &&
+        (![effort length] || [effort rangeOfString:@"\\A[a-z][a-z0-9_-]*\\z" options:NSRegularExpressionSearch].location == 0);
+    return [identifier isKindOfClass:NSString.class] && [identifier length] <= 32 &&
+        [identifier rangeOfString:@"\\A[a-z0-9][a-z0-9_-]{0,31}\\z" options:NSRegularExpressionSearch].location == 0 &&
+        [title isKindOfClass:NSString.class] && [title length] > 0 && [title length] <= CHONKYFISH_WORK_MAX_TITLE &&
+        validProvider && ValidModelID(role[@"model"]) && validEffort &&
+        [whenToUse isKindOfClass:NSString.class] && [whenToUse length] <= 500 && validLocked;
+}
+
 // Ref names may contain slashes and Unicode. Only the work host resolves
 // them against Git and maps a selection to a checkout on disk.
 static BOOL ValidBranch(id value) {
@@ -126,6 +152,17 @@ static BOOL ValidIssueMessage(NSDictionary *body) {
     return input.count == 2 && [@[@"read", @"delete"] containsObject:action];
 }
 
+static BOOL ValidStorageInput(NSDictionary *input) {
+    NSString *action = input[@"action"];
+    if (![action isKindOfClass:NSString.class]) return NO;
+    if ([@[@"status", @"cancel", @"clearCache"] containsObject:action]) return input.count == 1;
+    if ([action isEqual:@"scan"]) {
+        if (input.count == 1) return YES;
+        return input.count == 2 && ValidWorkFlag(input[@"force"]);
+    }
+    return NO;
+}
+
 static BOOL ValidWorkMessage(NSDictionary *body) {
     NSString *type = body[@"type"];
     if ([type isEqual:@"openCompanion"] && body.count == 1) return YES;
@@ -133,6 +170,10 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
     if ([type isEqual:@"issues"]) return ValidIssueMessage(body);
     if ([type isEqual:@"memories"]) return body.count == 3 && [body[@"input"] isKindOfClass:NSDictionary.class] &&
         ValidMemoriesInput(body[@"input"]);
+    if ([type isEqual:@"agentRoles"]) return body.count == 3 && [body[@"input"] isKindOfClass:NSDictionary.class] &&
+        ValidAgentRolesInput(body[@"input"]);
+    if ([type isEqual:@"storage"]) return body.count == 3 && [body[@"input"] isKindOfClass:NSDictionary.class] &&
+        ValidStorageInput(body[@"input"]);
     if ([type isEqual:@"setThreadMemoryMode"]) return body.count == 4 && ValidWorkUUID(body[@"threadId"]) &&
         [@[@"enabled", @"disabled"] containsObject:body[@"mode"]];
     if (body.count == 2) return [@[@"snapshot", @"loadModels", @"refreshModels", @"chooseProject", @"openScratch", @"openCompanion", @"listWorktrees"] containsObject:type];
@@ -842,7 +883,8 @@ static void (^NoticeHandler)(WorkNoticeKind);
         (self.isForeground || [body[@"action"] isEqual:@"settings"])) {
         [WorkDetails handle:body directory:self.workLinkRoots.lastObject reply:reply];
     } else if ([message.name isEqual:@"workAttachments"] && _attachments && self.isForeground) {
-        [_attachments handle:body window:_window roots:self.workLinkRoots reply:reply];
+        [_attachments handle:body window:_window roots:self.workLinkRoots
+            builtinSkills:[PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_BACKGROUND] reply:reply];
     } else if ([message.name isEqual:@"workDictation"] && _dictation && (self.isForeground || ![body[@"action"] isEqual:@"start"])) {
         [_dictation handle:body web:_web reply:reply];
     } else if ([message.name isEqual:@"workThreadMenu"] && self.isForeground) {
@@ -953,10 +995,12 @@ static void (^NoticeHandler)(WorkNoticeKind);
         return;
     }
     BOOL readProviders = [type isEqual:@"providerSettings"] && [@[@"read", @"usage"] containsObject:input[@"action"]];
+    BOOL readStorage = [type isEqual:@"storage"] && [@[@"status", @"scan", @"cancel"] containsObject:input[@"action"]];
     // A draft save may finish after the user switches windows.
     BOOL starting = [type isEqual:@"startTurn"] || [type isEqual:@"retryTurn"];
     BOOL delivery = starting || [@[@"followUp", @"cancel", @"stopBackground"] containsObject:type];
-    BOOL passive = readProviders || readDetails || scan || memoryStatus || [type isEqual:@"snapshot"] || [type isEqual:@"loadRefs"] || [type isEqual:@"loadModels"] || [type isEqual:@"refreshModels"] || [type isEqual:@"saveSessionDraft"] ||
+    BOOL readAgentRoles = [type isEqual:@"agentRoles"] && [input[@"action"] isEqual:@"read"];
+    BOOL passive = readProviders || readStorage || readDetails || scan || memoryStatus || readAgentRoles || [type isEqual:@"snapshot"] || [type isEqual:@"loadRefs"] || [type isEqual:@"loadModels"] || [type isEqual:@"refreshModels"] || [type isEqual:@"saveSessionDraft"] ||
         [type isEqual:@"saveDraft"] || [type isEqual:@"history"] || [type isEqual:@"stepOutput"] || [type isEqual:@"agentThread"];
     if ((_disconnected && ![type isEqual:@"snapshot"]) || (!passive && (_quitting || (!delivery && !self.isForeground)))) {
         [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":_disconnected ? @"请先重新连接工作台。" : @"请在工作台前台操作。"}];

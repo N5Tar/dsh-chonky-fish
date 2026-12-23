@@ -8,14 +8,17 @@
   const state = {revision:1,deviceName:'我的 Mac',usage:true,providerSettings:true,projects:[{id:'p',name:'测试',path:'/tmp/p'}],
     threads:[{id:'t',projectId:'p',title:'测试',provider:'codex',draft:'',messages:[],status:'idle'}],
     providers:Object.fromEntries(providers.map(p=>[p.id,{available:true}]))}
-  let prefs = null, quotaRequests = 0, forced = 0
+  let prefs = null, cursorLimitRequests = 0, forced = 0
   function answer() {
     for (const m of calls.splice(0)) {
       const result = { requestId:m.requestId,ok:true }
       if (m.type==='snapshot') result.state=state
       else if (m.input?.action==='usage') {
         const { mode, days, value } = m.input
-        if (mode==='limits') { quotaRequests++; if (m.input.refresh) forced++ }
+        if (mode==='limits') {
+          if (m.input.instance==='cursor') cursorLimitRequests++
+          if (m.input.refresh) forced++
+        }
         if (mode==='preferences') result.data=prefs=value||prefs
         else if (mode==='index') result.data={providers:providers.map(p=>p.id==='cursor'?
           {...p,pending:false,windows:[{label:'',remaining:90,minutes:43200,resetsAt:Date.now()+86400000}]}:p)}
@@ -36,7 +39,7 @@
   await click('#showUsage')
   check(find('#workUsage').open && find('.u-balance').textContent.includes('¥12.30'),'prepaid balance')
   check(find('.u-window').textContent.includes('71%'),'quota')
-  check(quotaRequests===3 && find('[role=meter][aria-valuenow="90"]'),'reuse cached Cursor window')
+  check(cursorLimitRequests===0 && find('[role=meter][aria-valuenow="90"]'),'reuse cached Cursor window')
   check(find('.u-meter i') && find('.u-meter span').textContent.includes('天'),'pace tick or reset missing')
   check([...document.querySelectorAll('.u-quota img')].every(img=>img.src.startsWith('data:image/')),'provider icon')
   check(find('.u-window').clientWidth>find('.u-main').clientWidth*.8,'full-width limit window')

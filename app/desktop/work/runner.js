@@ -16,6 +16,11 @@ export function workRunner(directory, enabled, muted, broker, mcpFile, cuaFile) 
   const catalog = providerRuntime(directory, enabled)
   const turns = createTurnExecutor(enabled, broker, launchCli, mcpFile, cuaFile)
   const history = new Map()
+  const agentStops = new Map()
+  function stopAgents(id) {
+    for (const stop of [...(agentStops.get(id) ?? [])]) stop()
+    agentStops.delete(id)
+  }
   const shutdown = new AbortController()
   let registry
   // Like T3's provider snapshots, prepare opted-in limits as soon as the
@@ -81,7 +86,15 @@ export function workRunner(directory, enabled, muted, broker, mcpFile, cuaFile) 
     },
     reconfigure(id, restart) {
       usage?.invalidate(id)
+      if (restart) stopAgents(id)
       catalog.reconfigure(id, restart)
+    },
+    agentEnabled: driver => !!providers[driver] && enabled(providers[driver]),
+    registerAgentStop(id, stop) {
+      if (!agentStops.has(id)) agentStops.set(id, new Set())
+      const stops = agentStops.get(id)
+      stops.add(stop)
+      return () => { stops.delete(stop); if (!stops.size) agentStops.delete(id) }
     },
     manageProvider(id, action) {
       catalog.manageProvider(id, action)
@@ -91,6 +104,7 @@ export function workRunner(directory, enabled, muted, broker, mcpFile, cuaFile) 
     },
     async close() {
       shutdown.abort()
+      for (const id of agentStops.keys()) stopAgents(id)
       await Promise.allSettled([usage?.close(), turns.close(), catalog.close(), ...history.values()])
     },
     async agentThreads(options) {
@@ -137,6 +151,7 @@ export function workRunner(directory, enabled, muted, broker, mcpFile, cuaFile) 
         },
       })
     },
-    release: turns.release, releaseInstance: turns.releaseInstance,
+    release: turns.release, releaseInstance(id) { stopAgents(id); turns.releaseInstance(id) },
+    async resetUsageCache() { await usage?.resetCache() },
   }
 }

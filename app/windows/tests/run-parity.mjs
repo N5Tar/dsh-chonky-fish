@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Script } from 'node:vm'
@@ -9,6 +10,8 @@ import { workPlugins, windowsWorkPlugins } from '../../desktop/work/manifest.js'
 import { windowsPlugins } from '../host/plugins.js'
 import { buildWorkPage } from '../../desktop/ui/work/build.mjs'
 import { buildWindowsWorkPage } from '../build-work.mjs'
+import { buildWorkAgent } from '../../desktop/work/tools/build-work-agent.mjs'
+import { shellInstructions } from '../../desktop/work/tool-socket.js'
 
 // Every desktop plugin needs an explicit Windows status, including omissions.
 const inventory = readFileSync(new URL('../../../docs/workbench-feature-parity.md', import.meta.url), 'utf8')
@@ -63,6 +66,21 @@ async function page(name, build, count) {
 }
 
 try {
+  const agentDir = join(root, 'agent')
+  const agentPath = buildWorkAgent(agentDir)
+  const skill = readFileSync(new URL('../../desktop/work/skills/orchestration/SKILL.md', import.meta.url), 'utf8')
+  assert.equal(agentPath, join(agentDir, DESKTOP.files.workAgent))
+  assert.ok(statSync(agentPath).mode & 0o111, 'FishAgent must be executable in the app bundle')
+  const guide = execFileSync(process.execPath, [agentPath, 'guide'], { encoding: 'utf8' })
+  assert.equal(guide, shellInstructions(skill), 'FishAgent guide must be bundled from the shared orchestration skill with platform syntax')
+  const macBuild = readFileSync(new URL('../../macos/build.mjs', import.meta.url), 'utf8')
+  const winBuild = readFileSync(new URL('../build.mjs', import.meta.url), 'utf8')
+  assert.match(macBuild, /buildWorkAgent\(macos\)/)
+  assert.match(macBuild, /cpSync\(join\(root, 'app\/desktop\/work\/skills'\)/)
+  assert.match(winBuild, /buildWorkAgent\]/)
+  assert.match(skill, /PowerShell/)
+  console.log('PASS FishAgent 离线 guide、可执行权限与双端技能打包来源')
+
   const mac = await page('macOS', buildWorkPage, 1)
   const win = await page('Windows', buildWindowsWorkPage, 2)
   const [bridge, main] = win.script

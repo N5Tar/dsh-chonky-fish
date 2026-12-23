@@ -125,6 +125,8 @@ static dispatch_group_t ClosingHosts(void) {
     if ([plugins containsObject:@CHONKYFISH_PLUGIN_WORK_BACKGROUND]) {
         NSURL *tool = [NSBundle.mainBundle URLForAuxiliaryExecutable:@CHONKYFISH_WORK_WAIT_TOOL];
         if (tool) environment[@"CHONKYFISH_WORK_WAIT"] = tool.path;
+        NSURL *agent = [NSBundle.mainBundle URLForAuxiliaryExecutable:@CHONKYFISH_WORK_AGENT_TOOL];
+        if (agent) environment[@"CHONKYFISH_WORK_AGENT"] = agent.path;
     }
     if ([plugins containsObject:@CHONKYFISH_PLUGIN_WORK_ISSUES]) {
         NSURL *tool = [NSBundle.mainBundle URLForAuxiliaryExecutable:@CHONKYFISH_WORK_ISSUE_TOOL];
@@ -141,6 +143,20 @@ static dispatch_group_t ClosingHosts(void) {
         if (tool) environment[@"CHONKYFISH_WORK_VISUAL"] = tool.path;
     }
     if (host.isCompanionReadOnly) environment[@"CHONKYFISH_WORK_MUTE"] = @"1";
+    NSString *bundleID = NSBundle.mainBundle.bundleIdentifier ?: NSProcessInfo.processInfo.processName;
+    NSString *appSupport = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject.path;
+    NSString *cachesBase = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject.path;
+    NSString *libraryBase = [NSFileManager.defaultManager URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject.path;
+    if (appSupport.length && bundleID.length) {
+        environment[@"CHONKYFISH_STORAGE_ATTACHMENTS"] = [[appSupport stringByAppendingPathComponent:bundleID]
+            stringByAppendingPathComponent:@CHONKYFISH_WORK_ATTACHMENT_DIR];
+    }
+    NSMutableArray<NSString *> *cacheRoots = [NSMutableArray array];
+    if (cachesBase.length && bundleID.length) [cacheRoots addObject:[cachesBase stringByAppendingPathComponent:bundleID]];
+    if (libraryBase.length && bundleID.length) {
+        [cacheRoots addObject:[[libraryBase stringByAppendingPathComponent:@"WebKit"] stringByAppendingPathComponent:bundleID]];
+    }
+    if (cacheRoots.count) environment[@"CHONKYFISH_STORAGE_CACHES"] = [cacheRoots componentsJoinedByString:@":"];
     task.environment = environment;
     task.currentDirectoryURL = [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
     NSPipe *input = [NSPipe pipe], *output = [NSPipe pipe];

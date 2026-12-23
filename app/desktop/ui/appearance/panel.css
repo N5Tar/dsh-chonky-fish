@@ -25,13 +25,13 @@ html[data-fish] .cf-window > .cf-main { overflow: auto; }
 html[data-fish] #desktop-access-notice.cf-toolbar { flex: none; }
 html[data-fish] #desktop-access-notice.cf-toolbar::after { display: none; }
 html[data-fish] :is(.cf-sidebar, #inspector) { background: var(--cf-bg-sidebar); }
-html[data-fish] :is(.bar, .issue-page-bar, .inspector-bar, #agentPane header, #review header, #desktop-access-notice.cf-toolbar) {
+html[data-fish] :is(.bar, .issue-page-bar, .inspector-bar, #agentPane header, #review header, #desktop-access-notice.cf-toolbar, #quotaBar) {
   background: var(--cf-bg-toolbar);
 }
 html[data-fish] :is(.dt-card, .cf-card, .issue-sheet, .home-card[data-view], #cf-content-host .cf-page-body, .message.agent-group) {
   background: var(--cf-surface);
 }
-html[data-fish] :is(.cf-sidebar, #desktop-access-notice.cf-toolbar, .bar, .issue-page-bar, .inspector-bar, .dt-card,
+html[data-fish] :is(.cf-sidebar, #desktop-access-notice.cf-toolbar, .bar, .issue-page-bar, .inspector-bar, #quotaBar, .dt-card,
   .issue-sheet, .issue-thumbnail, .composer .cf-card, #cf-content-host .compose, #cf-content-host .cf-page-body, .home-card, .message.agent-group) {
   -webkit-backdrop-filter: var(--fish-frost); backdrop-filter: var(--fish-frost);
 }

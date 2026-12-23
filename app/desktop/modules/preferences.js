@@ -7,6 +7,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DESKTOP, LIMITS } from '../../../core/contracts/spec.js'
+import { loopbackRejection } from '../fish-runtime.js'
+import { createStorageService } from '../storage/service.js'
 
 function replyJson(response, status, body, head = false, extraHeaders = {}) {
   response.writeHead(status, {
@@ -74,7 +76,14 @@ export function install(runtime, context = {}) {
   const onPreferenceChange = context.onPreferenceChange
   let current = readDesktopPreferences(preferencesFile)
 
-  const dispose = runtime.routes.register({
+  const storage = createStorageService({
+    desktopDir,
+    homeRoot: context.hostMode?.homeRoot,
+    sharedWithDsh: Boolean(context.hostMode?.sharedWithDsh),
+    ...(context.hostMode?.shell?.storageRoots || {}),
+  })
+
+  const disposePrefs = runtime.routes.register({
     kind: 'exact',
     path: DESKTOP.routes.preferences,
     handler: async (request, response) => {
@@ -111,8 +120,70 @@ export function install(runtime, context = {}) {
     },
   })
 
+  const disposeStorage = runtime.routes.register({
+    kind: 'exact',
+    path: DESKTOP.routes.storage,
+    handler: async (request, response) => {
+      if (request.method === 'GET' || request.method === 'HEAD') {
+        const url = new URL(request.url || '/', 'http://127.0.0.1')
+        const force = url.searchParams.get('refresh') === '1'
+        const statusOnly = url.searchParams.get('status') === '1'
+        if (statusOnly) {
+          replyJson(response, 200, { ok: true, ...storage.status() }, request.method === 'HEAD')
+          return
+        }
+        try {
+          const report = await storage.scan({ force })
+          replyJson(response, 200, { ok: true, scanning: false, report }, request.method === 'HEAD')
+        } catch (error) {
+          if (error?.cancelled) {
+            replyJson(response, 200, { ok: true, cancelled: true, ...storage.status() }, request.method === 'HEAD')
+            return
+          }
+          replyJson(response, 500, { ok: false, error: error?.message || 'storage-scan-failed' }, request.method === 'HEAD')
+        }
+        return
+      }
+      if (request.method !== 'POST') {
+        replyJson(response, 405, { ok: false, error: 'method-not-allowed' }, false, { allow: 'GET, HEAD, POST' })
+        return
+      }
+      if (loopbackRejection(request) || request.headers?.origin === 'null' ||
+        (request.headers?.origin && new URL(request.headers.origin).host !== request.headers.host)) {
+        replyJson(response, 403, { ok: false, error: 'forbidden' })
+        return
+      }
+      let payload
+      try {
+        payload = await readJsonBody(request, maxBodyBytes)
+      } catch (error) {
+        replyJson(response, error?.status === 413 ? 413 : 400, { ok: false, error: error?.status === 413 ? 'body-too-large' : 'invalid-json' })
+        return
+      }
+      const action = payload?.action
+      if (action === 'cancel') {
+        replyJson(response, 200, { ok: true, ...storage.cancel() })
+        return
+      }
+      if (action !== 'clearCache') {
+        replyJson(response, 400, { ok: false, error: 'invalid-storage-action' })
+        return
+      }
+      try {
+        const result = await storage.clearCache()
+        replyJson(response, 200, { ok: true, ...result })
+      } catch (error) {
+        replyJson(response, 500, { ok: false, error: error?.message || 'storage-clean-failed' })
+      }
+    },
+  })
+
   return {
     get: () => ({ ...current }),
-    close: dispose,
+    async close() {
+      disposePrefs()
+      disposeStorage()
+      await storage.close()
+    },
   }
 }

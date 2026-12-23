@@ -97,7 +97,7 @@ export function createAgentView(read, renderChild, providers, onOpen) {
     }
     const resolved = agents === null ? null : agents[0] ?? { status: item.status, messages: [] }
     paint(view, resolved)
-    if (resolved?.status === 'running' && item.provider?.split('.')[0] === 'agy') {
+    if (resolved?.status === 'running' && !item.agentInstanceId && item.provider?.split('.')[0] === 'agy') {
       view.poll = setTimeout(() => { if (active === view) refresh(view) }, 5000)
     }
   }
@@ -108,7 +108,9 @@ export function createAgentView(read, renderChild, providers, onOpen) {
     onOpen()
     const view = active = { item, trigger, resolveHistory, cached, entries: new Map(), open: new Map() }
     trigger.setAttribute('aria-current', 'true')
-    byId('agentProvider').textContent = providers[item.provider] || providers[driverOf(item.provider || '')] || ''
+    const provider = item.agentInstanceId || item.provider || ''
+    const providerLabel = providers[provider] || providers[driverOf(provider)] || ''
+    byId('agentProvider').textContent = [providerLabel, item.agentModel].filter(Boolean).join(' · ')
     pane.hidden = false
     paint(view, cached)
     closeButton.focus({ preventScroll: true })
@@ -132,7 +134,7 @@ export function createAgentView(read, renderChild, providers, onOpen) {
     function draw() {
       const count = known?.length ?? items.length
       const first = items[0]
-      const provider = first?.provider
+      const provider = first?.agentInstanceId || first?.provider
       const pName = providerName(provider)
       if (count === 1) {
         line(button, {
@@ -180,7 +182,7 @@ export function createAgentView(read, renderChild, providers, onOpen) {
         line(entry, {
           name: known ? agent.name || t('agent.defaultName') : nameOf(agent),
           status: agent.status,
-          provider: agent.provider || provider,
+          provider: agent.agentInstanceId || agent.provider || provider,
           compact: true,
         })
         if (active && !known && active.item.id === agent.id) {
@@ -202,7 +204,8 @@ export function createAgentView(read, renderChild, providers, onOpen) {
     return { row, update(group) {
       items = group.agents
       key = 'agents:' + group.id
-      const next = JSON.stringify([currentLocale(), items.map(item => [item.id, item.status, item.provider, nameOf(item)])])
+      const next = JSON.stringify([currentLocale(), items.map(item => [item.id, item.status, item.provider,
+        item.agentInstanceId, item.agentModel, nameOf(item)])])
       if (signature !== next) { signature = next; draw() }
     } }
   }

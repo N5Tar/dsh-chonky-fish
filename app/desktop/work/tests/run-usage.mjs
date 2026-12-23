@@ -14,7 +14,7 @@ import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { cursorEvents } from '../usage/algorithms/cursor.js'
 import { cursorHistory, readCursorQuota } from '../usage/cursor.js'
 import { cursorLimits, agyLimits, codexLimits, grokLimits, prepaid } from '../usage/algorithms/limits.js'
-import { chartData, sum, quotaBar } from '../../ui/work/algorithms/usage.js'
+import { chartData, sum, quotaBar, quotaStripItem, visibleQuotaProviders } from '../../ui/work/algorithms/usage.js'
 import { openWorkspace } from '../store.js'
 import { workRunner } from '../runner.js'
 import { openDatabase } from '../database.js'
@@ -273,4 +273,59 @@ test('Cursor quota, account scope, billing rows and pacing match the dashboard c
   assert.deepEqual((await readCursorQuota(runtime)).windows,windows)
   assert.equal((await cursorHistory(runtime,now-100,now)).length,2)
   assert.deepEqual(calls.map(c=>[c.teamId,c.userId]),[[undefined,undefined],[7,80]])
+})
+
+test('工作台底部余量条算法：过滤可见提供方并汇总峰值已用百分比、预充值余额与异常告警态', () => {
+  const list = [
+    { id: 'agy', driver: 'agy', access: true, plugin: true },
+    { id: 'codex', driver: 'codex', access: true, plugin: true },
+    { id: 'cursor', driver: 'cursor', access: true, plugin: true },
+    { id: 'disabled', driver: 'grok', access: false, plugin: true },
+    { id: 'noPlugin', driver: 'dsh', access: true, plugin: false },
+  ]
+  assert.deepEqual(visibleQuotaProviders(list, ['cursor']).map(p => p.id), ['agy', 'codex'])
+
+  const agy = quotaStripItem({
+    windows: [
+      { label: '5 小时', remaining: 56, resetsAt: 1000 },
+      { label: '每周', remaining: 16.6, resetsAt: 2000 },
+    ],
+    notice: '更新失败，仍显示上次查询结果。',
+  })
+  assert.equal(agy.kind, 'percent')
+  assert.equal(agy.used, 83)
+  assert.equal(agy.tone, 'normal')
+  assert.equal(agy.notice, '更新失败，仍显示上次查询结果。')
+  assert.deepEqual(agy.windows.map(w => [w.label, w.used, w.remaining]), [
+    ['5 小时', 44, 56],
+    ['每周', 83, 17],
+  ])
+
+  const exhausted = quotaStripItem({ windows: [{ label: '总体', remaining: 3 }] })
+  assert.equal(exhausted.kind, 'percent')
+  assert.equal(exhausted.used, 97)
+  assert.equal(exhausted.tone, 'danger')
+
+  const prepaidCny = quotaStripItem({
+    available: true,
+    balances: [
+      { currency: 'USD', remaining: '2.50', gift: '0', paid: '2.50' },
+      { currency: 'CNY', remaining: '18.40', gift: '3.40', paid: '15.00' },
+    ],
+  })
+  assert.equal(prepaidCny.kind, 'balance')
+  assert.equal(prepaidCny.text, '¥18.40')
+  assert.equal(prepaidCny.unavailable, false)
+
+  const prepaidDown = quotaStripItem({
+    available: false,
+    balances: [{ currency: 'USD', remaining: '0.00', gift: '0', paid: '0' }],
+  })
+  assert.equal(prepaidDown.kind, 'balance')
+  assert.equal(prepaidDown.text, '$0.00')
+  assert.equal(prepaidDown.unavailable, true)
+
+  assert.deepEqual(quotaStripItem({ pending: true }), { kind: 'pending', notice: '' })
+  assert.deepEqual(quotaStripItem({ pending: false, notice: '查询失败' }), { kind: 'warning', notice: '查询失败' })
+  assert.deepEqual(quotaStripItem({}), { kind: 'warning', notice: '' })
 })

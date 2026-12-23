@@ -6,7 +6,6 @@ import { managedWorktrees, removeUnavailableWorktree, removeWorktree } from './g
 
 const stale = '工作树或关联会话已变化，请刷新后重新选择。'
 const within = (path, parent) => path === parent || path.startsWith(parent + sep)
-const eligible = status => status === 'clean' || status === 'linked' || status === 'unavailable'
 
 // The renderer can only select opaque IDs from the latest inspection. Paths,
 // filesystem identities and the owning checkout stay in the work process.
@@ -67,9 +66,9 @@ export function worktreeManager({ db, transaction, root, available, bind, checkF
       if (!roots.some(p => p.id === project.id)) continue
       let target
       try { if (!tree.unavailable) target = bind(tree.path) } catch { /* Display protected or replaced entries as unavailable. */ }
-      const { status, threadCount, owner } = inspect(tree, project, target, roots, rows)
-      const id = randomUUID(), canClean = eligible(status)
-      if (canClean) candidates.set(id, { project, tree, target, status, checkoutId: owner?.id, turnId: owner?.turnId })
+      const { status, threadCount } = inspect(tree, project, target, roots, rows)
+      const id = randomUUID(), canClean = true
+      candidates.set(id, { project, tree, status })
       worktrees.push({ id, projectId: project.id, projectName: project.name, path: tree.path,
         branch: tree.branch, status, threadCount, canClean })
     }
@@ -80,29 +79,33 @@ export function worktreeManager({ db, transaction, root, available, bind, checkF
     return { worktrees, skippedProjects, maxSelection: DESKTOP.work.maxEntries }
   }
 
-  async function cleanOne({ project, tree, target, status: initialStatus, checkoutId, turnId }) {
-    const unavailable = initialStatus === 'unavailable'
+  async function cleanOne({ project, tree, status: initialStatus }) {
+    const unavailable = initialStatus === 'unavailable' || !!tree.unavailable
     function verify(actual) {
-      if (closing || actual.path !== tree.path || actual.branch !== tree.branch ||
-          !available(project) || (!unavailable && !available(target))) reject(stale)
+      if (closing || actual.path !== tree.path || !available(project)) reject(stale)
       const roots = projects.all()
       if (!roots.some(p => p.id === project.id)) reject(stale)
-      const { status, owner } = inspect(tree, project, target, roots, owners.all())
-      if ((unavailable ? status !== 'unavailable' : !eligible(status)) ||
-          checkoutId !== owner?.id || turnId !== owner?.turnId) reject(stale)
-      if (target && available(target)) checkFree(target)
-      return owner
     }
     removing = tree.path
     try {
-      const owner = verify(tree)
-      if (owner) await release?.(owner.threadId)
-      if (unavailable) await removeUnavailableWorktree(project.path, tree.path, root, verify)
-      else await removeWorktree(project.path, tree.path, verify)
-      if (checkoutId) transaction(() => {
-        const row = checkoutState.get(checkoutId)
-        if (!row) reject(stale)
-        if (!row.cleaned && !markCleaned.run(randomUUID(), checkoutId).changes) reject(stale)
+      verify(tree)
+      const linked = owners.all().filter(row => row.path === tree.path)
+      for (const row of linked) await release?.(row.threadId)
+      if (unavailable) {
+        await removeUnavailableWorktree(project.path, tree.path, root, verify, { force: true })
+      } else {
+        try {
+          await removeWorktree(project.path, tree.path, verify, { force: true })
+        } catch {
+          await removeUnavailableWorktree(project.path, tree.path, root, verify, { force: true })
+        }
+      }
+      const toMark = owners.all().filter(row => row.path === tree.path && !row.cleaned)
+      if (toMark.length) transaction(() => {
+        for (const row of toMark) {
+          const state = checkoutState.get(row.id)
+          if (state && !state.cleaned) markCleaned.run(randomUUID(), row.id)
+        }
       })
     } finally { removing = null }
   }

@@ -13,7 +13,7 @@ button svg, nav svg, #reminder svg, #modelMenu footer svg, #projectPath svg { fl
 .cf-seg-btn.is-active svg, .cf-seg-btn:hover { color: var(--cf-accent); }
 span.cf-seg-btn { cursor: default; }
 .workspace { display: flex; min-height: 0; flex: 1; position: relative; }
-#sidebar { display: flex; position: relative; width: 255px; height: auto; overflow: hidden; padding: 6px; gap: 3px; }
+#sidebar { display: flex; flex-direction: row; position: relative; width: 286px; height: auto; overflow: hidden; padding: 0; gap: 0; }
 #menu, #scrim { display: none; }
 #quickNew { display: none; }
 .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; color: var(--cf-ink-tertiary); opacity: .55; }
@@ -130,7 +130,7 @@ h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; font-weight: 670; }
   height: 100%; justify-content: center; gap: 5px; padding: 0; border: none;
   font: inherit; color: inherit; background: none; box-shadow: none;
 }
-#reminder .cf-dropdown { height: 100%; }
+#reminder .cf-dropdown { width: 100%; height: 100%; }
 .project-picker:hover { color: var(--cf-pond); }
 .project-picker:focus-within { outline: 2px solid var(--cf-focus-ring); outline-offset: 4px; border-radius: 6px; }
 /* The popup spans both panes. Keep the selected model and its levels in a single control. */
@@ -214,14 +214,14 @@ html[data-fish=dark] img:is([alt="Cursor"],[alt="Grok"],[alt="Codex"]) { filter:
   .note { font-size: 11px; }
 }
 @media (max-width: 980px) {
-  #sidebar { width: 226px; }
+  #sidebar { width: 262px; }
 }
 @media (max-width: 720px) {
   #sidebar { display: none; }
   #quickNew { display: flex; }
   #menu, body.show-nav #scrim { display: flex; }
   body.show-nav #scrim { position: absolute; inset: 0; background: rgba(16, 32, 57, .28); z-index: 1; border: none; }
-  body.show-nav #sidebar { position: absolute; inset: 0 auto 0 0; display: flex; width: min(270px, 85vw); background: var(--cf-bg-canvas); }
+  body.show-nav #sidebar { position: absolute; inset: 0 auto 0 0; display: flex; width: min(300px, 88vw); background: var(--cf-bg-canvas); }
   #messages, #threadNow, .composer { --gutter: 16px; }
   .composer { padding-block: 6px 12px; }
 }

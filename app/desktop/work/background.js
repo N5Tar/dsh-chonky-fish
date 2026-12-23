@@ -34,13 +34,18 @@ export function backgroundGroup(changed) {
         // Saturating the background roster must not abort a foreground turn.
         if (items.size >= limits.maxTasks) return
         item = { id, kind, startedAt: Date.now(), awaited: !!event.awaited, processId: event.processId,
-          native: !event.helper, nativeId: event.agentId ?? event.id }
+          native: !event.helper, nativeId: event.agentId ?? event.id,
+          ...(event.type === 'agent' && { agentId:event.agentId, provider:event.instanceId, model:event.model }) }
         items.set(key, item)
       }
       item.updatedAt = Date.now()
       if (event.processId) item.processId = event.processId
       if (item.kind === 'subagent') {
+        item.agentId = event.agentId || item.agentId
+        item.provider = event.instanceId || item.provider
+        item.model = event.model || item.model
         const message = event.message
+        if (event.truncated || message?.truncated) item.truncated = true
         item.label = preview(stepContent({ title: event.name || item.label || '子智能体' }, DESKTOP.work).title)
         if (message && message.role !== 'user') {
           const data = stepContent({ detail: message.text, summary: message.summary || message.title }, DESKTOP.work)
@@ -57,7 +62,9 @@ export function backgroundGroup(changed) {
       // Foreground tool results already reached the model. The CLI wrapper,
       // however, only returned an acknowledgement, even for a fast command.
       if ((detached || !item.native) && !group.stopping && !item.released && !event.discard && event.status !== 'cancelled') {
-        results.push({ ...item, status: event.status })
+        results.push({ ...item, status: event.status,
+          ...(item.output?.length > limits.tailChars && { truncated:true }) })
+        if (!detached) group.onResult?.()
       }
       if (detached) queueMicrotask(changed)
     },

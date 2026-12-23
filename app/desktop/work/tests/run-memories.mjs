@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { openDatabase } from '../database.js'
 import { memoryWorkspace } from '../memories/workspace.js'
-import { selectStage1, selectStage2 } from '../memories/algorithms/select.js'
+import { nextWakeDelayMs, selectStage1, selectStage2, shouldTriggerIncremental } from '../memories/algorithms/select.js'
 import { redactSecrets } from '../memories/algorithms/redact.js'
 import { parseMemoryCitations } from '../memories/algorithms/citations.js'
 import { parseStage1, parseStage2 } from '../memories/algorithms/parse.js'
@@ -77,6 +77,20 @@ test('memory selection applies idle, freshness, retry, usage order and stable th
     { threadId: 'cold', status: 'succeeded', memoryMode: 'enabled', usageCount: 50, generatedAt: cold },
   ], now, { maxUnusedDays: 30, phase2TopN: 1 })
   assert.deepEqual(selected.map(row => row.threadId), [uuidA])
+
+  // Idle wake delay arms countdown for freshly completed threads and retry backoff.
+  const freshCandidate = {
+    threadId: uuidA, sourceTurnId: 'turn-fresh', memoryMode: 'enabled', turnStatus: 'completed',
+    isDraft: false, isChild: false, updatedAt: new Date(now - 60_000).toISOString(), deltaChars: 120,
+  }
+  assert.equal(nextWakeDelayMs([freshCandidate], now, limits), limits.idleDelayMs - 60_000)
+  assert.equal(shouldTriggerIncremental([freshCandidate], now, limits), false)
+  assert.equal(shouldTriggerIncremental([{ ...freshCandidate, deltaChars: limits.incrementalCharThreshold }], now, limits), true)
+  assert.equal(shouldTriggerIncremental([
+    freshCandidate,
+    { ...freshCandidate, threadId: uuidB },
+    { ...freshCandidate, threadId: '00000000-0000-4000-8000-000000000003' },
+  ], now, limits), true)
 })
 
 test('redaction covers credentials and complete multiline environment values without swallowing later logs', () => {

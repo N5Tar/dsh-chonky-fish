@@ -19,7 +19,7 @@ export const titleOf = draft => Array.from(draftSummary(draft).split(/\r?\n/, 1)
 
 // Only the current, live driver can attach a callback to a persisted pending item.
 // Replies and cancellation are dispatched after COMMIT, never while rolling back.
-export function timeline({ db, transaction, available, runner, inspect = runner.inspect, push, notice, workspaces, issues, memories }) {
+export function timeline({ db, transaction, available, runner, inspect = runner.inspect, agentProviders = () => [], push, notice, workspaces, issues, memories }) {
   const live = new Map()
   const follow = followUps({ db, transaction, live, push, prepareFollowIssue, referencedIssue })
   const message = db.prepare('INSERT INTO message(id,threadId,turnId,role,title,text,status) VALUES(?,?,?,?,?,?,?)')
@@ -132,9 +132,9 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
       }
     }
     const turnId = randomUUID(), time = now()
-    db.prepare(`INSERT INTO turn(id,threadId,inputId,provider,instanceId,status,updatedAt,startedAt,selectedModel,memoryGeneration)
-      VALUES(?,?,?,?,?,'starting',?,?,?,coalesce((SELECT generation FROM memoryJob WHERE id='phase2'),0))`)
-      .run(turnId, threadId, inputId, provider, instanceId === provider ? null : instanceId, time, time, model || null)
+    db.prepare(`INSERT INTO turn(id,threadId,inputId,provider,instanceId,status,updatedAt,startedAt,selectedModel,selectedEffort,memoryGeneration)
+      VALUES(?,?,?,?,?,'starting',?,?,?,?,coalesce((SELECT generation FROM memoryJob WHERE id='phase2'),0))`)
+      .run(turnId, threadId, inputId, provider, instanceId === provider ? null : instanceId, time, time, model || null, effort || null)
     db.prepare("UPDATE thread SET draft=?,turnId=?,updatedAt=?,settledAt=NULL,unread=0,title=CASE WHEN title='' THEN ? ELSE title END WHERE id=?")
       .run(preserveDraft ? thread.draft : '', turnId, time, titleOf(draft), threadId)
     if (!wake) message.run(randomUUID(), threadId, turnId, 'user', '', draft, '')
@@ -148,7 +148,6 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
       task.wake = !!wake
       live.set(turnId, task)
       task.done = new Promise(resolve => setImmediate(resolve)).then(() => execute(task))
-      if (!thread.turnId && !wake) memories?.schedule().catch(() => {})
     } }
   }
 
@@ -218,7 +217,7 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
       }
       push()
     }
-    function onEvent(event) {
+    function onEvent(event, hostAgentEvent = false) {
       if (signal.aborted) return
       if (task.background?.detached && !task.background.accepts(event)) return
       if (task.background?.stopping && event.status && event.status !== 'running') {
@@ -226,7 +225,7 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
       }
       update(() => {
         const { type, text = '', status = '' } = event
-        if (++events > limits.maxTurnEvents) throw new Error()
+        if (!hostAgentEvent && ++events > limits.maxTurnEvents) throw new Error()
         // Replacing a live tool or cumulative turn patch only costs its growth.
         function account(length, previous = 0) {
           chars += length - previous
@@ -287,7 +286,7 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
             db.prepare('UPDATE message SET phase=? WHERE id=?').run(event.phase, reply.ids[0])
           }
         } else if (type === 'agent') {
-          const child = recordAgent(event, account)
+          const child = recordAgent(event, hostAgentEvent ? () => {} : account)
           if (child?.created) assistant = null
           if (child) task.background?.observe({ ...event, name: child.name || event.name }, child.id)
         } else if (type === 'step') {
@@ -402,6 +401,10 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
         task.memoryThreadIds = memory?.threadIds ?? memories?.readForTurn?.citableIds?.(threadId) ?? []
         result = await runner.run({
           background: task.background, wake: task.wake, onBackgroundChange: push,
+          agentContext: { db, transaction, runner, inspect, providerRoster: () => agentProviders(task.projectId),
+            backgroundGroups: () => [task.background, ...background.thread(threadId).map(item => item.background)].filter(Boolean),
+            onAgentEvent: event => onEvent(event, true),
+            projectId: task.projectId, threadId, cwd: project.path },
           provider, instanceId: task.instanceId, project, threadId, turnId, model, effort, sessionId, changeModel: task.changeModel, handoff: task.handoff, text, signal, onEvent, approve, ask,
           memoryInstructions: memory?.instructions,
           ...(memory?.instructions && sessionId && { injectMemory: true }),
@@ -530,7 +533,7 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
     }
     push()
     background.schedule()
-    if (result.status === 'completed') memories?.schedule().catch(() => {})
+    if (result.status === 'completed') memories?.noteActivity?.().catch(() => {})
     if (!continued && !background.snapshot(threadId).backgroundWaiting && (result.status === 'completed' || result.status === 'failed')) notice(result.status)
   }
 

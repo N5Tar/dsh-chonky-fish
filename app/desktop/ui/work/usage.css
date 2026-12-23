@@ -101,6 +101,46 @@
 #workUsage .u-prices button { background: var(--over); border-radius: 7px; padding: 4px 10px; margin-right: 8px; }
 .u-spin { animation: usage-spin 1s linear infinite; }
 @keyframes usage-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .u-spin { animation: none; } }
+#quotaBar {
+  flex: none; height: 30px; display: flex; align-items: center; padding-inline: 14px;
+  border-top: 1px solid var(--cf-ring); background: var(--cf-bg-toolbar);
+  color: var(--cf-ink); font: 12px/1 var(--cf-font); font-variant-numeric: tabular-nums;
+  -webkit-user-select: none; user-select: none;
+}
+#quotaBar[hidden] { display: none; }
+.u-strip { display: flex; align-items: center; gap: 14px; min-width: 0; width: 100%; }
+.u-strip-label { flex: none; color: var(--cf-ink-secondary); font-size: 12px; font-weight: 450; }
+.u-strip-list {
+  display: flex; align-items: center; gap: 14px; min-width: 0;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding-block: 3px;
+}
+.u-strip-list::-webkit-scrollbar { display: none; }
+#quotaBar .u-strip-item {
+  flex: none; display: inline-flex; align-items: center; gap: 5px;
+  border: 0; background: none; padding: 3px 6px; margin: -3px -6px; border-radius: 6px;
+  color: var(--cf-ink); font: inherit; transition: background 120ms var(--cf-ease-out);
+}
+#quotaBar .u-strip-item:hover { background: var(--cf-surface-subtle); }
+#quotaBar .u-logo, #quotaBar .u-logo :is(img, svg) { width: 14px; height: 14px; }
+.u-strip-val { font-size: 12.5px; font-weight: 500; letter-spacing: -.01em; color: var(--cf-ink); }
+.u-strip-val small { font-size: 10.5px; font-weight: 450; color: var(--cf-ink-secondary); margin-left: .5px; }
+.u-strip-bal { font-size: 12px; }
+.u-strip-item[data-tone=danger] .u-strip-val,
+.u-strip-item[data-tone=danger] .u-strip-val small { color: var(--cf-danger); }
+.u-strip-item[data-tone=warn] .u-strip-val { color: var(--cf-warn); }
+.u-strip-pending { font-size: 12px; color: var(--cf-ink-tertiary); }
+#quotaBar .u-strip-warn { width: 14px; height: 14px; color: var(--cf-ink-secondary); stroke-width: 1.75; }
+#quotaBar .u-strip-item:hover .u-strip-warn { color: var(--cf-warn); }
+#quotaBar .u-strip-refresh {
+  flex: none; width: 22px; height: 22px; display: grid; place-items: center;
+  border: 0; padding: 0; margin-left: -2px; border-radius: 6px;
+  background: none; color: var(--cf-ink-secondary);
+  transition: background 120ms var(--cf-ease-out), color 120ms var(--cf-ease-out);
+}
+#quotaBar .u-strip-refresh:enabled:hover { background: var(--cf-surface-subtle); color: var(--cf-ink); }
+#quotaBar .u-strip-refresh:disabled { opacity: .55; cursor: default; }
+#quotaBar .u-strip-refresh svg { width: 13px; height: 13px; stroke-width: 1.9; }
 @media (max-width: 940px) {
   .u-bar { flex-wrap: wrap; gap: 8px; padding: 9px 14px; }
   .u-controls { flex-wrap: wrap; margin-left: auto; }

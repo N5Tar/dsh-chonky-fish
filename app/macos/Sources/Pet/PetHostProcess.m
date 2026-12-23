@@ -170,6 +170,20 @@ static NSSet<NSString *> *ActivePlugins(NSDictionary *catalog) {
     environment[@"CHONKYFISH_DESKTOP_PARENT"] = @"1";
     NSString *systemLocale = environment[@"CHONKYFISH_SYSTEM_LOCALE"] ?: NSLocale.preferredLanguages.firstObject;
     if (systemLocale.length) environment[@"CHONKYFISH_SYSTEM_LOCALE"] = systemLocale;
+    NSString *bundleID = NSBundle.mainBundle.bundleIdentifier ?: NSProcessInfo.processInfo.processName;
+    NSString *appSupport = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject.path;
+    NSString *cachesBase = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject.path;
+    NSString *libraryBase = [NSFileManager.defaultManager URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject.path;
+    if (appSupport.length && bundleID.length) {
+        environment[@"CHONKYFISH_STORAGE_ATTACHMENTS"] = [[appSupport stringByAppendingPathComponent:bundleID]
+            stringByAppendingPathComponent:@CHONKYFISH_WORK_ATTACHMENT_DIR];
+    }
+    NSMutableArray<NSString *> *cacheRoots = [NSMutableArray array];
+    if (cachesBase.length && bundleID.length) [cacheRoots addObject:[cachesBase stringByAppendingPathComponent:bundleID]];
+    if (libraryBase.length && bundleID.length) {
+        [cacheRoots addObject:[[libraryBase stringByAppendingPathComponent:@"WebKit"] stringByAppendingPathComponent:bundleID]];
+    }
+    if (cacheRoots.count) environment[@"CHONKYFISH_STORAGE_CACHES"] = [cacheRoots componentsJoinedByString:@":"];
     task.environment = environment;
     NSPipe *output = [NSPipe pipe];
     NSPipe *input = [NSPipe pipe];

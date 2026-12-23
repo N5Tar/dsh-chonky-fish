@@ -5,7 +5,7 @@ import { SKILL_TOOL_NAMES } from '../../../core/modules/skills/tools.js'
 // 只引用合约键。嵌入页共享一个分发器，所有权通过 views 校验。
 const routes = {
   'desktop.plugins': ['plugins', 'uiTokens', 'uiComponentsCss', 'uiComponentsJs'],
-  'desktop.preferences': ['preferences'],
+  'desktop.preferences': ['preferences', 'storage'],
   'desktop.ui-kit': ['uiKitPage'],
   'desktop.config': ['config', 'settingsPage'],
   'desktop.migration': ['migrationExport', 'migrationImportInspect', 'migrationImportCommit', 'migrationImportCancel', 'migrationStatus'],

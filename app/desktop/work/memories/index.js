@@ -3,13 +3,15 @@ import { memoryWorkspace } from './workspace.js'
 import { memoryReadPath } from './read.js'
 import { runStage1, stage1FailureSummary } from './phase1.js'
 import { runStage2 } from './phase2.js'
+import { selectedMemorySources } from './sources.js'
 import { reject } from '../database.js'
+import { defaultAgentRoles } from '../algorithms/agent-routing.js'
 
+const files = DESKTOP.files.workMemoryFiles
 const limits = DESKTOP.work.memories
-const startupDelayMs = 5_000
 const emptyFiles = Object.freeze({ basePath: '', hasMemoryMd: false, hasSummaryMd: false, bytes: 0 })
 
-export function createMemories({ db, transaction, directory, textGeneration, enabled, push }) {
+export function createMemories({ db, transaction, directory, textGeneration, enabled, push, agentRoleContext }) {
   let workspace = null, unavailableError = ''
   if (enabled()) {
     transaction(() => {
@@ -29,13 +31,13 @@ export function createMemories({ db, transaction, directory, textGeneration, ena
   const ready = () => enabled() && !!workspace
   const readForTurn = memoryReadPath({ db, workspace: workspace ?? { basePath: '' }, enabled: ready })
   let epoch = 0, closed = false, running = null, runningOptions = null, activeController = null,
-    queued = null, queuedCompletion = null, startup = null, idle = null
+    queued = null, queuedCompletion = null, idle = null
   let cachedFiles = emptyFiles, publishedValid = false
 
   const settings = () => db.prepare('SELECT useMemories,generateMemories FROM settings').get()
   const guard = (token, manual) => !closed && token === epoch && ready() && (manual || !!settings()?.generateMemories)
   const phase1 = runStage1({ db, transaction, textGeneration, enabled: ready, guard })
-  const phase2 = runStage2({ db, transaction, workspace, textGeneration, enabled: ready, guard })
+  const phase2 = runStage2({ db, transaction, workspace, textGeneration, enabled: ready, guard, agentRoleContext })
 
   function invalidateSources() {
     const resumeManual = !!(runningOptions?.manual || queued?.manual)
@@ -166,7 +168,6 @@ export function createMemories({ db, transaction, directory, textGeneration, ena
     transaction(() => db.prepare('UPDATE settings SET useMemories=?,generateMemories=?').run(nextUse, nextGenerate))
     if (nextGenerate !== Number(before.generateMemories)) {
       if (!nextGenerate) { invalidateSources(); clearIdle() }
-      else scheduleAndRefresh().catch(() => {})
     }
     return status()
   }
@@ -179,9 +180,73 @@ export function createMemories({ db, transaction, directory, textGeneration, ena
     db.prepare('UPDATE thread SET memoryMode=? WHERE id=?').run(mode, threadId)
     if (mode === 'disabled') db.prepare('DELETE FROM memoryStage1 WHERE threadId=?').run(threadId)
     return { afterCommit() {
-      const manual = invalidateSources()
-      scheduleAndRefresh(manual ? { immediate: true, manual: true } : undefined).catch(() => {})
+      invalidateSources()
     } }
+  }
+
+  function pruneDeletedCitations(removedIds) {
+    const idSet = new Set(removedIds.map(id => String(id).toLowerCase()))
+    const prefixes = new Set(removedIds.map(id => String(id).toLowerCase().replaceAll('-', '').slice(0, limits.rolloutIdChars)))
+    if (!idSet.size) return
+    const rows = db.prepare('SELECT id,memoryCitations FROM message WHERE memoryCitations IS NOT NULL').all()
+    const update = db.prepare('UPDATE message SET memoryCitations=? WHERE id=?')
+    for (const row of rows) {
+      let parsed
+      try { parsed = JSON.parse(row.memoryCitations) } catch { continue }
+      if (!parsed || typeof parsed !== 'object') continue
+      const entries = Array.isArray(parsed.entries) ? parsed.entries : []
+      const threadIds = Array.isArray(parsed.threadIds) ? parsed.threadIds : []
+      const nextThreadIds = threadIds.filter(id => !idSet.has(String(id).toLowerCase()))
+      const nextEntries = entries.filter(entry => {
+        if (!entry || typeof entry.path !== 'string' || !entry.path.startsWith(files.rollouts + '/')) return true
+        const match = /^\d{4}-\d{2}-\d{2}-([0-9a-f]+)-/i.exec(entry.path.slice(files.rollouts.length + 1))
+        return !match || !prefixes.has(match[1].toLowerCase())
+      })
+      if (nextThreadIds.length === threadIds.length && nextEntries.length === entries.length) continue
+      const nextValue = nextEntries.length || nextThreadIds.length
+        ? JSON.stringify({ entries: nextEntries, threadIds: nextThreadIds })
+        : null
+      update.run(nextValue, row.id)
+    }
+  }
+
+  function pruneSources(removedIds = []) {
+    invalidateSources()
+    if (closed || !enabled()) return false
+    const ids = Array.isArray(removedIds) ? removedIds.filter(Boolean) : []
+    let changed = false
+    transaction(() => { pruneDeletedCitations(ids) })
+    if (ready()) {
+      const job = db.prepare("SELECT generation,watermark FROM memoryJob WHERE id='phase2'").get()
+      if (job && job.watermark) {
+        const records = selectedMemorySources(db, limits)
+        try {
+          const nextWatermark = workspace.pruneSources(records, { generation: job.generation })
+          if (nextWatermark && nextWatermark !== job.watermark) {
+            transaction(() => {
+              db.prepare('UPDATE memoryStage1 SET selectedForPhase2=0,selectedSourceUpdatedAt=NULL').run()
+              const mark = db.prepare(`UPDATE memoryStage1 SET selectedForPhase2=1,selectedSourceUpdatedAt=?
+                WHERE threadId=? AND status='succeeded' AND sourceTurnId=? AND sourceUpdatedAt=?`)
+              for (const row of records) mark.run(row.sourceUpdatedAt, row.threadId, row.sourceTurnId, row.sourceUpdatedAt)
+              db.prepare("UPDATE memoryJob SET watermark=? WHERE id='phase2' AND generation=?")
+                .run(nextWatermark, job.generation)
+            })
+            changed = true
+          }
+        } catch {}
+      }
+      refreshFiles()
+      armIdle()
+      if (changed) push?.()
+    }
+    return changed
+  }
+
+  function noteActivity() {
+    if (closed || !ready() || !settings()?.generateMemories) return Promise.resolve(false)
+    if (phase1.shouldTriggerIncremental?.()) return scheduleAndRefresh({ immediate: true })
+    armIdle()
+    return Promise.resolve(false)
   }
 
   function reset() {
@@ -194,6 +259,11 @@ export function createMemories({ db, transaction, directory, textGeneration, ena
     // Advance generation and clear database rows before deleting disk artifacts.
     transaction(() => {
       db.prepare('DELETE FROM memoryStage1').run()
+      for (const role of defaultAgentRoles) db.prepare(`INSERT INTO agentRole(id,title,providerId,model,effort,whenToUse,locked,updatedAt)
+        VALUES(?,?,'','','',?,0,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,providerId='',model='',effort='',
+          whenToUse=excluded.whenToUse,locked=0,updatedAt=excluded.updatedAt WHERE agentRole.locked=0`)
+        .run(role.id, role.title, role.whenToUse, new Date().toISOString())
+      db.prepare("DELETE FROM agentRole WHERE locked=0 AND id NOT IN ('coding','ui','review','fast')").run()
       db.prepare('UPDATE message SET memoryCitations=NULL WHERE memoryCitations IS NOT NULL').run()
       db.prepare(`UPDATE memoryJob SET generation=generation+1,status='idle',watermark='',lastRunAt=NULL,
         lastSuccessAt=NULL,lastError='' WHERE id='phase2'`).run()
@@ -228,16 +298,14 @@ export function createMemories({ db, transaction, directory, textGeneration, ena
   }
 
   refreshFiles()
-  if (ready()) startup = setTimeout(() => { startup = null; scheduleAndRefresh().catch(() => {}) }, startupDelayMs).unref()
 
   return Object.freeze({
-    readForTurn, status, handle, setThreadMode, invalidateSources,
+    readForTurn, status, handle, setThreadMode, invalidateSources, pruneSources, noteActivity,
     schedule: scheduleAndRefresh,
     async close() {
       closed = true
       epoch++
       activeController?.abort()
-      clearTimeout(startup)
       clearIdle()
       if (queuedCompletion) queuedCompletion.resolve(false)
       queued = queuedCompletion = null

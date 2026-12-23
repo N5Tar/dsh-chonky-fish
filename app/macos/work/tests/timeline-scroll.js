@@ -61,7 +61,8 @@
   // The details card and rich replies may finish layout after the thread switch.
   const last = get('messages').lastElementChild
   last.style.paddingBottom = '160px'
-  await waitFor(() => gap() === 0, 'late message height not applied')
+  await wait()
+  await waitFor(() => Math.abs(gap()) <= 1 && get('latest').hidden, 'late message layout not settled')
   bottom('late message layout')
   feed.scrollTop = 280
   last.style.paddingBottom = '340px'

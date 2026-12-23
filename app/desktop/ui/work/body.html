@@ -12,64 +12,71 @@
 <div class="workspace">
   <button id="scrim" aria-label="关闭项目列表" data-i18n-aria="nav.closeSidebar" tabindex="-1"></button>
   <aside id="sidebar" class="cf-sidebar" aria-label="项目与会话" data-i18n-aria="nav.projectsAndThreads">
-    <nav class="cf-segmented page-switch" aria-label="切换页面" data-i18n-aria="nav.switchPage">
-      <button class="cf-seg-btn" id="companion" data-i18n="nav.companion" data-i18n-target="text-node">
-        <img src="{{AVATAR}}" width="20" height="20" alt="">宠物陪伴
-      </button>
-      <span class="cf-seg-btn is-active" aria-current="page" data-i18n="nav.work" data-i18n-target="text-node">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M8 6V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v1M3 12h18M12 11v3"/></svg>工作台
-      </span>
-    </nav>
-    <div class="thread-tools">
-      <label class="thread-search">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="8"/><path d="m16.5 16.5 5 5"/></svg>
-        <input id="findThread" type="search" autocomplete="off" placeholder="搜索" data-i18n-placeholder="sidebar.searchPlaceholder" aria-label="搜索会话" data-i18n-aria="sidebar.searchThreads" aria-controls="projects">
-      </label>
-      <button class="tool-icon" id="choose" title="筛选或添加项目" data-i18n-title="sidebar.filterOrAddProject" aria-label="筛选或添加项目" data-i18n-aria="sidebar.filterOrAddProject" aria-expanded="false" aria-controls="projectScope" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
-      </button>
-      <button id="new" class="tool-icon" aria-keyshortcuts="Meta+N Meta+Shift+N Meta+Alt+N" aria-haspopup="dialog" aria-controls="newThreadPicker" aria-label="新建会话" data-i18n-aria="sidebar.newThread" title="新建会话（⌘N）&#10;当前项目（⇧⌘N）&#10;无项目（⌥⌘N）" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M17 4a2 2 0 0 1 3 3l-8 8-4 1 1-4Z"/></svg>
-      </button>
-    </div>
-    <section id="projectScope" class="sidebar-popup" aria-label="筛选项目" data-i18n-aria="sidebar.filterProjects" hidden>
-      <input id="findProject" type="search" placeholder="搜索项目" data-i18n-placeholder="sidebar.searchProjects" autocomplete="off" aria-label="搜索项目" data-i18n-aria="sidebar.searchProjects">
-      <div id="scopeOptions"></div>
-      <button class="scope-add" id="addProject" data-i18n="sidebar.addProject" data-i18n-target="text-node"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10V8a2 2 0 0 0-2-2h-7L9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7M15 16h7m-3.5-3.5v7"/></svg>添加项目</button>
-    </section>
-    <button id="restoreIssueFilters" class="cf-btn is-sm is-ghost" data-i18n="sidebar.restoreIssueFilters" hidden>恢复原会话筛选</button>
-    <div id="projects" role="region" aria-label="会话列表" data-i18n-aria="sidebar.threadList" data-page="{{PAGE}}" data-more="{{MORE}}"></div>
-    <div id="issueList" hidden></div>
-    <section id="health" class="sidebar-popup" aria-label="执行器状态" data-i18n-aria="sidebar.executorStatus" hidden>
-      <div class="cf-sidebar-label" data-i18n="sidebar.executors">执行器</div>
-      <div id="codexHealth"></div>
-      <div id="agyHealth"></div><div id="dshHealth"></div><div id="grokHealth"></div><div id="cursorHealth"></div>
-    </section>
-    <footer class="thread-footer">
-      <button id="settings" class="tool-icon" aria-label="设置" data-i18n-aria="sidebar.settings" title="设置" data-i18n-title="sidebar.settings" aria-haspopup="dialog" aria-controls="workSettings" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.6 2-.5 2.3-2.4 1.4-2.2-.8L2 9.1l1.8 1.6v2.6L2 14.9l2.5 4.2 2.2-.8 2.4 1.4.5 2.3h4.8l.5-2.3 2.4-1.4 2.2.8 2.5-4.2-1.8-1.6v-2.6L22 9.1l-2.5-4.2-2.2.8-2.4-1.4-.5-2.3Z"/><circle cx="12" cy="12" r="3.5"/></svg>
-      </button>
-      <button id="sidebarBranch" class="tool-icon" aria-label="切换分支" data-i18n-aria="sidebar.switchBranch" title="切换分支（⌘⇧G）" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="M6 8v13M18 16v-2a5 5 0 0 0-5-5 5 5 0 0 1-5-5M15 5l3-3 3 3M18 2v8"/></svg>
-      </button>
-      <button id="showHealth" class="tool-icon" title="执行器状态" data-i18n-title="sidebar.executorStatus" aria-label="执行器状态" data-i18n-aria="sidebar.executorStatus" aria-expanded="false" aria-controls="health">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1"/></svg>
-      </button>
-      <button id="showUsage" class="tool-icon" title="用量" data-i18n-title="sidebar.usage" aria-label="用量" data-i18n-aria="sidebar.usage" aria-haspopup="dialog" aria-controls="workUsage" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21v-7M12 21V3M19 21V9"/></svg>
-      </button>
-      <div id="reminder" class="tool-icon" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 5-2 5-2 8h16c0-3-2-3-2-8M10 20a2.5 2.5 0 0 0 4 0"/><path class="muted-bell" d="M3 3l18 18"/></svg>
-        <select id="notice" aria-label="鱼鱼的工作提醒" data-i18n-aria="sidebar.reminder">
-          <option value="off" data-i18n="notice.off">关闭</option>
-          <option value="attention" data-i18n="notice.attention">仅待我处理</option>
-          <option value="all" data-i18n="notice.all">待处理和结束</option>
-        </select>
+    <div class="activity-rail" aria-label="导航与工具" data-i18n-aria="sidebar.rail">
+      <nav class="page-switch" aria-label="切换页面" data-i18n-aria="nav.switchPage">
+        <span class="rail-btn is-active" aria-current="page" role="img" title="工作台" data-i18n-title="nav.work" aria-label="工作台" data-i18n-aria="nav.work">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M8 6V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v1M3 12h18M12 11v3"/></svg>
+        </span>
+        <button class="rail-btn" id="companion" type="button" title="宠物陪伴" data-i18n-title="nav.companion" aria-label="宠物陪伴" data-i18n-aria="nav.companion">
+          <img src="{{AVATAR}}" width="22" height="22" alt="">
+        </button>
+      </nav>
+      <span class="rail-sep" aria-hidden="true"></span>
+      <div class="rail-tools">
+        <div id="reminder" class="tool-icon rail-btn" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 5-2 5-2 8h16c0-3-2-3-2-8M10 20a2.5 2.5 0 0 0 4 0"/><path class="muted-bell" d="M3 3l18 18"/></svg>
+          <select id="notice" aria-label="鱼鱼的工作提醒" data-i18n-aria="sidebar.reminder">
+            <option value="off" data-i18n="notice.off">关闭</option>
+            <option value="attention" data-i18n="notice.attention">仅待我处理</option>
+            <option value="all" data-i18n="notice.all">待处理和结束</option>
+          </select>
+        </div>
+        <button id="sidebarBranch" class="tool-icon rail-btn" type="button" aria-label="切换分支" data-i18n-aria="sidebar.switchBranch" title="切换分支（⌘⇧G）" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="M6 8v13M18 16v-2a5 5 0 0 0-5-5 5 5 0 0 1-5-5M15 5l3-3 3 3M18 2v8"/></svg>
+        </button>
+        <button id="showUsage" class="tool-icon rail-btn" type="button" title="用量" data-i18n-title="sidebar.usage" aria-label="用量" data-i18n-aria="sidebar.usage" aria-haspopup="dialog" aria-controls="workUsage" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21v-7M12 21V3M19 21V9"/></svg>
+        </button>
       </div>
-      <button class="tool-icon" id="refresh" aria-label="刷新工作记录与执行器状态" data-i18n-aria="sidebar.refresh" title="刷新工作记录与执行器状态" data-i18n-title="sidebar.refresh">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8.25 8.25 0 1 0-.9 6M20 4v6h-6"/></svg>
-      </button>
-    </footer>
+      <div class="rail-bottom">
+        <button class="tool-icon rail-btn" id="refresh" type="button" aria-label="刷新工作记录与执行器状态" data-i18n-aria="sidebar.refresh" title="刷新工作记录与执行器状态" data-i18n-title="sidebar.refresh">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8.25 8.25 0 1 0-.9 6M20 4v6h-6"/></svg>
+        </button>
+        <button id="showHealth" class="tool-icon rail-btn" type="button" title="执行器状态" data-i18n-title="sidebar.executorStatus" aria-label="执行器状态" data-i18n-aria="sidebar.executorStatus" aria-expanded="false" aria-controls="health">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1"/></svg>
+        </button>
+        <button id="settings" class="tool-icon rail-btn" type="button" aria-label="设置" data-i18n-aria="sidebar.settings" title="设置" data-i18n-title="sidebar.settings" aria-haspopup="dialog" aria-controls="workSettings" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.6 2-.5 2.3-2.4 1.4-2.2-.8L2 9.1l1.8 1.6v2.6L2 14.9l2.5 4.2 2.2-.8 2.4 1.4.5 2.3h4.8l.5-2.3 2.4-1.4 2.2.8 2.5-4.2-1.8-1.6v-2.6L22 9.1l-2.5-4.2-2.2.8-2.4-1.4-.5-2.3Z"/><circle cx="12" cy="12" r="3.5"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="sidebar-pane">
+      <div class="thread-tools">
+        <label class="thread-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="8"/><path d="m16.5 16.5 5 5"/></svg>
+          <input id="findThread" type="search" autocomplete="off" placeholder="搜索" data-i18n-placeholder="sidebar.searchPlaceholder" aria-label="搜索会话" data-i18n-aria="sidebar.searchThreads" aria-controls="projects">
+        </label>
+        <button class="tool-icon" id="choose" title="筛选或添加项目" data-i18n-title="sidebar.filterOrAddProject" aria-label="筛选或添加项目" data-i18n-aria="sidebar.filterOrAddProject" aria-expanded="false" aria-controls="projectScope" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+        </button>
+        <button id="new" class="tool-icon" aria-keyshortcuts="Meta+N Meta+Shift+N Meta+Alt+N" aria-haspopup="dialog" aria-controls="newThreadPicker" aria-label="新建会话" data-i18n-aria="sidebar.newThread" title="新建会话（⌘N）&#10;当前项目（⇧⌘N）&#10;无项目（⌥⌘N）" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M17 4a2 2 0 0 1 3 3l-8 8-4 1 1-4Z"/></svg>
+        </button>
+      </div>
+      <section id="projectScope" class="sidebar-popup" aria-label="筛选项目" data-i18n-aria="sidebar.filterProjects" hidden>
+        <input id="findProject" type="search" placeholder="搜索项目" data-i18n-placeholder="sidebar.searchProjects" autocomplete="off" aria-label="搜索项目" data-i18n-aria="sidebar.searchProjects">
+        <div id="scopeOptions"></div>
+        <button class="scope-add" id="addProject" data-i18n="sidebar.addProject" data-i18n-target="text-node"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10V8a2 2 0 0 0-2-2h-7L9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7M15 16h7m-3.5-3.5v7"/></svg>添加项目</button>
+      </section>
+      <button id="restoreIssueFilters" class="cf-btn is-sm is-ghost" data-i18n="sidebar.restoreIssueFilters" hidden>恢复原会话筛选</button>
+      <div id="projects" role="region" aria-label="会话列表" data-i18n-aria="sidebar.threadList" data-page="{{PAGE}}" data-more="{{MORE}}"></div>
+      <div id="issueList" hidden></div>
+      <section id="health" class="sidebar-popup" aria-label="执行器状态" data-i18n-aria="sidebar.executorStatus" hidden>
+        <div class="cf-sidebar-label" data-i18n="sidebar.executors">执行器</div>
+        <div id="codexHealth"></div>
+        <div id="agyHealth"></div><div id="dshHealth"></div><div id="grokHealth"></div><div id="cursorHealth"></div>
+      </section>
+    </div>
   </aside>
   <main>
     <section id="issuePage" aria-label="议题详情" hidden></section>
@@ -266,6 +273,7 @@
     </aside>
   </main>
 </div>
+<footer id="quotaBar" aria-label="用量余量" data-i18n-aria="usage.bar.label" hidden></footer>
 <template id="no-project-icon">
   <svg class="no-project-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H6a4 4 0 0 0-4 4v2m0 4v2m0 4v2.5l4-2.5m4 0h2m4 0h2a4 4 0 0 0 4-4v-2m0-4V7a4 4 0 0 0-4-4h-2m-4 0h-1"/></svg>
 </template>
@@ -321,6 +329,9 @@
     </div>
   </section>
   <section data-panel="providers" hidden></section>
+  <section data-panel="agentRoles" hidden>
+    <div id="agentRolesSettings"></div>
+  </section>
   <section data-panel="memories" hidden>
     <div id="memorySettings"></div>
   </section>
@@ -399,6 +410,9 @@
       <label><input type="checkbox" id="selectWorktrees"><span id="selectWorktreesLabel" data-i18n="settings.worktrees.selectAll">全选可清理项</span></label>
       <button class="cf-btn is-primary" id="cleanWorktrees" data-i18n="settings.worktrees.cleanSelected" disabled>清理所选</button>
     </footer>
+  </section>
+  <section data-panel="storage" hidden>
+    <div id="storageSettings"></div>
   </section>
 </dialog>
 <template id="check-icon"><span class="cf-dropdown-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></span></template>

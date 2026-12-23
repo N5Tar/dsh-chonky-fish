@@ -398,6 +398,24 @@ export function openDatabase(directory) {
         INSERT OR IGNORE INTO memoryJob(id,status) VALUES('phase2','idle');
       `)
     }
+    if (version < 32) {
+      const agentThreadColumns = new Set(db.prepare('PRAGMA table_info(agentThread)').all().map(column => column.name))
+      if (!agentThreadColumns.has('instanceId')) db.exec("ALTER TABLE agentThread ADD COLUMN instanceId TEXT NOT NULL DEFAULT ''")
+      if (!agentThreadColumns.has('model')) db.exec("ALTER TABLE agentThread ADD COLUMN model TEXT NOT NULL DEFAULT ''")
+      if (!db.prepare('PRAGMA table_info(turn)').all().some(column => column.name === 'selectedEffort')) {
+        db.exec('ALTER TABLE turn ADD COLUMN selectedEffort TEXT')
+      }
+      db.exec(`CREATE TABLE IF NOT EXISTS agentRole(
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        providerId TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL DEFAULT '',
+        effort TEXT NOT NULL DEFAULT '',
+        whenToUse TEXT NOT NULL DEFAULT '',
+        locked INTEGER NOT NULL DEFAULT 0 CHECK(locked IN (0,1)),
+        updatedAt TEXT NOT NULL
+      ) STRICT`)
+    }
     // Refresh on every open so deleting an owning thread always fences
     // inherited fork history before transferring ownership.
     db.exec(`DROP TRIGGER IF EXISTS temp.retain_fork_history;

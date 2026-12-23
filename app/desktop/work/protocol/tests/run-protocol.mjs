@@ -91,13 +91,17 @@ async function openCodex(t, options = {}, result = codexThread, input = [{ type:
     return { ...f, prompt }
   }
   const prompt = await f.take('turn/start')
+  const expectWorkbench = !!options.workbenchInstructions && !options.sessionId && options.text !== '/compact' &&
+    !String(options.text ?? '测试').trimStart().startsWith('/')
+  const expectMemory = !!options.memoryInstructions && (!options.sessionId || options.injectMemory) && options.text !== '/compact' &&
+    !String(options.text ?? '测试').trimStart().startsWith('/')
   assert.deepEqual(prompt.params, {
     threadId: sessionId, input, ...(options.effort && { effort: options.effort }),
-    ...((options.visualInstructions || options.browserInstructions || (options.memoryInstructions && (!options.sessionId || options.injectMemory) && options.text !== '/compact')) && { additionalContext: {
+    ...((expectWorkbench || options.visualInstructions || options.browserInstructions || expectMemory) && { additionalContext: {
+      ...(expectWorkbench && { fish_instructions: { kind: 'application', value: options.workbenchInstructions } }),
       ...(options.visualInstructions && { fish_visual: { kind: 'application', value: options.visualInstructions } }),
       ...(options.browserInstructions && { fish_browser: { kind: 'application', value: options.browserInstructions } }),
-      ...(options.memoryInstructions && (!options.sessionId || options.injectMemory) && options.text !== '/compact' &&
-        !String(options.text ?? '测试').trimStart().startsWith('/') && { fish_memory: { kind: 'application', value: options.memoryInstructions } }),
+      ...(expectMemory && { fish_memory: { kind: 'application', value: options.memoryInstructions } }),
     } }),
   })
   return { ...f, prompt, thread }
@@ -206,6 +210,35 @@ test('memory instructions stay separate from user input and only enter a fresh u
     const chunks = a.prompt.params.prompt.map(part => part.text)
     assert.equal(chunks.at(-1), '测试')
     assert.equal(chunks.includes('<fish_memory>\n' + memoryInstructions + '\n</fish_memory>\n\n'), options.expect)
+    a.reply(a.prompt, { stopReason: 'end_turn' })
+    assert.equal((await a.done).status, 'completed')
+  }
+})
+
+test('workbench AGENTS.md instructions layer only onto fresh sessions without touching CLI developerInstructions', async t => {
+  const workbenchInstructions = '# ChonkyFish Workbench Instructions\nAdditive only.'
+  for (const options of [
+    { workbenchInstructions, expect: true },
+    { workbenchInstructions, sessionId, expect: false },
+    { workbenchInstructions, text: '/help', expect: false },
+  ]) {
+    const f = await openCodex(t, options, codexThread, options.text ? [{ type: 'text', text: options.text }] : undefined)
+    assert.equal(f.prompt.params.additionalContext?.fish_instructions?.value, options.expect ? workbenchInstructions : undefined)
+    assert.doesNotMatch(Buffer.concat(f.sent).toString(), /developerInstructions/)
+    f.reply(f.prompt, { turn: { id: turnId } })
+    f.send(codexEnd('completed'))
+    assert.equal((await f.done).status, 'completed')
+  }
+  const resumeHello = { ...acpHello, agentCapabilities: { sessionCapabilities: { resume: {} } } }
+  for (const options of [
+    { workbenchInstructions, expect: true },
+    { workbenchInstructions, sessionId, expect: false },
+    { workbenchInstructions, text: '/help', expect: false },
+  ]) {
+    const a = await openAgy(t, options, resumeHello)
+    const chunks = a.prompt.params.prompt.map(part => part.text)
+    assert.equal(chunks.at(-1), options.text || '测试')
+    assert.equal(chunks.includes('<fish_instructions>\n' + workbenchInstructions + '\n</fish_instructions>\n\n'), options.expect)
     a.reply(a.prompt, { stopReason: 'end_turn' })
     assert.equal((await a.done).status, 'completed')
   }

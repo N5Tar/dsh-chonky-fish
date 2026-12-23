@@ -1,13 +1,15 @@
 import { dismissOnBackdrop, showDialog } from '../dialog.js'
 // T3 UsagePage, UsageProviderChart, UsageLimits and UsageModelDialog adapted
 // to the local work window. Only normalized counters cross the native bridge.
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Check, ChevronDown, ChevronLeft, Laptop, RefreshCw, RotateCw, Gauge, TrendingDown, TrendingUp, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, Laptop, RefreshCw, RotateCw, Gauge, TrendingDown, TrendingUp, X } from 'lucide-react'
+import { onLocaleChange, t } from '../i18n.js'
 import { defaults } from '../../work/algorithms/provider-settings.js'
-import { sum, grouped, percent, chartData, resetText, quotaBar } from './algorithms/usage.js'
+import { sum, grouped, percent, chartData, resetText, quotaBar, quotaStripItem, visibleQuotaProviders } from './algorithms/usage.js'
 
 const daysList = __USAGE_PERIODS__
+const limitsRefreshMs = __USAGE_LIMITS_REFRESH_MS__
 const modes = [['cost','费用'],['tokens','token'],['limits','限制']]
 const colors = { codex: 'var(--cf-ink)', agy: '#9077df', dsh: '#3880ef', grok: '#ca8830', cursor: '#319b87' }
 const money = value => 'US$' + value.toLocaleString('en-US',{ minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -242,8 +244,9 @@ function Overview({ data, providers, prefs, detail, select, change }) {
 }
 
 const initial = { metric:'limits',days:30,hidden:[],prices:{} }
-function Page({ workspace, dialog }) {
+function Page({ workspace, dialog, initialMetric, onUpdated }) {
   const [prefs, setPrefs] = useState(null)
+  const [viewMetric, setViewMetric] = useState(initialMetric || null)
   const [data, setData] = useState(null)
   const [busy, mark] = useState(true)
   const [error, fail] = useState('')
@@ -252,7 +255,8 @@ function Page({ workspace, dialog }) {
   const [detail, show] = useState(null)
   const [device, choose] = useState(false)
   const scroll = useRef()
-  const { metric,days,hidden,prices } = prefs || initial
+  const { days,hidden,prices } = prefs || initial
+  const metric = viewMetric || (prefs || initial).metric
   const limits = metric==='limits'
   const host = workspace.view().state.deviceName || '本机'
   const providers = (data?.providers || []).map(p=>({...p,color:p.color || colors[p.driver]}))
@@ -262,10 +266,11 @@ function Page({ workspace, dialog }) {
   const select = value=>{show(value);scroll.current?.scrollTo(0,0)}
   const change = changes=>{
     if (!prefs) return
+    if (changes.metric) setViewMetric(null)
     const next = {...prefs,...changes}
     if (!changes.prices) select(null)
     setPrefs(next)
-    query({mode:'preferences',value:next}).catch(e=>fail(e.message))
+    query({mode:'preferences',value:next}).then(()=>onUpdated?.()).catch(e=>fail(e.message))
   }
   useEffect(()=>{
     let live = true
@@ -304,6 +309,7 @@ function Page({ workspace, dialog }) {
         if (live) setData(prev=>({...prev,providers:prev.providers.map(entry=>entry.id!==p.id?entry:
           resolved || {...entry,pending:false,notice:'查询失败，请刷新后重试。'})}))
       }))
+      if (live) onUpdated?.()
     }
     load().catch(e=>{if(live)fail(e.message)}).finally(()=>{if(live)mark(false)})
     return ()=>{live=false}
@@ -378,20 +384,187 @@ function Page({ workspace, dialog }) {
   </>
 }
 
+function quotaTooltip(provider, item, now) {
+  const lines = [provider.name]
+  if (item.kind === 'percent') {
+    for (const w of item.windows) {
+      const base = t('usage.bar.window', { label: w.label ? w.label + ' · ' : '', used: w.used, remaining: w.remaining })
+      const reset = w.resetsAt ? resetText(w.resetsAt, now) : ''
+      lines.push(reset ? base + ' · ' + t('usage.bar.resetAt', { time: reset }) : base)
+    }
+    if (item.notice) lines.push(item.notice)
+  } else if (item.kind === 'balance') {
+    for (const b of item.balances) {
+      lines.push(t('usage.bar.balance', { currency: b.currency, amount: b.remaining }))
+    }
+    if (item.unavailable) lines.push(t('usage.bar.unavailable'))
+    if (item.notice) lines.push(item.notice)
+  } else if (item.kind === 'pending') {
+    lines.push(t('usage.bar.loading'))
+  } else {
+    lines.push(item.notice || t('usage.bar.warning'))
+  }
+  if (provider.checked) {
+    lines.push(t('usage.bar.checkedAt', { time: new Date(provider.checked).toLocaleTimeString() }))
+  }
+  lines.push(t('usage.bar.openDetails'))
+  return lines.join('\n')
+}
+
+function QuotaBar({ workspace, bar, openLimits, signal }) {
+  const [providers, setProviders] = useState([])
+  const [hidden, setHidden] = useState([])
+  const [busy, setBusy] = useState(false)
+  const [refreshTick, setRefreshTick] = useState(0)
+  const [autoTick, setAutoTick] = useState(0)
+  const [, setLocaleTick] = useState(0)
+  const appliedRefresh = useRef(0)
+  const { enabled, ready, version, providerSig } = signal
+
+  useEffect(() => onLocaleChange(() => setLocaleTick(n => n + 1)), [])
+
+  useEffect(() => {
+    if (!enabled || !ready) return
+    const id = setInterval(() => {
+      if (!document.hidden) setAutoTick(n => n + 1)
+    }, limitsRefreshMs)
+    return () => clearInterval(id)
+  }, [enabled, ready])
+
+  useEffect(() => {
+    if (!enabled || !ready) {
+      setProviders([])
+      setBusy(false)
+      return
+    }
+    let live = true
+    const force = appliedRefresh.current !== refreshTick
+    appliedRefresh.current = refreshTick
+    const query = input => workspace.providers({ action: 'usage', ...input })
+    async function load() {
+      setBusy(true)
+      const [prefRes, indexRes] = await Promise.all([
+        query({ mode: 'preferences' }).catch(() => null),
+        query({ mode: 'index', days: daysList[0] }),
+      ])
+      if (!live) return
+      const nextHidden = Array.isArray(prefRes?.hidden) ? prefRes.hidden : []
+      setHidden(nextHidden)
+      const pending = (indexRes.providers || []).map(p => ({
+        ...p,
+        pending: p.access && p.plugin && (force || p.pending !== false),
+      }))
+      setProviders(pending)
+      const targets = visibleQuotaProviders(pending, nextHidden).filter(p => p.pending)
+      await Promise.all(targets.map(async p => {
+        let resolved
+        try {
+          const response = await query({ mode: 'limits', days: daysList[0], instance: p.id, refresh: force })
+          resolved = response.providers.find(entry => entry.id === p.id)
+        } catch { /* Keep independent results if this provider failed. */ }
+        if (live) {
+          setProviders(prev => prev.map(entry => entry.id !== p.id ? entry :
+            resolved || { ...entry, pending: false, notice: entry.notice || t('usage.bar.warning') }))
+        }
+      }))
+    }
+    load().catch(() => {}).finally(() => { if (live) setBusy(false) })
+    return () => { live = false }
+  }, [enabled, ready, version, providerSig, refreshTick, autoTick])
+
+  const items = visibleQuotaProviders(providers, hidden)
+  const show = !!(enabled && ready && items.length)
+  useLayoutEffect(() => {
+    bar.hidden = !show
+  }, [bar, show])
+
+  if (!show) return null
+  const now = Date.now()
+  return <div className="u-strip">
+    <span className="u-strip-label">{t('usage.bar.used')}</span>
+    <div className="u-strip-list" role="group" aria-label={t('usage.bar.label')}>
+      {items.map(p => {
+        const item = quotaStripItem(p)
+        const title = quotaTooltip(p, item, now)
+        const summary = item.kind === 'percent' ? item.used + '%'
+          : item.kind === 'balance' ? item.text
+          : item.kind === 'pending' ? t('usage.bar.loading')
+          : t('usage.bar.warning')
+        return <button key={p.id} type="button" className="u-strip-item"
+          data-kind={item.kind} data-tone={item.tone || (item.unavailable ? 'warn' : 'normal')}
+          title={title} aria-label={`${p.name} ${summary}`}
+          onClick={e => openLimits(e.currentTarget)}>
+          <Logo p={p}/>
+          {item.kind === 'percent' ? <span className="u-strip-val">{item.used}<small>%</small></span>
+            : item.kind === 'balance' ? <span className="u-strip-val u-strip-bal">{item.text}</span>
+            : item.kind === 'pending' ? <span className="u-strip-pending">…</span>
+            : <AlertTriangle className="u-strip-warn" aria-hidden="true"/>}
+        </button>
+      })}
+    </div>
+    <button type="button" className="u-strip-refresh" disabled={busy}
+      title={t('usage.bar.refresh')} aria-label={t('usage.bar.refresh')}
+      onClick={() => setRefreshTick(n => n + 1)}>
+      <RefreshCw className={busy ? 'u-spin' : ''} aria-hidden="true"/>
+    </button>
+  </div>
+}
+
+function providerSignature(providers) {
+  if (!providers || typeof providers !== 'object') return ''
+  return JSON.stringify(Object.entries(providers).sort(([a], [b]) => a.localeCompare(b)).map(([id, info]) => [
+    id, !!info?.enabled, !!info?.available, !!info?.checking, info?.name || '', !!info?.usageEnabled,
+  ]))
+}
+
 export function createUsage(workspace, beforeOpen) {
   const entry = document.getElementById('showUsage'), dialog = document.getElementById('workUsage')
+  const bar = document.getElementById('quotaBar')
   const root = createRoot(dialog)
-  entry.onclick = ()=>{
+  const barRoot = bar ? createRoot(bar) : null
+  let returnFocus = entry
+  let stripSignal = { enabled: false, ready: false, version: 0, providerSig: '' }
+
+  function renderBar() {
+    if (!barRoot) return
+    barRoot.render(<QuotaBar workspace={workspace} bar={bar} openLimits={trigger => openDialog('limits', trigger)} signal={stripSignal}/>)
+  }
+
+  function bumpBar() {
+    stripSignal = { ...stripSignal, version: stripSignal.version + 1 }
+    renderBar()
+  }
+
+  function openDialog(initialMetric = null, trigger = entry) {
     if (document.querySelector('dialog:modal')) return
     beforeOpen()
-    showDialog(dialog, entry)
-    root.render(<Page workspace={workspace} dialog={dialog}/>)
+    returnFocus = trigger || entry
+    showDialog(dialog, returnFocus)
+    root.render(<Page workspace={workspace} dialog={dialog} initialMetric={initialMetric} onUpdated={bumpBar}/>)
   }
-  dialog.addEventListener('close',()=>{root.render(null); entry.focus({preventScroll:true})})
+
+  entry.onclick = () => openDialog(null, entry)
+  dialog.addEventListener('close', () => {
+    root.render(null)
+    const target = returnFocus?.isConnected ? returnFocus : entry
+    target?.focus({ preventScroll: true })
+    bumpBar()
+  })
+  document.getElementById('workSettings')?.addEventListener('close', () => {
+    if (stripSignal.enabled && stripSignal.ready) bumpBar()
+  })
   dismissOnBackdrop(dialog)
+
   return {sync({ state, ready }) {
     entry.hidden = !state.usage
     entry.disabled = !ready
     if (dialog.open && (!state.usage || !ready)) dialog.close()
+    const nextEnabled = !!state.usage
+    const nextReady = !!ready
+    const nextSig = providerSignature(state.providers)
+    if (stripSignal.enabled !== nextEnabled || stripSignal.ready !== nextReady || stripSignal.providerSig !== nextSig) {
+      stripSignal = { ...stripSignal, enabled: nextEnabled, ready: nextReady, providerSig: nextSig }
+      renderBar()
+    }
   }}
 }

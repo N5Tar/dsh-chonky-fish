@@ -42,7 +42,7 @@ export function memoryReadPath({ db, workspace, enabled }) {
       const thread = db.prepare('SELECT memoryMode FROM thread WHERE id=?').get(threadId)
       if (!settings?.useMemories || thread?.memoryMode !== 'enabled') return
       const snapshot = approvedSnapshot()
-      if (!snapshot?.threadIds.length) return
+      if (!snapshot) return
       const summary = workspace.readFile(files.summary, snapshot)
       if (!summary.trim()) return
       return { instructions: memoryReadPrompt({ basePath: workspace.basePath, summary }, files, limits),

@@ -6,6 +6,8 @@ import { workAttachments, workCua, workDetails, workVisual, workAutomation, work
 import { launchCli, verifiedIdentity } from './cli.js'
 import { runTurn } from './protocol/index.js'
 import { SessionTransport } from './protocol/rpc.js'
+import { createAgentBridge } from './agent-bridge.js'
+import { workbenchInstructions } from './workbench-instructions.js'
 
 // A CLI inherits the project's cwd and the thread's tool environment at spawn.
 // Keep at most one idle process per conversation, never lend it to a different
@@ -28,7 +30,7 @@ export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile,
     entry.transport.disconnect()
     entry.wait?.close()
     entry.issue?.close()
-    return entry.cli.close()
+    return Promise.allSettled([entry.agent?.close(), entry.cli.close()])
   }
 
   function release(threadId) {
@@ -88,16 +90,16 @@ export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile,
     const cwd = project.path
     const identity = [provider, verifiedIdentity(provider, options.runtime?.binaryPath), options.instanceId, options.runtime?.generation, cwd, project.device, project.inode]
     let entry = take(threadId)
-    let visual, browser, wait, issue, reusable = false
+    let visual, browser, wait, issue, agent, reusable = false
     try {
       let mcpServers = [], runtime = options.runtime
       let codexOverrides = null
-      if (mcpFile && enabled(workMcp)) {
+      if (!options.subagent && mcpFile && enabled(workMcp)) {
         const { workMcpPlan, withMcpOverrides } = await import('./mcp.js')
         mcpServers = workMcpPlan(mcpFile, provider, cwd, runtime)
         codexOverrides = withMcpOverrides
       }
-      if (cuaFile && enabled(workCua)) {
+      if (!options.subagent && cuaFile && enabled(workCua)) {
         const { workCuaPlan } = await import('./cua.js')
         const cuaServers = workCuaPlan(cuaFile, provider, cwd, runtime)
         if (cuaServers.length) {
@@ -108,6 +110,7 @@ export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile,
       if (provider === 'codex' && mcpServers.length && codexOverrides) {
         runtime = codexOverrides(runtime, mcpServers)
       }
+      if (options.subagent) runtime = { ...runtime, subagent:true }
       identity.push(mcpServers)
       if (entry && (!sessionId || entry.transport.session.sessionId !== sessionId ||
           changeModel ||
@@ -116,22 +119,29 @@ export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile,
         entry = null
       }
       const previous = entry?.environment
-      if (enabled(workVisual)) {
+      if (!options.subagent && enabled(workVisual)) {
         const { createVisualSession } = await import('./visuals.js')
         visual = createVisualSession(process.env.CHONKYFISH_WORK_VISUAL, options.onEvent, signal, previous?.CHONKYFISH_VISUAL_DIR)
       }
-      if (broker && !turn.browserTool && enabled(workAutomation)) {
+      if (!options.subagent && broker && !turn.browserTool && enabled(workAutomation)) {
         const { createBrowserSession } = await import('./browser.js')
         const socket = previous?.CHONKYFISH_BROWSER_SOCKET
         browser = await createBrowserSession(process.env.CHONKYFISH_WORK_BROWSER, broker, options, process.platform === 'win32' ? undefined : socket && dirname(socket))
       }
-      if (options.background && process.env.CHONKYFISH_WORK_WAIT) {
+      if (!options.subagent && options.background && process.env.CHONKYFISH_WORK_WAIT) {
         const { waitBridge } = await import('./wait-bridge.js')
         wait = entry?.wait ?? await waitBridge(process.env.CHONKYFISH_WORK_WAIT).catch(() => undefined)
       }
-      const environment = { ...visual?.environment, ...browser?.environment, ...wait?.environment,
-        ...(enabled(workDetails) && { CHONKYFISH_WORK_THREAD: threadId }) }
-      if (typeof readIssue === 'function' && enabled(workIssues) && process.env.CHONKYFISH_WORK_ISSUE) {
+      agent = entry?.agent
+      if (!agent && !options.wake && options.background && !options.subagent && process.env.CHONKYFISH_WORK_AGENT && options.agentContext) {
+        agent = createAgentBridge({ ...options.agentContext, agentPath:process.env.CHONKYFISH_WORK_AGENT,
+          execute:child => run({ ...child, runtime:options.agentContext.runner.runtime(child.instanceId) }) })
+      }
+      agent?.bind(options, options.background)
+      const agentInstructions = agent?.instructions(provider, options.model || '')
+      const environment = { ...visual?.environment, ...browser?.environment, ...wait?.environment, ...agent?.environment,
+        ...(!options.subagent && enabled(workDetails) && { CHONKYFISH_WORK_THREAD: threadId }) }
+      if (!options.subagent && typeof readIssue === 'function' && enabled(workIssues) && process.env.CHONKYFISH_WORK_ISSUE) {
         const tool = process.env.CHONKYFISH_WORK_ISSUE
         const { issueBridge } = await import('./issue-bridge.js')
         // A replacement CLI gets a new socket even when its thread is unchanged.
@@ -149,7 +159,8 @@ export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile,
       if (!entry) {
         if (options.wake) return { status: 'failed', error: '后台任务已结束，原执行器连接已关闭，未自动续跑。' }
         const cli = launch(provider, cwd, signal, environment, runtime)
-        entry = { cli, identity, instanceId: options.instanceId ?? provider, environment, wait, issue, transport: new SessionTransport(cli.child, provider) }
+        entry = { ...entry, agent, cli, identity, instanceId: options.instanceId ?? provider, environment, wait, issue,
+          transport: new SessionTransport(cli.child, provider) }
       }
       const { cli, transport } = entry
       if (!cli.child.pid) return { status: 'failed', error: '无法启动本机执行器。' }
@@ -157,7 +168,9 @@ export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile,
       const emit = visual?.onEvent ?? options.onEvent
       issue?.bind({ readIssue, signal })
       const result = await runTurn({ ...turn, mcpServers, child: cli.child, transport, cwd, issueTool: !!issue, waitInstructions: wait?.instructions,
-        attachments: enabled(workAttachments), visualInstructions: visual?.instructions,
+        attachments: !options.subagent && enabled(workAttachments), visualInstructions: visual?.instructions,
+        ...(!options.subagent && { workbenchInstructions: workbenchInstructions() }),
+        ...(agentInstructions && { agentInstructions }),
         browserInstructions: browser?.instructions ?? turn.browserTool?.instructions,
         onEvent(event) {
           emit(event)
@@ -182,6 +195,8 @@ export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile,
       return signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: '无法验证或启动本机执行器。' }
     } finally {
       issue?.bind(null)
+      agent?.bind(null)
+      if (agent && entry?.agent !== agent) await agent.close()
       if (issue && entry?.issue !== issue) issue.close()
       wait?.bind(null)
       if (wait && entry?.wait !== wait) wait.close()

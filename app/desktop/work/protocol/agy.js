@@ -4,6 +4,7 @@ import { isAbsolute, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import { sameDirectory } from '../project.js'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
+import { continuation } from '../algorithms/background.js'
 import { changePreview } from '../algorithms/change.js'
 import { authError, isRecord, isReference, isToken, ProtocolError } from './rpc.js'
 import { agyPlan, agyStep } from './agy-steps.js'
@@ -293,6 +294,9 @@ export async function agy(rpc) {
   const compact = rpc.options.text.trim() === '/compact'
   const prompt = []
   // ACP has no developer context field. Leave native slash commands first.
+  if (newUnderlyingSession && rpc.options.workbenchInstructions && !rpc.options.text.trimStart().startsWith('/')) {
+    prompt.push({ type: 'text', text: '<fish_instructions>\n' + rpc.options.workbenchInstructions + '\n</fish_instructions>\n\n' })
+  }
   if ((newUnderlyingSession || rpc.options.injectMemory) && rpc.options.memoryInstructions && !rpc.options.text.trimStart().startsWith('/')) {
     prompt.push({ type: 'text', text: '<fish_memory>\n' + rpc.options.memoryInstructions + '\n</fish_memory>\n\n' })
   }
@@ -304,6 +308,9 @@ export async function agy(rpc) {
   }
   if (rpc.options.browserInstructions && !rpc.options.text.trimStart().startsWith('/')) {
     prompt.push({ type: 'text', text: '<fish_browser>\n' + rpc.options.browserInstructions + '\n</fish_browser>\n\n' })
+  }
+  if (rpc.options.agentInstructions && !rpc.options.text.trimStart().startsWith('/')) {
+    prompt.push({ type: 'text', text: rpc.options.agentInstructions + '\n\n' })
   }
   if (rpc.options.handoff) prompt.push({ type: 'text', text: rpc.options.handoff + '\n\nUser message:\n' })
   prompt.push(...input(rpc.options.text))
@@ -341,6 +348,18 @@ export async function agy(rpc) {
     deferred.add(inputId)
     holding(false)
   }
+  function deliverHeldResults() {
+    if (!group || !settled || prompts.size || !group.results.length || group.stopping || compact || !nativeWaits().length) {
+      return false
+    }
+    const items = group.results.splice(0)
+    const text = continuation(items, DESKTOP.work.background)
+    const request = rpc.send('session/prompt', { sessionId, prompt: [{ type: 'text', text }] })
+    prompts.set(request, null)
+    holding(false)
+    return true
+  }
+  if (group) group.onResult = () => { queueMicrotask(() => { deliverHeldResults() }) }
   rpc.options.onSteerReady?.(supportsSteer && !compact ? steer : null)
   let handedOff = false
   try {
@@ -394,7 +413,7 @@ export async function agy(rpc) {
       if (result.status === 'completed' && nativeWaits().length) {
         release()
         settled = replyOpen = true
-        holding(true)
+        if (!deliverHeldResults()) holding(true)
         continue
       }
       holding(false)
@@ -486,6 +505,7 @@ export async function agy(rpc) {
     }
   }
   } finally {
+    if (group?.onResult) group.onResult = null
     if (!handedOff) agents.close(rpc.signal?.aborted ? 'cancelled' : 'failed')
   }
 }
