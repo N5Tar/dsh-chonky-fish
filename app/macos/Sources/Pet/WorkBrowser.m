@@ -189,34 +189,15 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
 @property BOOL pending;
 @property BOOL queued;
 @property(copy) NSArray<NSURL *> *upload;
-@property(copy) void (^onInteract)(void);
-@property CFTimeInterval lastInteractAt;
+@property(copy) void (^onClick)(void);
 @end
 
 @implementation BrowserTab
-- (void)notifyInteraction {
-    if (!self.onInteract || self.player.superview != nil) return;
-    CFTimeInterval now = CACurrentMediaTime();
-    if (now - self.lastInteractAt < 0.12) return;
-    self.lastInteractAt = now;
-    self.onInteract();
+- (void)mouseUp:(NSEvent *)event {
+    [super mouseUp:event];
+    if (self.onClick && self.player.superview == nil) self.onClick();
 }
 
-- (void)mouseDown:(NSEvent *)event {
-    [self notifyInteraction];
-    [super mouseDown:event];
-}
-
-- (void)scrollWheel:(NSEvent *)event {
-    [self notifyInteraction];
-    [super scrollWheel:event];
-}
-
-- (BOOL)becomeFirstResponder {
-    BOOL ok = [super becomeFirstResponder];
-    if (ok) [self notifyInteraction];
-    return ok;
-}
 - (void)updateSchedulingPolicy {
     BOOL controlled = [_owner isEqual:@"agent"] && !_idle;
     self.configuration.preferences.inactiveSchedulingPolicy = controlled ?
@@ -610,11 +591,11 @@ static NSURL *BrowserURL(NSString *text, NSInteger privatePort) {
                 web.UIDelegate = self;
                 __weak typeof(self) weakSelf = self;
                 __weak BrowserTab *weakWeb = web;
-                web.onInteract = ^{
+                web.onClick = ^{
                     WorkBrowser *strong = weakSelf;
                     BrowserTab *target = weakWeb;
                     if (!strong || !target || strong->_current != target || !strong->_parent) return;
-                    NSDictionary *payload = @{@"tab":target.tabKey, @"focused":@YES};
+                    NSDictionary *payload = @{@"tab":target.tabKey, @"clicked":@YES};
                     [strong->_parent callAsyncJavaScript:@"window.workBrowserChanged?.(state)" arguments:@{@"state":payload}
                         inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
                 };

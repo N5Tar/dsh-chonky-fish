@@ -46,7 +46,7 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
   const tabs = createRoot(get('inspectorTabs'))
   const sessions = new Map()
   let state, current, root, viewer
-  let focusZone = null, manualPinned = false, manualZone = null, lastPointer = null
+  let focusZone = null, manualPinned = false, manualZone = null
   const spring = { value: null, velocity: 0, target: null, raf: 0, fallback: 0, lastTime: 0 }
   const lifetime = new AbortController()
   const terminals = withTerminal ? startTerminals(open) : null
@@ -129,8 +129,7 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     }
     schedule()
   }
-  function focusZoneTo(zone, { animate = true, force = false } = {}) {
-    if (!zone) return
+  function focusZoneTo(zone, { force = false } = {}) {
     if (manualPinned && !force && zone === manualZone) return
     if (manualPinned && (force || zone !== manualZone)) {
       manualPinned = false
@@ -138,14 +137,7 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     }
     focusZone = zone
     if (!canAutoSize()) return
-    const target = inspectorFocusWidth(zone, panel.parentElement.clientWidth)
-    if (animate) animateTo(target)
-    else {
-      stopAnimation()
-      spring.value = target
-      spring.target = target
-      applyWidth(target)
-    }
+    animateTo(inspectorFocusWidth(zone, panel.parentElement.clientWidth))
   }
   function clear() {
     viewer?.dispose()
@@ -229,7 +221,6 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
       tab.dismissed = false
     }
     show()
-    focusZoneTo('inspector', { force: true })
   }
   function release(tab) {
     if (tab.terminal) terminals.close(tab)
@@ -293,9 +284,9 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
   }
   window.openWorkPreview = open
   const browserChanged = details => {
-    if (details?.focused) {
-      if (state?.visible && state.active?.key === details.tab) focusZoneTo('inspector', { force: true })
-      if (Object.keys(details).every(k => k === 'tab' || k === 'focused' || k === 'type')) return
+    if (details?.clicked) {
+      if (state?.visible && !state.full && state.active?.key === details.tab) focusZoneTo('inspector')
+      return
     }
     for (const saved of sessions.values()) {
       const tab = saved.tabs.find(t => t.key === details.tab && isWebTab(t))
@@ -311,24 +302,30 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     }
   }
   if (withBrowser) window.workBrowserChanged = browserChanged
-  if (withFiles) files.onclick = () => state && !state.issue && (state.visible && state.active?.tree ? close() : openFiles())
+  if (withFiles) files.onclick = () => {
+    if (!state || state.issue) return
+    if (state.visible && state.active?.tree) return close()
+    openFiles()
+    focusZoneTo('inspector', { force: true })
+  }
   if (withBrowser) web.onclick = () => {
     if (!state) return
     const preferred = state.target || state.lastWeb
-    if (preferred && state.visible && state.active === preferred) close()
-    else if (preferred) select(preferred)
+    if (preferred && state.visible && state.active === preferred) return close()
+    if (preferred) select(preferred)
     else openBrowser('')
+    focusZoneTo('inspector', { force: true })
   }
   toggle.onclick = () => {
     if (!state) return
-    if (state.visible) close()
-    else if (state.tabs.length) select(state.active || state.tabs[0])
+    if (state.visible) return close()
+    if (state.tabs.length) select(state.active || state.tabs[0])
     else {
       if (!state.issue && !get('review').hidden && get('conversation').hidden) get('return').click()
       state.visible = true
       show()
-      focusZoneTo('inspector', { force: true })
     }
+    focusZoneTo('inspector', { force: true })
   }
   document.addEventListener('keydown', event => {
     if (panel.hidden || event.defaultPrevented || event.key !== 'Escape' || event.isComposing || document.querySelector('dialog:modal') ||
@@ -348,31 +345,12 @@ function startInspector({ key, withFiles, withBrowser, withAutomation, withTermi
     }
   }
   const zoneContext = { panel, threadArea, issuePage, grip, inspectButtons }
-  const handleActivity = event => {
-    if (panel.hidden || state?.full) return
-    if (event.pointerId != null && grip.hasPointerCapture?.(event.pointerId)) return
-    const zone = resolveWorkZone(event.target, zoneContext)
-    if (zone) focusZoneTo(zone)
-  }
-  document.addEventListener('pointerdown', handleActivity, { capture: true, signal: lifetime.signal })
-  document.addEventListener('focusin', handleActivity, { capture: true, signal: lifetime.signal })
-  document.addEventListener('wheel', handleActivity, { capture: true, passive: true, signal: lifetime.signal })
-  document.addEventListener('keydown', event => {
-    if (panel.hidden || state?.full || event.metaKey || event.ctrlKey || event.altKey) return
+  document.addEventListener('click', event => {
+    if (panel.hidden || state?.full || event.button !== 0 || event.detail === 0) return
+    if (inspectButtons.contains(event.target)) return
     const zone = resolveWorkZone(event.target, zoneContext)
     if (zone) focusZoneTo(zone)
   }, { capture: true, signal: lifetime.signal })
-  document.addEventListener('pointermove', event => {
-    lastPointer = { x: event.clientX, y: event.clientY }
-  }, { passive: true, signal: lifetime.signal })
-  window.addEventListener('blur', () => {
-    if (panel.hidden || state?.full || !isWebTab(state?.active) || !lastPointer) return
-    const rect = panel.getBoundingClientRect()
-    if (lastPointer.x >= rect.left && lastPointer.x <= rect.right &&
-        lastPointer.y >= rect.top && lastPointer.y <= rect.bottom) {
-      focusZoneTo('inspector')
-    }
-  }, { signal: lifetime.signal })
   window.addEventListener('resize', () => {
     if (!manualPinned && focusZone && canAutoSize()) {
       const target = inspectorFocusWidth(focusZone, panel.parentElement.clientWidth)

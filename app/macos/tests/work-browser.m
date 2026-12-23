@@ -205,6 +205,20 @@ int main(int argc, const char **argv) {
         CHECK(![[parent hitTest:NSMakePoint(85, 200)] isDescendantOf:first]);
         CHECK([evaluate(first, @"typeof window.webkit?.messageHandlers") isEqual:@"undefined"]);
         CHECK(waitFor(^BOOL { return [evaluate(parent, @"window.last?.title") isEqual:@"/a ready"]; }));
+        CHECK([evaluate(parent, @"window.browserClicks=0; const changed=window.workBrowserChanged;"
+            "window.workBrowserChanged=state=>{changed(state);if(state.clicked || state.focused)browserClicks++};true") boolValue]);
+        [window makeFirstResponder:first];
+        CGEventRef scroll = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -40);
+        CHECK(scroll);
+        [first scrollWheel:[NSEvent eventWithCGEvent:scroll]];
+        CFRelease(scroll);
+        // Browser clicks come from mouse release, even when the page already has focus.
+        NSPoint clickPoint = [parent convertPoint:inside toView:nil];
+        NSView *clickTarget = [parent hitTest:[parent convertPoint:inside toView:parent.superview]];
+        [clickTarget mouseDown:mouse(window, NSEventTypeLeftMouseDown, clickPoint)];
+        CHECK([evaluate(parent, @"browserClicks") isEqual:@0]);
+        [clickTarget mouseUp:mouse(window, NSEventTypeLeftMouseUp, clickPoint)];
+        CHECK(waitFor(^BOOL { return [evaluate(parent, @"browserClicks===1 && window.last?.clicked && window.last?.tab==='one'") boolValue]; }));
         CHECK([evaluate(first, @"document.getElementById('field').value = 'kept'") isEqual:@"kept"]);
         show[@"x"] = @700; show[@"width"] = @420;
         CHECK(send(show) && siteView(parent) == first && NSWidth(first.superview.frame) == 420);

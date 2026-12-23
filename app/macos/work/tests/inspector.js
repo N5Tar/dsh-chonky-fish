@@ -197,8 +197,7 @@
   q('#inspector [aria-label="后退"]').click()
   check(calls.at(-1).action==='back','browser command')
   if (innerWidth > 1040) {
-    // Adaptive focus width: interacting with conversation smoothly gives thread max width,
-    // interacting with inspector / native browser smoothly expands inspector to max width.
+    // Only a click switches the adaptive width between the two panes.
     const settle = async (test, reason) => {
       const until = performance.now() + 2000
       while (!test()) {
@@ -208,13 +207,32 @@
     }
     const available = panel.parentElement.clientWidth
     const maxInspector = Math.max(300, available - 350)
-    await settle(() => panel.offsetWidth === maxInspector, 'initial browser open should expand inspector')
-    get('draft').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    const click = node => node.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }))
+    function passiveActivity(node, width) {
+      for (const event of [new WheelEvent('wheel', { deltaY: 60, bubbles: true }),
+        new FocusEvent('focusin', { bubbles: true }), new KeyboardEvent('keydown', { key: 'a', bubbles: true }),
+        new PointerEvent('pointerdown', { bubbles: true }), new MouseEvent('click', { bubbles: true })]) {
+        node.dispatchEvent(event)
+        check(panel.offsetWidth === width && !panel.dataset.resizing, event.type + ' changed the width')
+      }
+    }
+    await settle(() => panel.offsetWidth === maxInspector && !panel.dataset.resizing, 'initial browser open should expand inspector')
+    passiveActivity(get('draft'), maxInspector)
+    click(get('draft'))
     check(panel.offsetWidth > 300, 'width change should animate smoothly instead of snapping immediately')
-    await settle(() => panel.offsetWidth === 300, 'conversation focus should shrink inspector to 300px')
-    window.workBrowserChanged({ tab: frame.tab, focused: true })
+    await settle(() => panel.offsetWidth === 300 && !panel.dataset.resizing, 'conversation click should shrink inspector to 300px')
+    passiveActivity(address, 300)
+    const rect = panel.getBoundingClientRect()
+    address.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: rect.left + 10, clientY: rect.top + 10 }))
+    window.dispatchEvent(new Event('blur'))
+    check(panel.offsetWidth === 300 && !panel.dataset.resizing, 'browser focus or pointer movement expanded inspector')
+    click(address)
+    check(panel.dataset.resizing === 'true', 'inspector click should start expanding the sidebar')
+    click(get('draft'))
+    check(panel.offsetWidth === 300 && !panel.dataset.resizing, 'conversation click should cancel inspector expansion before the next frame')
+    window.workBrowserChanged({ tab: frame.tab, clicked: true })
     check(panel.offsetWidth < maxInspector, 'inspector expansion should animate smoothly instead of snapping immediately')
-    await settle(() => panel.offsetWidth === maxInspector, 'browser focus should expand inspector to max width')
+    await settle(() => panel.offsetWidth === maxInspector, 'native browser click should expand inspector to max width')
     const grip = get('inspectorGrip')
     for (let i = 0; i < 16; i++) grip.dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight' }))
     window.workBrowserChanged({tab:frame.tab,canGoForward:true,human:true,agent:'Codex',colorScheme:'dark'})
