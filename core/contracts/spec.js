@@ -296,7 +296,7 @@ export const DESKTOP = Object.freeze({
       maxPromptChars: 32_000,
       maxReadChars: 16_000,
       maxFrameBytes: 512 * 1024,
-      timeoutMs: 15 * 60_000,
+      ipcTimeoutMs: 30_000,
     }),
     memories: Object.freeze({
       idleDelayMs: 5 * 60_000,

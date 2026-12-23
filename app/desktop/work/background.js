@@ -50,8 +50,9 @@ export function backgroundGroup(changed) {
         if (message && message.role !== 'user') {
           const data = stepContent({ detail: message.text, summary: message.summary || message.title }, DESKTOP.work)
           item.progress = preview(message.role === 'step' ? data.summary : data.detail)
-          if (message.role === 'assistant') item.output = data.detail
+          if (message.role === 'assistant' && typeof event.output !== 'string') item.output = data.detail
         }
+        if (typeof event.output === 'string') item.output = stepContent({ detail: event.output }, DESKTOP.work).detail
       } else {
         item.label = preview(fields.summary || fields.title)
         item.exitCode = fields.exitCode

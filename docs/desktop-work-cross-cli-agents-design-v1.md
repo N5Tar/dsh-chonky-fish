@@ -207,7 +207,7 @@ flowchart LR
    - **流式事件节流**：子 CLI 的 `delta` 在 `agent-bridge.js` 内按 `DESKTOP.work.pushDelayMs` 节流合并后再以稳定 `itemKey` 写入父 `onEvent`，防止高频 chunk 触发父轮次 `maxTurnEvents`（10,000）保护上限。
    - **结果预算、元信息透传与失败可见性**：
      - 在 [background.js](../app/desktop/work/background.js#L36-L49) `observe` 中记录跨 CLI 任务项的 `agentId`（`event.agentId`）、`provider`（`event.instanceId`）与 `model`（`event.model`），并由 [algorithms/background.js](../app/desktop/work/algorithms/background.js#L6-L14) 输出到永不被尾部截断的 JSON `summary` 行中（不拼接到 `output` 或 `message.text`，避免被 `tailChars` 4096 尾部截断或污染 `#agentPane` 正文）；当 `output` 发生截断时在 `summary` 行显式附加 `"truncated": true`，让主协调者确定性地按需调用 `read`。
-     - 续跑正文预算直接对齐 `DESKTOP.work.background.tailChars`（4096 字符）；子 CLI 失败、超时（`timeoutMs`）或因未处理审批中止而无 `assistant` 输出时，由 `agent-bridge.js` 补发一条脱敏后的 `assistant` 摘要消息，确保 `item.output` 与主协调者续跑上下文始终可见清晰原因。
+     - 续跑正文预算直接对齐 `DESKTOP.work.background.tailChars`（4096 字符）；子 CLI 不设固定执行超时（通过 `stop`/取消/关闭控制生命周期），失败或因未处理审批中止时，由 `agent-bridge.js` 追加一条脱敏后的 `assistant` 错误说明，确保 `item.output` 与主协调者续跑上下文始终可见清晰原因。
 2. **修复 `agent-threads.js` 与 `store.js` 的跨 CLI 写入、读取与投影**：
    - [agent-threads.js](../app/desktop/work/agent-threads.js#L30-L43)：`recordAgents` 在 `INSERT` `agentThread` 时写入 `instanceId` 与 `model`；在 `UPDATE` 时仅当 `event.model` 为非空字符串时更新 `model`，避免 `spawn` 缺省模型由子 CLI `session` 晚到补全后被后续 `delta` 的空串覆写。
    - [agent-threads.js](../app/desktop/work/agent-threads.js#L75-L138)：`find` 增选 `a.instanceId agentInstanceId, a.model agentModel`。当 `row.agentInstanceId` 非空时，使用独立跨 CLI 历史查询 `WHERE m.viewId=? AND a.childId=? AND a.instanceId<>'' AND m.seq<=(SELECT seq FROM message WHERE id=?) ORDER BY i.seq DESC LIMIT ?`，并在进入原生 `agy`/`codex` 回溯分支（line 112）前直接 `return local`。
@@ -252,7 +252,7 @@ flowchart LR
     maxPromptChars: 32_000,
     maxReadChars: 16_000,
     maxFrameBytes: 512 * 1024,
-    timeoutMs: 15 * 60_000,
+    ipcTimeoutMs: 30_000,
   })
   ```
 

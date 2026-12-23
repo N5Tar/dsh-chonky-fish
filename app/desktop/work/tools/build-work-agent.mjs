@@ -15,7 +15,7 @@ export function buildWorkAgent(directory) {
     define: {
       __AGENT_GUIDE__: JSON.stringify(readFileSync(skill, 'utf8')),
       __AGENT_MAX_FRAME__: String(DESKTOP.work.crossAgents.maxFrameBytes),
-      __AGENT_TIMEOUT__: String(DESKTOP.work.crossAgents.timeoutMs),
+      __AGENT_TIMEOUT__: String(DESKTOP.work.crossAgents.ipcTimeoutMs),
     },
   })
   writeFileSync(outfile, built.outputFiles[0].contents, { mode: 0o755 })

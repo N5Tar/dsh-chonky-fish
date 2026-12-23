@@ -3,7 +3,7 @@ import { connectTool } from '../tool-socket.js'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 
 const maxFrame = typeof __AGENT_MAX_FRAME__ === 'undefined' ? DESKTOP.work.crossAgents.maxFrameBytes : __AGENT_MAX_FRAME__
-const timeout = typeof __AGENT_TIMEOUT__ === 'undefined' ? DESKTOP.work.crossAgents.timeoutMs : __AGENT_TIMEOUT__
+const timeout = typeof __AGENT_TIMEOUT__ === 'undefined' ? DESKTOP.work.crossAgents.ipcTimeoutMs : __AGENT_TIMEOUT__
 const guide = typeof __AGENT_GUIDE__ === 'undefined' ? null : __AGENT_GUIDE__
 
 function fail(error) {

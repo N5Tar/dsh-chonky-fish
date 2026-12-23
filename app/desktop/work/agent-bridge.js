@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DESKTOP } from '../../../core/contracts/spec.js'
 import { shellInstructions, toolChannel } from './tool-socket.js'
 import { driverOf } from './algorithms/provider-settings.js'
+import { stepContent } from './algorithms/step.js'
 import { redactSecrets } from './memories/algorithms/redact.js'
 import { isEffort } from './models.js'
 
@@ -185,37 +186,125 @@ export function createAgentBridge({ agentPath, db, runner, inspect, providerRost
     const requestedEffort = task.effort || role?.effort || ''
     if (task.effort && driverOf(providerId) === 'codex' && !isEffort(task.effort)) throw new Error(`思考强度 "${task.effort}" 无效，可选值：minimal, low, medium, high, xhigh。`)
     const effort = driverOf(providerId) === 'codex' && model && isEffort(requestedEffort) ? requestedEffort : ''
+    const safeName = redactSecrets(task.title || role?.title || '子智能体').toWellFormed()
     const controller = new AbortController()
     controllers.set(agentId, controller)
     const unregister = runner.registerAgentStop(providerId, () => controller.abort())
-    let timedOut=false
-    const timeout=setTimeout(() => { timedOut=true; controller.abort() }, limits.timeoutMs).unref()
-    outputs.set(invocationId, { body:'', truncated:false,
-      limit:Math.max(0,DESKTOP.work.maxTurnChars-task.prompt.length-(task.handoff?.length || 0)) })
-    let persistenceFailed = false
+    outputs.set(invocationId, {
+      segmentIndex: 0, segments: [], segmentsById: new Map(), current: null, dirty: new Set(),
+      body: '', truncated: false,
+      limit: Math.max(0, DESKTOP.work.maxTurnChars - task.prompt.length - (task.handoff?.length || 0)),
+    })
+    const pendingSteps = new Map(), seenSteps = new Set()
+    let persistenceFailed = false, stepSeq = 0
     const notify = event => {
       if (persistenceFailed) return false
       try { emitInvocation(event); return true }
       catch { persistenceFailed=true; controller.abort(); return false }
     }
-    active.set(agentId, { invocationId, provider: providerId, model, emit:notify })
-    if (!notify({ type:'agent', agentId, invocationId, instanceId:providerId, model, name:task.title || role?.title || '子智能体',
+    const flushStep = stepKey => {
+      const entry = pendingSteps.get(stepKey)
+      if (!entry) return
+      clearTimeout(entry.timer)
+      pendingSteps.delete(stepKey)
+      seenSteps.add(stepKey)
+      notify(entry.payload)
+    }
+    const flushAllSteps = () => {
+      for (const stepKey of [...pendingSteps.keys()]) flushStep(stepKey)
+    }
+    const clearPendingSteps = () => {
+      for (const entry of pendingSteps.values()) clearTimeout(entry.timer)
+      pendingSteps.clear()
+    }
+    active.set(agentId, { invocationId, provider: providerId, model, name: safeName, emit: notify, flushAllSteps, clearPendingSteps })
+    if (!notify({ type:'agent', agentId, invocationId, instanceId:providerId, model, name:safeName,
       status:'running', helper:true, awaited:true,
       message:{ id:invocationId + ':prompt', role:'user', text:redactSecrets(task.prompt).slice(0,limits.maxPromptChars).toWellFormed() } })
-    ) { clearTimeout(timeout); outputs.delete(invocationId); active.delete(agentId); controllers.delete(agentId); unregister(); throw new Error('无法保存子智能体状态。') }
+    ) { outputs.delete(invocationId); active.delete(agentId); controllers.delete(agentId); unregister(); throw new Error('无法保存子智能体状态。') }
     const parentItem = turn.background.items.get('agent:' + agentId)
-    if (!parentItem) { controller.abort(); clearTimeout(timeout); outputs.delete(invocationId); active.delete(agentId); controllers.delete(agentId); unregister(); throw new Error('父轮次已结束。') }
+    if (!parentItem) { controller.abort(); outputs.delete(invocationId); active.delete(agentId); controllers.delete(agentId); unregister(); throw new Error('父轮次已结束。') }
     parentItem.stop = () => controller.abort()
     let nativeSessionId, sessionAccepted = false
+    const emitStep = event => {
+      if (deltas.has(agentId)) flushDelta(agentId)
+      const output = outputs.get(invocationId)
+      if (output) output.current = null
+      const sanitized = {
+        ...event,
+        ...(event.title != null && { title: redactSecrets(String(event.title)).toWellFormed() }),
+        ...(event.summary != null && { summary: redactSecrets(String(event.summary)).toWellFormed() }),
+        ...(event.detail != null && { detail: redactSecrets(String(event.detail)).toWellFormed() }),
+      }
+      const content = stepContent(sanitized, DESKTOP.work)
+      const stepKey = event.id != null && String(event.id) ? String(event.id) : 'step-' + (++stepSeq)
+      const stepStatus = event.status || 'running'
+      const payload = {
+        type: 'agent', agentId, invocationId, instanceId: providerId, model,
+        name: safeName, status: 'running', helper: true, awaited: true,
+        message: {
+          id: invocationId + ':step:' + stepKey,
+          role: 'step',
+          kind: event.kind || 'tool',
+          title: content.title,
+          summary: content.summary,
+          text: content.detail || '',
+          status: stepStatus,
+          ...(content.exitCode != null && { exitCode: content.exitCode }),
+          ...(content.durationMs != null && { durationMs: content.durationMs }),
+          ...(content.viewedImagePath && { viewedImagePath: content.viewedImagePath }),
+          ...(content.appId && { appId: content.appId }),
+        },
+      }
+      if (!seenSteps.has(stepKey) || stepStatus !== 'running') {
+        const existing = pendingSteps.get(stepKey)
+        if (existing) { clearTimeout(existing.timer); pendingSteps.delete(stepKey) }
+        seenSteps.add(stepKey)
+        notify(payload)
+        return
+      }
+      const existing = pendingSteps.get(stepKey)
+      if (existing) { existing.payload = payload; return }
+      const entry = { payload, timer: null }
+      entry.timer = setTimeout(() => flushStep(stepKey), DESKTOP.work.pushDelayMs).unref()
+      pendingSteps.set(stepKey, entry)
+    }
+    const emitErrorNote = text => {
+      flushAllSteps()
+      if (deltas.has(agentId)) flushDelta(agentId)
+      const cleaned = clean(text)
+      if (!cleaned) return
+      const output = outputs.get(invocationId)
+      if (output) {
+        output.current = null
+        output.segments.push({ key: invocationId + ':error', id: null, text: cleaned, truncated: false })
+        syncAggregate(output)
+      }
+      outputSeen.add(invocationId)
+      notify({
+        type: 'agent', agentId, invocationId, instanceId: providerId, model, nativeSessionId,
+        name: safeName, status: 'running', helper: true, awaited: true,
+        ...(output && { output: output.body, ...(output.truncated && { truncated: true }) }),
+        message: { id: invocationId + ':error', role: 'assistant', text: cleaned },
+      })
+    }
     const child = { provider:driverOf(providerId), instanceId:providerId, project:turn.project, projectId, cwd,
       threadId:undefined, turnId:turn.turnId, text:task.prompt, model, effort, sessionId:task.sessionId,
       ...(!task.sessionId && task.handoff && { handoff:task.handoff }), signal:controller.signal,
       background:undefined, subagent:true, canApprove:()=>false, approve:undefined, ask:undefined,
       onProcess() {}, onEvent(event) { if (event.type === 'session') { nativeSessionId = event.sessionId; sessionAccepted=true; notify({ type:'agent', agentId, invocationId, instanceId:providerId, model, nativeSessionId,
-        name:task.title || role?.title || '子智能体', status:'running', helper:true, awaited:true }) } else {
+        name:safeName, status:'running', helper:true, awaited:true }) } else {
         if (event.type === 'agent' || event.type === 'step' && ['approval','question'].includes(event.kind)) return
-        if (event.type === 'delta') emitDelta(agentId, event)
+        if (event.type === 'step') emitStep(event)
+        else if (event.type === 'delta') emitDelta(agentId, event)
       } },
+    }
+    const finishCleanup = () => {
+      for (const entry of pendingSteps.values()) clearTimeout(entry.timer)
+      pendingSteps.clear()
+      active.delete(agentId); controllers.delete(agentId)
+      outputSeen.delete(invocationId); outputs.delete(invocationId)
+      unregister()
     }
     const childPromise = execute(child).then(async result => {
       if (task.sessionId && !sessionAccepted && !controller.signal.aborted && result?.status === 'failed' && !outputSeen.has(invocationId)) {
@@ -223,45 +312,87 @@ export function createAgentBridge({ agentPath, db, runner, inspect, providerRost
       }
       return result
     }).then(result => {
-      const approvalBlocked=result?.status==='cancelled'&&!controller.signal.aborted&&!timedOut
-      const status = timedOut || approvalBlocked ? 'failed' : result?.status === 'completed' ? 'completed' : result?.status === 'cancelled' ? 'cancelled' : 'failed'
+      const approvalBlocked=result?.status==='cancelled'&&!controller.signal.aborted
+      const status = approvalBlocked ? 'failed' : result?.status === 'completed' ? 'completed' : result?.status === 'cancelled' ? 'cancelled' : 'failed'
+      flushAllSteps()
       const pending = deltas.get(agentId)
       if (pending) flushDelta(agentId)
-      if (!outputSeen.has(invocationId)) {
-        const fallback=timedOut?'子 CLI 超时，已停止。':approvalBlocked?'子 CLI 请求了交互审批，但子任务没有审批权限。':result?.error || '子 CLI 未返回 assistant 输出。'
-        emitDelta(agentId, { text:clean(fallback) }); flushDelta(agentId)
+      if (status === 'failed') {
+        const reason = approvalBlocked ? '子 CLI 请求了交互审批，但子任务没有审批权限。'
+          : result?.error || (!outputSeen.has(invocationId) ? '子 CLI 未返回 assistant 输出。' : '子 CLI 异常退出，任务未完成。')
+        emitErrorNote(reason)
+      } else if (!outputSeen.has(invocationId) && status === 'completed') {
+        emitDelta(agentId, { text:clean(result?.error || '子 CLI 未返回 assistant 输出。') }); flushDelta(agentId)
       }
+      const finalOutput = outputs.get(invocationId)
       notify({ type:'agent', agentId, invocationId, instanceId:providerId, model, nativeSessionId,
-        name:task.title || role?.title || '子智能体', status, helper:true, awaited:true })
-      active.delete(agentId); controllers.delete(agentId)
-      outputSeen.delete(invocationId); outputs.delete(invocationId)
-      clearTimeout(timeout)
-      unregister()
+        name:safeName, status, helper:true, awaited:true,
+        ...(finalOutput && { output: finalOutput.body, ...(finalOutput.truncated && { truncated: true }) }) })
+      finishCleanup()
       return status
     }).catch(error => {
-      emitDelta(agentId, { text:clean(error.message || '子 CLI 执行失败。') }); flushDelta(agentId)
+      emitErrorNote(error?.message || '子 CLI 执行失败。')
+      const finalOutput = outputs.get(invocationId)
       notify({ type:'agent', agentId, invocationId, instanceId:providerId, model, nativeSessionId,
-        name:task.title || role?.title || '子智能体', status:'failed', helper:true, awaited:true })
-      active.delete(agentId); controllers.delete(agentId)
-      outputSeen.delete(invocationId); outputs.delete(invocationId)
-      clearTimeout(timeout)
-      unregister()
+        name:safeName, status:'failed', helper:true, awaited:true,
+        ...(finalOutput && { output: finalOutput.body, ...(finalOutput.truncated && { truncated: true }) }) })
+      finishCleanup()
       return 'failed'
     })
     controllers.get(agentId).promise = childPromise
     return { agentId, provider:providerId, model, status:'running' }
   }
   const deltas = new Map(), outputSeen = new Set(), outputs = new Map()
+  function tailCap(text, limit) {
+    if (text.length <= limit) return { text, truncated: false }
+    return { text: limit ? text.slice(-limit).toWellFormed() : '', truncated: true }
+  }
+  function syncAggregate(output) {
+    let joined = ''
+    let anyTruncated = false
+    for (const seg of output.segments) {
+      if (seg.truncated) anyTruncated = true
+      if (!seg.text) continue
+      const separator = joined && !joined.endsWith('\n') ? '\n\n' : ''
+      joined += separator + seg.text
+    }
+    const capped = tailCap(joined, output.limit)
+    output.body = capped.text
+    output.truncated = anyTruncated || capped.truncated
+  }
   function emitDelta(id, event) {
-    if (!active.has(id)) return
-    const invocationId = active.get(id).invocationId
+    const entry = active.get(id)
+    if (!entry) return
+    entry.flushAllSteps?.()
+    const invocationId = entry.invocationId
     const output = outputs.get(invocationId)
     if (!output) return
-    const full = event.replace ? (event.text || '') : output.body + (event.text || '')
-    if (event.replace) output.truncated = false
-    output.body = full.length > output.limit
-      ? (output.limit ? full.slice(-output.limit).toWellFormed() : '') : full
-    if (full.length > output.limit) output.truncated = true
+    const incomingId = event.id != null ? String(event.id) : null
+    let segment = incomingId !== null ? output.segmentsById.get(incomingId) : null
+    if (!segment) {
+      if (!output.current || (incomingId !== null && output.current.id !== null && incomingId !== output.current.id)) {
+        if (deltas.has(id)) flushDelta(id)
+        output.segmentIndex += 1
+        segment = { key: invocationId + ':delta:' + output.segmentIndex, id: incomingId, text: '', truncated: false }
+        output.segments.push(segment)
+        if (incomingId !== null) output.segmentsById.set(incomingId, segment)
+        output.current = segment
+      } else {
+        segment = output.current
+        if (segment.id === null && incomingId !== null) {
+          segment.id = incomingId
+          output.segmentsById.set(incomingId, segment)
+        }
+      }
+    }
+    const piece = event.text || ''
+    const nextText = event.replace ? piece : segment.text + piece
+    const capped = tailCap(nextText, output.limit)
+    segment.text = capped.text
+    segment.truncated = event.replace ? capped.truncated : (segment.truncated || capped.truncated)
+    output.dirty.add(segment)
+    syncAggregate(output)
+
     const prior = deltas.get(id)
     if (prior?.timer) return
     const record = { invocationId }
@@ -272,17 +403,24 @@ export function createAgentBridge({ agentPath, db, runner, inspect, providerRost
   }
   function flushDelta(id) {
     const record = deltas.get(id)
-    if (!record || !active.has(id)) return
+    const entry = active.get(id)
+    if (!record || !entry) return
     clearTimeout(record.timer)
-    deltas.delete(id); outputSeen.add(active.get(id).invocationId)
-    const invocationId = active.get(id).invocationId
-    const output=outputs.get(invocationId)
-    if (!output) return
-    active.get(id).emit({ type:'agent', agentId:id, invocationId, instanceId:active.get(id).provider,
-      model:active.get(id).model, status:'running', helper:true, awaited:true,
-      ...(output.truncated && { truncated:true }),
-      message:{ id:invocationId + ':delta:' + id, role:'assistant', text:output.body,
-        ...(output.truncated && { truncated:true }) } })
+    deltas.delete(id); outputSeen.add(entry.invocationId)
+    const invocationId = entry.invocationId
+    const output = outputs.get(invocationId)
+    if (!output || !output.dirty.size) return
+    syncAggregate(output)
+    const dirty = [...output.dirty]
+    output.dirty.clear()
+    for (const seg of dirty) {
+      entry.emit({ type:'agent', agentId:id, invocationId, instanceId:entry.provider,
+        model:entry.model, name:entry.name, status:'running', helper:true, awaited:true,
+        output: output.body,
+        ...(output.truncated && { truncated:true }),
+        message:{ id:seg.key, role:'assistant', text:seg.text,
+          ...(seg.truncated && { truncated:true }) } })
+    }
   }
   async function command(name, payload) {
     validatePayload(name, payload)
@@ -364,7 +502,7 @@ export function createAgentBridge({ agentPath, db, runner, inspect, providerRost
       if (options) groupSource=options.agentContext?.backgroundGroups || backgroundGroups
       turn=options ? { ...options, background:group } : null
     },
-    async close() { if (closed) return; closed=true; turn=null; for (const controller of controllers.values()) controller.abort(); for (const record of deltas.values()) clearTimeout(record.timer)
+    async close() { if (closed) return; closed=true; turn=null; for (const controller of controllers.values()) controller.abort(); for (const record of deltas.values()) clearTimeout(record.timer); for (const entry of active.values()) entry.clearPendingSteps?.()
       for (const socket of sockets) socket.destroy()
       if (channel.server.listening) await new Promise(resolve => channel.server.close(resolve))
       if (directory) rmSync(directory,{ recursive:true,force:true }) } }
