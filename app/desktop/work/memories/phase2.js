@@ -15,7 +15,7 @@ function sourceSet(records) {
     .sort((a, b) => a[0] < b[0] ? -1 : Number(a[0] > b[0])))
 }
 
-export function runStage2({ db, transaction, workspace, textGeneration, enabled, guard, agentRoleContext }) {
+export function runStage2({ db, transaction, workspace, textGeneration, enabled, guard, agentRoleContext, log }) {
   const nowIso = () => iso(Date.now())
   const currentRecords = () => selectedMemorySources(db, limits)
 
@@ -48,24 +48,33 @@ export function runStage2({ db, transaction, workspace, textGeneration, enabled,
         WHERE threadId=? AND status='succeeded' AND sourceTurnId=? AND sourceUpdatedAt=?`)
       for (const row of records) mark.run(row.sourceUpdatedAt, row.threadId, row.sourceTurnId, row.sourceUpdatedAt)
     }
-    if (!records.length) syncAgentRoles([])
-    else syncAgentRoles(modelPreferences)
-    return db.prepare(`UPDATE memoryJob SET status='succeeded',watermark=?,lastSuccessAt=?,lastError=''
+    const preferences = syncAgentRoles(records.length ? modelPreferences : [])
+    const published = db.prepare(`UPDATE memoryJob SET status='succeeded',watermark=?,lastSuccessAt=?,lastError=''
       WHERE id='phase2' AND generation=? AND status='running'`).run(watermark, nowIso(), generation).changes === 1
+    return { published, preferences }
   }
 
   function syncAgentRoles(preferences) {
-    if (preferences === undefined) return
-    const context = agentRoleContext?.()
-    if (!context) return
     const existing = db.prepare('SELECT * FROM agentRole ORDER BY id').all()
+    const stats = { proposed: preferences?.length ?? null, updated: 0, removed: 0 }
+    if (preferences === undefined) return stats
+    const context = agentRoleContext?.()
+    if (!context) return stats
     const merged = mergeModelPreferences(existing, cleanModelPreferences(preferences), context)
-    const save = db.prepare(`INSERT INTO agentRole(id,title,providerId,model,effort,whenToUse,locked,updatedAt)
-      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,providerId=excluded.providerId,
-      model=excluded.model,effort=excluded.effort,whenToUse=excluded.whenToUse,locked=excluded.locked,updatedAt=excluded.updatedAt`)
+    const save = db.prepare(`INSERT INTO agentRole(id,title,providerId,model,effort,whenToUse,updatedAt)
+      VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,providerId=excluded.providerId,
+      model=excluded.model,effort=excluded.effort,whenToUse=excluded.whenToUse,updatedAt=excluded.updatedAt`)
     const keep = new Set(merged.map(row => row.id))
-    for (const row of merged) save.run(row.id,row.title,row.providerId,row.model,row.effort,row.whenToUse,row.locked,row.updatedAt)
-    for (const row of existing) if (!keep.has(row.id) && !row.locked) db.prepare('DELETE FROM agentRole WHERE id=? AND locked=0').run(row.id)
+    const previous = new Map(existing.map(row => [row.id, row]))
+    for (const row of merged) {
+      const prior = previous.get(row.id)
+      if (prior && ['title', 'providerId', 'model', 'effort', 'whenToUse'].every(key => prior[key] === row[key])) continue
+      save.run(row.id,row.title,row.providerId,row.model,row.effort,row.whenToUse,row.updatedAt)
+      stats.updated++
+    }
+    const remove = db.prepare('DELETE FROM agentRole WHERE id=?')
+    for (const row of existing) if (!keep.has(row.id)) stats.removed += Number(remove.run(row.id).changes)
+    return stats
   }
 
   function release(generation, failed, message = '') {
@@ -90,9 +99,12 @@ export function runStage2({ db, transaction, workspace, textGeneration, enabled,
     const generation = acquire(token, manual)
     if (!Number.isSafeInteger(generation) || generation < 0) return false
 
+    const started = performance.now()
+    let step = 'prepare', sourceCount = 0, preferenceStats
     let finished = false, failed = false, failureMessage = ''
     try {
       const records = currentRecords()
+      sourceCount = records.length
       const expectedSet = sourceSet(records)
       const prepared = await workspace.prepare(records, { generation })
       if (signal?.aborted || !matching(token, manual, generation, expectedSet, prepared.watermark)) return false
@@ -105,11 +117,14 @@ export function runStage2({ db, transaction, workspace, textGeneration, enabled,
       const fresh = prepared.requiresFreshMemory || !priorPublished || removedEvidence
 
       const publish = (documents, modelPreferences) => {
+        step = 'publish'
         if (!matching(token, manual, generation, expectedSet, prepared.watermark)) return false
         prepared.publish(documents)
         transaction(() => {
           if (!matching(token, manual, generation, expectedSet, prepared.watermark)) return
-          finished = markPublished(generation, prepared.watermark, records, modelPreferences)
+          const result = markPublished(generation, prepared.watermark, records, modelPreferences)
+          finished = result.published
+          preferenceStats = result.preferences
         })
         return finished
       }
@@ -144,7 +159,9 @@ export function runStage2({ db, transaction, workspace, textGeneration, enabled,
       const roleContext = agentRoleContext?.() ?? { roles: [], providers: [] }
       const prompt = stage2Prompt({ diff, memoryMd, memorySummaryMd, roles: roleContext.roles, providers: roleContext.providers }, files, limits)
       let helperError = ''
+      step = 'generation'
       const output = await textGeneration.runPrompt('memory', prompt, {
+        memoryStage: 'phase2',
         timeoutMs: limits.timeoutMs,
         maxTokens: limits.maxTokens,
         maxOutputChars: limits.maxMemoryMdBytes + limits.maxSummaryMdBytes + 4096,
@@ -152,6 +169,7 @@ export function runStage2({ db, transaction, workspace, textGeneration, enabled,
         onError: error => { helperError = String(error?.message || '') },
       })
       if (!output) throw new Error(helperError || '记忆模型未返回可用文本，可能超过服务端输出长度上限。')
+      step = 'parse'
       const parsed = parseStage2(output, limits)
       if (signal?.aborted || !matching(token, manual, generation, expectedSet, prepared.watermark)) return false
 
@@ -165,6 +183,9 @@ export function runStage2({ db, transaction, workspace, textGeneration, enabled,
       return false
     } finally {
       if (!finished) release(generation, failed, failureMessage)
+      log?.({ event: 'consolidation', stage: 'phase2', outcome: finished ? 'succeeded' : failed ? 'failed' : 'skipped',
+        step, generation, sourceCount, elapsedMs: Math.round(performance.now() - started),
+        ...(finished && preferenceStats && { preferences: preferenceStats }) })
     }
   }
 

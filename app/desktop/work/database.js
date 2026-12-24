@@ -416,6 +416,9 @@ export function openDatabase(directory) {
         updatedAt TEXT NOT NULL
       ) STRICT`)
     }
+    if (version < 33 && db.prepare('PRAGMA table_info(agentRole)').all().some(column => column.name === 'locked')) {
+      db.exec('ALTER TABLE agentRole DROP COLUMN locked')
+    }
     // Refresh on every open so deleting an owning thread always fences
     // inherited fork history before transferring ownership.
     db.exec(`DROP TRIGGER IF EXISTS temp.retain_fork_history;

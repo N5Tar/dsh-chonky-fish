@@ -90,13 +90,11 @@ static BOOL ValidAgentRolesInput(NSDictionary *input) {
     if ([action isEqual:@"delete"]) return input.count == 2 && ValidIdentifier(input[@"id"]);
     if (![action isEqual:@"save"] || input.count != 2 || ![input[@"role"] isKindOfClass:NSDictionary.class]) return NO;
     NSDictionary *role = input[@"role"];
-    if (role.count < 6 || role.count > 7) return NO;
-    NSSet *allowed = [NSSet setWithArray:@[@"id", @"title", @"providerId", @"model", @"effort", @"whenToUse", @"locked"]];
+    if (role.count != 6) return NO;
+    NSSet *allowed = [NSSet setWithArray:@[@"id", @"title", @"providerId", @"model", @"effort", @"whenToUse"]];
     for (id key in role) if (![allowed containsObject:key]) return NO;
     NSString *identifier = role[@"id"], *title = role[@"title"], *effort = role[@"effort"], *whenToUse = role[@"whenToUse"];
     id provider = role[@"providerId"];
-    id locked = role[@"locked"];
-    BOOL validLocked = !locked || ([locked isKindOfClass:NSNumber.class] && ([locked integerValue] == 0 || [locked integerValue] == 1));
     BOOL validProvider = [provider isEqual:@""] || ValidProviderID(provider);
     BOOL validEffort = [effort isKindOfClass:NSString.class] && [effort length] <= 32 &&
         (![effort length] || [effort rangeOfString:@"\\A[a-z][a-z0-9_-]*\\z" options:NSRegularExpressionSearch].location == 0);
@@ -104,7 +102,7 @@ static BOOL ValidAgentRolesInput(NSDictionary *input) {
         [identifier rangeOfString:@"\\A[a-z0-9][a-z0-9_-]{0,31}\\z" options:NSRegularExpressionSearch].location == 0 &&
         [title isKindOfClass:NSString.class] && [title length] > 0 && [title length] <= CHONKYFISH_WORK_MAX_TITLE &&
         validProvider && ValidModelID(role[@"model"]) && validEffort &&
-        [whenToUse isKindOfClass:NSString.class] && [whenToUse length] <= 500 && validLocked;
+        [whenToUse isKindOfClass:NSString.class] && [whenToUse length] <= 500;
 }
 
 // Ref names may contain slashes and Unicode. Only the work host resolves
@@ -1046,8 +1044,8 @@ static void (^NoticeHandler)(WorkNoticeKind);
         WKWebView *webView = _web;
         BOOL confirmed = ConfirmWorkAction(
             WorkL(@"重置全部工作台记忆？", @"Reset all Workbench memories?"),
-            WorkL(@"这会清空全部工作台记忆提炼记录与 MEMORY.md。原始会话记录不会受到影响。",
-                  @"This clears all workbench memory extractions and MEMORY.md. Original conversation history will not be affected."),
+            WorkL(@"这会清空工作台记忆提炼记录与 MEMORY.md，将子智能体分工恢复为预置默认。原始会话记录会保留。",
+                  @"This clears workbench memory extractions and MEMORY.md and restores preset subagent roles. Original conversation history is preserved."),
             WorkL(@"重置记忆", @"Reset Memories"), YES);
         BOOL current = self == CurrentWork && host == _host && webView == _web && WorkEnabled() &&
             [PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_MEMORIES] &&

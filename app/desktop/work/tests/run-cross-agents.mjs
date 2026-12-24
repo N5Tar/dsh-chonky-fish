@@ -28,8 +28,10 @@ function fixture(t) {
 }
 
 function run(agent, args = [], { input, env = {} } = {}) {
+  const inherited = { ...process.env }
+  delete inherited.CHONKYFISH_AGENT_SOCKET
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [agent, ...args], { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, [agent, ...args], { env: { ...inherited, ...env }, stdio: ['pipe', 'pipe', 'pipe'] })
     const stdout = [], stderr = []
     child.stdout.on('data', chunk => stdout.push(chunk))
     child.stderr.on('data', chunk => stderr.push(chunk))
@@ -57,8 +59,8 @@ async function bridgeFixture(t, agent, { forked = false } = {}) {
   db.prepare(`INSERT INTO turn(id,threadId,inputId,provider,status,error,updatedAt,startedAt,selectedModel,selectedEffort)
     VALUES(?,?,?,'codex','background','',?,?,?,?)`).run(turnId, threadId, 'agent-input', now, now, 'gpt-5.4', 'high')
   const transaction = callback => database.transaction(callback)
-  db.prepare(`INSERT OR REPLACE INTO agentRole(id,title,providerId,model,effort,whenToUse,locked,updatedAt)
-    VALUES('ui','UI 与前端','agy','gemini-2.5-pro','high','界面工作',0,?)`).run(now)
+  db.prepare(`INSERT OR REPLACE INTO agentRole(id,title,providerId,model,effort,whenToUse,updatedAt)
+    VALUES('ui','UI 与前端','agy','gemini-2.5-pro','high','界面工作',?)`).run(now)
   installHistoryViews(db)
   if (forked) {
     const forkId = '8f11d1b4-1b72-4ac0-8d9d-bccb7cd403b6'

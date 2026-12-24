@@ -14,10 +14,11 @@ const clean = value => redactSecrets(String(value ?? '')).slice(0, limits.maxRea
 
 // A bridge is owned by one parked parent CLI. The socket and its environment
 // remain stable across wakes; bind changes only the live turn capability.
-export function createAgentBridge({ agentPath, db, runner, inspect, providerRoster, backgroundGroups, projectId, threadId, cwd, execute }) {
+export function createAgentBridge({ agentPath, db, runner, inspect, providerRoster, backgroundGroups, agentRoles, projectId, threadId, cwd, execute }) {
   const sockets = new Set()
   const channel = toolChannel({ allowHalfOpen:true }, socket => {
     let data = '', done = false
+    const acceptedTurn = turn
     sockets.add(socket)
     socket.on('error', () => {})
     socket.once('close', () => { done=true; sockets.delete(socket) })
@@ -33,7 +34,7 @@ export function createAgentBridge({ agentPath, db, runner, inspect, providerRost
         const frame = JSON.parse(data)
         if (!frame || typeof frame !== 'object' || typeof frame.command !== 'string' ||
             !frame.payload || typeof frame.payload !== 'object' || Array.isArray(frame.payload)) throw new Error('Invalid agent request')
-        Promise.resolve(command(frame.command, frame.payload)).then(result => reply(socket, { result }), error => replyError(socket, error.message))
+        Promise.resolve(command(frame.command, frame.payload, acceptedTurn)).then(result => reply(socket, { result }), error => replyError(socket, error.message))
       } catch (error) { replyError(socket, error.message) }
     })
     function reply(socket, value) {
@@ -120,18 +121,23 @@ export function createAgentBridge({ agentPath, db, runner, inspect, providerRost
     if (!runner.background()) return ''
     const roles = roster()
     const rosterEntries = providerRoster()
+    const canConfigureRoles = !!turn?.agentContext?.roleSettingsAllowed && !turn.wake && !turn.subagent && !turn.signal?.aborted
+    const roleSettingsInstruction = 'When the user asks to change Workbench Settings → 子智能体分工, use "$CHONKYFISH_AGENT" roles to inspect or save roles; changes apply to future dispatches.'
     const available = rosterEntries.map(r => {
       const quota = (quotaFor(r.id) || []).filter(Number.isFinite)
       return r.id + (quota.length ? ' (used ' + Math.round(Math.max(...quota)) + '%)' : '')
     })
-    if (!available.length) return ''
+    if (!available.length) return canConfigureRoles
+      ? shellInstructions(['<fish_agents>', roleSettingsInstruction, '</fish_agents>'].join('\n'))
+      : ''
     const spawnExample = roles.length
       ? `{"role":"${roles[0].id}","title":"...","prompt":"..."}`
       : `{"provider":"${rosterEntries[0].id}","title":"...","prompt":"..."}`
     const rule = roles.length
       ? 'Rule: Proactively delegate subtasks whose role binds to another CLI; follow explicit user CLI/model requests; run "$CHONKYFISH_AGENT" models to inspect valid model IDs instead of guessing; run "$CHONKYFISH_AGENT" guide first for parallel or staged work.'
       : 'Rule: No roles bound yet—handle ordinary work locally unless the user requests another CLI/model or parallel/cross-CLI review adds clear value; run "$CHONKYFISH_AGENT" models to inspect valid model IDs instead of guessing; run "$CHONKYFISH_AGENT" guide first for parallel or staged work.'
-    return shellInstructions(['<fish_agents>', 'Delegate independent subtasks to other enabled CLIs via "$CHONKYFISH_AGENT" (guide, models, spawn, send, read, stop).',
+    return shellInstructions(['<fish_agents>', 'Delegate independent subtasks to other enabled CLIs via "$CHONKYFISH_AGENT" (guide, models, roles, spawn, send, read, stop).',
+      ...(canConfigureRoles ? [roleSettingsInstruction] : []),
       'Current host CLI: ' + provider + (model ? ' (' + model + ')' : '') + '.', 'Roles:',
       ...(roles.length ? roles.map(r => {
         const quota=(r.quota || []).filter(Number.isFinite)
@@ -153,7 +159,7 @@ export function createAgentBridge({ agentPath, db, runner, inspect, providerRost
   const liveItem = agentId => groups().flatMap(group => [...group.items.values()])
     .find(item => item.kind === 'subagent' && item.nativeId === agentId)
   function validatePayload(command, payload) {
-    if (!['models','spawn','send','read','stop'].includes(command)) throw new Error('未知子智能体命令。')
+    if (!['models','roles','spawn','send','read','stop'].includes(command)) throw new Error('未知子智能体命令。')
     if (Buffer.byteLength(JSON.stringify(payload)) > limits.maxFrameBytes) throw new Error('Agent request is too large')
   }
   function spawnOne(task, existingId) {
@@ -422,12 +428,20 @@ export function createAgentBridge({ agentPath, db, runner, inspect, providerRost
           ...(seg.truncated && { truncated:true }) } })
     }
   }
-  async function command(name, payload) {
+  async function command(name, payload, acceptedTurn) {
     validatePayload(name, payload)
     if (!turn || closed || !runner.background()) throw new Error('跨 CLI 子智能体当前不可用。')
     if (name === 'models') {
       if (payload.provider != null && (typeof payload.provider !== 'string' || !payload.provider.trim())) throw new Error('provider 参数无效。')
       return listModels(payload.provider?.trim() || '')
+    }
+    if (name === 'roles') {
+      if (!acceptedTurn || acceptedTurn !== turn || !acceptedTurn.agentContext?.roleSettingsAllowed || acceptedTurn.wake ||
+          acceptedTurn.subagent || acceptedTurn.signal?.aborted) throw new Error('分工配置仅可在未取消的普通主轮次中读取或保存。')
+      if (typeof agentRoles !== 'function') throw new Error('分工配置当前不可用。')
+      if (!Object.keys(payload).length) payload = { action:'read' }
+      if (!['read','save'].includes(payload.action)) throw new Error('FishAgent roles 仅支持 read 或 save。')
+      return agentRoles(payload)
     }
     if (name === 'spawn') {
       if (Array.isArray(payload.tasks)) {

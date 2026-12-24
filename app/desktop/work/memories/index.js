@@ -6,6 +6,7 @@ import { runStage2 } from './phase2.js'
 import { selectedMemorySources } from './sources.js'
 import { reject } from '../database.js'
 import { defaultAgentRoles } from '../algorithms/agent-routing.js'
+import { logMemoryDiagnostic } from './diagnostics.js'
 
 const files = DESKTOP.files.workMemoryFiles
 const limits = DESKTOP.work.memories
@@ -37,7 +38,8 @@ export function createMemories({ db, transaction, directory, textGeneration, ena
   const settings = () => db.prepare('SELECT useMemories,generateMemories FROM settings').get()
   const guard = (token, manual) => !closed && token === epoch && ready() && (manual || !!settings()?.generateMemories)
   const phase1 = runStage1({ db, transaction, textGeneration, enabled: ready, guard })
-  const phase2 = runStage2({ db, transaction, workspace, textGeneration, enabled: ready, guard, agentRoleContext })
+  const phase2 = runStage2({ db, transaction, workspace, textGeneration, enabled: ready, guard, agentRoleContext,
+    log: event => logMemoryDiagnostic(directory, event) })
 
   function invalidateSources() {
     const resumeManual = !!(runningOptions?.manual || queued?.manual)
@@ -259,11 +261,10 @@ export function createMemories({ db, transaction, directory, textGeneration, ena
     // Advance generation and clear database rows before deleting disk artifacts.
     transaction(() => {
       db.prepare('DELETE FROM memoryStage1').run()
-      for (const role of defaultAgentRoles) db.prepare(`INSERT INTO agentRole(id,title,providerId,model,effort,whenToUse,locked,updatedAt)
-        VALUES(?,?,'','','',?,0,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,providerId='',model='',effort='',
-          whenToUse=excluded.whenToUse,locked=0,updatedAt=excluded.updatedAt WHERE agentRole.locked=0`)
-        .run(role.id, role.title, role.whenToUse, new Date().toISOString())
-      db.prepare("DELETE FROM agentRole WHERE locked=0 AND id NOT IN ('coding','ui','review','fast')").run()
+      db.prepare('DELETE FROM agentRole').run()
+      const insert = db.prepare('INSERT INTO agentRole(id,title,whenToUse,updatedAt) VALUES(?,?,?,?)')
+      const updatedAt = new Date().toISOString()
+      for (const role of defaultAgentRoles) insert.run(role.id, role.title, role.whenToUse, updatedAt)
       db.prepare('UPDATE message SET memoryCitations=NULL WHERE memoryCitations IS NOT NULL').run()
       db.prepare(`UPDATE memoryJob SET generation=generation+1,status='idle',watermark='',lastRunAt=NULL,
         lastSuccessAt=NULL,lastError='' WHERE id='phase2'`).run()

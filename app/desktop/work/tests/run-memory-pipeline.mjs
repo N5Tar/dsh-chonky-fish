@@ -703,6 +703,12 @@ test('openWorkspace stores split reply citations, strips control blocks uncondit
   const generated = await request('memories', { input: { action: 'runNow' } })
   assert.equal(generated.data.phase2.status, 'succeeded')
   assert.equal(prompts.length, 2)
+  const diagnosticsText = readFileSync(join(directory, DESKTOP.files.workDirectory, DESKTOP.files.workMemoryDiagnostics), 'utf8')
+  assert.doesNotMatch(diagnosticsText, /test-key|完成一项可验证的任务|verified workbench preference/)
+  const diagnostics = diagnosticsText.trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(diagnostics.map(({ event, stage, outcome }) => [event, stage, outcome]), [
+    ['generation', 'phase1', 'succeeded'], ['generation', 'phase2', 'succeeded'], ['consolidation', 'phase2', 'succeeded'],
+  ])
 
   const consumerThread = await createThread()
   const citation = '依据已确认的偏好继续工作。\n\n<fish-mem-citation>\n<citation_entries>\n' +

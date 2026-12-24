@@ -235,23 +235,34 @@ export async function agyModelOutput(signal, runtime) {
 
 // Text generation is separate from a full-access work turn. Pin every
 // capability probe and the final invocation to the same signed installation.
-export async function codexBranchNameOutput({ cwd, model, prompt, schema, output, signal, runtime, source, timeoutMs = work.branchNameTimeoutMs }) {
+export async function codexBranchNameOutput({ cwd, model, prompt, schema, output, signal, runtime, source,
+  timeoutMs = work.branchNameTimeoutMs, onStep }) {
   if (!isAbsolute(cwd)) throw new Error()
   signal.throwIfAborted()
   const target = executable('codex', runtime?.binaryPath)
   const path = verifiedPath('codex', runtime?.binaryPath)
   const env = environment('codex', runtime)
-  function run(args, input = '') {
+  function run(step, args, input = '') {
     signal.throwIfAborted()
     if (path !== target.path || executable('codex', runtime?.binaryPath).key !== target.key) throw new Error()
+    const started = performance.now()
+    const timeout = input ? timeoutMs : work.branchListTimeoutMs
     return new Promise((resolve, reject) => {
+      let stdinFailed = false
       const child = execFile(path, args, { cwd, env, signal, windowsHide: true, killSignal: 'SIGKILL',
-        timeout: input ? timeoutMs : work.branchListTimeoutMs,
-        maxBuffer: work.maxFrameBytes, encoding: 'utf8' },
-        (error, stdout) => error
-          ? reject(new Error(error.killed || signal?.aborted ? 'Codex 文本生成超时。' : 'Codex 文本生成执行失败。'))
-          : resolve(stdout))
-      child.stdin.on('error', () => child.kill('SIGKILL'))
+        timeout, maxBuffer: work.maxFrameBytes, encoding: 'utf8' }, (error, stdout, stderr) => {
+        const outcome = !error ? 'succeeded'
+          : error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'output-limit'
+          : signal.aborted ? (signal.reason?.name === 'TimeoutError' ? 'timeout' : 'cancelled')
+          : stdinFailed ? 'stdin-failed' : error.killed ? 'timeout' : 'failed'
+        onStep?.({ step, outcome, timeoutMs: timeout, elapsedMs: Math.round(performance.now() - started),
+          ...(Number.isInteger(error?.code) && { exitCode: error.code }),
+          stderrBytes: Buffer.byteLength(stderr ?? '') })
+        if (!error) return resolve(stdout)
+        reject(new Error({ timeout: 'Codex 文本生成超时。', cancelled: 'Codex 文本生成已取消。',
+          'output-limit': 'Codex 文本生成命令输出超过缓冲区上限。' }[outcome] || 'Codex 文本生成执行失败。'))
+      })
+      child.stdin.on('error', () => { stdinFailed = true; child.kill('SIGKILL') })
       child.stdin.end(input)
     })
   }
@@ -260,31 +271,31 @@ export async function codexBranchNameOutput({ cwd, model, prompt, schema, output
     'features.hooks=false', 'features.codex_hooks=false', 'features.shell_tool=false',
     'features.multi_agent=false', 'features.multi_agent_v2=false', 'web_search="disabled"', 'daybreak=false']
     .flatMap(setting => ['--config', setting])
-  const version = /^codex-cli (\d+)\.(\d+)\.\d+$/.exec((await run(['--version'])).trim())
+  const version = /^codex-cli (\d+)\.(\d+)\.\d+$/.exec((await run('version', ['--version'])).trim())
   if (!version || (+version[1] === 0 && +version[2] < 161)) return false
-  const help = await run(['exec', '--help'])
+  const help = await run('help', ['exec', '--help'])
   if (!['--ephemeral', '--thread-source', '--skip-git-repo-check', '--sandbox', 'read-only',
     '--config', '--output-schema', '--output-last-message'].every(flag => help.includes(flag))) return false
-  const features = await run([...overrides, 'features', 'list'])
+  const features = await run('features', [...overrides, 'features', 'list'])
   for (const key of ['plugins', 'apps', 'hooks', 'shell_tool']) {
     if (!new RegExp('^' + key + '[ \\t]+.+[ \\t]+false[ \\t]*$', 'm').test(features)) return false
   }
-  async function enabledServers() {
-    const all = JSON.parse(await run([...overrides, 'mcp', 'list', '--json']))
+  async function enabledServers(step) {
+    const all = JSON.parse(await run(step, [...overrides, 'mcp', 'list', '--json']))
     if (!Array.isArray(all) || all.some(s => typeof s?.enabled !== 'boolean' ||
         typeof s.name !== 'string' || !s.name.trim())) throw new Error()
     return all.filter(s => s.enabled).map(s => s.name)
   }
   // An empty TOML table merges with user config. Quote dotted names and
   // verify the effective config before handing any prompt to the helper.
-  const names = await enabledServers()
+  const names = await enabledServers('mcp-list')
   if (names.length) {
     const entries = names.map(name => JSON.stringify(name) + '={enabled=false}')
     overrides.push('--config', 'mcp_servers={' + entries.join(',') + '}')
     for (const name of names) if (/^[\w-]+$/.test(name)) overrides.push('--config', 'mcp_servers.' + name + '.enabled=false')
-    if ((await enabledServers()).length) return false
+    if ((await enabledServers('mcp-verify')).length) return false
   }
-  await run(['exec', ...overrides, '--ephemeral', '--thread-source', source, '--skip-git-repo-check',
+  await run('generate', ['exec', ...overrides, '--ephemeral', '--thread-source', source, '--skip-git-repo-check',
     '--sandbox', 'read-only', '--model', model, '--config', 'model_reasoning_effort="low"',
     '--output-schema', schema, '--output-last-message', output, '-'], prompt)
   return true

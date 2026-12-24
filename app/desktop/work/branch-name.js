@@ -37,7 +37,7 @@ export async function generateBranchName({ cwd, text, signal, runtime, models = 
 }
 
 export async function generateCodexText({ cwd, model, prompt, signal, runtime, field = 'text',
-  timeoutMs = work.branchNameTimeoutMs, throwOnError = false }) {
+  timeoutMs = work.branchNameTimeoutMs, throwOnError = false, onStep }) {
   let dir
   try {
     if (!isModelId(model) || /claude[\s_.:/-]*code/i.test(model)) {
@@ -53,7 +53,7 @@ export async function generateCodexText({ cwd, model, prompt, signal, runtime, f
     const generated = await codexBranchNameOutput({
       cwd: cwd || dir, model, runtime, prompt: field === 'branch' ? prompt :
         'Return the requested text in the JSON field "text".\n' + prompt,
-      source: field === 'branch' ? 'branch_name' : 'text_generation', schema: schemaPath, output, signal: bounded, timeoutMs,
+      source: field === 'branch' ? 'branch_name' : 'text_generation', schema: schemaPath, output, signal: bounded, timeoutMs, onStep,
     })
     if (!generated || bounded.aborted) {
       if (throwOnError) throw new Error(bounded.aborted ? 'Codex 文本生成超时或已取消。' : 'Codex CLI 版本或沙箱能力不支持隔离文本生成。')

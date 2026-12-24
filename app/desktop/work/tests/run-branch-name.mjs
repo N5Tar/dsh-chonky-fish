@@ -59,6 +59,7 @@ function fixture(t) {
     stdin.end = input => {
       const call = { cmd, args, options, input }
       calls.push(call)
+      if (state.failure?.matches(args)) return done(state.failure.error, '', 'private stderr detail')
       if (args.includes('--version')) return done(null, state.version)
       if (args.includes('--help')) return done(null, state.help)
       if (args.includes('features')) return done(null, state.features)
@@ -84,6 +85,23 @@ function fixture(t) {
   }
   return { root, exe, state, calls, checks, generate }
 }
+
+test('Codex diagnostics identify which command timed out and separate output limits', mac, async t => {
+  const { root, state } = fixture(t)
+  const steps = []
+  const generate = () => generateCodexText({ cwd: root, model: 'test-model', prompt: 'private input',
+    timeoutMs: work.memories.timeoutMs, throwOnError: true, onStep: step => steps.push(step) })
+  state.failure = { matches: args => args.includes('--help'), error: { killed: true } }
+  await assert.rejects(generate(), /文本生成超时/)
+  assert.deepEqual(steps.map(({ step, outcome }) => [step, outcome]), [['version', 'succeeded'], ['help', 'timeout']])
+  assert.equal(steps.at(-1).timeoutMs, work.branchListTimeoutMs)
+
+  state.failure = { matches: args => args.includes('--output-schema'), error: { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', killed: true } }
+  await assert.rejects(generate(), /超过缓冲区上限/)
+  assert.equal(steps.at(-1).step, 'generate')
+  assert.equal(steps.at(-1).outcome, 'output-limit')
+  assert.doesNotMatch(JSON.stringify(steps), /private stderr detail|private input/)
+})
 
 test('signed Codex receives only ephemeral read-only generation via stdin with MCP disabled', mac, async t => {
   const { root, exe, calls, checks, generate } = fixture(t)

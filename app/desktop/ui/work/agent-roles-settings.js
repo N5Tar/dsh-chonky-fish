@@ -28,8 +28,6 @@ const ROLE_ICONS = {
 }
 
 const GLYPH_ICONS = {
-  pin: [['path', { d: 'M12 17v5M7 4h10v3l-2 1v4l2 2v1H7v-1l2-2V8L7 7Z' }]],
-  auto: [['path', { d: 'm12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z' }]],
   reset: [['path', { d: 'M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5' }]],
   plus: [['path', { d: 'M12 5v14M5 12h14' }]],
   warn: [['path', { d: 'M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z' }]],
@@ -188,13 +186,6 @@ export function mountAgentRolesSettings(root, workspace) {
     return icon
   }
 
-  function statusGlyph(locked) {
-    const glyph = element('span', '', 'ar-lock-glyph ' + (locked ? 'is-pinned' : 'is-auto'))
-    glyph.title = locked ? t('agentRoles.fixed') : t('agentRoles.following')
-    glyph.append(svgIcon(locked ? GLYPH_ICONS.pin : GLYPH_ICONS.auto))
-    return glyph
-  }
-
   function render() {
     destroyDropdowns()
     const current = ensureSelection()
@@ -222,7 +213,7 @@ export function mountAgentRolesSettings(root, workspace) {
       const id = 'role-' + Math.random().toString(36).slice(2, 8)
       focusTitleNext = true
       confirmReset = false
-      request({ action: 'save', role: { id, title: t('agentRoles.newRole'), providerId: '', model: '', effort: '', whenToUse: '', locked: 1 } }, { selectId: id })
+      request({ action: 'save', role: { id, title: t('agentRoles.newRole'), providerId: '', model: '', effort: '', whenToUse: '' } }, { selectId: id })
     })
     actions.append(reset, add)
     header.append(heading, actions)
@@ -278,8 +269,6 @@ export function mountAgentRolesSettings(root, workspace) {
       })
 
       const copy = element('div', '', 'ar-item-copy')
-      const topLine = element('div', '', 'ar-item-top')
-      topLine.append(element('strong', role.title || role.id, 'truncate'), statusGlyph(role.locked))
 
       const summary = routeSummary(role)
       const subLine = element('div', '', 'ar-item-sub' + (summary.unavailable ? ' is-warn' : ''))
@@ -287,7 +276,7 @@ export function mountAgentRolesSettings(root, workspace) {
       if (logo) subLine.append(logo)
       subLine.append(element('span', summary.text, 'truncate'))
 
-      copy.append(topLine, subLine)
+      copy.append(element('strong', role.title || role.id, 'truncate'), subLine)
       item.append(roleBadgeIcon(role.id), copy)
       navList.append(item)
     }
@@ -303,7 +292,7 @@ export function mountAgentRolesSettings(root, workspace) {
         const id = 'role-' + Math.random().toString(36).slice(2, 8)
         focusTitleNext = true
         confirmReset = false
-        request({ action: 'save', role: { id, title: t('agentRoles.newRole'), providerId: '', model: '', effort: '', whenToUse: '', locked: 1 } }, { selectId: id })
+        request({ action: 'save', role: { id, title: t('agentRoles.newRole'), providerId: '', model: '', effort: '', whenToUse: '' } }, { selectId: id })
       })
       aside.append(asideAdd)
     }
@@ -313,12 +302,7 @@ export function mountAgentRolesSettings(root, workspace) {
     const detailIdentity = element('div', '', 'ar-detail-identity')
     const detailMeta = element('div', '', 'ar-detail-meta')
     const titlePreview = element('h3', current.title || current.id, 'truncate')
-    const subMeta = element('div', '', 'ar-detail-submeta')
-    const slug = element('code', current.id)
-    const badge = element('span', current.locked ? t('agentRoles.fixed') : t('agentRoles.following'),
-      'ar-status-pill ' + (current.locked ? 'is-pinned' : 'is-auto'))
-    subMeta.append(slug, badge)
-    detailMeta.append(titlePreview, subMeta)
+    detailMeta.append(titlePreview, element('code', current.id))
     detailIdentity.append(roleBadgeIcon(current.id), detailMeta)
     detailHead.append(detailIdentity)
 
@@ -421,35 +405,21 @@ export function mountAgentRolesSettings(root, workspace) {
     function syncDirty() {
       const dirty = isDirty()
       titlePreview.textContent = name.value.trim() || current.id
-      save.disabled = pending || (!dirty && !!current.locked)
+      save.disabled = pending || !dirty
       save.classList.toggle('is-dirty', dirty)
     }
 
     const footer = element('div', '', 'ar-detail-footer')
-    const hint = element('small', current.locked ? t('agentRoles.fixedHint') : t('agentRoles.followingHint'), 'ar-hint')
-    const footerActions = element('div', '', 'ar-footer-actions')
-
-    if (current.locked) {
-      const follow = element('button', t('agentRoles.follow'), 'cf-btn is-ghost is-sm')
-      follow.type = 'button'
-      follow.disabled = pending
-      follow.addEventListener('click', () => request({ action: 'save', role: {
-        id: current.id, title: current.title, providerId: current.providerId, model: current.model, effort: current.effort,
-        whenToUse: current.whenToUse, locked: 0,
-      } }))
-      footerActions.append(follow)
-    }
 
     if (!BUILTIN.has(current.id)) {
       const remove = element('button', t('agentRoles.delete'), 'cf-btn is-ghost is-sm ar-delete-btn')
       remove.type = 'button'
       remove.disabled = pending
       remove.addEventListener('click', () => request({ action: 'delete', id: current.id }))
-      footerActions.append(remove)
+      footer.append(remove)
     }
 
-    footerActions.append(save)
-    footer.append(hint, footerActions)
+    footer.append(save)
 
     detail.append(detailHead, infoSection, routeSection, footer)
     grid.append(aside, detail)
@@ -491,7 +461,6 @@ export function mountAgentRolesSettings(root, workspace) {
         model: data.model,
         effort: data.effort,
         whenToUse: description.value.trim(),
-        locked: 1,
       } })
     })
 

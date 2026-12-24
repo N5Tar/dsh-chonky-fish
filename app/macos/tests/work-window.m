@@ -1249,7 +1249,9 @@ static int runMemories(void) {
     confirm = NO;
     response = request(web,@{@"type":@"memories", @"input":@{@"action":@"reset"}});
     CHECK(prompts == baseline + 1 && [promptTitle isEqual:@"重置全部工作台记忆？"] &&
-        [promptDetail containsString:@"MEMORY.md"] && [promptDetail containsString:@"原始会话记录"]);
+        [promptDetail containsString:@"MEMORY.md"] &&
+        [promptDetail containsString:@"子智能体分工恢复为预置默认"] &&
+        [promptDetail containsString:@"原始会话记录"]);
     CHECK([response[@"cancelled"] boolValue] || ![response[@"ok"] boolValue]);
     response = request(web,@{@"type":@"memories", @"input":@{@"action":@"status"}});
     CHECK([response[@"ok"] boolValue] && [response[@"data"][@"enabled"] boolValue]);
@@ -1261,7 +1263,8 @@ static int runMemories(void) {
     response = request(web,@{@"type":@"memories", @"input":@{@"action":@"reset"}});
     CHECK(prompts == baseline + 1 && [promptTitle isEqual:@"Reset all Workbench memories?"] &&
         [promptDetail containsString:@"MEMORY.md"] &&
-        [[promptDetail lowercaseString] containsString:@"original"]);
+        [promptDetail containsString:@"restores preset subagent roles"] &&
+        [promptDetail containsString:@"Original conversation history is preserved"]);
     CHECK([response[@"ok"] boolValue]);
     confirm = NO;
     NSLog(@"PASS bilingual memory reset confirmation and cancelled reset preservation");

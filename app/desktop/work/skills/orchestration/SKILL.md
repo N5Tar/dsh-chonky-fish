@@ -21,7 +21,16 @@ Windows PowerShell：长任务 JSON 先写到 `$env:TEMP\fish-agents.json`，用
 
 ## 派发和收结果
 
-使用 `"$CHONKYFISH_AGENT"` 的 `guide`、`models`、`spawn`、`send`、`read`、`stop` 命令（`--help` / `-h` 同 `guide`）。需要编排时先调用一次 `guide`。
+使用 `"$CHONKYFISH_AGENT"` 的 `guide`、`models`、`roles`、`spawn`、`send`、`read`、`stop` 命令（`--help` / `-h` 同 `guide`）。需要编排时先调用一次 `guide`。普通主轮次可用 `roles` 查看或保存「设置 → 子智能体分工」；保存会影响后续派发。
+
+### 查看或保存分工配置
+
+```sh
+"$CHONKYFISH_AGENT" roles
+"$CHONKYFISH_AGENT" roles '{"action":"save","role":{"id":"review","title":"代码审查","providerId":"agy","model":"model-id","effort":"","whenToUse":"独立审查代码改动"}}'
+```
+
+保存时 `id`、`title`、`providerId`、`model`、`effort`、`whenToUse` 都必填。提供方和模型须匹配当前设置中的可用项；命令会返回保存后的实际角色列表。
 
 ### 查询可用提供方与模型
 

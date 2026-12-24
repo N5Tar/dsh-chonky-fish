@@ -9,6 +9,8 @@ import { generatorApi, generatorEndpoint } from './text-api.js'
 import { encrypt, decrypt } from './provider-settings.js'
 import { reject, WorkError } from './database.js'
 import { ProtocolError } from './protocol/rpc.js'
+import { logMemoryDiagnostic } from './memories/diagnostics.js'
+import { redactSecrets } from './memories/algorithms/redact.js'
 
 const { work } = DESKTOP
 const limits = work.textGeneration
@@ -67,28 +69,43 @@ export function textGeneration({ db, directory, transaction, runner, inspect, pu
   }
   // Memory jobs submit a purpose-built prompt, never a work turn, attachments
   // or CLI history. Callers bound and redact the evidence before this point.
-  async function runPrompt(name, prompt, { provider, projectId, signal, timeoutMs, maxOutputChars = limits.outputChars, maxTokens = limits.maxTokens, onError } = {}) {
+  async function runPrompt(name, prompt, { provider, projectId, signal, timeoutMs = limits.timeoutMs,
+    maxOutputChars = limits.outputChars, maxTokens = limits.maxTokens, onError, memoryStage } = {}) {
+    const started = performance.now()
+    const steps = []
+    let chosen, bounded, outcome = 'unavailable', outputBytes = 0
     try {
-      const chosen = selection(name) || { provider }
+      chosen = selection(name) || { provider }
       if (typeof prompt !== 'string' || !prompt.trim() || !chosen.provider ||
           !Number.isSafeInteger(maxOutputChars) || maxOutputChars < 1 ||
           !Number.isSafeInteger(maxTokens) || maxTokens < 1) return undefined
-      const bounded = signalFor(signal, timeoutMs)
-      const output = await complete(chosen, prompt, bounded, projectId, { timeoutMs, maxOutputChars, maxTokens })
+      bounded = signalFor(signal, timeoutMs)
+      const output = await complete(chosen, prompt, bounded, projectId, { timeoutMs, maxOutputChars, maxTokens,
+        ...(memoryStage && { onStep: step => steps.push(step) }) })
       bounded.throwIfAborted()
       if (typeof output !== 'string' || !output.trim()) {
         try { onError?.(new Error('记忆模型提供方当前不可用或返回为空。')) } catch {}
         return undefined
       }
+      outputBytes = Buffer.byteLength(output)
       const cleaned = cleanGeneration(name, output, maxOutputChars)
+      outcome = cleaned ? 'succeeded' : output.length > maxOutputChars ? 'output-limit' : 'invalid-output'
       if (!cleaned) {
         const reason = output.length > maxOutputChars ? '记忆模型输出超过单次长度上限。' : '记忆模型返回内容包含不支持的控制字符。'
         try { onError?.(new Error(reason)) } catch {}
       }
       return cleaned
     } catch (error) {
+      const lastStep = steps.at(-1)?.outcome
+      outcome = bounded?.aborted ? (bounded.reason?.name === 'TimeoutError' ? 'timeout' : 'cancelled')
+        : lastStep && lastStep !== 'succeeded' ? lastStep : 'failed'
       try { onError?.(error) } catch { /* Reporting a helper failure cannot affect its caller. */ }
       return undefined
+    } finally {
+      if (memoryStage) logMemoryDiagnostic(directory, { event: 'generation', stage: memoryStage, outcome,
+        provider: chosen?.provider && (providerId(chosen.provider) ? chosen.provider.split('.')[0] : 'api'),
+        model: redactSecrets(chosen?.model || ''), timeoutMs, elapsedMs: Math.round(performance.now() - started),
+        inputBytes: typeof prompt === 'string' ? Buffer.byteLength(prompt) : 0, outputBytes, steps })
     }
   }
   async function connect(input) {

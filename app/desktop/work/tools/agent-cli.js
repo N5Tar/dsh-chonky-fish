@@ -92,8 +92,9 @@ async function main() {
     await printGuide()
     return
   }
-  if (!['models', 'spawn', 'send', 'read', 'stop'].includes(command)) throw new Error('Expected guide, models, spawn, send, read, or stop')
-  const payload = command === 'models' && args.length === 0 ? {} : JSON.parse(readInput(args))
+  if (!['models', 'roles', 'spawn', 'send', 'read', 'stop'].includes(command)) throw new Error('Expected guide, models, spawn, send, read, or stop')
+  const payload = command === 'models' && args.length === 0 ? {} : command === 'roles' && args.length === 0
+    ? { action:'read' } : JSON.parse(readInput(args))
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Agent input must be a JSON object')
   const result = await request(command, payload)
   process.stdout.write(JSON.stringify(result) + '\n')

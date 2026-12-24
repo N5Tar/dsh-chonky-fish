@@ -298,18 +298,12 @@ internal sealed partial class Workspace : Grid, IDisposable
         if (action is "read" or "reset") return count == 1;
         if (action == "delete") return count == 2 && input.TryGetProperty("id", out var id) && ValidRoleId(id);
         if (action != "save" || count != 2 || !input.TryGetProperty("role", out var role) || role.ValueKind != JsonValueKind.Object) return false;
-        var allowed = new HashSet<string>(StringComparer.Ordinal) { "id", "title", "providerId", "model", "effort", "whenToUse", "locked" };
-        if (role.EnumerateObject().Any(property => !allowed.Contains(property.Name)) || role.EnumerateObject().Count() is < 6 or > 7) return false;
+        var allowed = new HashSet<string>(StringComparer.Ordinal) { "id", "title", "providerId", "model", "effort", "whenToUse" };
+        if (role.EnumerateObject().Any(property => !allowed.Contains(property.Name)) || role.EnumerateObject().Count() != 6) return false;
         bool Text(string name, int max, bool required = false) => role.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String &&
             value.GetString()!.Length <= max && (!required || value.GetString()!.Length > 0);
         if (!role.TryGetProperty("id", out var roleId) || !ValidRoleId(roleId) || !Text("title", 240, true) ||
             !Text("providerId", 128) || !Text("model", 512) || !Text("effort", 32) || !Text("whenToUse", 500)) return false;
-        if (role.TryGetProperty("locked", out var locked))
-        {
-            bool validLocked = locked.ValueKind is JsonValueKind.True or JsonValueKind.False ||
-                (locked.ValueKind == JsonValueKind.Number && locked.TryGetInt32(out int n) && n is 0 or 1);
-            if (!validLocked) return false;
-        }
         string provider = role.GetProperty("providerId").GetString()!;
         return provider.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(provider, @"\A[a-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?\z");
     }
@@ -360,8 +354,8 @@ internal sealed partial class Workspace : Grid, IDisposable
         try
         {
             bool confirmed = !smoke && MessageBox.Show(Window.GetWindow(this),
-                L("这会清空全部工作台记忆提炼记录与 MEMORY.md。原始会话记录不会受到影响。",
-                  "This clears all workbench memory extractions and MEMORY.md. Original conversation history will not be affected."),
+                L("这会清空工作台记忆提炼记录与 MEMORY.md，将子智能体分工恢复为预置默认。原始会话记录会保留。",
+                  "This clears workbench memory extractions and MEMORY.md and restores preset subagent roles. Original conversation history is preserved."),
                 L("重置全部工作台记忆？", "Reset all Workbench memories?"),
                 MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
             bool current = confirmed && memoryResetRequest == requestId && child == worker && CanPrompt &&

@@ -230,6 +230,7 @@ export const DESKTOP = Object.freeze({
     branchOutput: 'branch-output.json',
     workStore: 'workspace.sqlite',
     workMemories: 'memories',
+    workMemoryDiagnostics: 'memory-diagnostics.jsonl',
     workMemoryFiles: Object.freeze({
       summary: 'memory_summary.md',
       index: 'MEMORY.md',
@@ -289,7 +290,7 @@ export const DESKTOP = Object.freeze({
     fallback: 'zh-CN',
   }),
   work: Object.freeze({
-    schema: 32,
+    schema: 33,
     crossAgents: Object.freeze({
       maxRoles: 8,
       maxConcurrent: 4,
@@ -321,6 +322,7 @@ export const DESKTOP = Object.freeze({
       maxCitationNoteChars: 240,
       lookupSteps: 6,
       maxDiffBytes: 4 * 1024 * 1024,
+      maxDiagnosticsBytes: 128 * 1024,
     }),
     issues: Object.freeze({ toolPageChars: 4000, maxNotes: 256, maxIssues: 512 }),
     scratch: Object.freeze({ words: 5, nameChars: 48, shortIdChars: 8 }),

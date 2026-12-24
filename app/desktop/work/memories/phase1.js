@@ -146,6 +146,7 @@ export function runStage1({ db, transaction, textGeneration, enabled, guard }) {
             modelSelections: modelSelectionRows.all(item.threadId, item.generation) })
           let helperError = ''
           const output = await textGeneration.runPrompt('memory', prompt, {
+            memoryStage: 'phase1',
             timeoutMs: limits.timeoutMs,
             maxTokens: limits.maxTokens,
             maxOutputChars: limits.maxSummaryBytes + limits.maxRawMemoryBytes,

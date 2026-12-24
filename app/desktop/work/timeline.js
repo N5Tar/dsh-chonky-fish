@@ -19,7 +19,7 @@ export const titleOf = draft => Array.from(draftSummary(draft).split(/\r?\n/, 1)
 
 // Only the current, live driver can attach a callback to a persisted pending item.
 // Replies and cancellation are dispatched after COMMIT, never while rolling back.
-export function timeline({ db, transaction, available, runner, inspect = runner.inspect, agentProviders = () => [], push, notice, workspaces, issues, memories }) {
+export function timeline({ db, transaction, available, runner, inspect = runner.inspect, agentProviders = () => [], agentRoles, push, notice, workspaces, issues, memories }) {
   const live = new Map()
   const follow = followUps({ db, transaction, live, push, prepareFollowIssue, referencedIssue })
   const message = db.prepare('INSERT INTO message(id,threadId,turnId,role,title,text,status) VALUES(?,?,?,?,?,?,?)')
@@ -402,6 +402,7 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
         result = await runner.run({
           background: task.background, wake: task.wake, onBackgroundChange: push,
           agentContext: { db, transaction, runner, inspect, providerRoster: () => agentProviders(task.projectId),
+            agentRoles, roleSettingsAllowed: !task.wake && !text.trimStart().startsWith('/'),
             backgroundGroups: () => [task.background, ...background.thread(threadId).map(item => item.background)].filter(Boolean),
             onAgentEvent: event => onEvent(event, true),
             projectId: task.projectId, threadId, cwd: project.path },

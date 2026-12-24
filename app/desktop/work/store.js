@@ -110,7 +110,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
   const database = openDatabase(directory)
   const { db, transaction } = database
   if (defaultAgentRoles.some(role => !db.prepare('SELECT 1 FROM agentRole WHERE id=?').get(role.id))) transaction(() => {
-    const insert = db.prepare(`INSERT OR IGNORE INTO agentRole(id,title,whenToUse,locked,updatedAt) VALUES(?,?,?,0,?)`)
+    const insert = db.prepare(`INSERT OR IGNORE INTO agentRole(id,title,whenToUse,updatedAt) VALUES(?,?,?,?)`)
     for (const role of defaultAgentRoles) insert.run(role.id, role.title, role.whenToUse, now())
   })
   installHistoryViews(db)
@@ -162,7 +162,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
   const agentRoleContext = () => {
     const catalog = settings?.handle({ action: 'read' }) ?? []
     return {
-      roles: db.prepare('SELECT id,title,providerId,model,effort,whenToUse,locked FROM agentRole ORDER BY id').all(),
+      roles: db.prepare('SELECT id,title,providerId,model,effort,whenToUse FROM agentRole ORDER BY id').all(),
       providers: catalog.map(item => ({ id: item.id, driver: item.driver, name: item.name, enabled: item.enabled, available: item.available,
         models: (item.models ?? roleModels(item.id)).map(model => ({ id: model.id, name: model.name, efforts: model.efforts, defaultEffort: model.defaultEffort })) })),
       normalize: role => {
@@ -180,23 +180,22 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     if (action === 'read') {
       if (Object.keys(input).length !== 1) reject('分工配置无效。')
       if (defaultAgentRoles.some(role => !db.prepare('SELECT 1 FROM agentRole WHERE id=?').get(role.id))) {
-        const insert = db.prepare(`INSERT OR IGNORE INTO agentRole(id,title,whenToUse,locked,updatedAt) VALUES(?,?,?,0,?)`)
+        const insert = db.prepare(`INSERT OR IGNORE INTO agentRole(id,title,whenToUse,updatedAt) VALUES(?,?,?,?)`)
         for (const role of defaultAgentRoles) insert.run(role.id, role.title, role.whenToUse, now())
       }
     } else if (action === 'save') {
       if (Object.keys(input).length !== 2 || !input.role || typeof input.role !== 'object' || Array.isArray(input.role) ||
-          Object.keys(input.role).some(key => !['id','title','providerId','model','effort','whenToUse','locked'].includes(key)) ||
-          !['id','title','providerId','model','effort','whenToUse'].every(key => Object.hasOwn(input.role,key)) ||
-          (Object.hasOwn(input.role,'locked') && ![false,0,true,1].includes(input.role.locked))) reject('分工配置无效。')
+          Object.keys(input.role).length !== 6 ||
+          !['id','title','providerId','model','effort','whenToUse'].every(key => Object.hasOwn(input.role,key))) reject('分工配置无效。')
       const normalized = normalizeRole(input.role)
       if (!normalized) reject('分工配置无效。')
       if (normalized.providerId && !settings?.has(normalized.providerId)) reject('请选择已登记的提供方实例。')
       const exists = db.prepare('SELECT id FROM agentRole WHERE id=?').get(normalized.id)
       if (!exists && db.prepare('SELECT count(*) count FROM agentRole').get().count >= DESKTOP.work.crossAgents.maxRoles) reject('分工角色数量已达到上限。')
-      db.prepare(`INSERT INTO agentRole(id,title,providerId,model,effort,whenToUse,locked,updatedAt) VALUES(?,?,?,?,?,?,?,?)
+      db.prepare(`INSERT INTO agentRole(id,title,providerId,model,effort,whenToUse,updatedAt) VALUES(?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET title=excluded.title,providerId=excluded.providerId,model=excluded.model,
-        effort=excluded.effort,whenToUse=excluded.whenToUse,locked=excluded.locked,updatedAt=excluded.updatedAt`)
-        .run(normalized.id,normalized.title,normalized.providerId,normalized.model,normalized.effort,normalized.whenToUse,normalized.locked,normalized.updatedAt)
+        effort=excluded.effort,whenToUse=excluded.whenToUse,updatedAt=excluded.updatedAt`)
+        .run(normalized.id,normalized.title,normalized.providerId,normalized.model,normalized.effort,normalized.whenToUse,normalized.updatedAt)
     } else if (action === 'delete') {
       if (Object.keys(input).length !== 2 || typeof input.id !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(input.id)) reject('分工配置无效。')
       if (defaultAgentRoles.some(role => role.id === input.id)) reject('预置角色不能删除。')
@@ -204,13 +203,19 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     } else if (action === 'reset') {
       if (Object.keys(input).length !== 1) reject('分工配置无效。')
       db.prepare('DELETE FROM agentRole').run()
-      const insert = db.prepare(`INSERT INTO agentRole(id,title,providerId,model,effort,whenToUse,locked,updatedAt) VALUES(?,?,'','','',?,0,?)`)
+      const insert = db.prepare(`INSERT INTO agentRole(id,title,whenToUse,updatedAt) VALUES(?,?,?,?)`)
       for (const role of defaultAgentRoles) insert.run(role.id,role.title,role.whenToUse,now())
     } else reject('未知的分工配置操作。')
     const catalog = settings?.handle({ action: 'read' }) ?? []
     return { roles: db.prepare('SELECT * FROM agentRole ORDER BY id').all(), maxRoles: DESKTOP.work.crossAgents.maxRoles,
       providers: catalog.map(item => ({ id:item.id,driver:item.driver,name:item.name,enabled:item.enabled,available:item.available,
         models:(item.models ?? roleModels(item.id)).map(model => ({ id:model.id,name:model.name,efforts:model.efforts,defaultEffort:model.defaultEffort })) })) }
+  }
+  function agentRolesFromTurn(input) {
+    if (!input || !['read', 'save'].includes(input.action)) reject('仅支持读取或保存分工配置。')
+    const result = transaction(() => agentRoles(input))
+    if (input.action === 'save') push()
+    return result
   }
   const workspaces = checkouts({ ...database, directory, policy, scratch, available, push, runner, generators })
   workspaces.generators = generators
@@ -222,7 +227,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     return info?.available && runner.agentEnabled(item.driver)
       ? [{ id:item.id, driver:item.driver, name:item.name, model:info.model || '' }] : []
   })
-  const turns = timeline({ ...database, available, runner, inspect, agentProviders, push, notice, workspaces, issues, memories })
+  const turns = timeline({ ...database, available, runner, inspect, agentProviders, agentRoles: agentRolesFromTurn, push, notice, workspaces, issues, memories })
   runner.onHealthChange?.(() => push())
   // Stream live output. Once settled, fetch longer logs only on expansion.
   const recent = db.prepare(`SELECT m.id,m.turnId,m.role,m.title,m.status,m.steeredAt,m.phase,t.provider,t.status turnStatus,

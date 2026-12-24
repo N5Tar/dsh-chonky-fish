@@ -20,14 +20,13 @@ export function normalizeAgentRole(role, { now, driverOf, resolveProvider, model
     providerId = resolved
   }
   if (!providerId) return { id, title: role.title.trim(), providerId: '', model: '', effort: '',
-    whenToUse: role.whenToUse.trim(), locked: role.locked === false || role.locked === 0 ? 0 : 1, updatedAt: now() }
+    whenToUse: role.whenToUse.trim(), updatedAt: now() }
   const driver = driverOf(providerId)
   const availableModels = models(providerId)
   const requested = typeof role.model === 'string' ? role.model : ''
   const model = availableModels.some(item => item.id === requested) ? requested : ''
   const effort = driver === 'codex' && model && typeof role.effort === 'string' && isEffort(role.effort) ? role.effort : ''
-  return { id, title: role.title.trim(), providerId, model, effort, whenToUse: role.whenToUse.trim(),
-    locked: role.locked === false || role.locked === 0 ? 0 : 1, updatedAt: now() }
+  return { id, title: role.title.trim(), providerId, model, effort, whenToUse: role.whenToUse.trim(), updatedAt: now() }
 }
 
 export function mergeModelPreferences(existing, preferences, { normalize, maxRoles, now }) {
@@ -39,17 +38,16 @@ export function mergeModelPreferences(existing, preferences, { normalize, maxRol
     desired.set(role.id, role)
   }
   for (const [id, row] of rows) {
-    if (row.locked) { desired.delete(id); continue }
     const next = desired.get(id)
-    if (next) rows.set(id, { ...row, ...next, locked: 0 })
+    if (next) rows.set(id, next)
     else if (defaultAgentRoles.some(item => item.id === id)) {
-      rows.set(id, { ...row, providerId: '', model: '', effort: '', locked: 0, updatedAt: now() })
+      rows.set(id, { ...row, providerId: '', model: '', effort: '', updatedAt: now() })
     } else rows.delete(id)
     desired.delete(id)
   }
   for (const [id, role] of desired) {
     if (rows.size >= maxRoles) break
-    rows.set(id, { ...role, locked: 0 })
+    rows.set(id, role)
   }
   return [...rows.values()]
 }

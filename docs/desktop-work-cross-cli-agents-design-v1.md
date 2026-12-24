@@ -30,7 +30,7 @@
 flowchart LR
     Chat["主会话（任意 CLI）"] -->|"会话完成（附 turn 模型/强度事实）"| M1["记忆 Stage 1：提取证据"]
     M1 --> M2["记忆 Stage 2：整合 MEMORY.md + modelPreferences"]
-    M2 -->|"同事务仅更新 locked=0 分工项"| Roles["SQLite: agentRole"]
+    M2 -->|"同事务同步模型偏好"| Roles["SQLite: agentRole"]
     Roles --> Prompt["路由组装\ninspect(id, projectId) + runner.status(id).quota"]
     Usage["runner.status(id).quota"] --> Prompt
     Catalog["providerSettings.inspect(id, projectId)"] --> Prompt
@@ -79,9 +79,9 @@ flowchart LR
      ```
    - 严格区分 `undefined` 与数组语义：
      - `modelPreferences === undefined`（如旧格式模型未返回该键）：**跳过 `agentRole` 同步**，绝不误清空现有配置。
-     - `Array.isArray(modelPreferences)`：表示当前全部 `locked = 0` 角色的全量期望态。未出现在数组中的**预置角色**保留行并仅将 `(providerId, model, effort)` 清空为 `''`；未出现在数组中的**自定义 `locked = 0` 角色**删除；`locked = 1` 角色始终不动。
-     - 在 [phase2.js](../app/desktop/work/memories/phase2.js#L92-L95) `markPublished` 的同一个 `transaction()` 内原子同步 `agentRole`；当 `!records.length`（最后一条有效证据被删除或禁用）时，按 `modelPreferences = []` 重置 `locked = 0` 角色。
-     - 当用户在设置中手动点击「清空记忆」时，由于 [memories/index.js](../app/desktop/work/memories/index.js#L187-L207) 的 `reset()` 会直接清空表、递增 `generation` 并只调用 `armIdle()`（不触发 `phase2`），必须在 `reset()` 自身的事务中显式按 `modelPreferences = []` 重置 `locked = 0` 的 `agentRole`，`locked = 1` 保持不动。
+     - `Array.isArray(modelPreferences)` 表示所有角色的全量期望态。未出现在数组中的预置角色保留行并清空 `(providerId, model, effort)`，未出现在数组中的自定义角色删除。证据不足以更新分工时省略该字段。
+     - [phase2.js](../app/desktop/work/memories/phase2.js) 在发布事务内同步 `agentRole`。最后一条有效证据被删除或禁用时，以空期望态重置分工。
+     - 用户点击「重置全部记忆」时，[memories/index.js](../app/desktop/work/memories/index.js) 在清空提炼记录的同一事务内恢复分工的预置默认。
 
 ### 3.2 校验与自动合并（遵循架构 6.4，纯算法）
 落位 `app/desktop/work/memories/algorithms/model-preferences.js` 与 `app/desktop/work/algorithms/agent-routing.js`，由 `store.js` 向 `createMemories` 注入只读的提供方/模型校验回调：
@@ -91,19 +91,16 @@ flowchart LR
   - `providerId` 必须是本机已注册提供方实例（支持按 driver 名回退匹配默认实例），无法解析则丢弃该条。
   - `model` 对照该提供方已发现/自定义模型列表校验，不匹配时置空（运行时回退默认模型）。
   - **`effort` 强约束**（对齐 [protocol/agy.js](../app/desktop/work/protocol/agy.js#L285-L287) 与 [store.js](../app/desktop/work/store.js#L331)）：只要 `driverOf(providerId) !== 'codex' || !model`，`effort` **强制归一化为 `''`**（仅 Codex 指定模型时允许非空思考强度）。
-- **单标志位保护（`locked`）**：
-  - `locked = 0`（默认与记忆维护项）：Stage 2 产出新期望态时**直接自动更新**；新角色在总数 `< maxRoles` 内自动新增。
-  - `locked = 1`（用户在设置里手动编辑或固定过的项）：记忆**绝不覆写**；用户可随时手动修改或一键取消固定重新跟随记忆。
+- **手动编辑与记忆同步**：用户保存分工后立即生效。后续 Stage 2 产出有证据支持的新期望态时可以覆盖保存的配置，并在总数 `< maxRoles` 时新增角色。
 - **记忆重置与提供方删除联动**：
   - 记忆生成沿用现有 `generateMemories` 总开关。
-  - 清空记忆（`memories/index.js:reset()` 事务内）或所有记忆证据归零（`phase2.js:104` 事务内）时，均重置 `locked = 0` 角色回初始默认，`locked = 1` 保持不动。
   - [provider-settings.js](../app/desktop/work/provider-settings.js#L232-L236) 删除自定义提供方实例时，在同一事务中执行 `UPDATE agentRole SET providerId='',model='',effort='' WHERE providerId=?`，同时在 `active()` / `releaseInstance()` 感知并中止该实例上运行中的跨 CLI 子智能体。
 
 ---
 
 ## 4. 分工配置与 `<fish_agents>` 动态路由
 
-### 4.1 预置角色（`locked = 0`，查询时自动补齐缺失的预置项或首次迁移写入）
+### 4.1 预置角色（查询时自动补齐缺失的预置项或首次迁移写入）
 
 | `id` | 默认名称 | 默认 `whenToUse` |
 | --- | --- | --- |
@@ -154,7 +151,8 @@ flowchart LR
 3. **环境变量白名单防套娃**（[cli.js](../app/desktop/work/cli.js#L310-L315)）：
    - `cli.js` 采用严格白名单转发机制：将 `CHONKYFISH_AGENT`、`CHONKYFISH_AGENT_SOCKET` 加入 `spawnCli` 白名单供主协调者使用；子 CLI 调用不传入 `agent` 工具环境，天然无法获得这两个变量（深度硬锁定为 `1`）。
 
-### 5.2 5 个子命令契约（支持位置参数 JSON、`--file <path>` 与 `stdin`）
+### 5.2 支持命令契约（支持位置参数 JSON、`--file <path>` 与 `stdin`）
+当前命令：`guide`、`models`、`roles`、`spawn`、`send`、`read`、`stop`。
 为避免 Windows `cmd.exe` 8KB 命令行上限、多行引号转义问题以及 heredoc（`<<`）在部分 shell 中挂死的风险，`FishAgent`（`app/desktop/work/tools/agent-cli.js`）支持三种输入方式：① 位置参数 JSON；② `--file <path>`（由 `agent-cli.js` 校验 `statSync().isFile()` 并按 `crossAgents.maxFrameBytes` 做有界读取后走 JSON 帧发给宿主，宿主绝不代读任意路径）；③ 省略参数或 `-` 时按 `maxFrameBytes` 做有界 `stdin` 读取：
 
 1. **`guide`**：打印与当前应用版本严格匹配的内置多智能体编排指南（详见 §5.4）
@@ -163,7 +161,22 @@ flowchart LR
    ```
    - 100% 在 `agent-cli.js` 本地离线响应（不连接 Socket，也不走 `agent-bridge.js` RPC）：打包时由 `build-work-agent.mjs` 通过 esbuild `define: { __AGENT_GUIDE__ }` 内嵌 `orchestration/SKILL.md`（未打包开发态回退 `readFileSync`），输出前自动套用 `shellInstructions()` 适配当前平台（Windows 自动转为 PowerShell 命令格式）。
 
-2. **`spawn`**：启动单个或批量并行启动多个跨 CLI 子智能体（立即返回，不阻塞）
+2. **`models`**：查询当前项目可用 CLI 实例和模型 ID；可选按提供方 ID 过滤。
+   ```bash
+   "$CHONKYFISH_AGENT" models
+   "$CHONKYFISH_AGENT" models '{"provider":"agy"}'
+   ```
+
+3. **`roles`**：读取或保存工作台设置中的「子智能体分工」。无参数默认为读取；仅支持 `read` 和 `save`，不提供删除或恢复默认操作。
+   ```bash
+   "$CHONKYFISH_AGENT" roles
+   "$CHONKYFISH_AGENT" roles '{"action":"save","role":{"id":"review","title":"代码审查","providerId":"agy","model":"gemini-2.5-pro","effort":"","whenToUse":"独立审查代码改动"}}'
+   ```
+   - 只允许未取消的普通主轮次执行；wake、子智能体轮次、斜杠命令和已取消轮次均拒绝。命令只在用户要求查看或修改「设置 → 子智能体分工」时使用。
+   - 保存必须提供 `id`、`title`、`providerId`、`model`、`effort`、`whenToUse` 六个字段。它直接调用与设置 UI 相同的 `store.js` `agentRoles(input)` 校验、归一化和 SQLite 写入实现；写入置于现有 store transaction 中，提交后复用状态 push。响应返回持久化后的实际角色列表，归一化后的模型与 effort 以响应为准。
+   - 该设置供后续子智能体派发读取，不会改写已运行子智能体的模型或提示词。工作台打开设置时现有读取流程会显示最新值。
+
+4. **`spawn`**：启动单个或批量并行启动多个跨 CLI 子智能体（立即返回，不阻塞）
    ```bash
    # 单个启动
    "$CHONKYFISH_AGENT" spawn '{"role":"review","title":"AGY 独立审查","prompt":"只读审查当前 git diff，不要修改文件，输出分级问题清单。"}'
@@ -177,7 +190,7 @@ flowchart LR
    - 统一继承父会话当前工作目录 `cwd`。
    - 返回：单条 `{ "agentId": "agt_...", "provider": "agy", "model": "gemini-2.5-pro", "status": "running" }`；批量 `{ "results": [ ... ] }`。
 
-3. **`send`**：复用同一个跨 CLI 子智能体继续追问 / 复审
+5. **`send`**：复用同一个跨 CLI 子智能体继续追问 / 复审
    ```bash
    "$CHONKYFISH_AGENT" send '{"agentId":"agt_...","prompt":"已按第 2 条修复，请复审最新 diff。"}'
    ```
@@ -187,14 +200,14 @@ flowchart LR
    - 每次 `spawn` / `send` 分配独立 `invocationId`（并对写入的 `agentItem.itemKey` 加 `invocationId` 前缀），防止同轮多次 `send` 覆写前序 `agentItem`。
    - 若目标 ACP CLI 不支持 `session/resume` 或 `session/load`（[agy.js](../app/desktop/work/protocol/agy.js#L93-L97)），自动从 `agentItem` 组装受控长度的 `handoff` 摘要在新会话中续跑。
 
-4. **`read`**：补读指定跨 CLI 子智能体的完整历史输出（解决唤醒摘要 4096 截断）
+6. **`read`**：补读指定跨 CLI 子智能体的完整历史输出（解决唤醒摘要 4096 截断）
    ```bash
    "$CHONKYFISH_AGENT" read '{"agentId":"agt_..."}'
    ```
    - 查询 `agentItem i JOIN agentThread a ON i.messageId=a.messageId JOIN visibleMessage m ON m.id=a.messageId WHERE m.viewId=? AND a.childId=? AND a.instanceId<>'' ORDER BY m.seq DESC, i.seq DESC`，从最新条目倒序累计至 `crossAgents.maxReadChars`（`16_000`）后再 `.reverse()` 返回（与 [agent-threads.js](../app/desktop/work/agent-threads.js#L62-L71) 一致，确保不会截掉最新回复且兼容分叉会话与多次 `send`）。
    - `status` 优先检查活跃 `[group, ...retained]` 中是否存在 `agent:<agentId>`（存在即为 `'running'`），否则取最新一条 `m.status`（`ORDER BY m.seq DESC LIMIT 1`），返回 `{ "agentId", "provider", "model", "status", "messages": [...], "truncated": boolean }`。
 
-5. **`stop`**：取消运行中的指定子智能体
+7. **`stop`**：取消运行中的指定子智能体
    ```bash
    "$CHONKYFISH_AGENT" stop '{"agentId":"agt_..."}'
    ```
@@ -235,7 +248,7 @@ flowchart LR
 
 ---
 
-## 6. 数据规格、Schema（v32）与原生壳白名单
+## 6. 数据规格、Schema（v33）与原生壳白名单
 
 ### 6.1 `core/contracts/spec.js`
 - `DESKTOP.files` 新增：
@@ -243,7 +256,7 @@ flowchart LR
   - `agentTempPrefix: 'fish-agent-'`
   - `agentSocket: 'a.sock'`
   - `workBuiltinSkills: 'skills'`
-- `DESKTOP.work.schema`：`31 -> 32`
+- `DESKTOP.work.schema`：`31 -> 32 -> 33`
 - `DESKTOP.work.crossAgents`（复用 `background.tailChars` 与 `background.maxTasks`）：
   ```js
   crossAgents: Object.freeze({
@@ -256,8 +269,8 @@ flowchart LR
   })
   ```
 
-### 6.2 SQLite v32 幂等迁移（[database.js](../app/desktop/work/database.js)）
-按仓库既有迁移惯例使用 `CREATE TABLE IF NOT EXISTS` 与 `PRAGMA table_info` 幂等守卫：
+### 6.2 SQLite 迁移（[database.js](../app/desktop/work/database.js)）
+v32 创建角色并补齐子智能体和回合字段。v33 通过 `PRAGMA table_info` 检查并移除旧 `locked` 列，保留已有角色及模型配置。当前角色表如下：
 ```sql
 CREATE TABLE IF NOT EXISTS agentRole(
   id TEXT PRIMARY KEY,
@@ -266,7 +279,6 @@ CREATE TABLE IF NOT EXISTS agentRole(
   model TEXT NOT NULL DEFAULT '',
   effort TEXT NOT NULL DEFAULT '',
   whenToUse TEXT NOT NULL DEFAULT '',
-  locked INTEGER NOT NULL DEFAULT 0 CHECK(locked IN (0,1)),
   updatedAt TEXT NOT NULL
 ) STRICT;
 
@@ -300,7 +312,7 @@ ALTER TABLE turn ADD COLUMN selectedEffort TEXT;
 
 1. **设置 → 子智能体分工**：
    - 列表展示每个角色：名称、适用说明、目标提供方 + 模型 + 思考强度（仅 Codex 且选定模型时可编辑思考强度）。
-   - 来源徽标：`自动跟随记忆`（`locked = 0`）或 `手动固定`（`locked = 1`，手动编辑自动固定，可一键切换回自动跟随记忆）。
+   - 保存后的分工可由后续记忆偏好更新。
    - 支持新增、删除与恢复默认预置。
 2. **时间线 & `#agentPane` & 会话详情**（修补 4 处现有假设）：
    - [agents.js](../app/desktop/ui/work/agents.js#L100)：当 `item.agentInstanceId` 非空（跨 CLI 子智能体）时，跳过对 `agy` 的 5 秒轮询（已有实时 `agentRevision` 推送）。
@@ -314,7 +326,7 @@ ALTER TABLE turn ADD COLUMN selectedEffort TEXT;
 
 1. **项目级授权硬门禁**：`<fish_agents>` 列表与 `spawn / send` 均校验 `inspect(instanceId, projectId)` + `enabled(providers[driver])`，同时受 `work.background` 插件门禁控制。
 2. **防套娃**：子 CLI 进程运行于 `subagent: true` 模式，不注入 `CHONKYFISH_AGENT*` 与交互工具，绝不读写父进程 `idle` 池。
-3. **防注入篡改**：`memories/algorithms/prompts.js` 剥离 `<fish_agents>`；Stage 2 输出经本机注册表白名单校验且绝不覆写 `locked = 1` 手动项。
+3. **防注入篡改**：`memories/algorithms/prompts.js` 剥离 `<fish_agents>`，Stage 2 输出经本机注册表白名单校验。
 4. **敏感信息脱敏**：记忆输入/输出与子智能体失败/完成摘要统一经 `redactSecrets` 处理。
 
 ---
