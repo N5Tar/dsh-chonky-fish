@@ -171,8 +171,9 @@ test('both CLIs use local login locations across projects with no private copy, 
     }
     assert.equal(calls.length, 4)
     writeFileSync(join(bin, 'custom-name'), 'test', { mode: 0o700 })
+    process.env.GITHUB_TOKEN = 'host-secret-must-not-reach-cli'
     const runtime = { binaryPath: join(bin, 'custom-name'), homePath: join(root, 'named profile'),
-      args: ['--config', 'key="two words"'], env: { CUSTOM_VALUE: 'sentinel' } }
+      args: ['--config', 'key="two words"'], env: { CUSTOM_VALUE: 'sentinel', GITHUB_TOKEN: 'runtime-secret-must-not-reach-cli' } }
     const custom = launchCli('codex', root, undefined, undefined, runtime)
     const call = calls.at(-1)
     assert.equal(call.path, runtime.binaryPath)
@@ -180,6 +181,7 @@ test('both CLIs use local login locations across projects with no private copy, 
     assert.equal(call.env.CUSTOM_VALUE, 'sentinel')
     assert.equal(call.env.CODEX_HOME, runtime.homePath)
     assert.equal(call.env.HOME, root)
+    assert.equal(call.env.GITHUB_TOKEN, undefined)
     assert(!call.shell)
     await custom.close()
     assert.equal(readdirSync(root).length, 5)

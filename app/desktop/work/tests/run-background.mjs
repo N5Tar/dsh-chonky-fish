@@ -187,6 +187,41 @@ test('Codex 子会话在新一轮执行时返回，保留子对话，延迟唤�
   assert.equal(f.children.length, 1)
 })
 
+test('Codex 跨父轮 repeated interacted 不创建幽灵卡片或后台等待', async t => {
+  const f = fixture(t)
+  await f.start('父轮 A')
+  const activity = (kind, id, turnId) => f.event('item/completed', {
+    item: { id, type:'subAgentActivity', kind, agentThreadId:'shared-child', agentPath:'/root/review' },
+  }, turnId)
+  activity('started', 'launch-a', 'turn1')
+  f.event('turn/started', { threadId:'shared-child', turn:{ id:'child-a', rootTurnId:'turn1' } }, 'child-a')
+  f.end()
+  await until(() => f.thread().backgroundWaiting)
+  const retained = f.thread().background.find(task => task.kind === 'subagent')
+  assert.ok(retained, '父轮 A 保留自己的子智能体卡片')
+
+  await f.start('父轮 B')
+  activity('interacted', 'interaction-b', 'turn2')
+  activity('interacted', 'followup-b', 'turn2')
+  await delay(30)
+  assert.equal(f.thread().background.filter(task => task.kind === 'subagent').length, 1,
+    'B 收到 send_message / followup_task interaction 时不能创建额外子智能体卡片')
+  assert.equal(f.thread().backgroundWaiting, true, '等待仍归属于 A 的 retained child')
+  assert.equal(f.prompts.length, 2, 'B 的父轮已启动，但 interaction 没有挂起新的后台等待')
+  f.end(2)
+  await until(() => f.thread().status !== 'running')
+  f.event('item/completed', { threadId:'shared-child', turnId:'child-a',
+    item:{ type:'agentMessage', id:'answer-a', text:'A 已完成' } }, 'child-a')
+  f.event('turn/completed', { threadId:'shared-child', turn:{ id:'child-a', rootTurnId:'turn1', status:'completed' } }, 'child-a')
+  await until(() => f.prompts.length === 3)
+  f.end(3)
+  await until(() => f.thread().status === 'completed')
+  assert.equal(f.thread().background, undefined, 'A 结算后没有遗留后台等待')
+  assert.ok(f.thread().messages.some(message => message.id === retained.id && message.status === 'completed'),
+    'A 的原卡片在唤醒后显示完成')
+  assert.equal(f.prompts.length, 3, 'A 的 retained child 只触发一次自动唤醒')
+})
+
 test('ACP 等待工具实际启动命令，退出结果只唤醒原会话，不增加 MCP', async t => {
   const f = fixture(t, 'cursor')
   await f.start('测试')

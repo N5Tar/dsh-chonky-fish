@@ -497,6 +497,18 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
     })
   }
 
+  // Project data requests share the workspace request lifecycle so disconnect
+  // settles them with the history and detail reads above.
+  function readData(input) {
+    if (disconnected) return Promise.resolve(null)
+    return new Promise(resolve => {
+      const requestId = prefix + '-' + ++serial
+      reads.set(requestId, { resolve })
+      try { post({ requestId, type: 'tasks', input }) }
+      catch { reads.delete(requestId); resolve(null) }
+    })
+  }
+
   // Use the history cursor without blocking the composer or redrawing every
   // intermediate page. A later navigation invalidates an outstanding jump.
   async function loadThrough(messageId, signal) {
@@ -683,7 +695,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
   }
 
   return {
-    select, action, editDraft, save, flush, receive, loadRefs,
+    select, action, editDraft, save, flush, receive, loadRefs, data: readData,
     markRead() {
       const item = stored(threadId)
       if (!ready || !item?.unread || item.status !== 'completed' || item.backgroundWaiting || !item.turnId) return

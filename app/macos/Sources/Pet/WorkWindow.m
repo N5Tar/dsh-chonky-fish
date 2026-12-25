@@ -150,6 +150,14 @@ static BOOL ValidIssueMessage(NSDictionary *body) {
     return input.count == 2 && [@[@"read", @"delete"] containsObject:action];
 }
 
+static BOOL ValidTaskMessage(NSDictionary *body) {
+    if (body.count != 3 || ![body[@"input"] isKindOfClass:NSDictionary.class]) return NO;
+    NSDictionary *input = body[@"input"];
+    NSString *action = input[@"action"];
+    if (![action isKindOfClass:NSString.class] || ![@[@"list", @"read", @"detect", @"testConnection", @"configure", @"login", @"sync", @"create", @"dispatch", @"retry", @"retryComment", @"cancel", @"comment", @"approve"] containsObject:action]) return NO;
+    return input.count >= 1 && input.count <= 12;
+}
+
 static BOOL ValidStorageInput(NSDictionary *input) {
     NSString *action = input[@"action"];
     if (![action isKindOfClass:NSString.class]) return NO;
@@ -166,6 +174,7 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
     if ([type isEqual:@"openCompanion"] && body.count == 1) return YES;
     if (!ValidIdentifier(body[@"requestId"])) return NO;
     if ([type isEqual:@"issues"]) return ValidIssueMessage(body);
+    if ([type isEqual:@"tasks"]) return ValidTaskMessage(body);
     if ([type isEqual:@"memories"]) return body.count == 3 && [body[@"input"] isKindOfClass:NSDictionary.class] &&
         ValidMemoriesInput(body[@"input"]);
     if ([type isEqual:@"agentRoles"]) return body.count == 3 && [body[@"input"] isKindOfClass:NSDictionary.class] &&
@@ -952,6 +961,14 @@ static void (^NoticeHandler)(WorkNoticeKind);
         if (![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_ISSUES] ||
             (thread && (![selected[@"threadId"] isEqual:thread] || ![self thread:thread]))) {
             [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"会话已切换或议题插件未启用。"}];
+            return;
+        }
+    }
+    if ([type isEqual:@"tasks"]) {
+        NSString *action = [body[@"input"] isKindOfClass:NSDictionary.class] ? body[@"input"][ @"action" ] : nil;
+        BOOL passive = [@[@"list", @"read"] containsObject:action];
+        if (![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_TASKS] || (!passive && !self.isForeground)) {
+            [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"任务中心未启用，或工作台未处于前台。"}];
             return;
         }
     }

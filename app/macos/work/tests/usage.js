@@ -35,8 +35,8 @@
   async function settle() {for(let n=0;n<24;n++){answer();await tick()}}
   const click = async selector=>{check(find(selector),'missing '+selector);find(selector).click();await settle()}
   await settle()
-  check(!find('#showUsage').hidden,'missing usage button')
-  await click('#showUsage')
+  check(find('#quotaBar .u-strip-item') && !find('#showUsage'),'missing inline usage entry or retired sidebar button remains')
+  await click('#quotaBar .u-strip-item')
   check(find('#workUsage').open && find('.u-balance').textContent.includes('¥12.30'),'prepaid balance')
   check(find('.u-window').textContent.includes('71%'),'quota')
   check(cursorLimitRequests===0 && find('[role=meter][aria-valuenow="90"]'),'reuse cached Cursor window')
@@ -73,7 +73,7 @@
   const rect = find('#workSettings').getBoundingClientRect()
   check(rect.width > 0 && rect.width <= 1280, 'settings size')
   closeOutside(find('#workSettings'))
-  await click('#showUsage')
+  await click('#quotaBar .u-strip-item')
   const usage = find('#workUsage').getBoundingClientRect()
   check(['top','left','width','height'].every(k=>Math.abs(usage[k]-rect[k]) < 1), 'usage and settings geometry')
   closeOutside(find('#workUsage'))

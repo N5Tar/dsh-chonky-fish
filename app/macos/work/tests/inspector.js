@@ -31,7 +31,7 @@
         throw new Error('mount rejected')
       }
       if (m.action === 'list') return { kind: 'directory', entries: m.href.endsWith('/src')
-        ? [{ name: 'app.js', directory: false }] : [{name: 'src', directory: true}] }
+        ? [{ name: 'app.js', directory: 0 }] : [{name: 'src', directory: 1}] }
       if (m.action === 'read') return { kind:'text', text:'first\nsecond' }
       return true
     }
@@ -157,6 +157,7 @@
   toolbars()
   q('.file-tree-row button').click()
   await wait(() => q('.tree-children button'), 'expand')
+  check(q('.tree-children .file-tree-row')?.textContent === 'app.js', 'ordinary file row rendered extra directory value')
   q('.tree-children button').click()
   await wait(() => q('.preview-source'), 'read file')
   check(calls.find(m => m.action==='read')?.href === 'file:///tree/src/app.js', 'worktree root')

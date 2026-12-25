@@ -11,6 +11,7 @@ import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import { DESKTOP } from '../../../../../core/contracts/spec.js'
 import { runTurn } from '../index.js'
+import { codexAgents } from '../codex-agents.js'
 import { visualInstructions } from '../../visuals.js'
 import { browserInstructions } from '../../browser.js'
 
@@ -95,10 +96,12 @@ async function openCodex(t, options = {}, result = codexThread, input = [{ type:
     !String(options.text ?? '测试').trimStart().startsWith('/')
   const expectMemory = !!options.memoryInstructions && (!options.sessionId || options.injectMemory) && options.text !== '/compact' &&
     !String(options.text ?? '测试').trimStart().startsWith('/')
+  const expectTask = !!options.taskInstructions && options.text !== '/compact' && !String(options.text ?? '测试').trimStart().startsWith('/')
   assert.deepEqual(prompt.params, {
     threadId: sessionId, input, ...(options.effort && { effort: options.effort }),
-    ...((expectWorkbench || options.visualInstructions || options.browserInstructions || expectMemory) && { additionalContext: {
+    ...((expectWorkbench || options.visualInstructions || options.browserInstructions || expectMemory || expectTask) && { additionalContext: {
       ...(expectWorkbench && { fish_instructions: { kind: 'application', value: options.workbenchInstructions } }),
+      ...(expectTask && { fish_tasks: { kind: 'application', value: options.taskInstructions } }),
       ...(options.visualInstructions && { fish_visual: { kind: 'application', value: options.visualInstructions } }),
       ...(options.browserInstructions && { fish_browser: { kind: 'application', value: options.browserInstructions } }),
       ...(expectMemory && { fish_memory: { kind: 'application', value: options.memoryInstructions } }),
@@ -239,6 +242,27 @@ test('workbench AGENTS.md instructions layer only onto fresh sessions without to
     const chunks = a.prompt.params.prompt.map(part => part.text)
     assert.equal(chunks.at(-1), options.text || '测试')
     assert.equal(chunks.includes('<fish_instructions>\n' + workbenchInstructions + '\n</fish_instructions>\n\n'), options.expect)
+    a.reply(a.prompt, { stopReason: 'end_turn' })
+    assert.equal((await a.done).status, 'completed')
+  }
+})
+
+test('FishTask instructions stay available on resumed turns and skip native slash commands', async t => {
+  const taskInstructions = 'Use "$CHONKYFISH_TASK" list \'{}\' to inspect tasks.'
+  for (const options of [{ taskInstructions }, { taskInstructions, sessionId }, { taskInstructions, text: '/help' }]) {
+    const f = await openCodex(t, options, codexThread, options.text ? [{ type: 'text', text: options.text }] : undefined)
+    const expected = options.text?.startsWith('/') ? undefined : taskInstructions
+    assert.equal(f.prompt.params.additionalContext?.fish_tasks?.value, expected)
+    f.reply(f.prompt, { turn: { id: turnId } })
+    f.send(codexEnd('completed'))
+    assert.equal((await f.done).status, 'completed')
+  }
+  const resumeHello = { ...acpHello, agentCapabilities: { sessionCapabilities: { resume: {} } } }
+  for (const options of [{ taskInstructions }, { taskInstructions, sessionId }, { taskInstructions, text: '/help' }]) {
+    const a = await openAgy(t, options, resumeHello)
+    const chunks = a.prompt.params.prompt.map(part => part.text)
+    const expected = options.text?.startsWith('/') ? false : true
+    assert.equal(chunks.some(chunk => chunk === '<fish_tasks>\n' + taskInstructions + '\n</fish_tasks>\n\n'), expected)
     a.reply(a.prompt, { stopReason: 'end_turn' })
     assert.equal((await a.done).status, 'completed')
   }
@@ -549,6 +573,57 @@ test('Codex V2 isolates parent turns, child IDs and live approvals on resume', a
   assert.notEqual(messages[0].message.id, messages[1].message.id)
   assert.equal(f.events.findLast(e => e.agentId === 'empty').status, 'completed')
   assert.doesNotMatch(JSON.stringify(f.events), /错误|started-past|started-other/)
+})
+
+test('Codex repeated interacted stays provisional until a root-scoped child turn starts', async t => {
+  const events = []
+  const rpc = { options:{ cwd }, emit: event => events.push(event) }
+  const a = codexAgents(rpc, 'parent', 'root-a')
+  const b = codexAgents(rpc, 'parent', 'root-b')
+  const interact = id => b.emit({ type:'subAgentActivity', kind:'interacted', id,
+    agentThreadId:'retained', agentPath:'/root/review' })
+  a.emit({ type:'subAgentActivity', kind:'started', id:'launch-a', agentThreadId:'retained', agentPath:'/root/review' })
+  assert.equal(a.matches({ method:'turn/started', params:{ threadId:'retained', turn:{ id:'child-a', rootTurnId:'root-a' } } }), true)
+  interact('followup-one')
+  interact('followup-two')
+  assert.deepEqual(events.map(event => [event.nativeTurnId, event.agentId, event.status]),
+    [['root-a', 'retained', 'running']], 'B interactions cannot publish a provisional card on shared transport')
+
+  const staleStart = { method:'turn/started', params:{ threadId:'retained', turn:{ id:'stale-child', rootTurnId:undefined } } }
+  assert.equal(b.matches(staleStart), false, 'a rootless child start cannot consume B’s provisional invitation')
+  assert.equal(events.length, 1, 'the stale start still creates no card')
+  const childStart = { method:'turn/started', params:{ threadId:'retained', turn:{ id:'child-b', rootTurnId:'root-b' } } }
+  assert.equal(a.matches(childStart), false, 'A cannot claim B’s child root')
+  assert.equal(b.matches(childStart), true)
+  assert.deepEqual(events.map(event => [event.nativeTurnId, event.agentId, event.status]), [
+    ['root-a', 'retained', 'running'], ['root-b', 'retained', 'running'],
+  ], 'B’s confirmed child turn creates its own invocation/card')
+
+  const approval = { method:'item/commandExecution/requestApproval', id:51,
+    params:{ threadId:'retained', turnId:'child-b', itemId:'shell', command:'pwd' } }
+  assert.equal(a.matches(approval), false)
+  assert.equal(b.matches(approval), true, 'B approval is bound to B’s parent interaction and verified turn')
+
+  b.matches({ method:'item/completed', params:{ threadId:'retained', turnId:'child-b', item:answer('B completed') } })
+  b.matches({ method:'turn/completed', params:{ threadId:'retained', turn:{ id:'child-b', rootTurnId:'root-b', status:'completed' } } })
+  a.matches({ method:'item/completed', params:{ threadId:'retained', turnId:'child-a', item:answer('A completed') } })
+  a.matches({ method:'turn/completed', params:{ threadId:'retained', turn:{ id:'child-a', rootTurnId:'root-a', status:'completed' } } })
+  assert.deepEqual(events.filter(event => event.type === 'agent').map(event => [event.nativeTurnId, event.status]), [
+    ['root-a', 'running'], ['root-b', 'running'], ['root-b', 'running'], ['root-b', 'completed'],
+    ['root-a', 'running'], ['root-a', 'completed'],
+  ], 'A and B each settle from their own child completion')
+  assert.deepEqual(events.filter(event => event.type === 'agent' && event.message).map(event => event.message.text),
+    ['B completed', 'A completed'])
+
+  const c = codexAgents(rpc, 'parent', 'root-c')
+  const cStart = { method:'turn/started', params:{ threadId:'late-child', turn:{ id:'child-c', rootTurnId:'root-c' } } }
+  assert.equal(c.matches(cStart), false, 'child start before parent invitation remains unlinked')
+  c.matches({ method:'item/completed', params:{ threadId:'late-child', turnId:'child-c', item:answer('C completed') } })
+  c.matches({ method:'turn/completed', params:{ threadId:'late-child', turn:{ id:'child-c', rootTurnId:'root-c', status:'completed' } } })
+  assert.equal(events.some(event => event.nativeTurnId === 'root-c'), false)
+  c.emit({ type:'subAgentActivity', kind:'interacted', id:'late-followup', agentThreadId:'late-child', agentPath:'/root/late' })
+  assert.deepEqual(events.filter(event => event.nativeTurnId === 'root-c').map(event => [event.status, event.message?.text]),
+    [['completed', undefined], ['completed', 'C completed']], 'late interaction links and flushes the verified completed child')
 })
 
 test('Codex child streams update their own message IDs; repeated snapshots do not duplicate them', async t => {

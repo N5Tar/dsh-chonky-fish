@@ -11,6 +11,7 @@ import { windowsPlugins } from '../host/plugins.js'
 import { buildWorkPage } from '../../desktop/ui/work/build.mjs'
 import { buildWindowsWorkPage } from '../build-work.mjs'
 import { buildWorkAgent } from '../../desktop/work/tools/build-work-agent.mjs'
+import { buildWorkTask } from '../../desktop/work/tools/build-work-task.mjs'
 import { shellInstructions } from '../../desktop/work/tool-socket.js'
 
 // Every desktop plugin needs an explicit Windows status, including omissions.
@@ -80,6 +81,23 @@ try {
   assert.match(winBuild, /buildWorkAgent\]/)
   assert.match(skill, /PowerShell/)
   console.log('PASS FishAgent 离线 guide、可执行权限与双端技能打包来源')
+
+  const taskDir = join(root, 'task')
+  mkdirSync(taskDir)
+  const taskPath = buildWorkTask(taskDir)
+  assert.equal(taskPath, join(taskDir, DESKTOP.files.workTask))
+  assert.ok(statSync(taskPath).mode & 0o111, 'FishTask must be executable in the app bundle')
+  assert.match(execFileSync(process.execPath, [taskPath, 'help'], { encoding: 'utf8' }), /list[\s\S]*read[\s\S]*create[\s\S]*comment[\s\S]*report/)
+  const macNative = readFileSync(new URL('../../macos/Sources/Pet/WorkWindow.m', import.meta.url), 'utf8')
+  const winNative = readFileSync(new URL('../native/Workspace.cs', import.meta.url), 'utf8')
+  const macHost = readFileSync(new URL('../../macos/Sources/Pet/WorkHostProcess.m', import.meta.url), 'utf8')
+  assert.match(macBuild, /buildWorkTask\(macos\)/)
+  assert.match(winBuild, /buildWorkTask/)
+  assert.match(macNative, /CHONKYFISH_PLUGIN_WORK_TASKS/)
+  assert.match(winNative, /"tasks" => grants\.Contains\("work\.tasks"\)/)
+  assert.match(macHost, /CHONKYFISH_WORK_TASK_TOOL/)
+  assert.match(macHost, /parent\[@"GITHUB_TOKEN"\]/)
+  console.log('PASS FishTask 工具构建、双端授权门禁及宿主侧凭据边界')
 
   const mac = await page('macOS', buildWorkPage, 1)
   const win = await page('Windows', buildWindowsWorkPage, 2)

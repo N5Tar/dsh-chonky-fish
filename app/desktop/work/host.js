@@ -9,7 +9,9 @@ import { createResources } from '../../shared/resources/index.js'
 import { setGitProgramResolver } from './git-worktrees.js'
 import { workRunner } from './runner.js'
 import { createPluginGrantReader } from '../plugin-host.js'
-import { workAutomation, workCua, workDetails, workIssues, workMemories, workMcp, workPlugins, workWindow } from './manifest.js'
+import { workAutomation, workCua, workDetails, workIssues, workMemories, workMcp, workPlugins, workTasks, workWindow } from './manifest.js'
+import { createGitHubTaskAdapter } from '../../shared/task-adapters/github.js'
+import { createGitHubLoginLauncher } from '../../shared/platform/github-login.js'
 import { createQuickDecisions, withQuickDecisions } from './jev/index.js'
 import { createStorageService } from '../storage/service.js'
 import { openWorkspace } from './store.js'
@@ -118,6 +120,9 @@ export async function startWorkHost(platform = {}) {
     workspace = openWorkspace({
       details, detailsEnabled: () => enabled(workWindow) && enabled(workDetails),
       issuesEnabled: () => enabled(workIssues),
+      tasksEnabled: () => enabled(workWindow) && enabled(workTasks),
+      taskAdapters: enabled(workTasks) ? [createGitHubTaskAdapter({ resolveProgram: platform.gitProgramResolver })] : [],
+      startGitHubLogin: createGitHubLoginLauncher({ resolveProgram: platform.gitProgramResolver }),
       memoriesEnabled: () => enabled(workMemories),
       directory, runner, quick, storage,
       protectedRoots: [

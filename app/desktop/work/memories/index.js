@@ -182,7 +182,8 @@ export function createMemories({ db, transaction, directory, textGeneration, ena
     db.prepare('UPDATE thread SET memoryMode=? WHERE id=?').run(mode, threadId)
     if (mode === 'disabled') db.prepare('DELETE FROM memoryStage1 WHERE threadId=?').run(threadId)
     return { afterCommit() {
-      invalidateSources()
+      if (mode === 'disabled') pruneSources([threadId])
+      else invalidateSources()
     } }
   }
 
@@ -214,17 +215,29 @@ export function createMemories({ db, transaction, directory, textGeneration, ena
 
   function pruneSources(removedIds = []) {
     invalidateSources()
-    if (closed || !enabled()) return false
+    if (closed) return false
     const ids = Array.isArray(removedIds) ? removedIds.filter(Boolean) : []
-    let changed = false
+    const cleanupWorkspace = workspace ?? memoryWorkspace(directory, { create: false })
+    if (!cleanupWorkspace) return false
+    let changed = cleanupWorkspace.pruneRoleEvidence(ids, selectedMemorySources(db, limits))
     transaction(() => { pruneDeletedCitations(ids) })
+    if (!enabled()) return changed
     if (ready()) {
       const job = db.prepare("SELECT generation,watermark FROM memoryJob WHERE id='phase2'").get()
       if (job && job.watermark) {
         const records = selectedMemorySources(db, limits)
         try {
-          const nextWatermark = workspace.pruneSources(records, { generation: job.generation })
-          if (nextWatermark && nextWatermark !== job.watermark) {
+          const explicitlyDisabled = ids.some(id =>
+            db.prepare("SELECT 1 FROM thread WHERE id=? AND memoryMode='disabled'").get(id))
+          const clearDocuments = explicitlyDisabled && !records.length && workspace.status().hasMemoryMd
+          const nextWatermark = clearDocuments
+            ? (() => {
+                const prepared = workspace.prepare(records, { generation: job.generation })
+                prepared.publish({ memoryMd: '', memorySummaryMd: '' })
+                return prepared.watermark
+              })()
+            : workspace.pruneSources(records, { generation: job.generation })
+          if (nextWatermark && (nextWatermark !== job.watermark || clearDocuments)) {
             transaction(() => {
               db.prepare('UPDATE memoryStage1 SET selectedForPhase2=0,selectedSourceUpdatedAt=NULL').run()
               const mark = db.prepare(`UPDATE memoryStage1 SET selectedForPhase2=1,selectedSourceUpdatedAt=?
@@ -261,10 +274,11 @@ export function createMemories({ db, transaction, directory, textGeneration, ena
     // Advance generation and clear database rows before deleting disk artifacts.
     transaction(() => {
       db.prepare('DELETE FROM memoryStage1').run()
-      db.prepare('DELETE FROM agentRole').run()
-      const insert = db.prepare('INSERT INTO agentRole(id,title,whenToUse,updatedAt) VALUES(?,?,?,?)')
+      db.prepare(`DELETE FROM agentRole WHERE id NOT IN (${defaultAgentRoles.map(() => '?').join(',')})`)
+        .run(...defaultAgentRoles.map(role => role.id))
+      const update = db.prepare(`UPDATE agentRole SET title=?,providerId='',model='',effort='',whenToUse=?,updatedAt=? WHERE id=?`)
       const updatedAt = new Date().toISOString()
-      for (const role of defaultAgentRoles) insert.run(role.id, role.title, role.whenToUse, updatedAt)
+      for (const role of defaultAgentRoles) update.run(role.title, role.whenToUse, updatedAt, role.id)
       db.prepare('UPDATE message SET memoryCitations=NULL WHERE memoryCitations IS NOT NULL').run()
       db.prepare(`UPDATE memoryJob SET generation=generation+1,status='idle',watermark='',lastRunAt=NULL,
         lastSuccessAt=NULL,lastError='' WHERE id='phase2'`).run()
@@ -281,6 +295,33 @@ export function createMemories({ db, transaction, directory, textGeneration, ena
     if (!ready()) reject('工作台记忆目录不可用，请先重置记忆。')
     try { return { path, text: readForTurn.readFile(path) } }
     catch { reject('记忆文件不存在或路径无效。') }
+  }
+
+  function readRoleHandbook(roleId, projectId) {
+    if (!ready()) reject('工作台记忆目录不可用，请先重置记忆。')
+    if (!db.prepare('SELECT 1 FROM agentRole WHERE id=?').get(roleId)) reject('角色已不存在。')
+    try { return workspace.readRoleHandbook(roleId, projectId) }
+    catch (error) { reject(String(error?.message || '角色手册读取失败。')) }
+  }
+
+  function rememberRolePreference({ roleId, projectId, topic, preference }) {
+    if (!ready()) reject('工作台记忆目录不可用，请先重置记忆。')
+    if (!db.prepare('SELECT 1 FROM agentRole WHERE id=?').get(roleId)) reject('角色已不存在。')
+    try {
+      const changed = workspace.rememberRolePreference({ roleId, projectId, topic, preference })
+      if (changed) push?.()
+      return changed
+    } catch (error) { reject(String(error?.message || '角色偏好保存失败。')) }
+  }
+
+  function removeRoleHandbook(roleId) {
+    try {
+      const cleanupWorkspace = workspace ?? memoryWorkspace(directory, { create: false })
+      if (!cleanupWorkspace) return false
+      const changed = cleanupWorkspace.removeRoleHandbook(roleId)
+      if (changed) push?.()
+      return changed
+    } catch (error) { reject(String(error?.message || '角色手册删除失败。')) }
   }
 
   function handle(input) {
@@ -302,7 +343,7 @@ export function createMemories({ db, transaction, directory, textGeneration, ena
 
   return Object.freeze({
     readForTurn, status, handle, setThreadMode, invalidateSources, pruneSources, noteActivity,
-    schedule: scheduleAndRefresh,
+    schedule: scheduleAndRefresh, readRoleHandbook, rememberRolePreference, removeRoleHandbook,
     async close() {
       closed = true
       epoch++

@@ -557,7 +557,7 @@ static int run(BOOL enabled, NSURL *project) {
     CHECK(worker.standardInput != pet.standardInput && worker.standardOutput != pet.standardOutput);
     CHECK(!worker.environment[@"COMPANION_TEST_ONLY"] && [worker.environment[@"PATH"] isEqual:@"/usr/bin:/bin"]);
     CHECK([worker.environment[@"CODEX_HOME"] isEqual:[worker.environment[@"HOME"] stringByAppendingPathComponent:@"custom-codex"]]);
-    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.background,work.usage,work.codex,work.agy,work.dsh,work.grok,work.cursor,work.attachments,work.dictation,work.details,work.terminal,work.issues"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.background,work.usage,work.codex,work.agy,work.dsh,work.grok,work.cursor,work.attachments,work.dictation,work.details,work.terminal,work.issues,work.tasks"]);
     CHECK([worker.environment[@"CHONKYFISH_WORK_BROWSER"] hasSuffix:@"/" CHONKYFISH_WORK_BROWSER_TOOL]);
     CHECK([worker.environment[@"CHONKYFISH_WORK_VISUAL"] hasSuffix:@"/" CHONKYFISH_WORK_VISUAL_TOOL]);
     CHECK([worker.environment[@"CHONKYFISH_WORK_ISSUE"] hasSuffix:@"/" CHONKYFISH_WORK_ISSUE_TOOL]);
@@ -946,7 +946,7 @@ static int runBridge(BOOL muted) {
     NSTask *worker = [CurrentWork.host valueForKey:@"task"];
     CHECK([worker.environment[@"CHONKYFISH_WORK_MUTE"] boolValue] == muted);
     CHECK(!worker.environment[@"FIXTURE_MODE"] && !worker.environment[@"COMPANION_TEST_ONLY"]);
-    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.memories,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.background,work.usage,work.codex,work.agy,work.dsh,work.grok,work.cursor,work.notice,work.attachments,work.dictation,work.details,work.terminal,work.issues"]);
+    CHECK([worker.environment[@"CHONKYFISH_WORK_PLUGINS"] isEqual:@"work.workspace,work.memories,work.visual,work.inspector,work.files,work.browser,work.browser.automation,work.background,work.usage,work.codex,work.agy,work.dsh,work.grok,work.cursor,work.notice,work.attachments,work.dictation,work.details,work.terminal,work.issues,work.tasks"]);
 
     __block NSUInteger count = 0;
     __block WorkNoticeKind received;

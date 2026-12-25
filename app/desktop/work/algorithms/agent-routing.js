@@ -1,7 +1,7 @@
 export const defaultAgentRoles = Object.freeze([
   Object.freeze({ id: 'coding', title: '主力编码', whenToUse: '复杂代码实现、重构、调试与测试修复' }),
   Object.freeze({ id: 'ui', title: 'UI 与前端', whenToUse: '界面设计、视觉布局、样式打磨与前端交互' }),
-  Object.freeze({ id: 'review', title: '独立审查', whenToUse: '只读 Code Review、方案挑刺与边缘问题排查（优先选与当前主会话不同的可用 CLI）' }),
+  Object.freeze({ id: 'review', title: '独立审查', whenToUse: '只读审查代码改动与方案，定位边缘问题并给出带证据的问题清单' }),
   Object.freeze({ id: 'fast', title: '快速检索', whenToUse: '批量读文件、资料整理与信息摘要' }),
 ])
 
@@ -31,23 +31,18 @@ export function normalizeAgentRole(role, { now, driverOf, resolveProvider, model
 
 export function mergeModelPreferences(existing, preferences, { normalize, maxRoles, now }) {
   const rows = new Map(existing.map(row => [row.id, row]))
-  const desired = new Map()
+  const updates = new Map()
   for (const preference of preferences) {
-    const role = normalize(preference)
+    const requestedId = String(preference.id ?? preference.role ?? '').toLowerCase()
+    const existingRole = rows.get(requestedId)
+    if (!existingRole) continue
+    const role = normalize({ ...existingRole, ...preference, id: existingRole.id })
     if (!role) continue
-    desired.set(role.id, role)
+    updates.set(role.id, role)
   }
-  for (const [id, row] of rows) {
-    const next = desired.get(id)
-    if (next) rows.set(id, next)
-    else if (defaultAgentRoles.some(item => item.id === id)) {
-      rows.set(id, { ...row, providerId: '', model: '', effort: '', updatedAt: now() })
-    } else rows.delete(id)
-    desired.delete(id)
-  }
-  for (const [id, role] of desired) {
-    if (rows.size >= maxRoles) break
-    rows.set(id, role)
+  for (const [id, role] of updates) {
+    const row = rows.get(id)
+    rows.set(id, { ...row, providerId: role.providerId, model: role.model, effort: role.effort, updatedAt: now() })
   }
   return [...rows.values()]
 }

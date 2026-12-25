@@ -42,6 +42,7 @@ try {
     '#define CHONKYFISH_STARTUP_TIMEOUT_MS 3000',
     '#define CHONKYFISH_SHUTDOWN_TIMEOUT_MS 2000',
     '#define CHONKYFISH_WORK_AVAILABILITY_TIMEOUT_MS ' + DESKTOP.work.availabilityTimeoutMs,
+    '#define CHONKYFISH_WORK_ATTACHMENT_DIR ' + JSON.stringify(DESKTOP.files.workAttachments),
   ].join('\n'))
   writeFileSync(file('fixture.mjs'), String.raw`
 import { createInterface } from 'node:readline'

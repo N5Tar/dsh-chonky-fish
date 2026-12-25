@@ -51,16 +51,25 @@ export function parseStage2(text, { maxMemoryMdBytes, maxSummaryMdBytes }) {
   let value
   try { value = JSON.parse(stripJsonFence(text)) } catch { throw new Error(invalid) }
   const keys = ['noOp', 'memoryMd', 'memorySummaryMd']
+  const optional = ['modelPreferences', 'roleHandbooks']
+  const allowed = new Set([...keys, ...optional])
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      (Object.keys(value).length !== 3 && Object.keys(value).length !== 4) ||
+      Object.keys(value).length < 3 || Object.keys(value).length > 5 || Object.keys(value).some(key => !allowed.has(key)) ||
       keys.some(key => !Object.hasOwn(value, key)) ||
-      (Object.keys(value).length === 4 && !Object.hasOwn(value, 'modelPreferences')) ||
-      (Object.hasOwn(value, 'modelPreferences') && !validModelPreferences(value.modelPreferences))) throw new Error(invalid)
-  const { noOp, memoryMd: index, memorySummaryMd: summary, modelPreferences } = value
+      (Object.hasOwn(value, 'modelPreferences') && !validModelPreferences(value.modelPreferences)) ||
+      (Object.hasOwn(value, 'roleHandbooks') && (!Array.isArray(value.roleHandbooks) || value.roleHandbooks.some(item =>
+        !item || typeof item !== 'object' || Array.isArray(item) || Object.keys(item).some(key => !['roleId', 'projectId', 'topic', 'evidence'].includes(key)) ||
+        ['roleId', 'projectId', 'topic', 'evidence'].some(key => typeof item[key] !== 'string' || !item[key].trim()) ||
+        !/^[a-z0-9][a-z0-9-]{0,47}$/.test(item.topic))))) throw new Error(invalid)
+  const { noOp, memoryMd: index, memorySummaryMd: summary, modelPreferences, roleHandbooks } = value
   const memoryMd = truncateUtf8(clean(index), maxMemoryMdBytes).trimEnd()
   const memorySummaryMd = truncateUtf8(clean(summary), maxSummaryMdBytes).trimEnd()
   if (typeof noOp !== 'boolean' || (noOp ? memoryMd || memorySummaryMd : !memoryMd || !memorySummaryMd)) {
     throw new Error(invalid)
   }
-  return { noOp, memoryMd, memorySummaryMd, ...(Object.hasOwn(value, 'modelPreferences') && { modelPreferences }) }
+  return { noOp, memoryMd, memorySummaryMd,
+    ...(Object.hasOwn(value, 'modelPreferences') && { modelPreferences }),
+    ...(Object.hasOwn(value, 'roleHandbooks') && { roleHandbooks: roleHandbooks.map(item => ({
+      roleId: clean(item.roleId), projectId: clean(item.projectId), topic: clean(item.topic), evidence: clean(item.evidence),
+    })) }) }
 }

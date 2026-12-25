@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { DESKTOP } from '../../../core/contracts/spec.js'
+import { defaultAgentRoles } from './algorithms/agent-routing.js'
 import { viewedImagePath } from './algorithms/step.js'
 import { issueVisuals } from './issue-visuals.js'
 import { acquireDesktopLock } from '../plugin-host.js'
@@ -415,9 +416,59 @@ export function openDatabase(directory) {
         locked INTEGER NOT NULL DEFAULT 0 CHECK(locked IN (0,1)),
         updatedAt TEXT NOT NULL
       ) STRICT`)
+      const insertRole = db.prepare('INSERT OR IGNORE INTO agentRole(id,title,whenToUse,updatedAt) VALUES(?,?,?,?)')
+      const timestamp = new Date().toISOString()
+      for (const role of defaultAgentRoles) insertRole.run(role.id, role.title, role.whenToUse, timestamp)
     }
     if (version < 33 && db.prepare('PRAGMA table_info(agentRole)').all().some(column => column.name === 'locked')) {
       db.exec('ALTER TABLE agentRole DROP COLUMN locked')
+    }
+    if (version < 34) db.exec(`
+      CREATE TABLE IF NOT EXISTS projectTaskConfig(
+        projectId TEXT PRIMARY KEY REFERENCES project(id) ON DELETE CASCADE,
+        adapter TEXT NOT NULL DEFAULT '', remoteHost TEXT NOT NULL DEFAULT 'github.com', remoteRef TEXT NOT NULL DEFAULT '', assignee TEXT NOT NULL DEFAULT '',
+        authenticatedUser TEXT NOT NULL DEFAULT '', autoDispatch INTEGER NOT NULL DEFAULT 0 CHECK(autoDispatch IN (0,1)),
+        initialized INTEGER NOT NULL DEFAULT 0 CHECK(initialized IN (0,1)), defaultProvider TEXT NOT NULL DEFAULT '',
+        defaultBranch TEXT NOT NULL DEFAULT '',
+        syncCursor INTEGER NOT NULL DEFAULT 0, syncHighWater INTEGER NOT NULL DEFAULT 0, syncPage INTEGER NOT NULL DEFAULT 1,
+        lastSyncAt INTEGER, lastSyncError TEXT NOT NULL DEFAULT '', updatedAt INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS workTask(
+        id TEXT PRIMARY KEY, projectId TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        adapter TEXT NOT NULL, remoteHost TEXT NOT NULL DEFAULT 'github.com', remoteRef TEXT NOT NULL DEFAULT '',
+        externalId TEXT NOT NULL, number TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', remoteState TEXT NOT NULL DEFAULT 'open' CHECK(remoteState IN ('open','closed')),
+        status TEXT NOT NULL CHECK(status IN ('inbox','running','needs_human','in_review','done','failed')),
+        threadId TEXT REFERENCES thread(id) ON DELETE SET NULL, activeTurnId TEXT NOT NULL DEFAULT '', branch TEXT NOT NULL DEFAULT '',
+        prNumber TEXT NOT NULL DEFAULT '', prUrl TEXT NOT NULL DEFAULT '', lastHandledCommentId TEXT NOT NULL DEFAULT '',
+        lastError TEXT NOT NULL DEFAULT '', deliveryBaseline TEXT NOT NULL DEFAULT '',
+        remoteUpdatedAt INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL,
+        UNIQUE(projectId,adapter,externalId)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS work_task_project_status ON workTask(projectId,status,updatedAt DESC);
+      CREATE TABLE IF NOT EXISTS workTaskComment(
+        id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES workTask(id) ON DELETE CASCADE,
+        externalCommentId TEXT, author TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('agent','human')),
+        meta TEXT NOT NULL DEFAULT '', body TEXT NOT NULL,
+        syncState TEXT NOT NULL DEFAULT 'synced' CHECK(syncState IN ('synced','pending','failed')),
+        createdAt INTEGER NOT NULL, UNIQUE(taskId,externalCommentId)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS work_task_comment_order ON workTaskComment(taskId,createdAt,id);
+      CREATE TABLE IF NOT EXISTS projectTaskCommentSync(
+        projectId TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE, adapter TEXT NOT NULL,
+        issueNumber TEXT NOT NULL, nextPage INTEGER NOT NULL CHECK(nextPage >= 0), updatedAt INTEGER NOT NULL,
+        PRIMARY KEY(projectId,adapter,issueNumber)
+      ) STRICT;
+    `)
+    if (version >= 34 && version < 35) db.exec(`ALTER TABLE projectTaskConfig ADD COLUMN syncPage INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE projectTaskConfig ADD COLUMN syncHighWater INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE IF NOT EXISTS projectTaskCommentSync(
+        projectId TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE, adapter TEXT NOT NULL,
+        issueNumber TEXT NOT NULL, nextPage INTEGER NOT NULL CHECK(nextPage >= 0), updatedAt INTEGER NOT NULL,
+        PRIMARY KEY(projectId,adapter,issueNumber)
+      ) STRICT`)
+    if (version < 36 && !db.prepare('PRAGMA table_info(agentThread)').all().some(column => column.name === 'roleId')) {
+      db.exec('ALTER TABLE agentThread ADD COLUMN roleId TEXT')
     }
     // Refresh on every open so deleting an owning thread always fences
     // inherited fork history before transferring ownership.

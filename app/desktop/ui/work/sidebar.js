@@ -33,9 +33,8 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
   let limit = Number(list.dataset.page), last = '', selected, timer
 
   function close() {
-    menu.hidden = get('health').hidden = true
+    menu.hidden = true
     get('choose').setAttribute('aria-expanded', 'false')
-    get('showHealth').setAttribute('aria-expanded', 'false')
   }
 
   function target(view = workspace.view()) {
@@ -219,8 +218,6 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
   function sync(view) {
     const { state, thread, ready, busy } = view
     if (!state.issues) restore.hidden = true
-    get('sidebarBranch').hidden = get('branchToolbar').hidden
-    get('sidebarBranch').disabled = get('branchPicker').disabled
     for (const id of scope) if (!state.projects.some(p => p.id === id)) scope.delete(id)
     if (selected !== thread?.id && scope.size && !scope.has(view.project?.id)) scope.clear()
     get('choose').classList.toggle('filtered', !!scope.size)
@@ -262,18 +259,8 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
     get('choose').setAttribute('aria-expanded', 'true')
     filter.focus()
   })
-  get('showHealth').addEventListener('click', () => {
-    const show = get('health').hidden
-    close()
-    get('health').hidden = !show
-    get('showHealth').setAttribute('aria-expanded', String(show))
-  })
-  get('sidebarBranch').addEventListener('click', () => {
-    drawer(false)
-    get('branchPicker').click()
-  })
   function dismiss(event) {
-    if ((!menu.hidden || !get('health').hidden) && !event.target.closest('.sidebar-popup, #choose, #showHealth')) close()
+    if (!menu.hidden && !event.target.closest('.sidebar-popup, #choose')) close()
   }
   document.addEventListener('pointerdown', dismiss)
   document.addEventListener('focusin', dismiss)
@@ -286,10 +273,9 @@ export function createSidebar(workspace, { select, newSession, drawer }) {
   get('sidebar').addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') {
-      if (!menu.hidden || !get('health').hidden) {
-        const trigger = menu.hidden ? 'showHealth' : 'choose'
+      if (!menu.hidden) {
         close()
-        get(trigger).focus()
+        get('choose').focus()
       } else if (search.value) {
         resetSearch()
         redraw()

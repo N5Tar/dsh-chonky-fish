@@ -19,7 +19,8 @@ export const titleOf = draft => Array.from(draftSummary(draft).split(/\r?\n/, 1)
 
 // Only the current, live driver can attach a callback to a persisted pending item.
 // Replies and cancellation are dispatched after COMMIT, never while rolling back.
-export function timeline({ db, transaction, available, runner, inspect = runner.inspect, agentProviders = () => [], agentRoles, push, notice, workspaces, issues, memories }) {
+export function timeline({ db, transaction, available, runner, inspect = runner.inspect, agentProviders = () => [], agentRoles, push, notice, workspaces, issues, memories,
+  onTurnSettled, onTurnWaiting, onTurnResumed, taskContext, taskCommand, taskInstructions = '' }) {
   const live = new Map()
   const follow = followUps({ db, transaction, live, push, prepareFollowIssue, referencedIssue })
   const message = db.prepare('INSERT INTO message(id,threadId,turnId,role,title,text,status) VALUES(?,?,?,?,?,?,?)')
@@ -27,7 +28,8 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
     VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(messageId) DO UPDATE SET kind=excluded.kind,summary=excluded.summary,
     exitCode=excluded.exitCode,durationMs=excluded.durationMs,viewedImagePath=excluded.viewedImagePath,appId=excluded.appId`)
   const setStatus = db.prepare('UPDATE turn SET status=?,error=?,updatedAt=? WHERE id=?')
-  const background = backgroundQueue({ db, transaction, live, runner, start, push, notice, setStatus })
+  const background = backgroundQueue({ db, transaction, live, runner, start, push, notice, setStatus,
+    onFinish: (task,status) => onTurnSettled?.({threadId:task.threadId,turnId:task.turnId,status}) })
   const pending = db.prepare('SELECT 1 FROM pending WHERE turnId=? LIMIT 1')
   const running = turnId => pending.get(turnId) ? 'waiting' : 'running'
   // The system marker separates pre-v4, view-only history from local CLI work.
@@ -365,7 +367,8 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
       })
       questions.set(id, { ...pending, resolve: promise.resolve })
       if (first) notice('needs_attention')
-      return promise.promise
+      onTurnWaiting?.({threadId,turnId})
+      return promise.promise.finally(() => onTurnResumed?.({threadId,turnId}))
     }
     const abandon = () => {
       for (const item of questions.values()) item.resolve(undefined)
@@ -396,18 +399,22 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
             provider: task.instanceId, projectId: task.projectId, signal,
           }).catch(() => {})
         }
+        const taskCtx = taskContext?.({ threadId,turnId,projectId:task.projectId,cwd:project.path,signal,wake:task.wake }) ?? null
         const memoryFirstTurn = !sessionId || !hasPriorNormalTurn(threadId, turnId, task.instanceId)
-        const memory = memories?.readForTurn({ threadId, newSession: memoryFirstTurn, wake: task.wake, text })
-        task.memoryThreadIds = memory?.threadIds ?? memories?.readForTurn?.citableIds?.(threadId) ?? []
+        const memory = taskCtx?.taskId ? null : memories?.readForTurn({ threadId, newSession: memoryFirstTurn, wake: task.wake, text })
+        task.memoryThreadIds = taskCtx?.taskId ? [] : memory?.threadIds ?? memories?.readForTurn?.citableIds?.(threadId) ?? []
         result = await runner.run({
           background: task.background, wake: task.wake, onBackgroundChange: push,
           agentContext: { db, transaction, runner, inspect, providerRoster: () => agentProviders(task.projectId),
-            agentRoles, roleSettingsAllowed: !task.wake && !text.trimStart().startsWith('/'),
+            agentRoles, memories, roleSettingsAllowed: !task.wake && !text.trimStart().startsWith('/'),
             backgroundGroups: () => [task.background, ...background.thread(threadId).map(item => item.background)].filter(Boolean),
             onAgentEvent: event => onEvent(event, true),
             projectId: task.projectId, threadId, cwd: project.path },
           provider, instanceId: task.instanceId, project, threadId, turnId, model, effort, sessionId, changeModel: task.changeModel, handoff: task.handoff, text, signal, onEvent, approve, ask,
           memoryInstructions: memory?.instructions,
+          taskContext: taskCtx,
+          ...(taskCtx && taskCommand && { taskCommand: (command,args,ctx) => taskCommand({command,args},{...ctx,...taskCtx,threadId,turnId,projectId:task.projectId}) }),
+          ...(taskCtx && taskInstructions && !text.trimStart().startsWith('/') && { taskInstructions }),
           ...(memory?.instructions && sessionId && { injectMemory: true }),
           canApprove: () => !signal.aborted && inspect(task.instanceId, task.projectId).available,
           fork: task.fork, handoffError: task.handoffError,
@@ -534,8 +541,15 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
     }
     push()
     background.schedule()
+    let taskNotice = ''
+    if (!retained) {
+      try { taskNotice = await onTurnSettled?.({ threadId, turnId, status:result.status, result }) || '' }
+      catch { /* Task mirror failures never change the settled turn. */ }
+    }
     if (result.status === 'completed') memories?.noteActivity?.().catch(() => {})
-    if (!continued && !background.snapshot(threadId).backgroundWaiting && (result.status === 'completed' || result.status === 'failed')) notice(result.status)
+    const noticeKind = taskNotice || (result.status === 'completed' || result.status === 'failed' ? result.status : '')
+    const backgroundWaiting = background.snapshot(threadId).backgroundWaiting
+    if (!continued && !backgroundWaiting && noticeKind) notice(noticeKind)
   }
 
   async function shutdown() {

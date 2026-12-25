@@ -56,10 +56,17 @@ export function codexAgents(rpc, root, rootTurn) {
     if (item.type === 'subAgentActivity') {
       const id = item.agentThreadId
       if (!isReference(id) || id === root) return
-      let run = children.get(id) ?? create(id)
+      let run = children.get(id)
+      // `interacted` records an invitation, but a retained child may still
+      // belong to another parent turn. Keep it provisional until scoped start.
+      const provisional = item.kind === 'interacted' &&
+        (!run || (run.done && (!run.verified || !run.turn || (run.linked && run.requested !== item.id))))
+      if (provisional) run = create(id)
+      run ??= create(id)
       if (item.kind === 'started' || item.kind === 'interacted') {
         if (run.done && run.requested && run.requested !== item.id) run = create(id)
         run.requested = item.id
+        if (item.kind === 'started') run.provisional = false
       } else {
         if (item.kind === 'completed' && item.id.startsWith('subagent-completed-')) {
           const target = item.id.slice('subagent-completed-'.length)
@@ -72,6 +79,11 @@ export function codexAgents(rpc, root, rootTurn) {
         run.closed = run.status !== 'running'
       }
       if (isToken(item.agentPath)) run.name = stepContent({ summary: item.agentPath }, limits).summary
+      if (item.kind === 'interacted' && (provisional || run.provisional)) {
+        run.provisional = true
+        children.set(id, run)
+        return
+      }
       link(run)
       return
     }
@@ -127,12 +139,21 @@ export function codexAgents(rpc, root, rootTurn) {
       // Some older versions omit rootTurnId. An explicit parent receiver
       // binds those events. Never use an unconfirmed child for approvals.
       const rootMatches = p.turn?.rootTurnId === rootTurn
+      // A provisional V2 interaction is not a receiver binding. Let only a
+      // scoped start claim it; legacy parent `started` bindings remain valid.
+      if (run?.provisional && !rootMatches) return false
       if (!rootMatches && !(run?.requested && p.turn?.rootTurnId === undefined)) return false
+      if (run?.done && rootMatches && run.turn !== turn) run = create(p.threadId)
       if (!isReference(turn) || turn === rootTurn || seen.has(turn) || run?.turn ||
           (run?.expected && run.expected !== turn)) return false
       run ??= create(p.threadId)
       run.turn = turn
       run.verified = rootMatches || !!run.legacy
+      if (rootMatches && run.provisional) {
+        // Publish only after both the parent invitation and child root agree.
+        run.provisional = false
+        link(run)
+      }
       seen.add(turn)
       children.set(p.threadId, run)
     }

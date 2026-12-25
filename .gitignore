@@ -7,3 +7,9 @@ preset/
 *.log
 docs/abs-iteration/snapshots/*
 !docs/abs-iteration/snapshots/.gitignore
+.ai/
+.env
+.env.*
+!.env.example
+spannercg.json
+.spannercg/

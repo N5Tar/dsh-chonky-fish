@@ -15,6 +15,7 @@ import { createUsage } from './usage.jsx'
 import { createWorkSettings } from './settings.js'
 import { createFollowUpControls } from './follow-ups.js'
 import { createWorkspace } from './workspace.js'
+import { createTasks } from './project/tasks.js'
 import { createInspector } from './inspector.jsx'
 import { installLinkTooltip } from './link-tooltip.js'
 import { createTimeline, element, get, patch, providerLabel, statusLabel } from './timeline.js'
@@ -59,6 +60,17 @@ const modelPicker = createModelPicker(workspace)
 const branchToolbar = createBranchToolbar(workspace, modelPicker)
 const details = createThreadDetails(workspace, branchToolbar, timeline)
 const sidebar = createSidebar(workspace, { select, newSession, drawer })
+const taskRequest = async (action, input = {}) => {
+  const reply = await workspace.data({ action, ...input })
+  if (!reply) throw new Error(t('tasks.hostClosed'))
+  if (reply.ok !== true) {
+    const error = new Error(typeof reply.error === 'string' ? reply.error : t('tasks.actionFailed'))
+    error.code = reply.code
+    throw error
+  }
+  return reply.data
+}
+const tasks = createTasks(workspace, taskRequest)
 const beforePanel = () => {
   sidebar.close()
   modelPicker.close()
@@ -91,7 +103,6 @@ function syncShortcutLabels() {
   })
   get('new').title = newTip
   get('quickNew').title = newTip
-  get('sidebarBranch').title = t('sidebar.switchBranchTooltip', { key: shortcutLabel('⌘⇧G') })
   get('toggleDetails').title = t('header.detailsTitle', { key: shortcutLabel('⌘⇧B') })
   get('draftScratch').title = t('draft.startWithoutProjectTitle', { key: shortcutLabel('⌥⌘N') })
   const hint = get('followUpHint')
@@ -196,17 +207,6 @@ function renderHealth({ state, ready, busy, thread, project, running }) {
   const health = state.providers?.[provider]
   const displayName = health?.name || providerLabel[provider] || provider
   const available = health?.available === true
-  for (const [id, label] of Object.entries(providerLabel)) {
-    const info = state.providers?.[id]
-    const detail = !ready ? t('health.disconnected') : info?.checking ? t('health.checking') : info?.available ? info.model || t('health.installed') : t('health.unavailable')
-    const row = get(id + 'Health')
-    const title = info?.reason || detail
-    if (row.title !== title || row.textContent !== label + detail) {
-      row.title = title
-      row.replaceChildren(element('span', '', 'dot ' + (info?.available && ready ? 'is-ok' : '')),
-        element('strong', label), element('span', detail, 'truncate'))
-    }
-  }
   get('directory').textContent = project?.name || ''
   get('directory').title = workspacePath(project, thread) || ''
   const handoff = !running && thread?.lastProvider && thread.lastProvider !== provider
@@ -231,7 +231,6 @@ function renderHealth({ state, ready, busy, thread, project, running }) {
   get('retry').disabled = busy
   get('retry').textContent = project?.unavailable && !project.scratch ? t('composer.rechooseFolder') : t('composer.retry')
   get('retry').hidden = !!health?.checking && !project?.unavailable
-  get('refresh').disabled = busy || !bridge
   get('reminder').hidden = !state.noticeEnabled
   get('notice').disabled = !ready || busy
   get('notice').value = state.noticeLevel || 'off'
@@ -314,6 +313,7 @@ function render(reason) {
   branchToolbar.sync(view)
   issues.sync(view)
   sidebar.sync(view)
+  tasks.sync(view)
   newThreadPicker.sync(view)
   settings.sync(view)
   usage.sync(view)
@@ -405,7 +405,7 @@ get('draftProject').addEventListener('change', event => {
 get('companion').addEventListener('click', () => workspace.action('openCompanion'))
 get('earlier').addEventListener('click', () => workspace.action('history'))
 get('notice').addEventListener('change', event => workspace.action('setNotice', event.currentTarget.value))
-for (const id of ['refresh', 'reconnect']) get(id).addEventListener('click', () => workspace.action('snapshot'))
+get('reconnect').addEventListener('click', () => workspace.action('snapshot'))
 get('retry').addEventListener('click', () => {
   const { project } = workspace.view()
   workspace.action(project?.unavailable && !project.scratch ? 'chooseProject' : 'snapshot')

@@ -24,7 +24,7 @@ function FolderList({ path, open, expanded, filter = '' }) {
     {!rows.length && <div className="tree-note">{filter ? '没有匹配的文件' : '空文件夹'}</div>}
     {rows.map(({ name, directory }) => {
       const child = path + '/' + name
-      const unfolded = directory && expanded.has(child)
+      const unfolded = Boolean(directory && expanded.has(child))
       function click() {
         if (!directory) return open(childHref(path, name), undefined, true)
         if (unfolded) expanded.delete(child)

@@ -5,6 +5,8 @@ import { redactSecrets } from './algorithms/redact.js'
 import { selectedMemorySources } from './sources.js'
 import { mergeModelPreferences } from '../algorithms/agent-routing.js'
 import { cleanModelPreferences } from './algorithms/model-preferences.js'
+import { decodeDraft } from '../algorithms/composer.js'
+import { plainDraftText } from '../algorithms/citations.js'
 
 const files = DESKTOP.files.workMemoryFiles
 const limits = DESKTOP.work.memories
@@ -18,6 +20,13 @@ function sourceSet(records) {
 export function runStage2({ db, transaction, workspace, textGeneration, enabled, guard, agentRoleContext, log }) {
   const nowIso = () => iso(Date.now())
   const currentRecords = () => selectedMemorySources(db, limits)
+  const roleEvidenceRows = db.prepare(`SELECT p.id projectId,a.roleId,m.seq agentSeq,u.seq userSeq,u.text evidence
+    FROM agentThread a JOIN message m ON m.id=a.messageId
+    JOIN message u ON u.threadId=m.threadId AND u.turnId=m.turnId AND u.role='user' AND u.seq<m.seq
+    JOIN thread t ON t.id=m.threadId JOIN project p ON p.id=t.projectId
+    WHERE m.threadId=? AND m.turnId=? AND m.role='agent' AND m.status='completed'
+      AND a.roleId IS NOT NULL AND a.roleId!=''
+    ORDER BY m.seq DESC,u.seq DESC LIMIT 64`)
 
   function acquire(token, manual) {
     let generation
@@ -61,19 +70,13 @@ export function runStage2({ db, transaction, workspace, textGeneration, enabled,
     const context = agentRoleContext?.()
     if (!context) return stats
     const merged = mergeModelPreferences(existing, cleanModelPreferences(preferences), context)
-    const save = db.prepare(`INSERT INTO agentRole(id,title,providerId,model,effort,whenToUse,updatedAt)
-      VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,providerId=excluded.providerId,
-      model=excluded.model,effort=excluded.effort,whenToUse=excluded.whenToUse,updatedAt=excluded.updatedAt`)
-    const keep = new Set(merged.map(row => row.id))
+    const save = db.prepare(`UPDATE agentRole SET providerId=?,model=?,effort=?,updatedAt=? WHERE id=?`)
     const previous = new Map(existing.map(row => [row.id, row]))
     for (const row of merged) {
       const prior = previous.get(row.id)
-      if (prior && ['title', 'providerId', 'model', 'effort', 'whenToUse'].every(key => prior[key] === row[key])) continue
-      save.run(row.id,row.title,row.providerId,row.model,row.effort,row.whenToUse,row.updatedAt)
-      stats.updated++
+      if (!prior || ['providerId', 'model', 'effort'].every(key => prior[key] === row[key])) continue
+      stats.updated += Number(save.run(row.providerId,row.model,row.effort,row.updatedAt,row.id).changes)
     }
-    const remove = db.prepare('DELETE FROM agentRole WHERE id=?')
-    for (const row of existing) if (!keep.has(row.id)) stats.removed += Number(remove.run(row.id).changes)
     return stats
   }
 
@@ -115,11 +118,15 @@ export function runStage2({ db, transaction, workspace, textGeneration, enabled,
       const nextThreadIds = new Set(records.map(row => String(row.threadId).toLowerCase()))
       const removedEvidence = (prepared.publishedThreadIds ?? []).some(id => !nextThreadIds.has(id))
       const fresh = prepared.requiresFreshMemory || !priorPublished || removedEvidence
+      const handbookRevision = workspace.handbookRevision
 
-      const publish = (documents, modelPreferences) => {
+      const publish = (documents, modelPreferences, handbooks = []) => {
         step = 'publish'
         if (!matching(token, manual, generation, expectedSet, prepared.watermark)) return false
         prepared.publish(documents)
+        if (workspace.handbookRevision === handbookRevision) {
+          for (const item of handbooks) workspace.rememberRoleEvidence(item)
+        }
         transaction(() => {
           if (!matching(token, manual, generation, expectedSet, prepared.watermark)) return
           const result = markPublished(generation, prepared.watermark, records, modelPreferences)
@@ -157,7 +164,31 @@ export function runStage2({ db, transaction, workspace, textGeneration, enabled,
       const memoryMd = fresh ? '' : workspace.readFile(files.index, { generation, watermark: priorWatermark })
       const memorySummaryMd = fresh ? '' : workspace.readFile(files.summary, { generation, watermark: priorWatermark })
       const roleContext = agentRoleContext?.() ?? { roles: [], providers: [] }
-      const prompt = stage2Prompt({ diff, memoryMd, memorySummaryMd, roles: roleContext.roles, providers: roleContext.providers }, files, limits)
+      const roleEvidenceRowsForRun = records.flatMap(row => roleEvidenceRows.all(row.threadId, row.sourceTurnId)
+        .flatMap(item => {
+          let evidence
+          try { evidence = plainDraftText(decodeDraft(item.evidence)) } catch { return [] }
+          evidence = redactSecrets(evidence).replace(/\s+/g, ' ').trim().slice(0, 600)
+          return evidence ? [{ roleId: item.roleId, projectId: item.projectId, evidence,
+            sourceThreadId: row.threadId, sourceTurnId: row.sourceTurnId,
+            sourceUpdatedAt: row.sourceUpdatedAt, agentSeq: item.agentSeq, userSeq: item.userSeq }] : []
+        }))
+        .sort((a, b) => Date.parse(b.sourceUpdatedAt) - Date.parse(a.sourceUpdatedAt) || b.agentSeq - a.agentSeq || b.userSeq - a.userSeq)
+      const groupedEvidence = new Map()
+      for (const item of roleEvidenceRowsForRun) {
+        const key = JSON.stringify([item.roleId, item.projectId, item.evidence])
+        let grouped = groupedEvidence.get(key)
+        if (!grouped) groupedEvidence.set(key, grouped = { roleId: item.roleId, projectId: item.projectId,
+          evidence: item.evidence, sources: [] })
+        const source = { sourceThreadId: item.sourceThreadId, sourceTurnId: item.sourceTurnId }
+        if (!grouped.sources.some(value => value.sourceThreadId === source.sourceThreadId && value.sourceTurnId === source.sourceTurnId)) {
+          grouped.sources.push(source)
+        }
+      }
+      const roleEvidence = [...groupedEvidence.values()].slice(0, 32)
+      const roleEvidencePrompt = roleEvidence.map(({ roleId, projectId, evidence }) => ({ roleId, projectId, evidence }))
+      const prompt = stage2Prompt({ diff, memoryMd, memorySummaryMd, roles: roleContext.roles, providers: roleContext.providers,
+        roleEvidence: roleEvidencePrompt }, files, limits)
       let helperError = ''
       step = 'generation'
       const output = await textGeneration.runPrompt('memory', prompt, {
@@ -176,7 +207,14 @@ export function runStage2({ db, transaction, workspace, textGeneration, enabled,
       const nextDocs = parsed.noOp
         ? fresh ? { memoryMd: '', memorySummaryMd: '' } : { memoryMd, memorySummaryMd }
         : { memoryMd: parsed.memoryMd, memorySummaryMd: parsed.memorySummaryMd }
-      return publish(nextDocs, parsed.modelPreferences)
+      const supportedHandbooks = (parsed.roleHandbooks ?? []).flatMap(item => {
+        const evidence = roleEvidence.find(source => source.roleId === item.roleId && source.projectId === item.projectId &&
+          source.evidence.includes(item.evidence))
+        return evidence && db.prepare('SELECT 1 FROM agentRole WHERE id=?').get(item.roleId)
+          ? evidence.sources.map(source => ({ roleId: item.roleId, projectId: item.projectId, topic: item.topic,
+            evidence: item.evidence, ...source })) : []
+      })
+      return publish(nextDocs, parsed.modelPreferences, supportedHandbooks)
     } catch (error) {
       failed = true
       failureMessage = redactSecrets(String(error?.message || '记忆整合失败。')).slice(0, 300)

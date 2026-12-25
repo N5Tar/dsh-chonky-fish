@@ -21,6 +21,10 @@ try {
     '-fobjc-arc', '-Wall', '-Werror', '-mmacosx-version-min=14.0', '-framework', 'Cocoa', '-framework', 'WebKit',
     '-I', root, '-I', local('../../Sources/Pet'), local('../../Sources/Pet/WorkVisualStore.m'), local('work-page.m'), '-o', binary,
   ], { stdio: 'inherit' })
+  const only = process.argv[2]
+  if (only) {
+    execFileSync(binary, [page, local(only)], { timeout: 25000, stdio: 'inherit' })
+  } else {
   // 仅覆盖测试进程的滚动条偏好，常显滚动条会占用消息区的可用宽度。
   for (const mode of ['WhenScrolling', 'Always']) {
     execFileSync(binary, [page, local('work-page.js'), '-AppleShowScrollBars', mode], { timeout: 25000, stdio: 'inherit' })
@@ -45,6 +49,9 @@ try {
   execFileSync(binary, [page, local('fork-divider.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('details.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('issues.js')], { timeout: 25000, stdio: 'inherit' })
+  execFileSync(binary, [page, local('task-hub.js')], { timeout: 25000, stdio: 'inherit' })
+  execFileSync(binary, [page, local('task-hub-races.js')], { timeout: 25000, stdio: 'inherit' })
+  execFileSync(binary, [page, local('task-hub-comments.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('composer.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('work-issue-reference.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('rich-text.js')], { timeout: 25000, stdio: 'inherit' })
@@ -54,6 +61,7 @@ try {
   execFileSync(binary, [page, local('providers.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('inspector.js')], { timeout: 25000, stdio: 'inherit' })
   execFileSync(binary, [page, local('i18n.js')], { timeout: 25000, stdio: 'inherit' })
+  }
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

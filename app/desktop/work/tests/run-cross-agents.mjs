@@ -17,6 +17,8 @@ import { installHistoryViews } from '../forks.js'
 import { attachmentSuggestions } from '../attachment-search.js'
 import { connectTool, shellInstructions, toolChannel } from '../tool-socket.js'
 import { buildWorkAgent } from '../tools/build-work-agent.mjs'
+import './run-agent-roster.mjs'
+import './run-agent-handbook-cli.mjs'
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'cf-cross-agent-cli-'))
@@ -98,11 +100,11 @@ async function bridgeFixture(t, agent, { forked = false } = {}) {
   const denied = new Set()
   const inspect = (id, project) => {
     inspectCalls.push([id, project])
-    if (denied.has(id)) return { available: false, enabled: true, model: '', models: [] }
+    if (denied.has(id)) return { available: false, enabled: true, overrides: { [project]: true }, model: '', models: [] }
     return id === 'agy'
-      ? { available: true, enabled: true, model: 'gemini-2.5-pro', models: [{ id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' }], resume: false }
+      ? { available: true, enabled: true, overrides: { [project]: true }, model: 'gemini-2.5-pro', models: [{ id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' }], resume: false }
       : id === 'codex.lab'
-        ? { available: true, enabled: true, model: 'gpt-5.4', models: [{ id: 'gpt-5.4', name: 'GPT-5.4', efforts: ['low', 'medium', 'high'] }], resume: false }
+        ? { available: true, enabled: true, overrides: { [project]: true }, model: 'gpt-5.4', models: [{ id: 'gpt-5.4', name: 'GPT-5.4', efforts: ['low', 'medium', 'high'] }], resume: false }
         : { available: false, enabled: false, models: [] }
   }
   const insert = db.prepare('INSERT INTO message(id,threadId,turnId,role,title,text,status) VALUES(?,?,?,?,?,?,?)')
@@ -237,9 +239,9 @@ test('agent bridge routes a role, stores child output, truncates reads, hands of
   const f = await bridgeFixture(t, agent)
   const instructions = f.bridge.instructions('codex.lab', 'gpt-5.4')
   assert.match(instructions, /<fish_agents>/)
-  assert.match(instructions, /ui -> agy \/ gemini-2\.5-pro/)
-  assert.match(instructions, /\[used 83%\]/)
-  assert.match(instructions, /Available providers: agy \(used 83%\), codex\.lab\./)
+  assert.match(instructions, /ui · UI 与前端 · 界面工作/)
+  assert.doesNotMatch(instructions, /gemini-2\.5-pro|used 83%|Current host CLI:/)
+  assert.match(instructions, /继续同一任务时用 send 联系原子智能体/)
 
   const first = await f.call('spawn', { role: 'ui', title: 'UI task', prompt: 'large output' })
   assert.equal(first.status, 'running')
@@ -278,6 +280,44 @@ test('agent bridge routes a role, stores child output, truncates reads, hands of
   assert.equal(stop.status, 'stopping')
   assert.equal(f.children[1].signal.aborted, true)
   f.children[1].resolve({ status: 'cancelled' })
+  await delay(0)
+})
+
+test('agent bridge keeps the no-role local-first guidance and provider spawn path', async t => {
+  const { agent } = fixture(t)
+  const f = await bridgeFixture(t, agent)
+  f.db.prepare('DELETE FROM agentRole').run()
+  const instructions = f.bridge.instructions('codex', 'gpt-5.4')
+  assert.match(instructions, /尚未配置已授权角色/)
+  assert.doesNotMatch(instructions, /gemini-2\.5-pro|used 83%|Current host CLI:/)
+})
+
+test('same-provider review role spawns and resumes through the real agent socket', async t => {
+  const { agent } = fixture(t)
+  const f = await bridgeFixture(t, agent)
+  f.db.prepare("DELETE FROM agentRole WHERE id='review'").run()
+  f.db.prepare(`UPDATE agentRole SET id='review',title='代码审查',providerId='codex.lab',model='gpt-5.4',effort=''
+    WHERE id='ui'`).run()
+  assert.doesNotMatch(f.bridge.instructions('codex.lab', 'gpt-5.4'), /Current host CLI: codex\.lab/)
+
+  const spawned = await f.call('spawn', { role: 'review', title: '独立审查', prompt: 'Review the current changes read-only.' })
+  assert.equal(spawned.status, 'running')
+  assert.equal(spawned.provider, 'codex.lab')
+  assert.equal(spawned.model, 'gpt-5.4')
+  assert.equal(f.children[0].provider, 'codex')
+  assert.equal(f.children[0].instanceId, 'codex.lab')
+  assert.equal(f.children[0].model, 'gpt-5.4')
+
+  f.children[0].resolve({ status: 'completed' })
+  await delay(0)
+  const sent = await f.call('send', { agentId: spawned.agentId, prompt: 'Check one more finding.' })
+  assert.equal(sent.agentId, spawned.agentId)
+  assert.equal(f.children[1].provider, 'codex')
+  assert.equal(f.children[1].instanceId, 'codex.lab')
+  assert.equal(f.children[1].model, 'gpt-5.4')
+  assert.equal(f.children[1].sessionId, 'session-1')
+
+  f.children[1].resolve({ status: 'completed' })
   await delay(0)
 })
 
@@ -461,8 +501,8 @@ test('FishAgent models lists valid IDs, resolves unambiguous display names, and 
 
   f.db.prepare("UPDATE agentRole SET providerId='',model='',effort=''").run()
   const unboundInstructions = f.bridge.instructions('agy', 'gemini-2.5-pro')
-  assert.match(unboundInstructions, /No roles bound yet/)
-  assert.match(unboundInstructions, /Spawn: "\$CHONKYFISH_AGENT" spawn '\{"provider":"agy","title":"\.\.\.","prompt":"\.\.\."\}'/)
+  assert.match(unboundInstructions, /尚未配置已授权角色/)
+  assert.doesNotMatch(unboundInstructions, /gemini-2\.5-pro|Current host CLI:/)
   const batch = await f.call('spawn', { tasks: [{ provider: 'agy', model: 'bad-model', prompt: 'x' }] })
   assert.deepEqual(batch.results[0].providers, ['agy', 'codex.lab'])
   assert.match(batch.results[0].error, /可选模型：gemini-2\.5-pro/)

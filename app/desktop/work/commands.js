@@ -12,6 +12,7 @@ export const commands = new Map([
   ['storage', ['input']],
   ['quickDecision', ['action','mode','idleMinutes','parallelism']],
   ['issues', ['input']],
+  ['tasks', ['input']],
   ['threadDetails', ['threadId', 'projectId', 'workspaceId', 'input']],
   ['listWorktrees', []], ['cleanWorktrees', ['worktreeIds']],
   ['setWorkspace', ['threadId','projectId','envMode','branch','isRemote','startFromOrigin','previousThreadId']],

@@ -30,8 +30,8 @@ export function recordAgents(db, insert, threadId, turnId) {
     const name = title(rawName)
     if (!prior) {
       insert.run(child.id, threadId, turnId, 'agent', name, '', status)
-      db.prepare('INSERT INTO agentThread(messageId,nativeTurnId,childId,revision,nativeSessionId,instanceId,model) VALUES(?,?,?,1,?,?,?)')
-        .run(child.id, nativeTurnId || null, agentId, event.nativeSessionId || null, event.instanceId || '', event.model || '')
+      db.prepare('INSERT INTO agentThread(messageId,nativeTurnId,childId,revision,nativeSessionId,instanceId,model,roleId) VALUES(?,?,?,1,?,?,?,?)')
+        .run(child.id, nativeTurnId || null, agentId, event.nativeSessionId || null, event.instanceId || '', event.model || '', event.roleId || null)
       children.set(key, child)
     } else {
       db.prepare('UPDATE message SET title=?,status=? WHERE id=?').run(name, status, child.id)

@@ -274,16 +274,38 @@ export async function createWorktree(projectPath, options, worktreesDir) {
     signal?.throwIfAborted()
     await git(projectPath, ['worktree', 'add', '--', path, branch], { error: '无法检出工作树，请检查目录及分支占用。' })
   } catch (error) {
-    // Only release a branch we made, while its tip is unchanged and it has
-    // no checkout. Never delete a directory based on a failed Git operation.
-    const trees = await worktrees(projectPath)
-    if (!trees.some(t => t.branch === branch)) {
-      await git(projectPath, ['update-ref', '-d', local + branch, sha], { optional: true })
-    }
+    await rollbackCreatedWorktree(projectPath, path, branch, sha, false)
     throw error
   }
-  const result = await finishCheckout(projectPath, path, branch, signal)
-  return { ...result, baseRef, startedFromOrigin }
+  try {
+    const result = await finishCheckout(projectPath, path, branch, signal)
+    result.baseRef = baseRef
+    result.startedFromOrigin = startedFromOrigin
+    Object.defineProperty(result, 'creationTip', { value: sha })
+    return result
+  } catch (error) {
+    await rollbackCreatedWorktree(projectPath, path, branch, sha, true)
+    throw error
+  }
+}
+
+// Roll back only the worktree and branch created by this call. The expected
+// tip check is compare-and-delete, so a branch changed by another actor stays.
+export async function rollbackCreatedWorktree(projectPath, path, branch, creationTip, removeTree = true) {
+  if (!path || !branch || !creationTip) return
+  let trees
+  try { trees = await worktrees(projectPath, true) } catch { return }
+  const tree = trees.find(item => item.path === normalize(path))
+  if (tree) {
+    // A path can be reused between checkout creation and rollback. It only
+    // belongs to this call when both its path and branch match our reservation.
+    if (tree.branch !== branch || tree.main || !removeTree) return
+    await removeWorktree(projectPath, path, null, { force: true }).catch(() => {})
+  }
+  let remaining
+  try { remaining = await worktrees(projectPath, true) } catch { return }
+  if (remaining.some(item => item.branch === branch)) return
+  await git(projectPath, ['update-ref', '-d', local + branch, creationTip], { optional: true }).catch(() => {})
 }
 
 async function finishCheckout(projectPath, path, branch, signal) {

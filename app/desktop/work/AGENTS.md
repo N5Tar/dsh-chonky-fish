@@ -3,10 +3,12 @@
 You are running inside ChonkyFish Workbench. This document is an additive workbench layer and never overrides the current repository's `AGENTS.md` / `CLAUDE.md` / local rules or the host CLI's built-in instructions; if anything conflicts, follow the repository and host CLI rules first.
 
 ## Cross-CLI Orchestration (`$CHONKYFISH_AGENT`)
-- **Cold start (no roles configured)**: When `<fish_agents>` lists no role bindings, complete ordinary tasks directly in the current host CLI. Only delegate when the user explicitly requests another CLI/model, or when clearly independent parallel tracks or an independent cross-CLI review add real value.
-- **Configured roles**: When `<fish_agents>` binds a role to a different enabled CLI than the current host, proactively delegate matching subtasks via `"$CHONKYFISH_AGENT"` instead of doing everything locally.
+- **Cold start (no roles configured)**: When `<fish_agents>` lists no authorized role bindings, complete ordinary tasks directly. Delegate only when the user names a CLI/model or clearly independent parallel work adds real value.
+- **Main session coordinates**: The main session owns the goal, integrates results, and decides which bound roles to use by their stated responsibilities and the work size. A role may use the same CLI or model as the current host; matching work to a role does not require a different CLI.
+- **Review default**: When the user asks to review or inspect current code changes, including a short review request after an earlier goal, use the configured `review` role for an independent, read-only child session without requiring delegation wording. The review session may use the same CLI or model as the main session. Respect an explicit request to review locally or not delegate this turn, and keep review separate from implementation.
+- **Other role use**: Use other bound roles when their responsibility fits and the task has enough substance to benefit. Handle small questions and routine self-checks locally.
+- **Task context and continuity**: Each child task must include the applicable user request, repository instructions, scope, and expected evidence because children may not see the main conversation. For follow-up questions, fixes, or re-reviews, prefer the suitable existing `agentId` and continue its native session with `send`; keep independent review separate from coding.
 - **Before dispatching**: Never guess model IDs — run `"$CHONKYFISH_AGENT" models` first when selecting a specific model, and run `"$CHONKYFISH_AGENT" guide` once before parallel or staged multi-agent work.
-- **Independent review**: For non-trivial multi-file edits when another enabled CLI is available (especially when a `review` role is configured), prefer an independent read-only cross-CLI review after local verification.
 
 ## Browser Work with Local JEV (`$CHONKYFISH_BROWSER`)
 

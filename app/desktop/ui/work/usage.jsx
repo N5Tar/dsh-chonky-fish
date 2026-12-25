@@ -518,11 +518,11 @@ function providerSignature(providers) {
 }
 
 export function createUsage(workspace, beforeOpen) {
-  const entry = document.getElementById('showUsage'), dialog = document.getElementById('workUsage')
+  const dialog = document.getElementById('workUsage')
   const bar = document.getElementById('quotaBar')
   const root = createRoot(dialog)
   const barRoot = bar ? createRoot(bar) : null
-  let returnFocus = entry
+  let returnFocus
   let stripSignal = { enabled: false, ready: false, version: 0, providerSig: '' }
 
   function renderBar() {
@@ -535,19 +535,17 @@ export function createUsage(workspace, beforeOpen) {
     renderBar()
   }
 
-  function openDialog(initialMetric = null, trigger = entry) {
+  function openDialog(initialMetric = null, trigger) {
     if (document.querySelector('dialog:modal')) return
     beforeOpen()
-    returnFocus = trigger || entry
+    returnFocus = trigger
     showDialog(dialog, returnFocus)
     root.render(<Page workspace={workspace} dialog={dialog} initialMetric={initialMetric} onUpdated={bumpBar}/>)
   }
 
-  entry.onclick = () => openDialog(null, entry)
   dialog.addEventListener('close', () => {
     root.render(null)
-    const target = returnFocus?.isConnected ? returnFocus : entry
-    target?.focus({ preventScroll: true })
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true })
     bumpBar()
   })
   document.getElementById('workSettings')?.addEventListener('close', () => {
@@ -556,8 +554,6 @@ export function createUsage(workspace, beforeOpen) {
   dismissOnBackdrop(dialog)
 
   return {sync({ state, ready }) {
-    entry.hidden = !state.usage
-    entry.disabled = !ready
     if (dialog.open && (!state.usage || !ready)) dialog.close()
     const nextEnabled = !!state.usage
     const nextReady = !!ready

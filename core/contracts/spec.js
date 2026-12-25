@@ -251,6 +251,7 @@ export const DESKTOP = Object.freeze({
     workJev: 'FishJev',
     workWait: 'FishWait', waitTempPrefix: 'fish-wait-', waitSocket: 'wait.sock',
     workIssue: 'FishIssue', issueTempPrefix: 'fish-issue-', issueSocket: 'i.sock',
+    workTask: 'FishTask', taskTempPrefix: 'fish-task-', taskSocket: 'task.sock',
     browserTempPrefix: 'fish-browser-',
     browserSocket: 'control.sock',
     visualTempPrefix: 'fish-visual-',
@@ -290,7 +291,17 @@ export const DESKTOP = Object.freeze({
     fallback: 'zh-CN',
   }),
   work: Object.freeze({
-    schema: 33,
+    schema: 36,
+    tasks: Object.freeze({
+      statuses: Object.freeze(['inbox', 'running', 'needs_human', 'in_review', 'done', 'failed']),
+      remoteStates: Object.freeze(['open', 'closed']),
+      commentRoles: Object.freeze(['agent', 'human']),
+      commentSyncStates: Object.freeze(['synced', 'pending', 'failed']),
+      defaultConcurrency: 1, pollIntervalMs: 60_000, signatureVersion: 1,
+      maxTitleChars: 512, maxBodyChars: 65_536, maxCommentChars: 32_768,
+      maxAuthorChars: 128, maxIdChars: 256, maxUrlChars: 2048,
+      maxChanges: 500, maxCommentsPerTask: 500, maxPages: 10, requestTimeoutMs: 15_000,
+    }),
     crossAgents: Object.freeze({
       maxRoles: 8,
       maxConcurrent: 4,
@@ -300,6 +311,8 @@ export const DESKTOP = Object.freeze({
       ipcTimeoutMs: 30_000,
     }),
     memories: Object.freeze({
+      roleHandbooksDirectory: 'role-handbooks',
+      maxRoleHandbookBytes: 32_000,
       idleDelayMs: 5 * 60_000,
       incrementalThreadThreshold: 3,
       incrementalCharThreshold: 12_000,
@@ -500,7 +513,8 @@ export const DESKTOP = Object.freeze({
     envCaches: 'CHONKYFISH_STORAGE_CACHES',
   }),
   plugins: Object.freeze({
-    schema: 13,
+    schema: 14,
+    preTasksSchema: 13,
     preCuaSchema: 12,
     preMcpSchema: 11,
     preIssuesSchema: 10,

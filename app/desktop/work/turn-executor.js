@@ -2,12 +2,13 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { dirname } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { DESKTOP } from '../../../core/contracts/spec.js'
-import { workAttachments, workCua, workDetails, workVisual, workAutomation, workIssues, workMcp } from './manifest.js'
+import { workAttachments, workCua, workDetails, workVisual, workAutomation, workIssues, workMcp, workTasks } from './manifest.js'
 import { launchCli, verifiedIdentity } from './cli.js'
 import { runTurn } from './protocol/index.js'
 import { SessionTransport } from './protocol/rpc.js'
 import { createAgentBridge } from './agent-bridge.js'
 import { workbenchInstructions } from './workbench-instructions.js'
+import { shellInstructions } from './tool-socket.js'
 
 // A CLI inherits the project's cwd and the thread's tool environment at spawn.
 // Keep at most one idle process per conversation, never lend it to a different
@@ -30,6 +31,7 @@ export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile,
     entry.transport.disconnect()
     entry.wait?.close()
     entry.issue?.close()
+    entry.task?.close()
     return Promise.allSettled([entry.agent?.close(), entry.cli.close()])
   }
 
@@ -90,7 +92,7 @@ export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile,
     const cwd = project.path
     const identity = [provider, verifiedIdentity(provider, options.runtime?.binaryPath), options.instanceId, options.runtime?.generation, cwd, project.device, project.inode]
     let entry = take(threadId)
-    let visual, browser, wait, issue, agent, reusable = false
+    let visual, browser, wait, issue, taskTool, agent, reusable = false
     try {
       let mcpServers = [], runtime = options.runtime
       let codexOverrides = null
@@ -141,25 +143,36 @@ export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile,
       const agentInstructions = agent?.instructions(provider, options.model || '')
       const environment = { ...visual?.environment, ...browser?.environment, ...wait?.environment, ...agent?.environment,
         ...(!options.subagent && enabled(workDetails) && { CHONKYFISH_WORK_THREAD: threadId }) }
+      const taskBinding = !options.subagent && enabled(workTasks) && process.env.CHONKYFISH_WORK_TASK
+        ? (typeof options.taskContext === 'function' ? await options.taskContext() : options.taskContext) : null
+      const taskContext = taskBinding ? { ...taskBinding, threadId, turnId:options.turnId, projectId:project.id, cwd, signal } : null
+      const taskNeeded = !!(taskContext && typeof options.taskCommand === 'function')
+      const keepTask = taskNeeded && !!entry?.task && previous?.CHONKYFISH_TASK === process.env.CHONKYFISH_WORK_TASK && !disconnected(entry)
+      if (keepTask) Object.assign(environment, entry.task.environment)
+      const mustReplaceEntry = taskNeeded && !keepTask
       if (!options.subagent && typeof readIssue === 'function' && enabled(workIssues) && process.env.CHONKYFISH_WORK_ISSUE) {
         const tool = process.env.CHONKYFISH_WORK_ISSUE
         const { issueBridge } = await import('./issue-bridge.js')
         // A replacement CLI gets a new socket even when its thread is unchanged.
-        issue = entry?.issue && previous.CHONKYFISH_ISSUE === tool && !disconnected(entry) &&
+        issue = !mustReplaceEntry && entry?.issue && previous.CHONKYFISH_ISSUE === tool && !disconnected(entry) &&
           isDeepStrictEqual({ ...environment, ...entry.issue.environment }, previous)
           ? entry.issue : await issueBridge(tool)
         Object.assign(environment, issue?.environment)
       }
-      if (entry && (disconnected(entry) || !isDeepStrictEqual(environment, previous))) {
+      if (entry && (mustReplaceEntry || disconnected(entry) || !isDeepStrictEqual(environment, previous))) {
         if (wait === entry.wait) entry.wait = null
         await closeEntry(entry)
         entry = null
       }
       if (closed || signal.aborted) return { status: 'cancelled' }
+      if (!entry && options.wake) return { status: 'failed', error: '后台任务已结束，原执行器连接已关闭，未自动续跑。' }
+      if (taskNeeded) {
+        taskTool = entry?.task || await (await import('./tasks/task-bridge.js')).taskBridge(process.env.CHONKYFISH_WORK_TASK)
+        Object.assign(environment, taskTool?.environment)
+      }
       if (!entry) {
-        if (options.wake) return { status: 'failed', error: '后台任务已结束，原执行器连接已关闭，未自动续跑。' }
         const cli = launch(provider, cwd, signal, environment, runtime)
-        entry = { ...entry, agent, cli, identity, instanceId: options.instanceId ?? provider, environment, wait, issue,
+        entry = { ...entry, agent, cli, identity, instanceId: options.instanceId ?? provider, environment, wait, issue, task:taskTool,
           transport: new SessionTransport(cli.child, provider) }
       }
       const { cli, transport } = entry
@@ -167,10 +180,12 @@ export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile,
       onProcess(cli.child.pid)
       const emit = visual?.onEvent ?? options.onEvent
       issue?.bind({ readIssue, signal })
+      taskTool?.bind(taskContext, options.taskCommand)
       const result = await runTurn({ ...turn, mcpServers, child: cli.child, transport, cwd, issueTool: !!issue, waitInstructions: wait?.instructions,
         attachments: !options.subagent && enabled(workAttachments), visualInstructions: visual?.instructions,
         ...(!options.subagent && { workbenchInstructions: workbenchInstructions() }),
         ...(agentInstructions && { agentInstructions }),
+        ...(taskTool && options.taskInstructions && { taskInstructions: shellInstructions(options.taskInstructions) }),
         browserInstructions: browser?.instructions ?? turn.browserTool?.instructions,
         onEvent(event) {
           emit(event)
@@ -195,9 +210,11 @@ export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile,
       return signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: '无法验证或启动本机执行器。' }
     } finally {
       issue?.bind(null)
+      taskTool?.bind(null, options.taskCommand)
       agent?.bind(null)
       if (agent && entry?.agent !== agent) await agent.close()
       if (issue && entry?.issue !== issue) issue.close()
+      if (taskTool && entry?.task !== taskTool) taskTool.close()
       wait?.bind(null)
       if (wait && entry?.wait !== wait) wait.close()
       browser?.close()

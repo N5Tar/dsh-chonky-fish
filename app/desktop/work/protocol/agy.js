@@ -297,6 +297,9 @@ export async function agy(rpc) {
   if (newUnderlyingSession && rpc.options.workbenchInstructions && !rpc.options.text.trimStart().startsWith('/')) {
     prompt.push({ type: 'text', text: '<fish_instructions>\n' + rpc.options.workbenchInstructions + '\n</fish_instructions>\n\n' })
   }
+  if (rpc.options.taskInstructions && !rpc.options.text.trimStart().startsWith('/')) {
+    prompt.push({ type: 'text', text: '<fish_tasks>\n' + rpc.options.taskInstructions + '\n</fish_tasks>\n\n' })
+  }
   if ((newUnderlyingSession || rpc.options.injectMemory) && rpc.options.memoryInstructions && !rpc.options.text.trimStart().startsWith('/')) {
     prompt.push({ type: 'text', text: '<fish_memory>\n' + rpc.options.memoryInstructions + '\n</fish_memory>\n\n' })
   }

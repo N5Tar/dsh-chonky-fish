@@ -44,7 +44,8 @@
   const rail = query('.activity-rail').getBoundingClientRect()
   const listBox = query('#projects').getBoundingClientRect()
   check(rail.width && rail.right <= listBox.left + 1 &&
-    query('.activity-rail #companion') && query('.activity-rail #notice') && query('.activity-rail #refresh'), 'global tools not in activity rail')
+    query('.activity-rail #companion') && query('.activity-rail #notice') &&
+    !get('sidebarBranch') && !get('showUsage') && !get('refresh') && !get('showHealth'), 'retired sidebar actions or missing global tools')
   const bell = query('#reminder .cf-dropdown-trigger')
   check(bell?.offsetWidth && bell.querySelector('svg'), 'missing reminder menu')
   bell.click()
@@ -867,8 +868,9 @@
   check(!window.calls.length && !settings.hidden, 'scanned trees before opening settings')
   type('清理后保留我的草稿')
   if (narrow) get('menu').click()
-  check(settings.getBoundingClientRect().top >= get('health').getBoundingClientRect().bottom &&
-    settings.getBoundingClientRect().bottom <= innerHeight, 'settings escaped sidebar footer')
+  const settingsBounds = settings.getBoundingClientRect()
+  check(settings.closest('.rail-bottom') && settingsBounds.width > 0 && settingsBounds.bottom <= innerHeight,
+    'settings escaped sidebar footer')
   settings.click()
   check(!window.calls.length && !query('[data-panel=general]').hidden && query('[data-setting=appearance]').hidden, 'inactive appearance or eager worktree scan')
   const prefsFilter = query('.prefs-search input')
@@ -995,10 +997,6 @@
   check(compact()[0] === currentRow() && currentRow().offsetHeight === 36, 'manual settlement')
   markSettled(false)
   check(currentRow().offsetHeight === 78 && draft.value === worktreeDraft.draft, 'restore changed active draft')
-  get('showHealth').click()
-  check(!get('health').hidden && get('codexHealth').textContent.includes('Codex'), 'provider menu')
-  key(get('showHealth'), 'Escape')
-  check(get('health').hidden, 'provider menu escape')
   inboxSearch.value = '检查 代码'
   inboxSearch.dispatchEvent(new Event('input'))
   key(inboxSearch, 'ArrowDown')

@@ -21,8 +21,6 @@ span.cf-seg-btn { cursor: default; }
 .dot.is-ok { opacity: 1; color: var(--cf-success); }
 .dot.is-warn { opacity: 1; color: var(--cf-warn); }
 .dot.is-danger, #saveStatus.problem { opacity: 1; color: var(--cf-danger); }
-#health > div:not(.cf-sidebar-label) { display: flex; align-items: center; gap: 7px; font-size: 12px; padding: 4px 9px; }
-#health .truncate { text-align: right; color: var(--cf-ink-secondary); }
 .truncate, .title > * { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .truncate { flex: 1; }
 #projects p { margin: 4px 7px; color: var(--cf-ink-secondary); font-size: 12px; }

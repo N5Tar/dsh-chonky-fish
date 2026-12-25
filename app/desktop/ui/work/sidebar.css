@@ -20,6 +20,9 @@
 }
 #sidebar .rail-btn svg { width: 17px; height: 17px; stroke-width: 1.75; }
 .rail-btn img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; display: block; }
+.task-rail { position: relative; margin-top: 3px; }
+.task-rail i { position: absolute; width: 6px; height: 6px; top: 4px; right: 4px; border-radius: 50%; background: var(--cf-success); }
+.task-rail i[hidden] { display: none; }
 .sidebar-pane {
   flex: 1; min-width: 0; position: relative; display: flex; flex-direction: column;
   padding: 0 6px 6px; gap: 3px; overflow: hidden;
@@ -126,7 +129,6 @@
   position: absolute; left: 6px; right: 6px; z-index: 2; border-radius: var(--cf-radius-sm);
   padding: 6px; background: var(--cf-surface-solid); box-shadow: var(--cf-shadow-floating); font-size: 13px;
 }
-#health { bottom: 8px; }
 #projectScope { top: var(--work-toolbar-height); display: flex; flex-direction: column; gap: 4px; max-height: calc(100% - var(--work-toolbar-height) - 10px); }
 #scopeOptions { overflow: auto; }
 #findProject { flex: none; background: var(--cf-surface-subtle); padding-inline: 7px; border-radius: 5px; }

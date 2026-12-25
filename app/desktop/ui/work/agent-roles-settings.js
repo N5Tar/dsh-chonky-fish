@@ -411,13 +411,11 @@ export function mountAgentRolesSettings(root, workspace) {
 
     const footer = element('div', '', 'ar-detail-footer')
 
-    if (!BUILTIN.has(current.id)) {
-      const remove = element('button', t('agentRoles.delete'), 'cf-btn is-ghost is-sm ar-delete-btn')
-      remove.type = 'button'
-      remove.disabled = pending
-      remove.addEventListener('click', () => request({ action: 'delete', id: current.id }))
-      footer.append(remove)
-    }
+    const remove = element('button', t('agentRoles.delete'), 'cf-btn is-ghost is-sm ar-delete-btn')
+    remove.type = 'button'
+    remove.disabled = pending
+    remove.addEventListener('click', () => request({ action: 'delete', id: current.id }))
+    footer.append(remove)
 
     footer.append(save)
 

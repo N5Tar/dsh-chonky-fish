@@ -4,15 +4,18 @@ Windows PowerShell：长任务 JSON 先写到 `$env:TEMP\fish-agents.json`，用
 
 ## 何时派发
 
-- 小范围读取、单文件小改和简单问题由当前会话直接处理。
-- 用户点名 CLI，或任务只匹配一个 CLI 的专长时，派一个子智能体。
+- 小范围读取、单文件小改、简单问答和普通顺手自查由当前会话处理。
+- 主会话负责协调与整合；按已绑定角色的职责和工作量决定派发。角色可绑定到当前相同 CLI 或模型，不要求跨 CLI。
+- 用户点名 CLI / 模型，或任务适合某个角色且工作量值得独立处理时，按该角色派发。
+- 用户说 review / 审查当前代码变更（包括前文已有目标后的简短 review）时，默认用已配置的 `review` 角色做独立只读审查，不需要用户额外说“委派”。用户明确要求自己查或本轮不委派时照做。编码与独立审查保持分开。
+- 其他角色按职责和任务体量使用。
 - 两到四个互相独立的模块、多视角审查，或调研与设计可以并行时，批量派发。
-- 需要先编码再异构审查时按阶段推进；先验收编码结果，再发起审查，修复后可让原审查者复审。
-- 遵循用户明确指定的 CLI 和模型。只使用当前 `<fish_agents>` 列出的可用提供方与角色。
+- 需要先实现再审查时按阶段推进；先验收实现结果，再发起独立审查，修复后可让原审查者复审。
+- 遵循用户明确指定的 CLI 和模型。按职责选择 `<fish_agents>` 中列出的角色；指定具体执行器时先用 `models` 核对当前可用信息。
 
 ## 任务简报
 
-子智能体看不到主会话历史。每项任务都写清：
+子智能体看不到主会话历史。每项简报都带上当前适用的用户要求和仓库指令，并写清：
 
 1. 目标和必要背景。
 2. 精确的文件或目录范围。并行写代码时各任务文件归属必须互斥。
@@ -21,7 +24,7 @@ Windows PowerShell：长任务 JSON 先写到 `$env:TEMP\fish-agents.json`，用
 
 ## 派发和收结果
 
-使用 `"$CHONKYFISH_AGENT"` 的 `guide`、`models`、`roles`、`spawn`、`send`、`read`、`stop` 命令（`--help` / `-h` 同 `guide`）。需要编排时先调用一次 `guide`。普通主轮次可用 `roles` 查看或保存「设置 → 子智能体分工」；保存会影响后续派发。
+使用 `"$CHONKYFISH_AGENT"` 的 `guide`、`models`、`roles`、`spawn`、`send`、`read`、`stop` 命令（`--help` / `-h` 同 `guide`）。需要编排时先调用一次 `guide`。普通主轮次可用 `roles` 查看或保存「设置 → 子智能体分工」；保存会影响后续派发。只有用户明确要求记住某个角色的长期偏好时，才用 `roles remember` 写入该角色手册。
 
 ### 查看或保存分工配置
 
@@ -31,6 +34,17 @@ Windows PowerShell：长任务 JSON 先写到 `$env:TEMP\fish-agents.json`，用
 ```
 
 保存时 `id`、`title`、`providerId`、`model`、`effort`、`whenToUse` 都必填。提供方和模型须匹配当前设置中的可用项；命令会返回保存后的实际角色列表。
+
+### 记住角色偏好
+
+只在用户明确说要记住某个角色的偏好时调用，不必先读取角色私有手册。`scope` 可选 `role`（所有项目通用）或 `project`（当前宿主项目）；不要传 `projectId`，项目身份由工作台提供。`topic` 是该作用域内稳定的 ASCII slug：同一主题后续更正沿用同一个 topic，不同主题用不同 topic。
+
+```sh
+"$CHONKYFISH_AGENT" roles '{"action":"remember","roleId":"review","scope":"role","topic":"review-format","preference":"审查结论按严重程度排序，并给出文件位置和证据。"}'
+"$CHONKYFISH_AGENT" roles '{"action":"remember","roleId":"backend","scope":"project","topic":"db-migrations","preference":"本项目数据库变更必须带迁移和回滚说明。"}'
+```
+
+该命令仅在未取消的普通主轮次可用；wake、斜杠命令和子智能体轮次不可用。一次性要求留在任务简报中。
 
 ### 查询可用提供方与模型
 
@@ -52,7 +66,7 @@ Windows PowerShell：长任务 JSON 先写到 `$env:TEMP\fish-agents.json`，用
 - `read`（补读截断输出）：`{"agentId":"agt_..."}`
 - `stop`（中止运行中任务）：`{"agentId":"agt_..."}`
 
-单任务示例（按已绑定角色或直接指定提供方与模型）：
+单任务示例（按已绑定角色或直接指定提供方与模型；角色可和主会话使用同一 CLI / 模型）：
 
 ```sh
 "$CHONKYFISH_AGENT" spawn '{"role":"review","title":"独立审查","prompt":"只读审查当前改动，不要修改文件。按严重程度列出问题，并附文件位置和证据。"}'
@@ -69,6 +83,6 @@ Windows PowerShell：长任务 JSON 先写到 `$env:TEMP\fish-agents.json`，用
 
 调用 `spawn` 后立即结束本轮，让大肥鱼完成后台任务并唤醒主会话；不要 sleep 或轮询。派发失败或结果未知时，不要盲目重复派发同一任务。
 
-唤醒后逐项核对 `agentId`、提供方、模型、状态和输出。若回执标记 `truncated: true`，用 `read` 补读。追问、修复和复审使用原 `agentId` 调用 `send`。需要中止时调用 `stop`。
+唤醒后逐项核对 `agentId`、提供方、模型、状态和输出。若回执标记 `truncated: true`，用 `read` 补读。追问、修复和复审优先复用合适的原 `agentId` 调用 `send`，延续原生子会话；独立审查仍与编码分开。需要中止时调用 `stop`。
 
 失败、超时或阻塞的任务不得报告为完成。根据原因通过 `send` 澄清、改派到其他可用 CLI，或向用户说明阻塞。汇总每项结果、关键文件与证据、遗留限制；没有缺口或矛盾时不要重复运行检查。

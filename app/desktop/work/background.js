@@ -94,7 +94,7 @@ export function backgroundGroup(changed) {
 
 // Delivery is serialized with user prompts. A completion arriving while a
 // different turn is active stays here until that turn has settled.
-export function backgroundQueue({ db, transaction, live, runner, start, push, notice, setStatus }) {
+export function backgroundQueue({ db, transaction, live, runner, start, push, notice, setStatus, onFinish }) {
   const waiting = new Map()
   let closed = false, scheduled
   const forThread = id => [...waiting.values()].filter(t => t.threadId === id)
@@ -112,6 +112,7 @@ export function backgroundQueue({ db, transaction, live, runner, start, push, no
       setStatus.run(status, error, now(), turnId)
       if (status === 'completed') db.prepare('UPDATE thread SET unread=1 WHERE id=? AND turnId=?').run(task.threadId, turnId)
     })
+    if (status !== 'completed') Promise.resolve(onFinish?.(task,status)).catch(() => {})
   }
 
   function flush() {

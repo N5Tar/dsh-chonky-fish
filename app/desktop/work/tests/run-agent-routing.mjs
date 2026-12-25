@@ -113,7 +113,8 @@ test('SQLite v31 upgrades idempotently and adds all role and turn fields', t => 
 
   const reopened = openDatabase(directory)
   assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version, DESKTOP.work.schema)
-  assert.equal(reopened.db.prepare('SELECT count(*) count FROM agentRole').get().count, 0)
+  assert.deepEqual(reopened.db.prepare('SELECT id FROM agentRole ORDER BY id').all().map(row => row.id),
+    ['coding', 'fast', 'review', 'ui'], 'the agentRole migration seeds defaults once')
   reopened.close()
 })
 
@@ -187,6 +188,7 @@ test('Stage 2 prompt separates model routing from summary and parser preserves o
   assert.deepEqual(payload.roles.map(role => role.id), ['ui'])
   assert.deepEqual(payload.providers.map(provider => provider.id), ['agy'])
   assert.match(prompt, /Do not repeat model routing rules in memory_summary\.md/)
+  assert.match(prompt, /Exclude instructions that apply only to the current task, temporary handling, and ordinary descriptions/)
 
   const noOp = parseStage2(JSON.stringify({ noOp: true, memoryMd: '', memorySummaryMd: '',
     modelPreferences: [{ role: 'ui', title: 'UI 与前端', providerId: 'agy', model: 'gemini-2.5-pro' }] }), limits)
@@ -238,8 +240,8 @@ test('routing normalization enforces provider/model/effort rules and memory can 
   assert.equal(updated.find(row => row.id === 'ui').providerId, 'codex')
   assert.equal(updated.find(row => row.id === 'coding').providerId, 'agy')
   assert.equal(updated.find(row => row.id === 'coding').effort, '')
-  assert.equal(updated.some(row => row.id === 'custom-old'), false)
-  assert.equal(updated.find(row => row.id === 'new-role').title, 'New role')
+  assert.ok(updated.some(row => row.id === 'custom-old'), 'unmentioned custom roles remain registered')
+  assert.equal(updated.some(row => row.id === 'new-role'), false, 'memory updates cannot create roles')
   assert.deepEqual(defaultAgentRoles.map(role => role.id), ['coding', 'ui', 'review', 'fast'])
 })
 
@@ -269,7 +271,6 @@ test('agentRoles RPC validates and resets roles, and provider deletion clears ro
   assert.equal(initial.roles.length, 4)
   assert.equal(initial.maxRoles, DESKTOP.work.crossAgents.maxRoles)
   assert.deepEqual(initial.roles.map(role => role.id), ['coding', 'fast', 'review', 'ui'])
-  assert.equal(roles('delete', { id: 'ui' }, false), undefined, 'preset roles cannot be removed')
 
   const added = roles('save', { role: { id: 'research', title: '资料整理', providerId: '', model: '', effort: 'high',
     whenToUse: '批量检索与归纳' } })
@@ -291,6 +292,11 @@ test('agentRoles RPC validates and resets roles, and provider deletion clears ro
 
   roles('delete', { id: 'research' })
   assert.equal(roles('read').roles.some(role => role.id === 'research'), false)
+  roles('delete', { id: 'coding' })
+  roles('delete', { id: 'fast' })
+  roles('delete', { id: 'review' })
+  roles('delete', { id: 'ui' })
+  assert.deepEqual(roles('read').roles, [], 'reads preserve an empty role list')
   roles('save', { role: { id: 'research', title: '资料整理', providerId: '', model: '', effort: '', whenToUse: '检索' } })
   const reset = roles('reset')
   assert.deepEqual(reset.roles.map(role => role.id), ['coding', 'fast', 'review', 'ui'])
@@ -313,12 +319,37 @@ test('settings UI exposes agent roles and sends changes without pinning', () => 
   assert.doesNotMatch(module, /\blocked\b|agentRoles\.follow/)
   assert.match(module, /action: 'delete'/)
   assert.match(module, /action: 'reset'/)
+  assert.match(module, /agent-role-empty/)
+  assert.ok(module.indexOf('actions.append(reset, add)') < module.lastIndexOf("    if (!snapshot.roles.length) {"),
+    'add and restore actions remain mounted for an empty roster')
+  assert.match(module, /request\(\{ action: 'save', role:/, 'the empty state can create a role')
+  assert.doesNotMatch(module, /if\s*\(!BUILTIN\.has\(current\.id\)\)/, 'preset and custom roles share the delete action')
   assert.match(module, /agent-role-confirm/)
   assert.match(css, /\.agent-role-route/)
   assert.match(css, /@media \(max-width: 620px\)/)
 })
 
-test('Stage 2 noOp without preferences preserves roles and an explicit empty state resets roles', async t => {
+test('deleted preset roles stay absent across reads and workspace restart until explicit reset', async t => {
+  const root = tempRoot(t, 'cf-agent-empty-')
+  const directory = join(root, 'work')
+  mkdirSync(directory)
+  const runtime = providerRuntime(directory, () => false)
+  const runner = { ...runtime, notices: () => false,
+    inspect(id) { return { ...runtime.inspect(id), available: true, reason: '', modelsStatus: 'ready' } } }
+  let workspace = openWorkspace({ runner, directory, protectedRoots: [] })
+  t.after(async () => { await workspace.close() })
+  const read = () => workspace.handle({ requestId: randomUUID(), type: 'agentRoles', input: { action: 'read' } })
+  const remove = id => workspace.handle({ requestId: randomUUID(), type: 'agentRoles', input: { action: 'delete', id } })
+  for (const id of ['coding', 'fast', 'review', 'ui']) assert.equal(remove(id).ok, true)
+  assert.deepEqual(read().data.roles, [])
+  await workspace.close()
+  workspace = openWorkspace({ runner, directory, protectedRoots: [] })
+  assert.deepEqual(read().data.roles, [], 'startup and read do not recreate deleted presets')
+  const restored = workspace.handle({ requestId: randomUUID(), type: 'agentRoles', input: { action: 'reset' } })
+  assert.deepEqual(restored.data.roles.map(role => role.id), ['coding', 'fast', 'review', 'ui'])
+})
+
+test('Stage 2 applies only explicit incremental bindings and preserves role definitions', async t => {
   const f = memoryFixture(t, { response: JSON.stringify({ noOp: true, memoryMd: '', memorySummaryMd: '' }) })
   roleRow(f.db, 'ui', 'agy', 'gemini-2.5-pro', '')
   roleRow(f.db, 'custom', 'codex.lab', 'gpt-5.4', 'high')
@@ -330,57 +361,73 @@ test('Stage 2 noOp without preferences preserves roles and an explicit empty sta
     selected: selectedMemorySources(f.db, DESKTOP.work.memories) }))
   assert.equal(run.phase2.status, 'succeeded', run.phase2.lastError)
   assert.deepEqual(f.db.prepare('SELECT id,providerId,model,effort FROM agentRole ORDER BY id').all().map(row => ({ ...row })), [
+    { id: 'coding', providerId: '', model: '', effort: '' },
     { id: 'custom', providerId: 'codex.lab', model: 'gpt-5.4', effort: 'high' },
+    { id: 'fast', providerId: '', model: '', effort: '' },
     { id: 'review', providerId: 'codex.lab', model: 'gpt-5.4', effort: 'high' },
     { id: 'ui', providerId: 'agy', model: 'gemini-2.5-pro', effort: '' },
   ])
 
-  const empty = memoryFixture(t, { response: JSON.stringify({ noOp: true, memoryMd: '', memorySummaryMd: '', modelPreferences: [] }) })
-  roleRow(empty.db, 'ui', 'agy', 'gemini-2.5-pro', '')
-  roleRow(empty.db, 'custom', 'codex.lab', 'gpt-5.4', 'high')
-  roleRow(empty.db, 'review', 'codex.lab', 'gpt-5.4', 'high')
-  const emptyRun = await empty.service.handle({ action: 'runNow' })
-  assert.equal(emptyRun.phase2.status, 'succeeded', emptyRun.phase2.lastError)
-  const rows = empty.db.prepare('SELECT id,providerId,model,effort FROM agentRole ORDER BY id').all()
-  assert.deepEqual(rows.map(row => ({ ...row })), [
-    { id: 'review', providerId: '', model: '', effort: '' },
-    { id: 'ui', providerId: '', model: '', effort: '' },
-  ])
+  assert.equal(f.db.prepare('SELECT count(*) count FROM agentRole').get().count, 5, 'custom and unmentioned roles remain')
+  const unchanged = memoryFixture(t, { response: JSON.stringify({ noOp: true, memoryMd: '', memorySummaryMd: '', modelPreferences: [] }) })
+  roleRow(unchanged.db, 'ui', 'agy', 'gemini-2.5-pro', '')
+  await unchanged.service.handle({ action: 'runNow' })
+  assert.equal(unchanged.db.prepare('SELECT providerId FROM agentRole WHERE id=?').get('ui').providerId, 'agy', 'empty preferences are a no-op')
+
+  const sameBinding = memoryFixture(t, { response: JSON.stringify({ noOp: true, memoryMd: '', memorySummaryMd: '',
+    modelPreferences: [{ role: 'ui', providerId: 'agy', model: 'gemini-2.5-pro' }] }) })
+  roleRow(sameBinding.db, 'ui', 'agy', 'gemini-2.5-pro', '')
+  sameBinding.db.prepare("UPDATE agentRole SET title='Hand edited UI',whenToUse='Keep this duty',updatedAt='stable-stamp' WHERE id='ui'").run()
+  await sameBinding.service.handle({ action: 'runNow' })
+  const same = sameBinding.db.prepare('SELECT title,whenToUse,updatedAt FROM agentRole WHERE id=?').get('ui')
+  assert.equal(same.title, 'Hand edited UI', 'same binding leaves the role name untouched')
+  assert.equal(same.whenToUse, 'Keep this duty', 'same binding leaves the role duty untouched')
+  assert.equal(same.updatedAt, 'stable-stamp', 'same binding skips the write')
+  assert.deepEqual(sameBinding.diagnostics().at(-1).preferences, { proposed: 1, updated: 0, removed: 0 })
 })
 
-test('Stage 2 overwrites existing choices, validates model settings and resets roles when evidence is gone', async t => {
+test('Stage 2 updates existing binding fields only; missing or invalid roles do not change the roster', async t => {
   const f = memoryFixture(t, { response: JSON.stringify({ noOp: true, memoryMd: '', memorySummaryMd: '',
     modelPreferences: [
-      { role: 'ui', title: 'UI', providerId: 'agy', model: 'gemini-2.5-pro', effort: 'high', whenToUse: 'front end' },
-      { role: 'coding', title: 'Coding', providerId: 'codex.lab', model: 'gpt-5.4', effort: 'high', whenToUse: 'coding' },
-      { role: 'review', title: 'Review', providerId: 'missing', model: 'gpt-5.4', effort: 'high', whenToUse: 'review' },
+      { role: 'ui', title: 'ignored title', providerId: 'agy', model: 'gemini-2.5-pro', effort: 'high', whenToUse: 'ignored duty' },
+      { role: 'coding', title: 'ignored new role', providerId: 'codex.lab', model: 'gpt-5.4', effort: 'high', whenToUse: 'ignored duty' },
+      { role: 'review', providerId: 'missing', model: 'gpt-5.4', effort: 'high' },
     ] }) })
   roleRow(f.db, 'ui', 'codex.lab', 'gpt-5.4', 'high')
   roleRow(f.db, 'coding', 'agy', 'gemini-2.5-pro', '')
   roleRow(f.db, 'review', '', '', '')
+  f.db.prepare("DELETE FROM agentRole WHERE id='fast'").run()
   const run = await f.service.handle({ action: 'runNow' })
   assert.equal(run.phase2.status, 'succeeded', run.phase2.lastError)
   assert.equal(f.db.prepare('SELECT providerId FROM agentRole WHERE id=?').get('ui').providerId, 'agy')
   assert.equal(f.db.prepare('SELECT effort FROM agentRole WHERE id=?').get('ui').effort, '', 'non-Codex effort is cleared')
   assert.equal(f.db.prepare('SELECT providerId FROM agentRole WHERE id=?').get('coding').providerId, 'codex.lab')
   assert.equal(f.db.prepare('SELECT providerId FROM agentRole WHERE id=?').get('review').providerId, '', 'unknown provider is discarded')
+  const ui = f.db.prepare('SELECT title,whenToUse FROM agentRole WHERE id=?').get('ui')
+  assert.equal(ui.title, 'ui', 'Stage 2 cannot rename roles')
+  assert.equal(ui.whenToUse, 'ui work', 'Stage 2 cannot redefine responsibilities')
+  assert.equal(f.db.prepare('SELECT 1 FROM agentRole WHERE id=?').get('custom'), undefined, 'fixture has no custom role')
+  assert.equal(f.db.prepare('SELECT 1 FROM agentRole WHERE id=?').get('fast'), undefined,
+    'Stage 2 does not recreate deleted preset roles')
+  assert.equal(f.db.prepare('SELECT count(*) count FROM agentRole').get().count, 3, 'Stage 2 cannot create roles')
   assert.deepEqual(f.diagnostics().at(-1).preferences, { proposed: 3, updated: 2, removed: 0 })
 
-  const gone = memoryFixture(t, { evidence: false })
-  roleRow(gone.db, 'ui', 'agy', 'gemini-2.5-pro', '')
-  roleRow(gone.db, 'custom', 'codex.lab', 'gpt-5.4', 'high')
-  roleRow(gone.db, 'review', 'codex.lab', 'gpt-5.4', 'high')
-  await gone.service.handle({ action: 'runNow' })
-  assert.equal(gone.db.prepare('SELECT providerId FROM agentRole WHERE id=?').get('ui').providerId, '')
-  assert.equal(gone.db.prepare('SELECT 1 FROM agentRole WHERE id=?').get('custom'), undefined)
-  assert.equal(gone.db.prepare('SELECT providerId FROM agentRole WHERE id=?').get('review').providerId, '')
+  const custom = memoryFixture(t, { response: JSON.stringify({ noOp: true, memoryMd: '', memorySummaryMd: '', modelPreferences: [] }) })
+  roleRow(custom.db, 'personal', 'codex.lab', 'gpt-5.4', 'high')
+  await custom.service.handle({ action: 'runNow' })
+  assert.ok(custom.db.prepare('SELECT 1 FROM agentRole WHERE id=?').get('personal'), 'custom roles are not deleted by memory sync')
 
   const reset = memoryFixture(t, { evidence: false })
+  reset.db.prepare("DELETE FROM agentRole WHERE id='fast'").run()
   roleRow(reset.db, 'ui', 'agy', 'gemini-2.5-pro', '')
-  roleRow(reset.db, 'custom', 'codex.lab', 'gpt-5.4', 'high')
-  roleRow(reset.db, 'review', 'codex.lab', 'gpt-5.4', 'high')
+  roleRow(reset.db, 'personal', 'codex.lab', 'gpt-5.4', 'high')
   reset.service.handle({ action: 'reset' })
-  const rows = reset.db.prepare('SELECT id,providerId,model,effort FROM agentRole ORDER BY id').all()
-  assert.deepEqual(rows.map(row => row.id), ['coding', 'fast', 'review', 'ui'])
-  assert.ok(rows.every(row => !row.providerId && !row.model && !row.effort))
+  assert.equal(reset.db.prepare('SELECT 1 FROM agentRole WHERE id=?').get('fast'), undefined,
+    'memory reset does not recreate a deleted preset role')
+  assert.equal(reset.db.prepare('SELECT 1 FROM agentRole WHERE id=?').get('personal'), undefined,
+    'memory reset keeps removing custom role rows')
+  assert.deepEqual({ ...reset.db.prepare('SELECT providerId,model,effort FROM agentRole WHERE id=?').get('ui') },
+    { providerId: '', model: '', effort: '' }, 'memory reset clears bindings on existing preset rows')
 })
+
+import './run-role-handbook.mjs'

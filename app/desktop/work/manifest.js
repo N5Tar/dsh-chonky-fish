@@ -48,9 +48,11 @@ export const workDetails = entry('work.details', '会话详情与项目操作', 
   { ...initial, introducedAfter: DESKTOP.plugins.preDetailsSchema })
 export const workIssues = entry('work.issues', '议题', 'workIssues', ['work.issues'], [workWindow.id],
   { ...initial, introducedAfter: DESKTOP.plugins.preIssuesSchema })
+export const workTasks = entry('work.tasks', '任务中心', 'workTasks', ['work.tasks', 'work.read', 'work.execute', 'network', 'process'],
+  [workWindow.id], { ...initial, introducedAfter: DESKTOP.plugins.preTasksSchema })
 export const workNotice = entry('work.notice', '鱼鱼工作提醒', 'workNotice', ['work.notify'], [workWindow.id, 'pet.avatar'])
 export const workPlugins = Object.freeze([workWindow, workMemories, workMcp, workCua, workVisual, workInspector, workFiles, workBrowser,
-  workAutomation, workBackground, workUsage, ...Object.values(providers), workNotice, workAttachments, workDictation, workDetails, workTerminal, workIssues])
+  workAutomation, workBackground, workUsage, ...Object.values(providers), workNotice, workAttachments, workDictation, workDetails, workTerminal, workIssues, workTasks])
 
 // Reuse every desktop capability and its permission fingerprint on Windows.
 export const windowsWorkPlugins = Object.freeze(workPlugins.map(plugin =>

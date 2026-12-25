@@ -1,0 +1,1280 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChonkyFish · 侧边栏新增任务菜单（离线静态交互演示）</title>
+<style>
+:root {
+  --bg: var(--background, #F5F6F8);
+  --surface: var(--card, #FFFFFF);
+  --rail-bg: #F1F2F4;
+  --sidebar-bg: #F7F7F8;
+  --hover-bg: #ECECEE;
+  --active-bg: #FFFFFF;
+  --ink: var(--foreground, #18181B);
+  --ink-secondary: var(--muted-foreground, #6B6B70);
+  --ink-tertiary: #9A9AA0;
+  --line: var(--border, #E6E6EA);
+  --line-strong: #D6D6DC;
+  --primary: #18181B;
+  --primary-hover: #303036;
+  --primary-ink: #FFFFFF;
+
+  --dot-review: #2C7A42;
+  --dot-running: #2272B5;
+  --dot-human: #C27803;
+  --dot-inbox: #A1A1AA;
+  --dot-done: #C4C4CC;
+
+  --green-bg: #EDF5EF;
+  --green-ink: #275E36;
+  --blue-bg: #EAF3FB;
+  --blue-ink: #1B5E8A;
+  --amber-bg: #FCF4DF;
+  --amber-ink: #8C5A00;
+  --neutral-bg: #EFEFF2;
+  --neutral-ink: #5A5A60;
+
+  --font-ui: var(--font-sans, 'SF Pro Display', 'SF Pro Text', -apple-system, 'PingFang SC', sans-serif);
+  --font-mono: 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, textarea, select { font: inherit; color: inherit; }
+button {
+  cursor: pointer;
+  border: none;
+  background: none;
+  padding: 0;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, transform 80ms ease-out;
+}
+button:active:not(:disabled) { transform: scale(0.98); }
+
+svg.ic {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+svg.ic-sm { width: 13px; height: 13px; }
+
+/* Real ChonkyFish 3-zone frame: Activity Rail + Single Sidebar + Main */
+.window {
+  max-width: 980px;
+  margin: 0 auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 44px 218px minmax(0, 1fr);
+  min-height: 540px;
+}
+
+/* 1. Activity Rail (existing left-most icon bar) */
+.rail {
+  background: var(--rail-bg);
+  border-right: 1px solid var(--line);
+  padding: 10px 0 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.mac-dots {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.mac-dots span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #D8D8DE;
+}
+.rail-btn {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-secondary);
+}
+.rail-btn:hover { background: #E6E6EB; color: var(--ink); }
+.rail-btn.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+.rail-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dot-review);
+}
+.rail-sep {
+  width: 18px;
+  height: 1px;
+  background: var(--line-strong);
+  margin: 4px 0;
+}
+.rail-spacer { flex: 1; }
+
+/* 2. Single Shared Sidebar Pane */
+.sidebar {
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--line);
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sb-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px 4px;
+}
+.sb-title {
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--ink);
+}
+.sb-actions { display: flex; align-items: center; gap: 2px; }
+.sb-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-secondary);
+}
+.sb-icon:hover { background: var(--hover-bg); color: var(--ink); }
+
+.sb-scope {
+  display: flex;
+  background: #ECECEF;
+  padding: 2px;
+  border-radius: 6px;
+  gap: 2px;
+}
+.sb-scope button {
+  flex: 1;
+  height: 22px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+.sb-scope button.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 560;
+}
+
+.sb-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+}
+.sb-proj-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px;
+  border-radius: 5px;
+  color: var(--ink-secondary);
+}
+.sb-proj-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+.sb-proj-btn:hover { color: var(--ink); }
+.sb-proj-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-proj-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--dot-review);
+  flex: none;
+}
+.sb-proj-dot.is-off { background: var(--line-strong); }
+
+.sb-item {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 6px 7px;
+  border-radius: 6px;
+  text-align: left;
+  border: 1px solid transparent;
+}
+.sb-item:hover { background: var(--hover-bg); }
+.sb-item.is-selected {
+  background: var(--active-bg);
+  border-color: var(--line);
+}
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  margin-top: 6px;
+}
+.dot-in_review { background: var(--dot-review); }
+.dot-running { background: var(--dot-running); animation: pulse 1.6s ease-in-out infinite; }
+.dot-needs_human { background: var(--dot-human); }
+.dot-inbox { background: var(--dot-inbox); }
+.dot-done { background: var(--dot-done); }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+.sb-item-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sb-item-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sb-item-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--ink-tertiary);
+  font-family: var(--font-mono);
+}
+
+/* 3. Main Single-Column Workspace */
+.main {
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.main-bar {
+  height: 44px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.main-crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.main-crumb code { font-family: var(--font-mono); color: var(--ink); font-weight: 560; }
+.main-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 520;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.btn:hover { background: var(--hover-bg); }
+.btn-primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-ink);
+}
+.btn-primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+.btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  padding: 0 7px;
+}
+.btn-ghost:hover { background: var(--hover-bg); color: var(--ink); }
+
+.pill {
+  font-size: 10.5px;
+  font-weight: 560;
+  padding: 1px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.pill-in_review { background: var(--green-bg); color: var(--green-ink); }
+.pill-running { background: var(--blue-bg); color: var(--blue-ink); }
+.pill-needs_human { background: var(--amber-bg); color: var(--amber-ink); }
+.pill-inbox { background: var(--neutral-bg); color: var(--neutral-ink); }
+.pill-done { background: var(--neutral-bg); color: var(--ink-tertiary); }
+
+.main-body {
+  padding: 16px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.task-h1 {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 660;
+  letter-spacing: -0.02em;
+  line-height: 1.38;
+}
+.task-desc {
+  font-size: 13px;
+  color: #2F3437;
+}
+.task-desc p { margin: 0 0 6px; }
+.task-desc p:last-child { margin-bottom: 0; }
+
+/* Flat Delivery Bar */
+.delivery {
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: var(--sidebar-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.delivery-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.delivery-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+.branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 560;
+  color: var(--ink);
+}
+.commits {
+  display: none;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  flex-direction: column;
+  gap: 4px;
+}
+.commits.is-open { display: flex; }
+.commit {
+  display: flex;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.commit code { font-family: var(--font-mono); color: var(--ink-secondary); flex: none; }
+
+/* PR Inline Confirm */
+.pr-inline {
+  display: none;
+  padding: 9px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  gap: 7px;
+  align-items: center;
+}
+.pr-inline.is-open { display: flex; }
+.pr-inline input {
+  flex: 1;
+  min-width: 0;
+  height: 27px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: 12px;
+  outline: none;
+}
+.pr-inline input:focus { border-color: var(--primary); }
+
+/* Editorial Comment Feed */
+.feed {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+}
+.feed-label {
+  font-size: 11px;
+  color: var(--ink-tertiary);
+  margin-bottom: 6px;
+}
+.entry {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.entry:last-of-type { border-bottom: none; }
+.entry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.entry-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 580;
+}
+.role {
+  font-size: 10px;
+  font-weight: 560;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.role-agent { background: var(--blue-bg); color: var(--blue-ink); }
+.role-human { background: var(--neutral-bg); color: var(--neutral-ink); }
+.entry-time { font-size: 11px; color: var(--ink-tertiary); }
+.entry-body {
+  font-size: 12.5px;
+  color: #2F3437;
+  white-space: pre-line;
+}
+.entry-body code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--sidebar-bg);
+}
+
+/* Composer */
+.reply {
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  padding: 7px 9px;
+}
+.reply:focus-within { border-color: var(--primary); }
+.reply textarea {
+  width: 100%;
+  min-height: 40px;
+  border: none;
+  outline: none;
+  resize: vertical;
+  background: transparent;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.reply textarea::placeholder { color: var(--ink-tertiary); }
+.reply-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 5px;
+}
+.reply-hint { font-size: 11px; color: var(--ink-tertiary); }
+
+/* Minimal Project Config View (when clicking a project name) */
+.cfg-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 440px;
+}
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label { font-size: 11.5px; color: var(--ink-secondary); }
+.field input, .field select {
+  height: 31px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 12.5px;
+  outline: none;
+}
+.field input:focus, .field select:focus { border-color: var(--primary); }
+.field-sub { font-size: 11px; color: var(--ink-tertiary); }
+
+.toggle-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.track {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: #D4D4DA;
+  transition: background-color 140ms ease;
+}
+.toggle-btn.is-on .track { background: var(--primary); }
+.thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  transition: transform 140ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.toggle-btn.is-on .thumb { transform: translateX(12px); }
+
+.new-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 560px;
+}
+.new-title-input {
+  width: 100%;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  padding: 6px 0 10px;
+  font-size: 16.5px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  outline: none;
+  background: transparent;
+}
+.new-title-input:focus { border-bottom-color: var(--primary); }
+.new-title-input::placeholder { color: var(--ink-tertiary); font-weight: 500; }
+.new-body-input {
+  width: 100%;
+  min-height: 150px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  outline: none;
+  resize: vertical;
+  background: var(--surface);
+}
+.new-body-input:focus { border-color: var(--primary); }
+.new-body-input::placeholder { color: var(--ink-tertiary); }
+.new-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.check-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+.check-opt input { margin: 0; accent-color: var(--primary); }
+
+/* Chat View (when switching Rail back to Sessions) */
+.chat-bubble {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 7px 12px;
+  border-radius: 12px 12px 4px 12px;
+  background: #E4F0FF;
+  color: #15355C;
+  font-size: 12.5px;
+}
+.chat-reply {
+  font-size: 12.5px;
+  color: #2F3437;
+  line-height: 1.6;
+}
+.chat-step {
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--sidebar-bg);
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--primary);
+  color: var(--primary-ink);
+  font-size: 12px;
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+.toast.is-show { opacity: 1; transform: translateY(0); }
+
+@media (max-width: 600px) {
+  .window { grid-template-columns: 42px 1fr; }
+  .sidebar { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="window" id="app"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const STATUS_LABEL = {
+  in_review: '待验收',
+  running: '进行中',
+  needs_human: '需澄清',
+  inbox: '待接单',
+  done: '已完成',
+};
+
+const state = {
+  rail: 'tasks',       // 'tasks' | 'threads'
+  scope: 'open',       // 'open' | 'done'
+  mainMode: 'task',    // 'task' | 'projectConfig' | 'newTask'
+  selectedProjectId: 'p1',
+  selectedTaskId: '142',
+  selectedThreadId: 't1',
+  nextIssueNum: 148,
+  commitsOpen: false,
+  prOpen: false,
+  projects: [
+    {
+      id: 'p1',
+      name: 'chonkyFish',
+      isGit: true,
+      adapter: 'github',
+      repo: 'N5Tar/dsh-chonky-fish',
+      assignee: 'N5Tar',
+      autoDispatch: true,
+      provider: 'agy · gemini-4-neon-high',
+    },
+    {
+      id: 'p2',
+      name: 'product-specs',
+      isGit: false,
+      adapter: 'github',
+      repo: 'N5Tar/product-specs',
+      assignee: 'N5Tar',
+      autoDispatch: false,
+      provider: 'codex · gpt-5.4',
+    },
+  ],
+  tasks: [
+    {
+      id: '142',
+      projectId: 'p1',
+      number: '#142',
+      title: '子智能体移除 15 分钟硬超时并实时输出步骤流',
+      status: 'in_review',
+      threadId: 't1',
+      branch: 'issue-142-agent-steps',
+      diff: '3 commits · +237 -51 · 测试通过',
+      commits: [
+        { sha: '9b4e102', msg: 'fix(work): remove 15m execution timeout, keep 30s IPC timeout' },
+        { sha: 'd7a3c41', msg: 'feat(work): stream redacted child step updates' },
+        { sha: 'c33050d', msg: 'fix(work): preserve ordered output segments across late replace' },
+      ],
+      body: '长耗时子智能体超过 15 分钟会被强杀；执行期间也看不到中间步骤。要求移除硬超时、流式展示步骤，并避免多段回答粘连。',
+      comments: [
+        { author: '@N5Tar', isAgent: true, time: '38 分钟前 · agy + codex', body: '已在分支 `issue-142-agent-steps` 提交（3 commits），通过跨智能体单测、双端对等检查与 macOS 构建。' },
+        { author: '@N5Tar', isAgent: false, time: '24 分钟前', body: '确认一下：step 后再触发 late replace 会不会重复拼进父会话？' },
+        { author: '@N5Tar', isAgent: true, time: '12 分钟前 · 原会话续跑', body: '已修复（`c33050d`），改为按段 ID 原地更新并补齐回归测试。请按分支提交验收。' },
+      ],
+    },
+    {
+      id: '145',
+      projectId: 'p1',
+      number: '#145',
+      title: '工作台接入 GitHub Issue 监听与本地评论镜像',
+      status: 'running',
+      threadId: 't2',
+      branch: 'issue-145-task-sync',
+      diff: '1 commit · 2 个子智能体协作中',
+      commits: [{ sha: '4e1c908', msg: 'feat(work): add task adapter contract and sqlite mirror' }],
+      body: '基于项目 Git 仓库自动探测 GitHub 信息，按 assignee 同步到本地，完成后自动回写关键结果。',
+      comments: [
+        { author: '@N5Tar', isAgent: true, time: '3 分钟前 · 进行中', body: '已创建隔离工作树 `issue-145-task-sync`，Codex 与 Agy 正在并行实现 Adapter 与 SQLite 镜像。' },
+      ],
+    },
+    {
+      id: '138',
+      projectId: 'p1',
+      number: '#138',
+      title: '批量清理历史工作树前补充未推送分支提示',
+      status: 'inbox',
+      threadId: '',
+      branch: '',
+      diff: '',
+      commits: [],
+      body: '清理历史工作树前检测是否存在未推送提交，避免误删本地代码。',
+      comments: [],
+    },
+    {
+      id: '131',
+      projectId: 'p1',
+      number: '#131',
+      title: '补齐设置页子智能体分工侧栏图标',
+      status: 'done',
+      threadId: 't1',
+      branch: 'issue-131-roles-ui',
+      diff: 'PR #135 已创建',
+      commits: [{ sha: '1dc3962', msg: 'fix(ui): add agentRoles icon and remove height clipping' }],
+      body: '补齐左侧设置图标并修复表单裁切。',
+      comments: [
+        { author: '@N5Tar', isAgent: true, time: '昨天', body: '已修复并在 `issue-131-roles-ui` 提交。' },
+        { author: '@N5Tar', isAgent: false, time: '昨天', body: '验收通过，已创建 PR #135。' },
+      ],
+    },
+    {
+      id: '24',
+      projectId: 'p2',
+      number: '#24',
+      title: '整理 Q1 工作台自主任务验收规范文档',
+      status: 'needs_human',
+      threadId: 't3',
+      branch: '',
+      diff: '',
+      commits: [],
+      body: '该项目目录无 .git，通过手动配置的 GitHub Adapter 同步需求文档任务。',
+      comments: [
+        { author: '@N5Tar', isAgent: true, time: '1 小时前 · 等你确认', body: '已起草初稿至 `specs/acceptance.md`。无 Git 目录是否按文档改动与评论验收后直接关闭 Issue？' },
+      ],
+    },
+  ],
+  threads: [
+    { id: 't1', project: 'chonkyFish', title: '#142 子智能体步骤流与去超时', taskId: '142', status: '待验收', branch: 'issue-142-agent-steps' },
+    { id: 't2', project: 'chonkyFish', title: '#145 GitHub Issue 同步闭环', taskId: '145', status: '进行中', branch: 'issue-145-task-sync' },
+    { id: 't3', project: 'product-specs', title: '#24 Q1 验收规范文档', taskId: '24', status: '需澄清', branch: '' },
+    { id: 't4', project: 'chonkyFish', title: '日常讨论：架构分层边界', taskId: '', status: '活跃', branch: 'main' },
+  ],
+};
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function fmt(s) {
+  return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('is-show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('is-show'), 2100);
+}
+
+function renderRail() {
+  const reviewCount = state.tasks.filter(t => t.status === 'in_review' || t.status === 'needs_human').length;
+  return `
+    <nav class="rail" aria-label="主导航">
+      <div class="mac-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+      <button class="rail-btn ${state.rail === 'threads' ? 'is-active' : ''}" data-act="rail" data-rail="threads" type="button" title="会话（现有工作台）">
+        <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M8 6V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v1M3 12h18"/></svg>
+      </button>
+      <button class="rail-btn ${state.rail === 'tasks' ? 'is-active' : ''}" data-act="rail" data-rail="tasks" type="button" title="任务（新增侧栏菜单）">
+        <svg class="ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 12 2.2 2.2 4.8-4.8"/></svg>
+        ${reviewCount ? '<span class="rail-badge"></span>' : ''}
+      </button>
+      <span class="rail-sep"></span>
+      <button class="rail-btn" data-act="noop" data-msg="宠物陪伴入口（保持原样）" type="button" title="宠物陪伴">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="9.5" cy="11" r="1" fill="currentColor"/><circle cx="14.5" cy="11" r="1" fill="currentColor"/><path d="M9.5 15c.8.8 1.6 1.2 2.5 1.2s1.7-.4 2.5-1.2"/></svg>
+      </button>
+      <div class="rail-spacer"></div>
+      <button class="rail-btn" data-act="noop" data-msg="设置入口（保持原样）" type="button" title="设置">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8"/></svg>
+      </button>
+    </nav>
+  `;
+}
+
+function renderTasksSidebar() {
+  const openCount = state.tasks.filter(t => t.status !== 'done').length;
+  const doneCount = state.tasks.filter(t => t.status === 'done').length;
+  const visible = state.tasks.filter(t => state.scope === 'open' ? t.status !== 'done' : t.status === 'done');
+
+  const groups = state.projects.map(p => {
+    const items = visible.filter(t => t.projectId === p.id);
+    return `
+      <div class="sb-group">
+        <div class="sb-proj-row">
+          <button class="sb-proj-btn" data-act="open-proj-cfg" data-pid="${p.id}" type="button" title="点击配置该项目的任务源与自动接单">
+            <span class="sb-proj-dot ${p.autoDispatch ? '' : 'is-off'}"></span>
+            <span>${esc(p.name)}</span>
+          </button>
+          <div class="sb-actions">
+            <button class="sb-icon" data-act="open-new-task" data-pid="${p.id}" type="button" title="在 ${esc(p.name)} 新建任务">
+              <svg class="ic ic-sm" viewBox="0 0 16 16"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+            </button>
+            <button class="sb-icon" data-act="open-proj-cfg" data-pid="${p.id}" type="button" title="项目连接设置">
+              <svg class="ic ic-sm" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.3" fill="#fff"/><circle cx="10.5" cy="8" r="1.3" fill="#fff"/><circle cx="6.5" cy="11.5" r="1.3" fill="#fff"/></svg>
+            </button>
+          </div>
+        </div>
+        ${items.length ? items.map(t => `
+          <button class="sb-item ${state.mainMode === 'task' && state.selectedTaskId === t.id ? 'is-selected' : ''}" data-act="select-task" data-id="${t.id}" type="button">
+            <span class="dot dot-${t.status}"></span>
+            <div class="sb-item-body">
+              <span class="sb-item-title">${esc(t.title)}</span>
+              <span class="sb-item-sub"><span>${esc(t.number)}</span><span>${STATUS_LABEL[t.status]}</span></span>
+            </div>
+          </button>`).join('') : '<div style="padding:3px 12px;font-size:11px;color:var(--ink-tertiary)">暂无任务</div>'}
+      </div>`;
+  }).join('');
+
+  return `
+    <aside class="sidebar">
+      <div class="sb-top">
+        <span class="sb-title">任务</span>
+        <div class="sb-actions">
+          <button class="sb-icon" data-act="open-new-task" data-pid="${state.selectedProjectId}" type="button" title="新建任务 / Issue">
+            <svg class="ic ic-sm" viewBox="0 0 16 16"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+          </button>
+          <button class="sb-icon" data-act="sync" type="button" title="同步全部项目任务">
+            <svg class="ic ic-sm" viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.3-3.5M13.5 2.5v2.8h-2.8"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="sb-scope">
+        <button class="${state.scope === 'open' ? 'is-active' : ''}" data-act="scope" data-scope="open" type="button">待处理 ${openCount}</button>
+        <button class="${state.scope === 'done' ? 'is-active' : ''}" data-act="scope" data-scope="done" type="button">已完成 ${doneCount}</button>
+      </div>
+      ${groups}
+    </aside>
+  `;
+}
+
+function renderThreadsSidebar() {
+  return `
+    <aside class="sidebar">
+      <div class="sb-top">
+        <span class="sb-title">会话</span>
+        <span style="font-size:11px;color:var(--ink-tertiary)">现有侧栏</span>
+      </div>
+      <div class="sb-group">
+        ${state.threads.map(th => `
+          <button class="sb-item ${state.selectedThreadId === th.id ? 'is-selected' : ''}" data-act="select-thread" data-tid="${th.id}" type="button">
+            <span class="dot ${th.status === '进行中' ? 'dot-running' : th.status === '待验收' ? 'dot-in_review' : 'dot-inbox'}"></span>
+            <div class="sb-item-body">
+              <span class="sb-item-title">${esc(th.title)}</span>
+              <span class="sb-item-sub"><span>${esc(th.project)}</span><span>${esc(th.status)}</span></span>
+            </div>
+          </button>`).join('')}
+      </div>
+    </aside>
+  `;
+}
+
+function renderTaskMain() {
+  const t = state.tasks.find(x => x.id === state.selectedTaskId) || state.tasks[0];
+  const proj = state.projects.find(p => p.id === t.projectId);
+
+  let actions = '';
+  if (t.status === 'in_review') {
+    actions = `<button class="btn btn-ghost" data-act="jump-thread" data-tid="${t.threadId}" type="button">会话</button>
+      <button class="btn btn-primary" data-act="toggle-pr" type="button">验收通过 · 创建 PR</button>`;
+  } else if (t.status === 'running') {
+    actions = `<button class="btn btn-primary" data-act="jump-thread" data-tid="${t.threadId}" type="button">进入会话</button>`;
+  } else if (t.status === 'inbox') {
+    actions = `<button class="btn btn-primary" data-act="dispatch" type="button">派发给 Agent</button>`;
+  } else if (t.status === 'needs_human') {
+    actions = `<button class="btn btn-ghost" data-act="jump-thread" data-tid="${t.threadId}" type="button">会话</button>
+      <button class="btn btn-primary" data-act="focus-reply" type="button">回复澄清</button>`;
+  } else {
+    actions = `<button class="btn btn-ghost" data-act="jump-thread" data-tid="${t.threadId}" type="button">查看会话</button>`;
+  }
+
+  return `
+    <main class="main">
+      <header class="main-bar">
+        <div class="main-crumb">
+          <span>${esc(proj.name)}</span>
+          <span>/</span>
+          <code>${esc(t.number)}</code>
+          <span class="pill pill-${t.status}">${STATUS_LABEL[t.status]}</span>
+        </div>
+        <div class="main-actions">${actions}</div>
+      </header>
+
+      <div class="main-body">
+        <h1 class="task-h1">${esc(t.title)}</h1>
+
+        ${t.status === 'in_review' ? `
+          <div class="pr-inline ${state.prOpen ? 'is-open' : ''}">
+            <input id="prTitle" value="${esc(t.title + ' (' + t.number + ')')}" />
+            <button class="btn btn-primary" data-act="confirm-pr" type="button">推送并建 PR</button>
+            <button class="btn btn-ghost" data-act="toggle-pr" type="button">取消</button>
+          </div>` : ''}
+
+        ${t.branch ? `
+          <div class="delivery">
+            <div class="delivery-row">
+              <div class="delivery-left">
+                <span class="branch">
+                  <svg class="ic ic-sm" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.4"/><circle cx="12" cy="5.5" r="1.4"/><circle cx="4" cy="12.5" r="1.4"/><path d="M4 5v6M4 11c0-3 8-2.5 8-4"/></svg>
+                  ${esc(t.branch)}
+                </span>
+                <span>${esc(t.diff)}</span>
+              </div>
+              ${t.commits.length ? `<button class="btn btn-ghost" style="height:22px" data-act="toggle-commits" type="button">${state.commitsOpen ? '收起' : '提交'}</button>` : ''}
+            </div>
+            ${t.commits.length ? `
+              <div class="commits ${state.commitsOpen ? 'is-open' : ''}">
+                ${t.commits.map(c => `<div class="commit"><code>${esc(c.sha)}</code><span>${esc(c.msg)}</span></div>`).join('')}
+              </div>` : ''}
+          </div>` : ''}
+
+        <div class="task-desc"><p>${fmt(t.body)}</p></div>
+
+        <section class="feed">
+          <div class="feed-label">评论镜像 · 双向同步至 ${esc(proj.repo)}</div>
+          ${t.comments.length ? t.comments.map(c => `
+            <article class="entry">
+              <div class="entry-head">
+                <span class="entry-who">
+                  <span>${esc(c.author)}</span>
+                  <span class="role ${c.isAgent ? 'role-agent' : 'role-human'}">${c.isAgent ? 'Agent' : '本人'}</span>
+                </span>
+                <span class="entry-time">${esc(c.time)}</span>
+              </div>
+              <div class="entry-body">${fmt(c.body)}</div>
+            </article>`).join('') : '<div style="padding:8px 0;font-size:12px;color:var(--ink-tertiary)">暂无评论记录。</div>'}
+        </section>
+
+        <div class="reply">
+          <textarea id="replyInput" placeholder="直接在此回复并同步至 GitHub Issue（标注为本人回复，自动唤醒原会话）..."></textarea>
+          <div class="reply-foot">
+            <span class="reply-hint">@${esc(proj.assignee)} · 本人</span>
+            <button class="btn btn-primary" data-act="send-reply" type="button">发送</button>
+          </div>
+        </div>
+      </div>
+    </main>
+  `;
+}
+
+function renderProjectConfigMain() {
+  const proj = state.projects.find(p => p.id === state.selectedProjectId) || state.projects[0];
+  return `
+    <main class="main">
+      <header class="main-bar">
+        <div class="main-crumb">
+          <span>${esc(proj.name)}</span>
+          <span>/</span>
+          <code>连接设置</code>
+        </div>
+        <div class="main-actions">
+          <button class="btn btn-primary" data-act="save-proj-cfg" type="button">保存</button>
+        </div>
+      </header>
+      <div class="main-body">
+        <div class="cfg-grid">
+          <div class="field">
+            <label>项目识别方式</label>
+            <input disabled value="${proj.isGit ? 'Git 仓库 · 已自动识别 origin 与本机 gh 登录态' : '无 Git 目录 · 按所选 Adapter 手动配置'}" />
+          </div>
+          <div class="field">
+            <label>任务源 Adapter</label>
+            <select id="cfgAdapter">
+              <option value="github" selected>GitHub Issues</option>
+              <option value="gitlab">GitLab Issues（预留）</option>
+              <option value="linear">Linear（预留）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>${proj.isGit ? '仓库（自动检测）' : '远端项目标识'}</label>
+            <input id="cfgRepo" value="${esc(proj.repo)}" />
+          </div>
+          <div class="field">
+            <label>监听账户（Assignee）</label>
+            <input id="cfgAssignee" value="${esc(proj.assignee)}" />
+            <span class="field-sub">只处理指派给该账户的任务；同账号自动区分 Agent / 本人回复</span>
+          </div>
+          <div class="toggle-line">
+            <div>
+              <div style="font-size:12.5px;font-weight:560">自动接单</div>
+              <div style="font-size:11px;color:var(--ink-tertiary)">仅自动执行新指派任务，存量旧单保留在待接单</div>
+            </div>
+            <button class="toggle-btn ${proj.autoDispatch ? 'is-on' : ''}" data-act="toggle-proj-auto" type="button">
+              <span class="track"><span class="thumb"></span></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </main>
+  `;
+}
+
+function renderNewTaskMain() {
+  const proj = state.projects.find(p => p.id === state.selectedProjectId) || state.projects[0];
+  return `
+    <main class="main">
+      <header class="main-bar">
+        <div class="main-crumb">
+          <select id="newTaskProject" style="border:none;background:transparent;font-weight:580;color:var(--ink);outline:none;cursor:pointer;">
+            ${state.projects.map(p => `<option value="${p.id}" ${p.id === proj.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+          </select>
+          <span>/</span>
+          <code>新建 Issue</code>
+          <span>· 同步至 ${esc(proj.repo)}</span>
+        </div>
+        <div class="main-actions">
+          <button class="btn btn-ghost" data-act="cancel-new-task" type="button">取消</button>
+        </div>
+      </header>
+      <div class="main-body">
+        <div class="new-form">
+          <input id="newTaskTitle" class="new-title-input" placeholder="输入需求或 Bug 标题..." />
+          <textarea id="newTaskBody" class="new-body-input" placeholder="补充背景、验收标准或复现步骤（支持 Markdown）..."></textarea>
+          <div class="new-foot">
+            <label class="check-opt">
+              <input id="newTaskAutoRun" type="checkbox" checked />
+              <span>创建并同步至 GitHub（assign @${esc(proj.assignee)}），立即派发给 Agent</span>
+            </label>
+            <button class="btn btn-primary" data-act="submit-new-task" type="button">创建 Issue</button>
+          </div>
+        </div>
+      </div>
+    </main>
+  `;
+}
+
+function renderThreadMain() {
+  const th = state.threads.find(x => x.id === state.selectedThreadId) || state.threads[0];
+  return `
+    <main class="main">
+      <header class="main-bar">
+        <div class="main-crumb">
+          <code>${esc(th.title)}</code>
+          ${th.branch ? `<span>· ${esc(th.branch)}</span>` : ''}
+        </div>
+        <div class="main-actions">
+          ${th.taskId ? `<button class="btn" data-act="jump-task" data-id="${th.taskId}" type="button">回到任务单</button>` : ''}
+        </div>
+      </header>
+      <div class="main-body">
+        <div class="chat-bubble">按 Issue ${th.taskId ? '#' + th.taskId : ''} 的要求完成实现，只在当前任务分支 commit，完成后给出验证结果。</div>
+        <div class="chat-step"><span>已完成 · 编辑 7 个文件 · 运行 4 组测试全部通过</span><span>分支提交就绪</span></div>
+        <div class="chat-reply">已在独立 Worktree 分支完成提交并自动回写关键结果到任务单，点右上角「回到任务单」即可按分支提交验收并一键创建 PR。</div>
+      </div>
+    </main>
+  `;
+}
+
+function render() {
+  const sidebar = state.rail === 'tasks' ? renderTasksSidebar() : renderThreadsSidebar();
+  const main = state.rail === 'tasks'
+    ? (state.mainMode === 'projectConfig' ? renderProjectConfigMain() : state.mainMode === 'newTask' ? renderNewTaskMain() : renderTaskMain())
+    : renderThreadMain();
+  document.getElementById('app').innerHTML = renderRail() + sidebar + main;
+}
+
+document.getElementById('app').addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const act = el.dataset.act;
+  const task = state.tasks.find(x => x.id === state.selectedTaskId);
+  const proj = state.projects.find(p => p.id === state.selectedProjectId);
+
+  if (act === 'rail') {
+    state.rail = el.dataset.rail;
+    if (state.rail === 'tasks') state.mainMode = 'task';
+    render();
+  } else if (act === 'scope') {
+    state.scope = el.dataset.scope;
+    render();
+  } else if (act === 'select-task') {
+    state.selectedTaskId = el.dataset.id;
+    state.mainMode = 'task';
+    state.commitsOpen = false;
+    state.prOpen = false;
+    render();
+  } else if (act === 'open-new-task') {
+    if (el.dataset.pid) state.selectedProjectId = el.dataset.pid;
+    state.mainMode = 'newTask';
+    render();
+    document.getElementById('newTaskTitle')?.focus();
+  } else if (act === 'cancel-new-task') {
+    state.mainMode = 'task';
+    render();
+  } else if (act === 'submit-new-task') {
+    const pid = document.getElementById('newTaskProject')?.value || state.selectedProjectId;
+    const title = document.getElementById('newTaskTitle')?.value.trim();
+    const body = document.getElementById('newTaskBody')?.value.trim() || '（无补充描述）';
+    const autoRun = !!document.getElementById('newTaskAutoRun')?.checked;
+    if (!title) return toast('请先输入标题');
+    const targetProj = state.projects.find(p => p.id === pid) || state.projects[0];
+    const num = state.nextIssueNum++;
+    const id = String(num);
+    const branch = autoRun && targetProj.isGit ? `issue-${num}-auto` : '';
+    state.tasks.unshift({
+      id,
+      projectId: targetProj.id,
+      number: '#' + num,
+      title,
+      status: autoRun ? 'running' : 'inbox',
+      threadId: 't2',
+      branch,
+      diff: autoRun ? (targetProj.isGit ? '已建独立 Worktree · 执行中' : '执行中') : '',
+      commits: [],
+      body,
+      comments: autoRun ? [{
+        author: '@' + targetProj.assignee,
+        isAgent: true,
+        time: '刚刚 · 已接单',
+        body: targetProj.isGit
+          ? `已同步创建 GitHub Issue #${num}，并建立隔离分支 \`${branch}\` 开始执行，完成后自动回写结果。`
+          : `已同步创建远端 Issue #${num} 并开始执行，完成后自动回写结果。`,
+      }] : [],
+    });
+    state.selectedProjectId = targetProj.id;
+    state.selectedTaskId = id;
+    state.scope = 'open';
+    state.mainMode = 'task';
+    render();
+    toast(autoRun ? `已创建 #${num} 并同步至 GitHub，Agent 已开始执行` : `已创建 #${num} 并同步至 GitHub`);
+  } else if (act === 'open-proj-cfg') {
+    state.selectedProjectId = el.dataset.pid;
+    state.mainMode = 'projectConfig';
+    render();
+  } else if (act === 'toggle-proj-auto' && proj) {
+    proj.autoDispatch = !proj.autoDispatch;
+    render();
+    toast(proj.autoDispatch ? `${proj.name} 已开启自动接单` : `${proj.name} 已暂停自动接单`);
+  } else if (act === 'save-proj-cfg' && proj) {
+    const r = document.getElementById('cfgRepo')?.value.trim();
+    const a = document.getElementById('cfgAssignee')?.value.trim().replace(/^@/, '');
+    if (r) proj.repo = r;
+    if (a) proj.assignee = a;
+    state.mainMode = 'task';
+    render();
+    toast(`${proj.name} 连接配置已保存`);
+  } else if (act === 'select-thread') {
+    state.selectedThreadId = el.dataset.tid;
+    render();
+  } else if (act === 'jump-thread') {
+    if (el.dataset.tid) state.selectedThreadId = el.dataset.tid;
+    state.rail = 'threads';
+    render();
+  } else if (act === 'jump-task') {
+    state.selectedTaskId = el.dataset.id;
+    state.rail = 'tasks';
+    state.mainMode = 'task';
+    render();
+  } else if (act === 'sync') {
+    toast('已完成增量同步');
+  } else if (act === 'toggle-commits') {
+    state.commitsOpen = !state.commitsOpen;
+    render();
+  } else if (act === 'toggle-pr') {
+    state.prOpen = !state.prOpen;
+    render();
+  } else if (act === 'confirm-pr' && task) {
+    const p = state.projects.find(x => x.id === task.projectId);
+    task.status = 'done';
+    task.diff = 'PR #149 已创建';
+    task.comments.push({ author: '@' + p.assignee, isAgent: false, time: '刚刚', body: `验收通过，已推送 \`${task.branch}\` 并创建 PR #149。` });
+    state.prOpen = false;
+    render();
+    toast('已推送分支并创建 PR #149');
+  } else if (act === 'dispatch' && task) {
+    const p = state.projects.find(x => x.id === task.projectId);
+    task.status = 'running';
+    task.branch = `issue-${task.id}-auto`;
+    task.diff = '已建独立 Worktree · 执行中';
+    task.comments.push({ author: '@' + p.assignee, isAgent: true, time: '刚刚', body: `已创建分支 \`${task.branch}\` 开始执行，完成后自动回写结果。` });
+    render();
+    toast(`已派发 ${task.number}`);
+  } else if (act === 'focus-reply') {
+    document.getElementById('replyInput')?.focus();
+  } else if (act === 'send-reply' && task) {
+    const p = state.projects.find(x => x.id === task.projectId);
+    const val = document.getElementById('replyInput')?.value.trim();
+    if (!val) return toast('请输入回复内容');
+    task.comments.push({ author: '@' + p.assignee, isAgent: false, time: '刚刚 · 已同步', body: val });
+    if (task.status !== 'done') task.status = 'running';
+    render();
+    toast('已同步至 GitHub，并唤醒原会话在原分支继续处理');
+  } else if (act === 'noop') {
+    toast(el.dataset.msg || '');
+  }
+});
+
+document.getElementById('app').addEventListener('change', e => {
+  if (e.target.id === 'newTaskProject') {
+    const title = document.getElementById('newTaskTitle')?.value || '';
+    const body = document.getElementById('newTaskBody')?.value || '';
+    state.selectedProjectId = e.target.value;
+    render();
+    const ti = document.getElementById('newTaskTitle');
+    const bi = document.getElementById('newTaskBody');
+    if (ti) ti.value = title;
+    if (bi) bi.value = body;
+  }
+});
+
+render();
+</script>
+</body>
+</html>

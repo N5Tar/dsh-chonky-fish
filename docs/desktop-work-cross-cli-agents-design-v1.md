@@ -1,6 +1,7 @@
 # 桌面工作台跨 CLI 子智能体协同与记忆偏好路由设计（v1）
 
-状态：已对抗审查并修正，可按阶段实施  
+状态：阶段 1–2 为既有设计，阶段 3 为本次新增设计，待实施验证。
+
 适用范围：macOS / Windows 桌面端工作台（共用 `app/desktop/`，双端对等）  
 相关文档：[desktop-plugins-and-work-design-v1.md](desktop-plugins-and-work-design-v1.md)、[work-memories-design-v1.md](work-memories-design-v1.md)、[workbench-feature-parity.md](workbench-feature-parity.md)、[architecture-refactoring-design-v1.md](architecture-refactoring-design-v1.md)
 
@@ -8,13 +9,14 @@
 
 ## 1. 背景与目标
 
-当前工作台会话只能拉起**当前所选 CLI 自身的内置子智能体**，无法在一次对话中跨 CLI 协同（例如 Codex 主力写代码、AGY 做 UI 设计与独立 Code Review）。同时，重型编排工具（如 [stablyai/orca](https://github.com/stablyai/orca)）的 Run / Task DAG / Supervisor 面板和独立子工作树心智偏重。
+工作台已有跨 CLI 派发和子会话续接。主会话需要知道团队有哪些成员、各自负责什么，才能按角色组织工作。实时额度、执行器设置和角色积累的经验变化频率不同，分别在派发和子任务执行时读取，以保持主会话提示词稳定。
 
 ### 核心目标
-1. **工具化跨 CLI 调用**：当前会话保持普通对话体验，按需通过统一宿主工具 `$CHONKYFISH_AGENT`（`guide / spawn / send / read / stop`）拉起任意其他已授权 CLI 的子智能体，复用现有 `background.js` 异步并行唤醒与 `#agentPane` 实时流式展示。
+1. **按角色派发**。主会话通过 `$CHONKYFISH_AGENT` 按角色派发，由宿主选择已配置且获授权的执行器。角色可以与主会话使用同一个 CLI 和模型。继续原任务时复用已有子会话和后台唤醒机制。
 2. **内置多智能体编排 SKILL（`orchestration`）**：借鉴 Orca「精简触发 + 按需加载与版本对齐的编排指南」模式，内置 `app/desktop/work/skills/orchestration/SKILL.md`；既支持 Agent 经 `"$CHONKYFISH_AGENT" guide` 按需加载，也支持用户在输入框经 `$orchestration` 显式唤起，日常单轮对话保持极低上下文开销。
-3. **记忆自学习路由闭环**：扩展现有两阶段工作台记忆（Stage 1 + Stage 2）提炼「模型使用偏好」，自动更新未锁定的「子智能体分工配置」；每轮动态注入 `<fish_agents>`（含本机项目级可用 CLI 与实时余量），解决「何时用哪个 CLI、哪个模型」的问题。
-4. **极简与双端对等**：零多余状态机、零假沙箱约束、零双写冲突；全部核心落在 `app/desktop/`，macOS 与 Windows 共享协议、技能、命令白名单与 UI。
+3. **稳定的团队介绍**。`<fish_agents>` 从「子智能体分工」生成角色 ID、名称和简短职责。宿主在 `spawn` 时解析执行器、模型和思考强度。记忆提炼可根据持久证据更新执行绑定，角色职责由设置维护。
+4. **角色自己的工作手册**。每个角色有一份工作台管理的 `AGENTS.md`，记录用户偏好、项目约定和经验证可复用的经验。每次执行该角色的任务时读取适用内容，角色更换执行器后继续沿用。
+5. **双端对等**。macOS 与 Windows 共用 `app/desktop/` 的编排、记忆服务、协议与 UI。
 
 ### 非目标（v1 不做）
 - 不做独立的 Run / Task DAG / 编排看板 UI。
@@ -29,13 +31,15 @@
 ```mermaid
 flowchart LR
     Chat["主会话（任意 CLI）"] -->|"会话完成（附 turn 模型/强度事实）"| M1["记忆 Stage 1：提取证据"]
-    M1 --> M2["记忆 Stage 2：整合 MEMORY.md + modelPreferences"]
-    M2 -->|"同事务同步模型偏好"| Roles["SQLite: agentRole"]
-    Roles --> Prompt["路由组装\ninspect(id, projectId) + runner.status(id).quota"]
-    Usage["runner.status(id).quota"] --> Prompt
-    Catalog["providerSettings.inspect(id, projectId)"] --> Prompt
-    Prompt -->|"<fish_agents> 注入主轮次"| Chat
+    M1 --> M2["记忆 Stage 2 整合"]
+    M2 -->|"更新执行绑定"| Roles["分工设置 agentRole"]
+    M2 -->|"合并角色经验"| Handbook["角色 AGENTS.md"]
+    Roles --> Prompt["角色 ID、名称、职责"]
+    Prompt -->|"<fish_agents> 团队介绍"| Chat
     Chat -->|"$CHONKYFISH_AGENT spawn/send/stop"| Bridge["agent-bridge.js（挂于 entry.agent）"]
+    Roles -->|"spawn 读取当前绑定"| Bridge
+    Catalog["项目授权与实时可用性"] --> Bridge
+    Handbook -->|"按角色和项目读取"| Bridge
     Bridge -->|"runner.run({ subagent: true }) 隔离执行"| Child["跨 CLI 子智能体"]
     Child -->|"节流合并后发标准 type:'agent' 事件"| UI["时间线 + #agentPane + 会话详情"]
     Child -->|"复用 background.js subagent 唤醒"| Chat
@@ -58,8 +62,8 @@ flowchart LR
 
 3. **Stage 2（全量整合）**：
    - `stage2Prompt` 传入当前精简的 `{ roles, providers }` 清单，确保模型复用既有角色 slug（如 `ui`、`review`）与真实注册提供方 ID。
-   - `MEMORY.md` 保留客观证据归档用于追溯；**明确要求 `memory_summary.md` 不重复写入模型路由规则**，避免与 `<fish_agents>` 双重注入及手动修改后互相打架。
-   - [parse.js](../app/desktop/work/memories/algorithms/parse.js) 扩展 `parseStage2`：允许可选字段 `modelPreferences`（仍严格拒绝其他未知键）；当 `noOp: true`（Markdown 文档无变化）时，依然允许携带可选 `modelPreferences` 数组以独立更新分工，避免被迫重写文档：
+   - `MEMORY.md` 保留可追溯的证据。执行绑定在 `agentRole` 中生效，角色经验写入对应工作手册。`memory_summary.md` 无需重复收录执行绑定或角色手册。
+   - [parse.js](../app/desktop/work/memories/algorithms/parse.js) 解析可选的 `modelPreferences`。阶段 3 将每项限定为已存在角色的执行绑定，即使通用 Markdown 的 `noOp` 为 `true`，也可独立更新绑定。
      ```json
      {
        "noOp": false,
@@ -68,20 +72,15 @@ flowchart LR
        "modelPreferences": [
          {
            "role": "ui",
-           "title": "UI 与前端",
            "providerId": "agy",
            "model": "gemini-2.5-pro",
-           "effort": "",
-           "whenToUse": "界面设计、视觉布局、样式打磨与前端交互"
+           "effort": ""
          }
        ]
      }
      ```
-   - 严格区分 `undefined` 与数组语义：
-     - `modelPreferences === undefined`（如旧格式模型未返回该键）：**跳过 `agentRole` 同步**，绝不误清空现有配置。
-     - `Array.isArray(modelPreferences)` 表示所有角色的全量期望态。未出现在数组中的预置角色保留行并清空 `(providerId, model, effort)`，未出现在数组中的自定义角色删除。证据不足以更新分工时省略该字段。
-     - [phase2.js](../app/desktop/work/memories/phase2.js) 在发布事务内同步 `agentRole`。最后一条有效证据被删除或禁用时，以空期望态重置分工。
-     - 用户点击「重置全部记忆」时，[memories/index.js](../app/desktop/work/memories/index.js) 在清空提炼记录的同一事务内恢复分工的预置默认。
+   - 有证据的变更按角色增量提交。省略 `modelPreferences` 或返回空数组时保留现有绑定，未列出的角色也保留原值。后续有明确证据时，新绑定可覆盖先前设置，角色 ID、名称和职责继续由「子智能体分工」维护。
+   - [phase2.js](../app/desktop/work/memories/phase2.js) 在发布事务内仅同步 `(providerId, model, effort)`，同值跳过写入。显式清除绑定和恢复默认由既有设置或重置流程执行。阶段 3 替换原先由 Stage 2 全量覆盖角色表的逻辑。
 
 ### 3.2 校验与自动合并（遵循架构 6.4，纯算法）
 落位 `app/desktop/work/memories/algorithms/model-preferences.js` 与 `app/desktop/work/algorithms/agent-routing.js`，由 `store.js` 向 `createMemories` 注入只读的提供方/模型校验回调：
@@ -91,49 +90,59 @@ flowchart LR
   - `providerId` 必须是本机已注册提供方实例（支持按 driver 名回退匹配默认实例），无法解析则丢弃该条。
   - `model` 对照该提供方已发现/自定义模型列表校验，不匹配时置空（运行时回退默认模型）。
   - **`effort` 强约束**（对齐 [protocol/agy.js](../app/desktop/work/protocol/agy.js#L285-L287) 与 [store.js](../app/desktop/work/store.js#L331)）：只要 `driverOf(providerId) !== 'codex' || !model`，`effort` **强制归一化为 `''`**（仅 Codex 指定模型时允许非空思考强度）。
-- **手动编辑与记忆同步**：用户保存分工后立即生效。后续 Stage 2 产出有证据支持的新期望态时可以覆盖保存的配置，并在总数 `< maxRoles` 时新增角色。
+- **手动编辑与记忆同步**。用户保存分工后，后续派发读取最新绑定。Stage 2 可依据新证据更新既有角色的绑定。角色创建、删除和职责编辑统一经设置入口。
 - **记忆重置与提供方删除联动**：
   - 记忆生成沿用现有 `generateMemories` 总开关。
   - [provider-settings.js](../app/desktop/work/provider-settings.js#L232-L236) 删除自定义提供方实例时，在同一事务中执行 `UPDATE agentRole SET providerId='',model='',effort='' WHERE providerId=?`，同时在 `active()` / `releaseInstance()` 感知并中止该实例上运行中的跨 CLI 子智能体。
 
 ---
 
-## 4. 分工配置与 `<fish_agents>` 动态路由
+## 4. 团队通讯录、派发配置与角色工作手册
 
-### 4.1 预置角色（查询时自动补齐缺失的预置项或首次迁移写入）
+### 4.1 预置角色（首次迁移写入，可在设置中删除或恢复）
 
 | `id` | 默认名称 | 默认 `whenToUse` |
 | --- | --- | --- |
 | `coding` | 主力编码 | 复杂代码实现、重构、调试与测试修复 |
 | `ui` | UI 与前端 | 界面设计、视觉布局、样式打磨与前端交互 |
-| `review` | 独立审查 | 只读 Code Review、方案挑刺与边缘问题排查（优先选与当前主会话不同的可用 CLI） |
+| `review` | 独立审查 | 只读审查代码与方案，给出带证据的问题清单 |
 | `fast` | 快速检索 | 批量读文件、资料整理与信息摘要 |
 
-### 4.2 `<fish_agents>` 轮次注入与三层门禁
-1. **解耦「Bridge 挂载」与「`<fish_agents>` 注入」（保证 parked 进程环境恒定）**：
-   - **`agentBridge` 挂载条件**（对齐 `waitBridge`）：仅看 `options.background && process.env.CHONKYFISH_WORK_AGENT && !options.subagent`，确保 `entry.environment` 在普通轮、`/` 命令与 `wake` 续跑之间恒定不变，绝不会因环境差异触发 `turn-executor.js:143` 关闭父进程。
-   - **`<fish_agents>` 提示词生成条件**：仅当 `agentBridge` 已挂载且当前项目下至少存在 1 个可用提供方时生成 `agentInstructions`。
-2. **项目级可用性与余量组装**（`buildAgentRoster`）：
-   - 对每个提供方严格调用 `providerSettings.inspect(id, projectId)` 并校验 `enabled(providers[driverOf(id)])`，完整尊重实例启用开关与项目级 `providerOverride`。
-   - 余量通过 `runner.status(id).quota` 读取（返回 `number[] | undefined`）：存在数组时取峰值 `Math.round(Math.max(...quota))` 标注为 `[used 83%]`；无余量数据（如 DSH 预充值或未开用量访问）时直接省略括号。
-3. **跨平台命令语法与各协议注入点**：
-   - 提示词经 [tool-socket.js](../app/desktop/work/tool-socket.js#L46-L50) 的 `shellInstructions()` 转换（Windows 自动转为 `& $env:CHONKYFISH_NODE $env:CHONKYFISH_AGENT`）。
-   - Codex 经 [protocol/codex.js](../app/desktop/work/protocol/codex.js#L180-L192) 与 `fish_wait / fish_visual / fish_browser` 一致**无条件**写入 `context.fish_agents`（确保手动 `/compact` 走 `thread/compact/start` 后由 `thread/inject_items` 自动重注）；ACP 驱动（AGY / DSH / Grok / Cursor）经 [protocol/agy.js](../app/desktop/work/protocol/agy.js#L299-L307) 作为 `<fish_agents>` 前缀块拼接到 `prompt`，并在 `!text.trimStart().startsWith('/')` 时跳过 `/` 命令。
-   - 示例（编排方法论收进内置 SKILL 按需加载，`<fish_agents>` 保持极简）：
-     ```text
-     <fish_agents>
-     Delegate independent subtasks to other enabled CLIs via "$CHONKYFISH_AGENT" (guide, spawn, send, read, stop).
-     Current host CLI: codex (gpt-5.4).
-     Roles:
-     - coding -> codex / gpt-5.4 (high) [used 44%]: 复杂代码实现、重构、调试与测试修复
-     - ui -> agy / gemini-2.5-pro [used 83%]: 界面设计、视觉布局、样式打磨与前端交互
-     - review -> agy / gemini-2.5-pro [used 83%]: 只读 Code Review、方案挑刺与边缘问题排查
-     Available providers: codex (used 44%), agy (used 83%), dsh.
-     Rule: Follow explicit user CLI/model requests; handle small local tasks directly; for parallel fan-out, staged workflows (code -> cross-CLI review -> fix), or multi-agent recovery, run "$CHONKYFISH_AGENT" guide once first.
-     Spawn (inline JSON, --file <path>, or stdin; never use heredocs <<): "$CHONKYFISH_AGENT" spawn '{"role":"review","title":"AGY 独立审查","prompt":"只读审查当前改动，不要修改文件..."}'
-     Finish this turn after spawning; ChonkyFish runs agents and resumes you with results. Do not poll.
-     </fish_agents>
-     ```
+### 4.2 `<fish_agents>` 团队介绍与缓存稳定性
+
+- 从「子智能体分工」读取 `id`、`title`、`whenToUse`。列出已绑定且按当前项目设置获授权的角色，按 `id` 固定排序。首次未配置时用固定短句提示可按需查询执行器。
+- 团队介绍只随成员、职责或项目授权发生实质变化而更新。模型、思考强度、实时额度、短暂不可用状态、任务进度和手册内容通过调用或任务上下文获取。同一项目中，只要可授权的角色集合及简介相同，轮次、绑定调整和记忆提炼前后生成的 `<fish_agents>` 内容逐字节一致，以减少缓存前缀变化。
+- 编排技能说明如何按职责匹配角色、何时并行及如何继续。用户明确要审查当前代码变更时，主会话按职责选择已配置的 `review`，同一个 CLI 和模型也可由独立子会话审查。主会话负责组织与验收，小问题和顺手自查可以直接处理。尊重用户对本轮分工的明确指示。
+- 桥接仍随 `entry.agent` 跨轮复用，保持父 CLI 环境恒定。继续复用 `shellInstructions()`、Codex `context.fish_agents`（含 compact 后重注）及 ACP 现有提示块入口。工具的实际权限由宿主检查。
+
+示例中每一行角色都来自该项目的分工配置。
+
+```text
+<fish_agents>
+团队成员
+- coding · 主力编码 · 复杂代码实现、重构、调试与测试修复
+- review · 独立审查 · 只读审查代码与方案，给出带证据的问题清单
+- ui · UI 与前端 · 界面设计、布局与交互
+
+按职责选择角色，通过 "$CHONKYFISH_AGENT" spawn 派发。
+继续同一项工作时，用 send 联系原子智能体。编排方法见 guide。
+</fish_agents>
+```
+
+### 4.3 派发时解析执行器
+
+- `spawn` 了解角色后，读取当时的 `providerId / model / effort`，再按 `inspect(instanceId, projectId)`、驱动和插件状态校验。`models` 和失败回执提供实时可用信息，`roles` 沿用设置的读写入口。额度查询仍在工具侧。
+- `send` 复用原 `agentId`、执行器和原生会话，遵从分叉隔离。设置或记忆更新执行绑定后，新 `spawn` 使用新设置。已有子会话继续使用原执行器和历史。
+
+### 4.4 角色工作手册
+
+- 工作台在现有记忆数据目录中按已校验的角色 ID 管理一份 `AGENTS.md`。它记录该角色常用的工作偏好、交付要求和经验证可复用的经验。角色通用偏好可以跨项目使用，项目约定和经验标记其项目身份，执行时只读取当前角色的通用内容和当前项目的内容。
+- 每次按角色 `spawn`，或按原 `agentId` 继续该角色时，由宿主把适用的手册内容和本次任务放入子任务上下文。用户和仓库原有指令继续由 CLI 正常加载。手册无内容时直接执行任务。仅指定执行器的无角色调用沿用原路径。
+- 角色 ID 随子会话记录持久化，`send` 和分叉交接沿用已记录的角色。更换模型、CLI 和新建子会话仍能使用同一角色手册。历史记录没有角色 ID 时按普通子会话续接。
+- 明确的用户偏好通过工作台记忆服务提交到对应手册，下一次子任务可读。自动沉淀复用 Stage 1 收集带角色和项目归属的证据，Stage 2 合并到对应手册。一次性要求、临时绕行和未经验证的猜测留在原任务上下文。相同内容保留一份，新的明确用户要求取代冲突的旧偏好。
+- 自动记录只从 Stage 2 已选择且 eligible 的 completed source turn，以及同轮关联的已完成角色任务中提取；角色和项目归属取宿主绑定值。自动保存的历史证据只能是源轮次里的精确用户原文引用，不把 child completed 本身当作经验已验证的证据。同一 topic 已有用户明确偏好时，该偏好遮蔽自动记录；来源撤销时同步清理关联记录。
+- 记忆暂停期间仍按来源撤销清理已有目录中的相关手册记录；清理不得初始化空记忆目录。
+- 复用现有记忆工作区的私有目录、原子写入、同值跳过及发布序列。生成阶段以读到的版本为基准提交，遇到并发更新先用当前版本重新合并。清空全部工作台记忆时清除角色手册，角色解绑或换模型时保留手册。用户删除角色时清除其手册，既有子会话历史继续可查。
 
 ---
 
@@ -167,14 +176,15 @@ flowchart LR
    "$CHONKYFISH_AGENT" models '{"provider":"agy"}'
    ```
 
-3. **`roles`**：读取或保存工作台设置中的「子智能体分工」。无参数默认为读取；仅支持 `read` 和 `save`，不提供删除或恢复默认操作。
+3. **`roles`**：读取或保存工作台设置中的「子智能体分工」，或按用户明确要求记住某个角色偏好。无参数默认为读取；支持 `read`、`save` 和 `remember`，不提供删除或恢复默认操作。
    ```bash
    "$CHONKYFISH_AGENT" roles
    "$CHONKYFISH_AGENT" roles '{"action":"save","role":{"id":"review","title":"代码审查","providerId":"agy","model":"gemini-2.5-pro","effort":"","whenToUse":"独立审查代码改动"}}'
    ```
    - 只允许未取消的普通主轮次执行；wake、子智能体轮次、斜杠命令和已取消轮次均拒绝。命令只在用户要求查看或修改「设置 → 子智能体分工」时使用。
    - 保存必须提供 `id`、`title`、`providerId`、`model`、`effort`、`whenToUse` 六个字段。它直接调用与设置 UI 相同的 `store.js` `agentRoles(input)` 校验、归一化和 SQLite 写入实现；写入置于现有 store transaction 中，提交后复用状态 push。响应返回持久化后的实际角色列表，归一化后的模型与 effort 以响应为准。
-   - 该设置供后续子智能体派发读取，不会改写已运行子智能体的模型或提示词。工作台打开设置时现有读取流程会显示最新值。
+   - 该设置供后续 `spawn` 读取。工作台打开设置时现有读取流程会显示最新值。角色工作手册沿用 §4.4 的记忆服务。
+   - `remember` 仅允许未取消的普通主轮次。参数为 `{ "action":"remember", "roleId":"...", "topic":"...", "preference":"...", "scope":"role|project" }`，严格拒绝额外字段；`topic` 是作用域内最长 48 字符的稳定 ASCII slug，同一主题更正时复用，不同主题分别累积。偏好长度由记忆服务校验。`scope=role` 写入通用手册，`scope=project` 使用当前宿主 `projectId`，不接受客户端指定项目 ID。wake、斜杠命令和子智能体轮次均拒绝。仅用户明确要求“记住这个角色偏好”时调用，不要求主会话先读取私有手册。
 
 4. **`spawn`**：启动单个或批量并行启动多个跨 CLI 子智能体（立即返回，不阻塞）
    ```bash
@@ -185,6 +195,7 @@ flowchart LR
    ```
    批量 JSON 格式：`{ "tasks": [ { "role": "ui", "title": "...", "prompt": "..." }, { "role": "review", "title": "...", "prompt": "..." } ] }`（要求 `1 <= tasks.length <= crossAgents.maxConcurrent`）。
    - 每条任务中 `role` 与 `provider` 至少提供一个；显式 `provider / model / effort` 优先覆盖角色绑定，并对非 Codex/无模型时强制将 `effort` 归一化为 `''`。
+   - 提供有效 `role` 时记录该角色 ID，并加载工作手册。显式执行器覆盖用于本次执行，角色身份继续沿用。无角色调用直接使用任务简报。
    - 批量模式按序逐条校验并扣减名额（单条参数错误不影响同批其他有效任务）：① 目标实例通过 `inspect(instanceId, projectId)` 与 `enabled(providers[driver])`；② 整条会话跨 `[group, ...retained]` 活跃的跨 CLI 子智能体数 `< crossAgents.maxConcurrent`（4）且当前轮 `group.items.size < background.maxTasks`。
    - 校验失败时返回 `{ "error": "...", "roles": [...], "providers": [...] }`，附带当前可用清单便于主协调者直接修正。
    - 统一继承父会话当前工作目录 `cwd`。
@@ -196,6 +207,7 @@ flowchart LR
    ```
    - 从 SQLite `visibleMessage m JOIN agentThread a ON m.id=a.messageId WHERE m.viewId=? AND a.childId=? AND a.instanceId<>'' ORDER BY m.seq DESC` 恢复最新 `instanceId`、最新非空 `model / title` 与最新非空 `nativeSessionId`（避免单次失败 `send` 的 `NULL` 遮蔽前序有效会话，也不依赖父进程内存，且兼容分叉会话）。
    - **分叉会话保护**：若命中的历史记录 `m.threadId !== 当前 threadId`（继承自父分叉），强制走受控 `handoff` 开启新子会话，严禁复用原分叉的 `nativeSessionId` 串改对方子会话。
+   - 从原子会话记录恢复角色 ID，读取手册的最新适用内容。主会话发来的追问与原会话上下文仍由原生续接或 `handoff` 提供。
    - 校验该 `agentId` 未在运行中（遍历 `[group, ...retained]` 检查当前轮及先前轮次残留后台组，与 [wait-bridge.js](../app/desktop/work/wait-bridge.js#L46) 对齐，同时拒绝已分离或已中止轮次的新 socket 请求）且 `inspect(instanceId, projectId)` 仍可用。
    - 每次 `spawn` / `send` 分配独立 `invocationId`（并对写入的 `agentItem.itemKey` 加 `invocationId` 前缀），防止同轮多次 `send` 覆写前序 `agentItem`。
    - 若目标 ACP CLI 不支持 `session/resume` 或 `session/load`（[agy.js](../app/desktop/work/protocol/agy.js#L93-L97)），自动从 `agentItem` 组装受控长度的 `handoff` 摘要在新会话中续跑。
@@ -235,12 +247,12 @@ flowchart LR
    - **入口 B（用户显式唤起 `$orchestration`）**：当 `work.background` 启用时，macOS [WorkComposer.m](../app/macos/Sources/Pet/WorkComposer.m#L63)（经 `WorkWindow.m` 传入 `builtinSkills` 开关与 `WORK_BUILTIN_SKILLS` 宏）与 Windows [attachment-search.js](../app/desktop/work/attachment-search.js#L21-L42)（经 `session.js` 传入 `{ builtinSkills: enabled(workBackground) }`，直接扫描 `new URL('./skills', import.meta.url)`）在遍历完项目/用户技能目录后将内置技能作为兜底来源加入 `$` 补全（同名时优先用户自定义技能）。`SKILL.md` 顶部附 1 行 Windows PowerShell 命令与 `$env:TEMP` 写法说明，照顾用户直接经 `$orchestration` 让模型读文件的场景。
 
 2. **`orchestration/SKILL.md` 核心章节设计**：
-   - **触发边界**：明确何时主会话直接处理（单文件小改、简单读取）、何时单派（用户点名某 CLI / 命中单一专长）、何时并行编排（2~4 个独立模块、多视角审查、调研+设计并行）、何时阶段门控（编码 → 异构 Review → 修复 → 复审）。
-   - **自包含任务简报（Task Spec）**：子智能体不共享父会话历史，简报必须写明：① 目标；② 精确文件/目录范围（**并行写代码时文件归属必须严格互斥，禁止两个子智能体编辑同一文件**）；③ 约束（只读审查/调研显式写明「不要修改文件」）；④ 期望交付格式与验收证据。
+   - **按职责分工**。当前会话处理简单问答和普通自查。用户请求独立工作或按团队职责适合分工时，按通讯录选角色。现有代码变更的「review」请求交给已配置的 `review`。有依赖的工作按编码、独立审查、修复、复审推进，独立工作可并行。
+   - **自包含任务简报**。写清本次目标、文件或目录范围、本轮用户要求和验收证据。并行编码时文件归属互斥，审查和调研任务按只读范围派发。宿主加载角色手册，主协调者只需转述本次任务特有的要求和必要背景。
    - **并行派发与零轮询唤醒**：使用单次 `"$CHONKYFISH_AGENT" spawn` 传 `{ "tasks": [...] }` 并发拉起最多 4 个独立任务，随后**立即结束本轮**等待大肥鱼自动唤醒（哪怕用户说「做好告诉我」也应结束本轮，严禁 sleep/轮询）。
    - **唤醒后处理与失败纪律**：
      - 核对每条回执的 `agentId / provider / model / status / output`；若 `summary` 带 `"truncated": true`，立即用 `"$CHONKYFISH_AGENT" read '{"agentId":"..."}'` 补读完整内容。
-     - 同一任务的追问、修 bug 或二轮复审一律用 `send` 复用原 `agentId`，避免重复 `spawn` 丢失上下文。
+     - 同一任务优先用 `send` 联系合适的原子智能体。修复交给原编码角色，复审交给原审查角色。
      - **严禁把失败/超时/阻塞的子任务汇报为完成**；按具体原因决定 `send` 纠正、切换其他可用 CLI 重试，或如实向用户报告阻塞。
      - 阶段门控：仅在前一阶段子任务验收通过后再发起下一阶段任务。
      - 最终汇总：按子任务报告结果、关键文件路径/证据与遗留风险，无缺口或矛盾时不重复重跑检查。
@@ -248,7 +260,7 @@ flowchart LR
 
 ---
 
-## 6. 数据规格、Schema（v33）与原生壳白名单
+## 6. 数据规格、SQLite 与原生壳白名单
 
 ### 6.1 `core/contracts/spec.js`
 - `DESKTOP.files` 新增：
@@ -289,6 +301,8 @@ ALTER TABLE turn ADD COLUMN selectedEffort TEXT;
 ```
 > 说明：`provider` 沿用全仓约定由 `instanceId.split('.')[0]` 推导；原生子智能体 `agentThread.instanceId` 保持 `''`。
 
+阶段 3 在 `agentThread` 增加可空的 `roleId TEXT`，保存派发时的稳定角色 ID。旧记录和仅指定执行器的调用保留 `NULL`，按原生会话标识续接。手册正文保存在记忆工作区，数据库列只记录角色归属。
+
 ### 6.3 RPC 命令与双端原生白名单接线清单
 新增统一配置命令 `agentRoles`（动作：`read` / `save` / `delete` / `reset`）：
 - [app/desktop/work/commands.js](../app/desktop/work/commands.js)：注册 `['agentRoles', ['input']]`。
@@ -312,7 +326,7 @@ ALTER TABLE turn ADD COLUMN selectedEffort TEXT;
 
 1. **设置 → 子智能体分工**：
    - 列表展示每个角色：名称、适用说明、目标提供方 + 模型 + 思考强度（仅 Codex 且选定模型时可编辑思考强度）。
-   - 保存后的分工可由后续记忆偏好更新。
+   - 名称和适用说明构成团队简介，执行绑定可由后续记忆偏好更新。
    - 支持新增、删除与恢复默认预置。
 2. **时间线 & `#agentPane` & 会话详情**（修补 4 处现有假设）：
    - [agents.js](../app/desktop/ui/work/agents.js#L100)：当 `item.agentInstanceId` 非空（跨 CLI 子智能体）时，跳过对 `agy` 的 5 秒轮询（已有实时 `agentRevision` 推送）。
@@ -324,9 +338,9 @@ ALTER TABLE turn ADD COLUMN selectedEffort TEXT;
 
 ## 8. 必要安全护栏
 
-1. **项目级授权硬门禁**：`<fish_agents>` 列表与 `spawn / send` 均校验 `inspect(instanceId, projectId)` + `enabled(providers[driver])`，同时受 `work.background` 插件门禁控制。
+1. **项目级授权**。团队介绍按项目设置列出已获授权的角色。`spawn / send` 重新校验 `inspect(instanceId, projectId)` 与 `enabled(providers[driver])`，并遵从 `work.background` 插件门禁。
 2. **防套娃**：子 CLI 进程运行于 `subagent: true` 模式，不注入 `CHONKYFISH_AGENT*` 与交互工具，绝不读写父进程 `idle` 池。
-3. **防注入篡改**：`memories/algorithms/prompts.js` 剥离 `<fish_agents>`，Stage 2 输出经本机注册表白名单校验。
+3. **证据边界**。`memories/algorithms/prompts.js` 剥离 `<fish_agents>` 和运行时注入的角色手册，避免提炼回灌。Stage 2 根据本机已存在角色及证据归属写入。角色手册提供工作偏好，工具和权限仍由运行时根据全局、项目及本轮授权决定。
 4. **敏感信息脱敏**：记忆输入/输出与子智能体失败/完成摘要统一经 `redactSecrets` 处理。
 
 ---
@@ -347,3 +361,10 @@ ALTER TABLE turn ADD COLUMN selectedEffort TEXT;
 - 更新 `app/desktop/ui/work/agents.js` 与 `details/panel.jsx`。
 - macOS / Windows 同步打包 `FishAgent`（macOS 拷贝内置 `skills/`，Windows 复用 `app/desktop/work/skills/`）、注入 `CHONKYFISH_WORK_AGENT` 并更新 `docs/workbench-feature-parity.md` 与 `run-parity.mjs`。
 - **验证**：新增 `run-cross-agents.mjs`（本地离线 `guide` 与 PowerShell 语法转换、单条/批量 `spawn` 并行异步唤醒与跨 `retained` 并发上限、`read` 分叉兼容与倒序截断、`continuation` `truncated: true` 标记、`--file` 与 `stdin` 有界读取、512KB 中文大帧、父进程 `idle` 不碰撞、`send` 跨轮恢复/分叉强制 `handoff`/ACP 交接回退、级联 `item.stop` 取消、防套娃环境隔离、项目级 `providerOverride` 拒绝、非 Codex `effort` 归一化、delta 节流、`$orchestration` 兜底发现与用户同名覆盖）；`test:desktop:work`、`test:parity`、`build:macos`。
+
+### 阶段 3：稳定团队介绍和角色工作手册
+
+1. **团队介绍**。调整共享提示词与编排技能，按角色职责委派。协议级验证确认额度、短时故障、同授权范围内切换 CLI、模型偏好变化和手册更新均保持团队介绍字节一致。角色加入或退出、名称或职责编辑、项目授权变化时验证名单正确更新。
+2. **派发与续接**。覆盖同 CLI、同模型的独立审查，验证 `spawn` 使用当时的绑定，`send` 复用原身份与上下文，分叉按原规则交接。旧记录、无角色任务和权限撤销仍走既有路径。
+3. **记忆提炼与写入**。复用现有两阶段管道，验证有明确证据的绑定更新不重写团队简介。角色手册覆盖重复证据合并、用户即时更新与提炼提交竞态、角色与项目隔离、重置记忆。验证更换模型后按原角色读取手册，其他角色和主会话提示词不会收到手册内容。
+4. **桌面验收**。用已绑定同 CLI 的 `review` 角色，在有明确变更范围的会话里只输入「review」。确认出现独立审查子会话。记录一条只适用于该角色的偏好，启动新子会话并验证偏好生效。再追问原审查子会话，确认其保留首轮上下文。运行对应工作台、记忆及双端对等测试。

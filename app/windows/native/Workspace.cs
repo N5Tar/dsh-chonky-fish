@@ -156,6 +156,7 @@ internal sealed partial class Workspace : Grid, IDisposable
                 ["CHONKYFISH_WORK_PLUGINS"] = string.Join(',', grants),
                 ["CHONKYFISH_SYSTEM_LOCALE"] = Environment.GetEnvironmentVariable("CHONKYFISH_SYSTEM_LOCALE")
                     ?? System.Globalization.CultureInfo.CurrentUICulture.Name,
+                ["GITHUB_TOKEN"] = grants.Contains("work.tasks") ? Environment.GetEnvironmentVariable("GITHUB_TOKEN") ?? "" : "",
             });
         outgoing = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
         {
@@ -329,6 +330,16 @@ internal sealed partial class Workspace : Grid, IDisposable
         return false;
     }
 
+    private static bool ValidTasksRequest(JsonElement message)
+    {
+        if (message.ValueKind != JsonValueKind.Object || message.EnumerateObject().Count() != 3 ||
+            !message.TryGetProperty("input", out var input) || input.ValueKind != JsonValueKind.Object ||
+            !input.TryGetProperty("action", out var actionValue) || actionValue.ValueKind != JsonValueKind.String) return false;
+        string? action = actionValue.GetString();
+        return (action is "list" or "read" or "detect" or "testConnection" or "configure" or "login" or "sync" or "create" or
+            "dispatch" or "retry" or "retryComment" or "cancel" or "comment" or "approve") && input.EnumerateObject().Count() is >= 1 and <= 12;
+    }
+
     private static bool ValidThreadMemoryMode(JsonElement message)
     {
         if (message.ValueKind != JsonValueKind.Object || message.EnumerateObject().Count() != 4 ||
@@ -418,6 +429,11 @@ internal sealed partial class Workspace : Grid, IDisposable
                 Reply(new { requestId, ok = false, error = "存储空间请求无效。" });
                 return;
             }
+            if (type == "tasks" && !ValidTasksRequest(msg))
+            {
+                Reply(new { requestId, ok = false, error = "任务请求无效。" });
+                return;
+            }
             if (type == "dictation" && grants.Contains("work.dictation"))
             {
                 Dispatcher.InvokeAsync(() => Dictate(requestId, msg.GetProperty("input")));
@@ -485,6 +501,7 @@ internal sealed partial class Workspace : Grid, IDisposable
                 "setThreadMemoryMode" => grants.Contains("work.memories"),
                 "setNotice" => grants.Contains("work.notice"),
                 "issues" => grants.Contains("work.issues"),
+                "tasks" => grants.Contains("work.tasks"),
                 "suggestFiles" => grants.Contains("work.attachments"),
                 "listFiles" or "readFile" => grants.Contains("work.files"),
                 "loadRefs" or "listWorktrees" or "cleanWorktrees" or "setWorkspace" or "switchBranch" or "threadDetails" or "gitPreview" => grants.Contains("work.details"),
@@ -494,6 +511,15 @@ internal sealed partial class Workspace : Grid, IDisposable
             {
                 Reply(new { requestId, ok = false, error = "Windows 尚未启用此项能力。" });
                 return;
+            }
+            if (type == "tasks")
+            {
+                string? action = msg.GetProperty("input").GetProperty("action").GetString();
+                if (action is not ("list" or "read") && !CanPrompt)
+                {
+                    Reply(new { requestId, ok = false, error = "任务写入需要工作台处于前台。" });
+                    return;
+                }
             }
             if (type is "removeProject" or "deleteThread")
             {

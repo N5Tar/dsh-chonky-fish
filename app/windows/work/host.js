@@ -30,6 +30,12 @@ export function startWindowsWorkHost() {
         const path = fileURLToPath(new URL('../../../' + name, import.meta.url))
         if (existsSync(path)) process.env['CHONKYFISH_WORK_' + id] = path
       }
+      if ((process.env.CHONKYFISH_WORK_PLUGINS || '').split(',').includes('work.tasks')) {
+        const task = fileURLToPath(new URL('../../../' + DESKTOP.files.workTask, import.meta.url))
+        if (existsSync(task)) process.env.CHONKYFISH_WORK_TASK = task
+      } else {
+        delete process.env.CHONKYFISH_WORK_TASK
+      }
       if ((process.env.CHONKYFISH_WORK_PLUGINS || '').split(',').includes('work.background')) {
         const agent = fileURLToPath(new URL('../../../' + DESKTOP.files.workAgent, import.meta.url))
         if (existsSync(agent)) process.env.CHONKYFISH_WORK_AGENT = agent

@@ -119,7 +119,7 @@ function readSelection(file, entries) {
     }
     if ([policy.preComposerSchema, policy.preDetailsSchema, policy.preAppearanceSchema, policy.preTerminalSchema,
       policy.preUsageSchema, policy.preProvidersSchema, policy.preBackgroundSchema, policy.preCleanupSchema,
-      policy.preIssuesSchema, policy.preMcpSchema, policy.preCuaSchema].includes(schema) && entries.length) {
+      policy.preIssuesSchema, policy.preMcpSchema, policy.preCuaSchema, policy.preTasksSchema].includes(schema) && entries.length) {
       // Only default newly introduced contributions under an intact owner.
       // Never recreate a lost grant, replace a stale fingerprint or undo an opt-out.
       for (const entry of entries) {

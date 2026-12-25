@@ -18,6 +18,12 @@ const directory = join(root, DESKTOP.dataDir)
 const { routes, files } = DESKTOP
 const logger = { warn: () => {}, info: () => {} }
 const start = (homeRoot = root, dshRunning = false) => startPageServer({ homeRoot, dshRunning, logger })
+const startMatrixBaseline = async () => {
+  const server = await start()
+  if (!active(server, 'work.workspace')) set(server, 'work.workspace', true)
+  if (!active(server, 'work.memories')) set(server, 'work.memories', true)
+  return server
+}
 const get = (s, path, method = 'GET') => fetch('http://127.0.0.1:' + s.port + path, { method })
 const set = (s, id, enabled) => s.setEnabled({ id, enabled, revision: s.catalog.revision })
 const active = (s, id) => s.catalog.active.includes(id)
@@ -179,6 +185,21 @@ async function verifyWorkGrants() {
     assert.equal(active(host, background.id), active(host, owner) && patch[background.id] !== false)
     await host.close()
   }
+  const taskHub = { ...byId('work.tasks'), start() {} }
+  assert.equal(taskHub.defaultWith, owner)
+  for (const patch of [{}, { [taskHub.id]: false }, { [owner]: false }, { [browser]: false }]) {
+    writeFileSync(file, JSON.stringify({ schema: DESKTOP.plugins.preTasksSchema, revision: 'schema-13',
+      selection: { ...original.selection, ...patch } }))
+    host = await launch([...definitions, taskHub])
+    assert.equal(active(host, taskHub.id), active(host, owner) && patch[taskHub.id] !== false)
+    assert.equal(active(host, browser), active(host, owner) && patch[browser] !== false)
+    const upgraded = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(upgraded.schema, DESKTOP.plugins.schema)
+    assert.equal(upgraded.selection[taskHub.id] === false, patch[taskHub.id] === false)
+    assert.equal(typeof upgraded.selection[taskHub.id] === 'string', active(host, taskHub.id))
+    assert.equal(upgraded.selection[browser] === false, patch[browser] === false)
+    await host.close()
+  }
   const usage = { ...byId('work.usage'), start() {} }
   for (const patch of [{}, { [usage.id]: false }, { [owner]: false }]) {
     writeFileSync(file, JSON.stringify({ schema: DESKTOP.plugins.preUsageSchema, revision: 'previous',
@@ -338,13 +359,13 @@ async function verifyToggles() {
   let count = 0
   for (const definition of desktopPlugins.filter(entry => !entry.required)) {
     const { id, views, tools, paths } = definition
-    const previous = await start()
+    const previous = await startMatrixBaseline()
     try {
       assert.ok(active(previous, id), id)
       set(previous, id, false)
       assert.ok(active(previous, id))
     } finally { await previous.close() }
-    const server = await start()
+    const server = await startMatrixBaseline()
     try {
       assert.ok(!active(server, id))
       const expected = new Set()
