@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { canTransitionTask, classifyTaskComment, shouldAutoDispatch, shouldResumeFromComment, transitionTaskStatus } from '../index.js'
+import { canReportTaskStatus, canTransitionTask, classifyTaskComment, shouldAutoDispatch, shouldResumeFromComment, transitionTaskStatus } from '../index.js'
 import { formatTaskComment, parseTaskComment, stripTaskComment } from '../algorithms/comment-signature.js'
 import { parseRemoteUrl } from '../algorithms/remote-url.js'
 
@@ -28,6 +28,12 @@ assert.equal(parseTaskComment('remote untrusted text'), null)
 assert.equal(canTransitionTask('running', 'in_review'), true)
 assert.equal(transitionTaskStatus('failed', 'running'), 'running')
 assert.equal(transitionTaskStatus('done', 'running'), null)
+for (const from of ['running','inbox','in_review','needs_human','failed']) {
+  assert.equal(canReportTaskStatus(from,'in_review'), true)
+  assert.equal(canReportTaskStatus(from,'needs_human'), true)
+}
+assert.equal(canReportTaskStatus('done','in_review'), false)
+assert.equal(canReportTaskStatus('running','done'), false)
 assert.equal(shouldAutoDispatch({ initialized: false, autoDispatch: true, existing: false }), false)
 assert.equal(shouldAutoDispatch({ initialized: true, autoDispatch: true, existing: false }), true)
 assert.equal(shouldAutoDispatch({ initialized: true, autoDispatch: true, existing: true }), false)

@@ -4,10 +4,29 @@ import { toolChannel } from '../tool-socket.js'
 import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join, normalize } from 'node:path'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
+import { WorkError } from '../database.js'
+import { redactSecrets } from '../memories/algorithms/redact.js'
 
 const { files, work } = DESKTOP
 const denied = '任务工具当前不可用或本轮已结束。'
-const commands = new Set(['list', 'read', 'create', 'comment', 'report'])
+const commands = new Set(['current', 'list', 'sync', 'read', 'create', 'dispatch', 'retry', 'cancel', 'bind', 'unbind', 'comment', 'report'])
+const safeErrors = new Map([
+  ['INVALID_ARGS', '任务参数无效，请检查命令和 JSON 参数。'],
+  ['TASK_NOT_FOUND', '找不到指定任务，请先运行 list 或 current。'],
+  ['TASK_CONFLICT', '任务状态已变化，请重新读取后重试。'],
+  ['DISPATCH_LOCKED', '当前任务会话不能递归派发、重试或取消任务。'],
+  ['BIND_REQUIRES_WORKTREE', '挂钩任务需要当前项目中的独立功能分支工作树。'],
+  ['REPORT_NOT_ALLOWED', '当前任务或轮次不允许上报该状态。'],
+  ['AUTH_REQUIRED', '当前项目的远端账号未验证或与 assignee 不一致。'],
+])
+function safeError(error) {
+  if (safeErrors.has(error?.code)) return safeErrors.get(error.code)
+  if (error instanceof WorkError) return '任务操作未获准，请检查当前项目、任务状态和会话绑定后重试。'
+  // Sanitize before any diagnostic/fallback handling; never return provider or OS error text.
+  const safeDetail = redactSecrets(typeof error?.message === 'string' ? error.message : '')
+  try { console.error('[FishTask]', safeDetail || 'unknown error') } catch {}
+  return '任务工具遇到内部错误，请检查工作台状态后重试。'
+}
 
 // One private channel is retained with its CLI session. bind() replaces the
 // authorized turn context and closes any request that began under the old turn.
@@ -19,7 +38,7 @@ export async function taskBridge(tool) {
     try { const stat = lstatSync(directory); return stat.isDirectory() && stat.dev === owner.dev && stat.ino === owner.ino && (process.platform === 'win32' || !(stat.mode & 0o077)) }
     catch { return false }
   }
-  const { server, listen } = toolChannel({}, socket => {
+  const { server, listen } = toolChannel({ allowHalfOpen: true }, socket => {
     const turn = current
     clients.add(socket)
     socket.once('close', () => clients.delete(socket))
@@ -47,7 +66,10 @@ export async function taskBridge(tool) {
         Promise.resolve(turn.execute(request.command, request.args, turn)).then(data => {
           if (current !== turn || turn.signal?.aborted || !owned()) return reply(null, true)
           reply({ ok: true, data })
-        }, () => reply(null, true))
+        }, error => {
+          if (current !== turn || turn.signal?.aborted || !owned()) return reply(null, true)
+          reply({ ok: false, error: safeError(error) })
+        })
       } catch { reply(null, true) }
     })
   })

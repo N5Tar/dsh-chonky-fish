@@ -111,15 +111,20 @@ export function createTaskDelivery({ runGit = defaultRun, maxFiles = 5000, maxBy
     const remoteHead = await git(root, ['rev-parse', '--verify', '--end-of-options', 'refs/remotes/origin/' + defaultBranch + '^{commit}'], { signal })
     const head = await git(root, ['rev-parse', '--verify', '--end-of-options', 'HEAD^{commit}'], { signal })
     if (!remoteHead || !head) throw new Error('Task branch has no verifiable base')
-    if (!includeCommits) return { git: true, root, branch: currentBranch, branchOk, defaultBranch,
-      base: remoteHead, head, matchesRemote, commits: [] }
+    let basedOnDefault = false
+    try {
+      await git(root, ['merge-base', '--is-ancestor', `refs/remotes/origin/${defaultBranch}`, 'HEAD'], { signal })
+      basedOnDefault = true
+    } catch { basedOnDefault = false }
+    if (!includeCommits) return { git: true, isGit:true, root, branch: currentBranch, branchOk, defaultBranch,
+      base: remoteHead, head, matchesRemote, basedOnDefault, commits: [] }
     const commitsRaw = await git(root, ['log', '--format=%H%x00%s%x00%aI', '--reverse', `refs/remotes/origin/${defaultBranch}..HEAD`], { signal })
     const commits = commitsRaw ? commitsRaw.split('\n').map(line => {
       const [sha, title, createdAt] = line.split('\0')
       return { sha, title: String(title || '').slice(0, 300), createdAt: Date.parse(createdAt) || 0 }
     }) : []
-    return { git: true, root, branch: currentBranch, branchOk, defaultBranch, base: remoteHead, head,
-      commits, matchesRemote }
+    return { git: true, isGit:true, root, branch: currentBranch, branchOk, defaultBranch, base: remoteHead, head,
+      commits, matchesRemote, basedOnDefault }
   }
   return async function taskDelivery({ path, task, mode, branch, baseline, signal } = {}) {
     if (!['capture', 'read', 'preflight', 'push', 'settle'].includes(mode)) throw new Error('Invalid task delivery mode')
@@ -149,7 +154,8 @@ export function createTaskDelivery({ runGit = defaultRun, maxFiles = 5000, maxBy
     if (!state.matchesRemote) {
       throw new Error('Task origin no longer matches the bound remote')
     }
-    if (mode === 'read') return { matchesRemote: true, base: state.defaultBranch, baseSha: state.base, head: state.head,
+    if (mode === 'read') return { git:true, isGit:true, matchesRemote: true, branch:state.branch, branchOk:state.branchOk,
+      defaultBranch:state.defaultBranch, basedOnDefault:state.basedOnDefault, base: state.defaultBranch, baseSha: state.base, head: state.head,
       changed: state.commits.length > 0, waiting: Boolean(task?.waiting), summary: state.commits.map(commit => commit.title).filter(Boolean).join('\n').slice(0, 4000), commits: state.commits }
     if (mode === 'push') {
       // This mode's inspect is the final repository, branch and remote check.

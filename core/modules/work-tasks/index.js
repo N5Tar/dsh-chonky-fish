@@ -18,6 +18,12 @@ export function transitionTaskStatus(from, to) {
   return canTransitionTask(from, to) ? to : null
 }
 
+/** Explicit reports may refresh or advance an open task into a review state. */
+export function canReportTaskStatus(from, to) {
+  return ['running', 'inbox', 'in_review', 'needs_human', 'failed'].includes(from)
+    && ['in_review', 'needs_human'].includes(to)
+}
+
 export function shouldAutoDispatch({ initialized = false, autoDispatch = false, existing = false, remoteState = 'open', status = 'inbox' } = {}) {
   if (remoteState === 'closed') return false
   return Boolean(!existing && initialized && autoDispatch && status === 'inbox')

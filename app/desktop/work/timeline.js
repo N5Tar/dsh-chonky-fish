@@ -12,6 +12,7 @@ import { followUps } from './follow-ups.js'
 import { backgroundGroup, backgroundQueue } from './background.js'
 import { recordAgents } from './agent-threads.js'
 import { parseMemoryCitations } from './memories/algorithms/citations.js'
+import { finalAnswer } from './tasks/algorithms/final-answer.js'
 
 const limits = DESKTOP.work
 const terminal = new Set(['completed', 'cancelled', 'failed', 'unknown'])
@@ -20,7 +21,7 @@ export const titleOf = draft => Array.from(draftSummary(draft).split(/\r?\n/, 1)
 // Only the current, live driver can attach a callback to a persisted pending item.
 // Replies and cancellation are dispatched after COMMIT, never while rolling back.
 export function timeline({ db, transaction, available, runner, inspect = runner.inspect, agentProviders = () => [], agentRoles, push, notice, workspaces, issues, memories,
-  onTurnSettled, onTurnWaiting, onTurnResumed, taskContext, taskCommand, taskInstructions = '' }) {
+  onTurnSettled, onTurnWaiting, onTurnResumed, onWakeTurn, taskContext, taskCommand, taskInstructions = '' }) {
   const live = new Map()
   const follow = followUps({ db, transaction, live, push, prepareFollowIssue, referencedIssue })
   const message = db.prepare('INSERT INTO message(id,threadId,turnId,role,title,text,status) VALUES(?,?,?,?,?,?,?)')
@@ -29,7 +30,7 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
     exitCode=excluded.exitCode,durationMs=excluded.durationMs,viewedImagePath=excluded.viewedImagePath,appId=excluded.appId`)
   const setStatus = db.prepare('UPDATE turn SET status=?,error=?,updatedAt=? WHERE id=?')
   const background = backgroundQueue({ db, transaction, live, runner, start, push, notice, setStatus,
-    onFinish: (task,status) => onTurnSettled?.({threadId:task.threadId,turnId:task.turnId,status}) })
+    onFinish: (task,status) => onTurnSettled?.({threadId:task.threadId,turnId:task.settlementTurnId || task.turnId,status,finalAnswer:task.finalAnswer}), onWakeTurn })
   const pending = db.prepare('SELECT 1 FROM pending WHERE turnId=? LIMIT 1')
   const running = turnId => pending.get(turnId) ? 'waiting' : 'running'
   // The system marker separates pre-v4, view-only history from local CLI work.
@@ -134,9 +135,10 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
       }
     }
     const turnId = randomUUID(), time = now()
-    db.prepare(`INSERT INTO turn(id,threadId,inputId,provider,instanceId,status,updatedAt,startedAt,selectedModel,selectedEffort,memoryGeneration)
-      VALUES(?,?,?,?,?,'starting',?,?,?,?,coalesce((SELECT generation FROM memoryJob WHERE id='phase2'),0))`)
-      .run(turnId, threadId, inputId, provider, instanceId === provider ? null : instanceId, time, time, model || null, effort || null)
+    db.prepare(`INSERT INTO turn(id,threadId,inputId,provider,instanceId,status,updatedAt,startedAt,selectedModel,selectedEffort,memoryGeneration,memoryEligible)
+      VALUES(?,?,?,?,?,'starting',?,?,?,?,coalesce((SELECT generation FROM memoryJob WHERE id='phase2'),0),
+        CASE WHEN EXISTS(SELECT 1 FROM workTask WHERE threadId=?) THEN 0 ELSE 1 END)`)
+      .run(turnId, threadId, inputId, provider, instanceId === provider ? null : instanceId, time, time, model || null, effort || null, threadId)
     db.prepare("UPDATE thread SET draft=?,turnId=?,updatedAt=?,settledAt=NULL,unread=0,title=CASE WHEN title='' THEN ? ELSE title END WHERE id=?")
       .run(preserveDraft ? thread.draft : '', turnId, time, titleOf(draft), threadId)
     if (!wake) message.run(randomUUID(), threadId, turnId, 'user', '', draft, '')
@@ -261,7 +263,7 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
           const keyed = event.id != null
           let reply = keyed ? replies.get(event.id) : assistant
           if (!reply) {
-            reply = { ids: [], size: 0, tail: 0, body: '' }
+            reply = { ids: [], size: 0, tail: 0, body: '', phase:'' }
             allReplies.add(reply)
           }
           if (keyed) replies.set(event.id, reply)
@@ -285,6 +287,7 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
             reply.size += segment.length
           }
           if (event.phase && reply.ids.length) {
+            reply.phase = event.phase
             db.prepare('UPDATE message SET phase=? WHERE id=?').run(event.phase, reply.ids[0])
           }
         } else if (type === 'agent') {
@@ -399,10 +402,10 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
             provider: task.instanceId, projectId: task.projectId, signal,
           }).catch(() => {})
         }
-        const taskCtx = taskContext?.({ threadId,turnId,projectId:task.projectId,cwd:project.path,signal,wake:task.wake }) ?? null
+        let taskCtx = taskContext?.({ threadId,turnId,projectId:task.projectId,cwd:project.path,signal,wake:task.wake }) ?? null
         const memoryFirstTurn = !sessionId || !hasPriorNormalTurn(threadId, turnId, task.instanceId)
-        const memory = taskCtx?.taskId ? null : memories?.readForTurn({ threadId, newSession: memoryFirstTurn, wake: task.wake, text })
-        task.memoryThreadIds = taskCtx?.taskId ? [] : memory?.threadIds ?? memories?.readForTurn?.citableIds?.(threadId) ?? []
+        const memory = memories?.readForTurn({ threadId, newSession: memoryFirstTurn, wake: task.wake, text })
+        task.memoryThreadIds = memory?.threadIds ?? memories?.readForTurn?.citableIds?.(threadId) ?? []
         result = await runner.run({
           background: task.background, wake: task.wake, onBackgroundChange: push,
           agentContext: { db, transaction, runner, inspect, providerRoster: () => agentProviders(task.projectId),
@@ -413,8 +416,12 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
           provider, instanceId: task.instanceId, project, threadId, turnId, model, effort, sessionId, changeModel: task.changeModel, handoff: task.handoff, text, signal, onEvent, approve, ask,
           memoryInstructions: memory?.instructions,
           taskContext: taskCtx,
-          ...(taskCtx && taskCommand && { taskCommand: (command,args,ctx) => taskCommand({command,args},{...ctx,...taskCtx,threadId,turnId,projectId:task.projectId}) }),
-          ...(taskCtx && taskInstructions && !text.trimStart().startsWith('/') && { taskInstructions }),
+          ...(taskCtx && taskCommand && { taskCommand: (command,args,ctx) => {
+            if (ctx && typeof ctx === 'object' && ctx !== taskCtx) taskCtx = Object.assign(ctx,taskCtx)
+            Object.assign(taskCtx,{threadId,turnId,projectId:task.projectId})
+            return taskCommand({command,args},taskCtx)
+          } }),
+          ...(taskCtx && taskInstructions && !text.trimStart().startsWith('/') && { taskInstructions: taskInstructions(taskCtx) }),
           ...(memory?.instructions && sessionId && { injectMemory: true }),
           canApprove: () => !signal.aborted && inspect(task.instanceId, task.projectId).available,
           fork: task.fork, handoffError: task.handoffError,
@@ -479,9 +486,11 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
       const currentIds = new Set(memories?.readForTurn?.citableIds?.(threadId) ?? [])
       const allowed = new Set((task.memoryThreadIds ?? []).filter(id => currentIds.has(id)))
       for (const reply of allReplies) {
-        if (!reply.ids.length) continue
+        const originalBody = reply.body
         const parsed = parseMemoryCitations(reply.body, DESKTOP.files.workMemoryFiles, limits.memories)
-        if (parsed.text === reply.body && !parsed.entries.length) continue
+        reply.body = parsed.text
+        if (!reply.ids.length) continue
+        if (parsed.text === originalBody && !parsed.entries.length) continue
         const entries = allowed.size && parsed.entries.length ? memories?.readForTurn?.validCitations?.(parsed.entries) ?? [] : []
         const threadIds = entries.length
           ? [...new Set(parsed.threadIds.filter(id => allowed.has(id)))].slice(0, limits.memories.maxCitations)
@@ -491,6 +500,10 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
         if (citations) for (const id of threadIds) memoryUsageIds.add(id)
       }
     }
+    const settledAnswer = finalAnswer([...allReplies])
+    const waitingBehindBackground = !retained && background.snapshot(threadId).backgroundWaiting
+    if (retained) task.finalAnswer = settledAnswer
+    else if (waitingBehindBackground) background.recordSettlement(threadId,turnId,settledAnswer)
     let continued = false
     try {
       transaction(() => {
@@ -542,8 +555,8 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
     push()
     background.schedule()
     let taskNotice = ''
-    if (!retained) {
-      try { taskNotice = await onTurnSettled?.({ threadId, turnId, status:result.status, result }) || '' }
+    if (!retained && !waitingBehindBackground) {
+      try { taskNotice = await onTurnSettled?.({ threadId, turnId, status:result.status, result, finalAnswer:settledAnswer }) || '' }
       catch { /* Task mirror failures never change the settled turn. */ }
     }
     if (result.status === 'completed') memories?.noteActivity?.().catch(() => {})

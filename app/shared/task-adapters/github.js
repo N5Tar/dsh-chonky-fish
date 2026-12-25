@@ -30,10 +30,10 @@ const safeRef = value => {
 }
 const repoPath = (host, remoteRef) => `/repos/${remoteRef.split('/').map(encodeURIComponent).join('/')}`
 const cliEnv = (env, host) => {
-  const result = { ...env, GH_HOST: host }
-  delete result.GH_TOKEN
-  delete result.GITHUB_TOKEN
-  return result
+  const allowed = ['PATH','HOME','USERPROFILE','APPDATA','LOCALAPPDATA','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_DATA_HOME',
+    'SystemRoot','TEMP','TMP','TMPDIR','LANG','LC_ALL','HTTP_PROXY','HTTPS_PROXY','NO_PROXY','ALL_PROXY',
+    'http_proxy','https_proxy','no_proxy','all_proxy','GH_CONFIG_DIR']
+  return Object.fromEntries([...allowed.filter(key => typeof env[key] === 'string').map(key => [key,env[key]]),['GH_HOST',host]])
 }
 
 /** Normalize the one-field HTTPS repository URL used by the workbench connector. */
@@ -73,9 +73,15 @@ function normalizeComment(item) {
 export function createGitHubTaskAdapter({ env = process.env, execFile: exec = nodeExecFile, fetch: fetcher = globalThis.fetch, resolveProgram } = {}) {
   const invoke = promisify(exec)
   const program = async tool => {
-    if (typeof resolveProgram === 'function') return resolveProgram(tool)
+    if (typeof resolveProgram === 'function') {
+      const resolved = await resolveProgram(tool)
+      if (!resolved) throw new TaskAdapterError(tool === 'gh' ? 'GH_NOT_INSTALLED' : 'REMOTE_ERROR')
+      return resolved
+    }
     if (exec === nodeExecFile && process.platform !== 'win32') {
-      return (await resolvePosixTool(tool, { env })) || tool
+      const resolved = await resolvePosixTool(tool, { env })
+      if (!resolved) throw new TaskAdapterError(tool === 'gh' ? 'GH_NOT_INSTALLED' : 'REMOTE_ERROR')
+      return resolved
     }
     return tool
   }
@@ -88,24 +94,21 @@ export function createGitHubTaskAdapter({ env = process.env, execFile: exec = no
       return JSON.parse(stdout)
     } catch (error) {
       const status = Number(/(?:HTTP|status(?: code)?)\s*(?:=|:)?\s*(\d{3})/i.exec(String(error?.stderr ?? error?.message ?? ''))?.[1]) || 0
-      throw new TaskAdapterError(status === 401 || status === 403 ? 'AUTH_REQUIRED'
+      const detail = String(error?.stderr ?? error?.message ?? '')
+      throw new TaskAdapterError(error?.code === 'GH_NOT_INSTALLED' ? 'GH_NOT_INSTALLED'
+        : error?.code === 'ETIMEDOUT' || /timed? ?out/i.test(detail) ? 'TIMEOUT'
+        : error?.code === 4 || /not logged into|gh auth login|authentication required/i.test(detail) ? 'AUTH_REQUIRED'
+        : error?.code === 'ENOENT' ? 'ENOENT'
+        : status === 401 || status === 403 ? 'AUTH_REQUIRED'
         : status === 404 ? 'NOT_FOUND'
-        : error?.code === 'ETIMEDOUT' ? 'TIMEOUT' : 'REMOTE_ERROR',
+        : 'REMOTE_ERROR',
       'GitHub CLI request failed', status)
     }
   }
-  const cliReady = async host => {
-    try {
-      await run(invoke, await program('gh'), ['auth', 'status', '--hostname', host], {
-        env: cliEnv(env, host), timeout: limits.requestTimeoutMs, maxBuffer: 128 * 1024, windowsHide: true,
-      })
-      return true
-    } catch { return false }
-  }
   const tokenFor = host => host === DEFAULT_HOST && typeof env.GITHUB_TOKEN === 'string' && env.GITHUB_TOKEN.trim()
     ? env.GITHUB_TOKEN.trim() : ''
-  const request = async (host, path, { method = 'GET', body } = {}) => {
-    const token = tokenFor(host)
+  const request = async (host, path, { method = 'GET', body, token: tokenSnapshot } = {}) => {
+    const token = tokenSnapshot ?? tokenFor(host)
     if (!token) throw new TaskAdapterError('AUTH_REQUIRED')
     let response
     try {
@@ -148,22 +151,37 @@ export function createGitHubTaskAdapter({ env = process.env, execFile: exec = no
     try { return JSON.parse(new TextDecoder().decode(raw)) } catch { throw new TaskAdapterError('INVALID_RESPONSE') }
   }
   const authenticated = async host => {
-    if (await cliReady(host)) {
+    try {
       const user = await cliCall(host, ['api', '/user'])
       if (!user?.login) throw new TaskAdapterError('AUTH_REQUIRED')
-      return { mode: 'gh', user: text(user.login, limits.maxAuthorChars) }
+      return Object.freeze({ mode: 'gh', user: text(user.login, limits.maxAuthorChars) })
+    } catch (error) {
+      if (!['ENOENT', 'AUTH_REQUIRED', 'GH_NOT_INSTALLED'].includes(error?.code)) throw error
+      const token = tokenFor(host)
+      if (!token) throw error?.code === 'ENOENT' ? new TaskAdapterError('AUTH_REQUIRED') : error
+      const user = await request(host, '/user', { token })
+      if (!user?.login) throw new TaskAdapterError('AUTH_REQUIRED')
+      return Object.freeze({ mode: 'rest', user: text(user.login, limits.maxAuthorChars), token })
     }
-    if (!tokenFor(host)) throw new TaskAdapterError('AUTH_REQUIRED')
-    const user = await request(host, '/user')
-    if (!user?.login) throw new TaskAdapterError('AUTH_REQUIRED')
-    return { mode: 'rest', user: text(user.login, limits.maxAuthorChars) }
   }
   const api = async (auth, host, path, options) => auth.mode === 'gh'
     ? options?.method && options.method !== 'GET'
       ? cliCall(host, ['api', path, '-X', options.method, ...Object.entries(options.body ?? {}).flatMap(([key, value]) =>
         Array.isArray(value) ? value.map(entry => ['-f', `${key}[]=${entry}`]).flat() : ['-f', `${key}=${value}`])])
       : cliCall(host, ['api', path])
-    : request(host, path, options)
+    : request(host, path, { ...options, token: auth.token })
+  const writeAuth = async (config, host) => {
+    const auth = await authFor(host)
+    if (config.assignee && auth.user !== config.assignee) throw new TaskAdapterError('AUTH_REQUIRED', 'Authenticated user does not match assignee')
+    return auth
+  }
+  const checkWriter = (auth, config, result) => {
+    const author = text(result?.user?.login, limits.maxAuthorChars)
+    if (auth.mode === 'gh' && (!author || author !== auth.user || (config.assignee && author !== config.assignee))) {
+      throw new TaskAdapterError('AUTH_REQUIRED', 'Write response author does not match authenticated user')
+    }
+    return author
+  }
   const authFor = async host => authenticated(host)
   const paginate = async (auth, host, path, max = limits.maxChanges, firstPage = 1) => {
     const rows = []
@@ -187,10 +205,10 @@ export function createGitHubTaskAdapter({ env = process.env, execFile: exec = no
       if (typeof projectPath !== 'string' || projectPath.length > 4096 || !isAbsolute(projectPath)) return null
       try {
         const { stdout } = await run(invoke, await program('git'), ['-C', projectPath, 'remote', 'get-url', 'origin'], {
-          env, timeout: limits.requestTimeoutMs, maxBuffer: 8192, windowsHide: true,
+          env: cliEnv(env,DEFAULT_HOST), timeout: limits.requestTimeoutMs, maxBuffer: 8192, windowsHide: true,
         })
         const detected = parseRemoteUrl(String(stdout).trim())
-        if (detected?.host !== DEFAULT_HOST && detected && !(await cliReady(detected.host))) return null
+        if (detected?.host !== DEFAULT_HOST && detected && !(await authenticated(detected.host).then(() => true, () => false))) return null
         return detected ? { remoteHost: detected.host, remoteRef: detected.remoteRef } : null
       } catch { return null }
     },
@@ -201,6 +219,12 @@ export function createGitHubTaskAdapter({ env = process.env, execFile: exec = no
       const repo = await api(auth, host, repoPath(host, config.remoteRef))
       if (!repo?.full_name) throw new TaskAdapterError('NOT_FOUND')
       return { authenticatedUser: auth.user, defaultBranch: text(repo.default_branch, 256) }
+    },
+    async authenticate(config = {}) {
+      const host = safeHost(config.remoteHost ?? config.host ?? DEFAULT_HOST)
+      safeRef(config.remoteRef)
+      const auth = await authFor(host)
+      return { authenticatedUser: auth.user, auth }
     },
     async listChanges(config = {}, cursor = config.since ?? 0) {
       const host = safeHost(config.remoteHost ?? config.host ?? DEFAULT_HOST), remoteRef = safeRef(config.remoteRef)
@@ -256,22 +280,25 @@ export function createGitHubTaskAdapter({ env = process.env, execFile: exec = no
       return { changes, commentProgress, commentDone:[...new Set(commentDone)], cursor: Math.max(Number(cursor) || 0, Number(config.syncHighWater) || 0, ...changes.map(change => change.task.remoteUpdatedAt)),
         nextPage: complete ? 1 : commentProgress.length ? page : nextPage, authenticatedUser: auth.user, complete }
     },
-    async createTask(config = {}, payload = {}) {
+    async createTask(config = {}, payload = {}, options = {}) {
       const host = safeHost(config.remoteHost ?? config.host ?? DEFAULT_HOST), remoteRef = safeRef(config.remoteRef)
       if (typeof payload.title !== 'string' || !payload.title.trim() || payload.title.length > limits.maxTitleChars
         || typeof payload.body !== 'string' || payload.body.length > limits.maxBodyChars) throw new TaskAdapterError('INVALID_TASK')
-      const auth = await authFor(host)
+      const auth = options.auth ?? await writeAuth(config,host)
+      if (config.assignee && auth.user !== config.assignee) throw new TaskAdapterError('AUTH_REQUIRED')
       const result = await api(auth, host, `${repoPath(host, remoteRef)}/issues`, {
         method: 'POST', body: { title: payload.title, body: payload.body, assignees: config.assignee ? [config.assignee] : [] },
       })
-      return { externalId: String(result.id), number: String(result.number), url: text(result.html_url, limits.maxUrlChars), createdAt: time(result.created_at) }
+      const author = checkWriter(auth,config,result)
+      return { externalId: String(result.id), number: String(result.number), url: text(result.html_url, limits.maxUrlChars), createdAt: time(result.created_at), author }
     },
     async postComment(config = {}, taskRef, body) {
       const host = safeHost(config.remoteHost ?? config.host ?? DEFAULT_HOST), remoteRef = safeRef(config.remoteRef)
       const externalId = typeof taskRef === 'object' ? taskRef?.number : taskRef
       if (!/^\d{1,20}$/.test(String(externalId)) || typeof body !== 'string' || body.length > limits.maxCommentChars) throw new TaskAdapterError('INVALID_COMMENT')
-      const auth = await authFor(host)
+      const auth = await writeAuth(config,host)
       const result = await api(auth, host, `${repoPath(host, remoteRef)}/issues/${externalId}/comments`, { method: 'POST', body: { body } })
+      checkWriter(auth,config,result)
       return { externalCommentId: String(result.id), createdAt: time(result.created_at), url: text(result.html_url, limits.maxUrlChars) }
     },
     async findCommentByCid(config = {}, taskRef, taskId, commentId, role) {
@@ -279,7 +306,7 @@ export function createGitHubTaskAdapter({ env = process.env, execFile: exec = no
       const externalId = typeof taskRef === 'object' ? taskRef?.number : taskRef
       if (!/^\d{1,20}$/.test(String(externalId)) || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/.test(taskId || '') ||
           !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/.test(commentId || '') || !['agent','human'].includes(role)) throw new TaskAdapterError('INVALID_COMMENT')
-      const auth = await authFor(host)
+      const auth = await writeAuth(config,host)
       const path = `${repoPath(host, remoteRef)}/issues/${externalId}/comments`
       // Stream one page at a time so a match beyond the normal sync window can
       // short circuit. Absence is returned only after a short page proves EOF.
@@ -298,19 +325,25 @@ export function createGitHubTaskAdapter({ env = process.env, execFile: exec = no
       const host = safeHost(config.remoteHost ?? config.host ?? DEFAULT_HOST), remoteRef = safeRef(config.remoteRef)
       const externalId = typeof taskRef === 'object' ? taskRef?.number : taskRef
       if (!/^\d{1,20}$/.test(String(externalId))) throw new TaskAdapterError('INVALID_TASK_ID')
-      const auth = await authFor(host)
-      await api(auth, host, `${repoPath(host, remoteRef)}/issues/${externalId}`, { method: 'PATCH', body: { state: 'closed' } })
+      const auth = await writeAuth(config,host)
+      const result = await api(auth, host, `${repoPath(host, remoteRef)}/issues/${externalId}`, { method: 'PATCH', body: { state: 'closed' } })
+      if (result?.closed_by?.login !== auth.user) throw new TaskAdapterError('AUTH_REQUIRED')
       return { ok: true }
     },
     async findPullRequest(config = {}, { head, base } = {}) {
       const host = safeHost(config.remoteHost ?? config.host ?? DEFAULT_HOST), remoteRef = safeRef(config.remoteRef)
       if (typeof head !== 'string' || !head || typeof base !== 'string' || !base) throw new TaskAdapterError('INVALID_PULL_REQUEST')
       const auth = await authFor(host)
+      if (config.assignee && auth.user !== config.assignee) throw new TaskAdapterError('AUTH_REQUIRED')
       const [owner] = remoteRef.split('/')
       const searchHead = head.includes(':') ? head : `${owner}:${head}`
       const path = `${repoPath(host, remoteRef)}/pulls?state=all&head=${encodeURIComponent(searchHead)}&base=${encodeURIComponent(base)}`
       const rows = (await paginate(auth, host, path)).rows
-      const result = rows.find(pr => pr.head?.ref === head.split(':').at(-1) && pr.base?.ref === base)
+      const candidate = rows.find(pr => pr.head?.ref === head && pr.base?.ref === base)
+      if (candidate && (candidate.user?.login !== auth.user || (config.assignee && candidate.user?.login !== config.assignee)))
+        throw new TaskAdapterError('AUTH_REQUIRED', 'Pull request author does not match authenticated user')
+      const result = candidate && (!candidate.head?.repo?.full_name || candidate.head.repo.full_name.toLowerCase() === remoteRef.toLowerCase())
+        ? candidate : null
       return result ? { number: String(result.number), url: text(result.html_url, limits.maxUrlChars) } : null
     },
     async createPullRequest(config = {}, payload = {}) {
@@ -318,9 +351,10 @@ export function createGitHubTaskAdapter({ env = process.env, execFile: exec = no
       if (![payload.head, payload.base, payload.title, payload.body].every(value => typeof value === 'string' && value.length <= limits.maxBodyChars)) {
         throw new TaskAdapterError('INVALID_PULL_REQUEST')
       }
-      const auth = await authFor(host)
+      const auth = await writeAuth(config,host)
       try {
         const result = await api(auth, host, `${repoPath(host, remoteRef)}/pulls`, { method: 'POST', body: payload })
+        checkWriter(auth,config,result)
         return { number: String(result.number), url: text(result.html_url, limits.maxUrlChars) }
       } catch (error) {
         if (error.status === 422) throw new TaskAdapterError('PULL_REQUEST_EXISTS', 'Pull request may already exist', 422)

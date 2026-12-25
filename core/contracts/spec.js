@@ -291,13 +291,14 @@ export const DESKTOP = Object.freeze({
     fallback: 'zh-CN',
   }),
   work: Object.freeze({
-    schema: 36,
+    schema: 39,
     tasks: Object.freeze({
       statuses: Object.freeze(['inbox', 'running', 'needs_human', 'in_review', 'done', 'failed']),
       remoteStates: Object.freeze(['open', 'closed']),
       commentRoles: Object.freeze(['agent', 'human']),
       commentSyncStates: Object.freeze(['synced', 'pending', 'failed']),
       defaultConcurrency: 1, pollIntervalMs: 60_000, signatureVersion: 1,
+      maxSettledTurns: 2048,
       maxTitleChars: 512, maxBodyChars: 65_536, maxCommentChars: 32_768,
       maxAuthorChars: 128, maxIdChars: 256, maxUrlChars: 2048,
       maxChanges: 500, maxCommentsPerTask: 500, maxPages: 10, requestTimeoutMs: 15_000,

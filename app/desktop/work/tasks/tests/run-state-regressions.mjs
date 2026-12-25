@@ -34,7 +34,7 @@ const adapter = {
   async testConnection() { return { authenticatedUser: 'owner', defaultBranch: 'main' } },
   async detectFromProject() { return { remoteHost: 'github.com', remoteRef: 'acme/docs' } },
   async listChanges() { return { changes, cursor: Math.max(0, ...changes.map(change => change.task.remoteUpdatedAt)), authenticatedUser: 'owner', complete: true } },
-  async createTask() { const number = String(Math.floor(Math.random() * 1000000)); return { externalId: `created-${number}`, number, url: `https://github.com/acme/docs/issues/${number}`, createdAt: Date.now() } },
+  async createTask() { const number = String(Math.floor(Math.random() * 1000000)); return { externalId: `created-${number}`, number, url: `https://github.com/acme/docs/issues/${number}`, createdAt: Date.now(), author:'owner' } },
   async postComment() { return { externalCommentId: `agent-${randomUUID()}`, createdAt: Date.now() } },
   async closeTask() {}, async findPullRequest() { return null }, async createPullRequest() { throw new Error('not used') },
 }
@@ -200,9 +200,8 @@ try {
     const queuedToRebind = (await boundaryService.handle({ action: 'create', projectId: boundaryProjectId, title: 'Queued then rebound', body: '' })).task
     await boundaryService.handle({ action: 'dispatch', projectId: boundaryProjectId, taskId: queuedToRebind.id })
     await boundaryService.handle({ action: 'configure', projectId: boundaryProjectId, config: { adapter: 'github', remoteHost: 'github.com', remoteRef: 'acme/third-boundary', assignee: 'owner', defaultBranch: 'main' } })
-    await boundaryService.handle({ action: 'cancel', projectId: boundaryProjectId, taskId: activeForQueue.id })
-    assert.deepEqual(boundaryStops.at(-1), { threadId: boundaryRuns.find(run => run.id === activeForQueue.id).threadId, turnId: boundaryRuns.find(run => run.id === activeForQueue.id).turnId },
-      'remote rebind cannot prevent cancellation of the exact active turn')
+    await assert.rejects(() => boundaryService.handle({ action: 'cancel', projectId: boundaryProjectId, taskId: activeForQueue.id }),
+      /旧的远端连接/, 'writes are blocked after the project remote binding changes')
     const activeRun = boundaryRuns.find(run => run.id === activeForQueue.id)
     await boundaryService.onTurnSettled({ threadId: activeRun.threadId, turnId: activeRun.turnId, status: 'cancelled' })
     await pause()

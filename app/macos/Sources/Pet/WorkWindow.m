@@ -964,10 +964,11 @@ static void (^NoticeHandler)(WorkNoticeKind);
             return;
         }
     }
+    BOOL readTasks = NO;
     if ([type isEqual:@"tasks"]) {
         NSString *action = [body[@"input"] isKindOfClass:NSDictionary.class] ? body[@"input"][ @"action" ] : nil;
-        BOOL passive = [@[@"list", @"read"] containsObject:action];
-        if (![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_TASKS] || (!passive && !self.isForeground)) {
+        readTasks = [@[@"list", @"read"] containsObject:action];
+        if (![PetHostProcess.shared isPluginActive:@CHONKYFISH_PLUGIN_WORK_TASKS] || (!readTasks && !self.isForeground)) {
             [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":@"任务中心未启用，或工作台未处于前台。"}];
             return;
         }
@@ -1015,7 +1016,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
     BOOL starting = [type isEqual:@"startTurn"] || [type isEqual:@"retryTurn"];
     BOOL delivery = starting || [@[@"followUp", @"cancel", @"stopBackground"] containsObject:type];
     BOOL readAgentRoles = [type isEqual:@"agentRoles"] && [input[@"action"] isEqual:@"read"];
-    BOOL passive = readProviders || readStorage || readDetails || scan || memoryStatus || readAgentRoles || [type isEqual:@"snapshot"] || [type isEqual:@"loadRefs"] || [type isEqual:@"loadModels"] || [type isEqual:@"refreshModels"] || [type isEqual:@"saveSessionDraft"] ||
+    BOOL passive = readTasks || readProviders || readStorage || readDetails || scan || memoryStatus || readAgentRoles || [type isEqual:@"snapshot"] || [type isEqual:@"loadRefs"] || [type isEqual:@"loadModels"] || [type isEqual:@"refreshModels"] || [type isEqual:@"saveSessionDraft"] ||
         [type isEqual:@"saveDraft"] || [type isEqual:@"history"] || [type isEqual:@"stepOutput"] || [type isEqual:@"agentThread"];
     if ((_disconnected && ![type isEqual:@"snapshot"]) || (!passive && (_quitting || (!delivery && !self.isForeground)))) {
         [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":_disconnected ? @"请先重新连接工作台。" : @"请在工作台前台操作。"}];

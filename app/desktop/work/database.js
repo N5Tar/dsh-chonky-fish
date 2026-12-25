@@ -10,7 +10,11 @@ import { acquireDesktopLock } from '../plugin-host.js'
 import { requireWindowsPrivateDirectory, requireWindowsPrivateFile } from '../../shared/platform/windows-work-security.js'
 
 export class WorkError extends Error {}
-export function reject(message) { throw new WorkError(message) }
+export function reject(message, code) {
+  const error = new WorkError(message)
+  if (typeof code === 'string' && code) error.code = code
+  throw error
+}
 export const locked = "('starting','running','waiting','cancelling','background')"
 export const now = () => new Date().toISOString()
 
@@ -429,6 +433,7 @@ export function openDatabase(directory) {
         adapter TEXT NOT NULL DEFAULT '', remoteHost TEXT NOT NULL DEFAULT 'github.com', remoteRef TEXT NOT NULL DEFAULT '', assignee TEXT NOT NULL DEFAULT '',
         authenticatedUser TEXT NOT NULL DEFAULT '', autoDispatch INTEGER NOT NULL DEFAULT 0 CHECK(autoDispatch IN (0,1)),
         initialized INTEGER NOT NULL DEFAULT 0 CHECK(initialized IN (0,1)), defaultProvider TEXT NOT NULL DEFAULT '',
+        defaultModel TEXT NOT NULL DEFAULT '', defaultEffort TEXT NOT NULL DEFAULT '',
         defaultBranch TEXT NOT NULL DEFAULT '',
         syncCursor INTEGER NOT NULL DEFAULT 0, syncHighWater INTEGER NOT NULL DEFAULT 0, syncPage INTEGER NOT NULL DEFAULT 1,
         lastSyncAt INTEGER, lastSyncError TEXT NOT NULL DEFAULT '', updatedAt INTEGER NOT NULL
@@ -467,6 +472,25 @@ export function openDatabase(directory) {
         issueNumber TEXT NOT NULL, nextPage INTEGER NOT NULL CHECK(nextPage >= 0), updatedAt INTEGER NOT NULL,
         PRIMARY KEY(projectId,adapter,issueNumber)
       ) STRICT`)
+    if (version < 37) {
+      const taskConfigColumns = new Set(db.prepare('PRAGMA table_info(projectTaskConfig)').all().map(column => column.name))
+      if (!taskConfigColumns.has('defaultModel')) db.exec("ALTER TABLE projectTaskConfig ADD COLUMN defaultModel TEXT NOT NULL DEFAULT ''")
+      if (!taskConfigColumns.has('defaultEffort')) db.exec("ALTER TABLE projectTaskConfig ADD COLUMN defaultEffort TEXT NOT NULL DEFAULT ''")
+    }
+    if (version < 39) db.exec(`
+      UPDATE thread SET memoryMode='disabled'
+        WHERE id IN (SELECT threadId FROM workTask WHERE threadId IS NOT NULL);
+      UPDATE turn SET memoryEligible=0
+        WHERE threadId IN (SELECT threadId FROM workTask WHERE threadId IS NOT NULL);
+      DELETE FROM memoryStage1
+        WHERE threadId IN (SELECT threadId FROM workTask WHERE threadId IS NOT NULL);
+      UPDATE workTask SET threadId=NULL
+        WHERE threadId IS NOT NULL AND rowid NOT IN (
+          SELECT max(rowid) FROM workTask WHERE threadId IS NOT NULL GROUP BY threadId
+        );
+      CREATE UNIQUE INDEX IF NOT EXISTS work_task_unique_thread
+        ON workTask(threadId) WHERE threadId IS NOT NULL;
+    `)
     if (version < 36 && !db.prepare('PRAGMA table_info(agentThread)').all().some(column => column.name === 'roleId')) {
       db.exec('ALTER TABLE agentThread ADD COLUMN roleId TEXT')
     }

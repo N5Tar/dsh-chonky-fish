@@ -751,5 +751,18 @@ export default Object.freeze({
   'tasks.openThread': 'Open session', 'tasks.dispatch': 'Dispatch to agent', 'tasks.retry': 'Retry', 'tasks.cancel': 'Cancel', 'tasks.approvePr': 'Approve · Create PR', 'tasks.closeTask': 'Approve and close',
   'tasks.prTitle': 'PR title', 'tasks.prBase': 'Base branch', 'tasks.confirm': 'Confirm', 'tasks.delivery': 'Delivery', 'tasks.commits': 'commits', 'tasks.viewPr': 'View PR',
   'tasks.agent': 'Agent', 'tasks.human': 'You', 'tasks.issueBody': 'Task description', 'tasks.agentBadge': '[Agent]', 'tasks.humanBadge': '[You]', 'tasks.reply': 'Reply', 'tasks.replyHint': 'Your reply syncs remotely and wakes the linked session…', 'tasks.sendReply': 'Send reply',
-  'tasks.disabled': 'Task hub is not authorized. Enable work.tasks in plugin management.', 'tasks.hostClosed': 'The workspace host is closed. Reopen the workbench.', 'tasks.actionFailed': 'Task action failed.', 'tasks.projectEmpty': 'No tasks yet. Use settings to connect this project.', 'tasks.sessions': 'Sessions', 'tasks.defaultBranch': 'Default base branch', 'tasks.olderComments': 'Load older comments', 'tasks.commentSync.pending': 'Pending sync', 'tasks.commentSync.synced': 'Synced', 'tasks.commentSync.failed': 'Sync failed', 'tasks.retryComment': 'Retry sync'
+  'tasks.disabled': 'Task hub is not authorized. Enable work.tasks in plugin management.', 'tasks.hostClosed': 'The workspace host is closed. Reopen the workbench.', 'tasks.actionFailed': 'Task action failed.', 'tasks.projectEmpty': 'No tasks yet. Use settings to connect this project.', 'tasks.sessions': 'Sessions', 'tasks.defaultBranch': 'Default base branch', 'tasks.olderComments': 'Load older comments', 'tasks.commentSync.pending': 'Pending sync', 'tasks.commentSync.synced': 'Synced', 'tasks.commentSync.failed': 'Sync failed', 'tasks.retryComment': 'Retry sync',
+  'tasks.executionModel': 'Execution model', 'tasks.defaultProvider': 'Default executor', 'tasks.defaultModel': 'Default model', 'tasks.defaultEffortLabel': 'Reasoning effort',
+  'tasks.followRecentSession': 'Follow recent session', 'tasks.followProjectDefault': 'Follow project default', 'tasks.providerDefaultModel': 'Provider default model',
+  'tasks.defaultEffort': 'Default effort', 'tasks.modelUnavailable': 'Unavailable', 'tasks.defaultHintConfigured': 'Default: {value}', 'tasks.defaultHintRecent': 'Default: Follow recent session',
+  'tasks.creating': 'Creating…', 'tasks.connecting': 'Connecting…', 'tasks.savingChanges': 'Saving…', 'tasks.openingLogin': 'Opening terminal…',
+  'tasks.dispatching': 'Dispatching…', 'tasks.retrying': 'Retrying…', 'tasks.cancelling': 'Cancelling…', 'tasks.approvingPr': 'Creating PR…',
+  'tasks.closingTask': 'Closing…', 'tasks.sendingReply': 'Sending…', 'tasks.loadingDetail': 'Loading task…',
+  'tasks.preparingDispatch': 'Preparing workspace and dispatching to agent…',
+  'tasks.branchRequiredForPr': 'This is a Git repository. Link a task branch before creating a PR and approving.',
+  'tasks.lastErrorLabel': 'Error',
+  'tasks.commitsToggle': 'Commits',
+  'tasks.linkBar.label': 'Linked task', 'tasks.linkBar.open': 'View task', 'tasks.linkBar.review': 'Review',
+  'tasks.toast.inReview': 'Ready for review', 'tasks.toast.needsHuman': 'Needs your clarification', 'tasks.toast.failed': 'Execution interrupted',
+  'tasks.toast.view': 'View', 'tasks.toast.dismiss': 'Dismiss notification'
 })

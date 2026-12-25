@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -16,6 +16,8 @@ import { promisify } from 'node:util'
 import { buildWorkWait } from '../tools/build-work-wait.mjs'
 import { createTurnExecutor } from '../turn-executor.js'
 import { openWorkspace } from '../store.js'
+import { openDatabase } from '../database.js'
+import { backgroundGroup, backgroundQueue } from '../background.js'
 
 async function until(test) {
   for (let n = 0; n < 300; n++) {
@@ -216,7 +218,7 @@ test('Codex 跨父轮 repeated interacted 不创建幽灵卡片或后台等待',
   await until(() => f.prompts.length === 3)
   f.end(3)
   await until(() => f.thread().status === 'completed')
-  assert.equal(f.thread().background, undefined, 'A 结算后没有遗留后台等待')
+  assert.equal(f.thread().background?.length || 0, 0, 'A 结算后没有遗留后台等待')
   assert.ok(f.thread().messages.some(message => message.id === retained.id && message.status === 'completed'),
     'A 的原卡片在唤醒后显示完成')
   assert.equal(f.prompts.length, 3, 'A 的 retained child 只触发一次自动唤醒')
@@ -437,4 +439,92 @@ test('后台插件关闭时仅拒绝 stopBackground，不影响工具审批 answ
   const answered = send('answer', { threadId, turnId, approvalId, optionId: approval.options[0].id })
   assert.equal(answered.ok, true, answered.error || JSON.stringify(approval))
   assert.equal(await approvalDone, 'allow')
+})
+
+test('后台最后一项无结果结束时只结算原轮一次且不启动 wake', async t => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(),'fish-bg-zero-result-')))
+  const database = openDatabase(root), {db,transaction} = database
+  t.after(()=>{database.close(); return rm(root,{recursive:true,force:true})})
+  const stat = statSync(root,{bigint:true})
+  db.prepare('INSERT INTO project(id,name,path,device,inode) VALUES(?,?,?,?,?)').run('project-zero','background test',root,String(stat.dev),String(stat.ino))
+  db.prepare("INSERT INTO thread(id,projectId,provider,draft,updatedAt) VALUES('thread-zero','project-zero','codex','',?)").run(new Date().toISOString())
+  db.prepare("INSERT INTO turn(id,threadId,inputId,provider,status,updatedAt,startedAt) VALUES('turn-zero','thread-zero','input-zero','codex','background',?,?)")
+    .run(new Date().toISOString(),new Date().toISOString())
+  db.prepare("UPDATE thread SET turnId='turn-zero' WHERE id='thread-zero'").run()
+  db.prepare("INSERT INTO message(id,threadId,turnId,role,title,text,status) VALUES('message-zero','thread-zero','turn-zero','assistant','','done','running')").run()
+  const live = new Map(), finished = [], wakeStarts = []
+  let queue
+  const group = backgroundGroup(()=>queue.schedule())
+  queue = backgroundQueue({db,transaction,live,runner:{background:()=>false},start:input=>{wakeStarts.push(input);return {afterCommit(){}}},push(){},notice(){},
+    setStatus:db.prepare('UPDATE turn SET status=?,error=?,updatedAt=? WHERE id=?'),onFinish:(task,status)=>finished.push([task.turnId,status])})
+  const task = {threadId:'thread-zero',turnId:'turn-zero',background:group,projectId:'project-zero'}
+  group.observe({type:'step',id:'child-zero',backgroundKind:'task',status:'running'},'message-child',{title:'child'})
+  assert.equal(queue.retain(task,{sessionId:'session-zero',provider:'codex',instanceId:'codex'}),true)
+  group.observe({type:'step',id:'child-zero',backgroundKind:'task',status:'completed',discard:true},'message-child',{detail:'no model result'})
+  await until(()=>finished.length===1)
+  queue.schedule()
+  await delay(20)
+  assert.deepEqual(finished,[['turn-zero','completed']])
+  assert.equal(wakeStarts.length,0)
+  queue.shutdown()
+})
+
+test('wake 无法启动时结算已完成的原轮且不会重复回调', async t => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(),'fish-bg-wake-fail-')))
+  const database = openDatabase(root), {db,transaction} = database
+  t.after(()=>{database.close(); return rm(root,{recursive:true,force:true})})
+  const stat = statSync(root,{bigint:true})
+  db.prepare('INSERT INTO project(id,name,path,device,inode) VALUES(?,?,?,?,?)').run('project-wake-fail','background test',root,String(stat.dev),String(stat.ino))
+  db.prepare("INSERT INTO thread(id,projectId,provider,draft,updatedAt) VALUES('thread-wake-fail','project-wake-fail','codex','',?)").run(new Date().toISOString())
+  db.prepare("INSERT INTO turn(id,threadId,inputId,provider,status,updatedAt,startedAt) VALUES('turn-wake-fail','thread-wake-fail','input-wake-fail','codex','background',?,?)")
+    .run(new Date().toISOString(),new Date().toISOString())
+  db.prepare("UPDATE thread SET turnId='turn-wake-fail' WHERE id='thread-wake-fail'").run()
+  const live = new Map(), finished = [], wakeStarts = []
+  let queue
+  const group = backgroundGroup(()=>queue.schedule())
+  queue = backgroundQueue({db,transaction,live,runner:{background:()=>false},start:input=>{wakeStarts.push(input);return {afterCommit(){}}},push(){},notice(){},
+    setStatus:db.prepare('UPDATE turn SET status=?,error=?,updatedAt=? WHERE id=?'),onFinish:(task,status)=>finished.push([task.turnId,status])})
+  const task = {threadId:'thread-wake-fail',turnId:'turn-wake-fail',background:group,projectId:'project-wake-fail'}
+  group.observe({type:'step',id:'child-wake-fail',backgroundKind:'task',status:'running'},'message-child',{title:'child'})
+  queue.retain(task,{sessionId:'session-wake-fail',provider:'codex',instanceId:'codex'})
+  group.observe({type:'step',id:'child-wake-fail',backgroundKind:'task',status:'completed'},'message-child',{detail:'result ready'})
+  await until(()=>finished.length===1)
+  queue.schedule(); await delay(20)
+  assert.deepEqual(finished,[['turn-wake-fail','completed']])
+  assert.equal(wakeStarts.length,0)
+  queue.shutdown()
+})
+
+test('wake 成功时原 retained turn 保持不可变并与 wake turn 分别完成', async t => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(),'fish-bg-wake-success-')))
+  const database = openDatabase(root), {db,transaction} = database
+  t.after(()=>{database.close(); return rm(root,{recursive:true,force:true})})
+  const stat = statSync(root,{bigint:true})
+  db.prepare('INSERT INTO project(id,name,path,device,inode) VALUES(?,?,?,?,?)').run('project-wake-success','background test',root,String(stat.dev),String(stat.ino))
+  db.prepare("INSERT INTO thread(id,projectId,provider,draft,updatedAt) VALUES('thread-wake-success','project-wake-success','codex','',?)").run(new Date().toISOString())
+  db.prepare("INSERT INTO turn(id,threadId,inputId,provider,status,updatedAt,startedAt) VALUES('turn-wake-source','thread-wake-success','input-wake-source','codex','background',?,?)")
+    .run(new Date().toISOString(),new Date().toISOString())
+  db.prepare("UPDATE thread SET turnId='turn-wake-source' WHERE id='thread-wake-success'").run()
+  const live = new Map(), finished = [], starts=[]
+  let queue
+  const group = backgroundGroup(()=>queue.schedule())
+  queue = backgroundQueue({db,transaction,live,runner:{background:()=>true},start:input=>{
+    starts.push(input)
+    db.prepare("INSERT INTO turn(id,threadId,inputId,provider,status,updatedAt,startedAt) VALUES('turn-wake-next','thread-wake-success','input-wake-next','codex','starting',?,?)")
+      .run(new Date().toISOString(),new Date().toISOString())
+    db.prepare("UPDATE thread SET turnId='turn-wake-next' WHERE id='thread-wake-success'").run()
+    return {turnId:'turn-wake-next',afterCommit(){db.prepare("UPDATE turn SET status='completed' WHERE id='turn-wake-next'").run()}}
+  },push(){},notice(){},setStatus:db.prepare('UPDATE turn SET status=?,error=?,updatedAt=? WHERE id=?'),
+    onFinish:(task,status)=>finished.push([task.turnId,status])})
+  const task={threadId:'thread-wake-success',turnId:'turn-wake-source',background:group,projectId:'project-wake-success',plan:{row:{id:null}}}
+  group.observe({type:'step',id:'child-wake-success',backgroundKind:'task',status:'running'},'message-child',{title:'child'})
+  queue.retain(task,{sessionId:'session-wake-success',provider:'codex',instanceId:'codex'})
+  group.observe({type:'step',id:'child-wake-success',backgroundKind:'task',status:'completed'},'message-child',{detail:'ready'})
+  await until(()=>db.prepare("SELECT status FROM turn WHERE id='turn-wake-next'").get()?.status==='completed')
+  assert.equal(task.turnId,'turn-wake-source','retained task keeps its immutable original turn ID')
+  assert.equal(db.prepare("SELECT status FROM turn WHERE id='turn-wake-source'").get().status,'completed')
+  assert.equal(db.prepare("SELECT status FROM turn WHERE id='turn-wake-next'").get().status,'completed')
+  assert.deepEqual(finished,[],'wake ownership means the source background does not settle the task a second time')
+  assert.equal(starts.length,1)
+  queue.shutdown()
 })

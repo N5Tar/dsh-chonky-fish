@@ -39,7 +39,7 @@ const adapter = {
       comments: remoteComments,
     }], cursor: 1, authenticatedUser, complete: true }
   },
-  async createTask() { return { externalId: 'unused', number: '43', url: 'https://github.com/acme/docs/issues/43' } },
+  async createTask() { return { externalId: 'unused', number: '43', url: 'https://github.com/acme/docs/issues/43', author:'owner' } },
   async postComment(_config, number, body) {
     postCalls.push({ number, body })
     if (postMode === 'delay') await new Promise(resolve => { releasePost = resolve })
@@ -104,6 +104,16 @@ try {
   assert.equal(retry.comment.id, failedBefore.id)
   assert.match(postCalls.at(-1).body, new RegExp(`cid=${failedBefore.id}`))
   assert.equal(db.prepare('SELECT syncState FROM workTaskComment WHERE id=?').get(failedBefore.id).syncState, 'synced')
+
+  const historicalSecretId = 'historical-secret-comment'
+  db.prepare("INSERT INTO workTaskComment(id,taskId,author,role,body,syncState,createdAt) VALUES(?,?,?,'human',?,'failed',?)")
+    .run(historicalSecretId,task.id,'owner',formatTaskComment({role:'human',taskId:task.id,commentId:historicalSecretId,
+      body:'Credential Bearer sk-live-fake-1234567890 api_key=fixture-secret-987654'}),Date.now())
+  postMode = 'ok'
+  const historicalSecretRetry=await store.handle({action:'retryComment',projectId,taskId:task.id,commentId:historicalSecretId})
+  assert.doesNotMatch(historicalSecretRetry.comment.body,/sk-live-fake|fixture-secret-987654/,'retry response also returns the redacted body')
+  assert.doesNotMatch(postCalls.at(-1).body,/sk-live-fake|fixture-secret-987654/,'retry redacts old failed signed bodies before sending')
+  assert.doesNotMatch(db.prepare('SELECT body FROM workTaskComment WHERE id=?').get(historicalSecretId).body,/sk-live-fake|fixture-secret-987654/)
 
   postMode = 'accept-then-throw'
   await assert.rejects(() => store.handle({ action: 'comment', projectId, taskId: task.id, body: 'Accepted before local failure' }))
@@ -175,8 +185,17 @@ try {
   postMode = 'fail'
   await assert.rejects(() => store.handle({ action: 'retryComment', projectId, taskId: task.id, commentId: identityGuard.id }), /监听账号|已验证账号|评论账号已变化|旧的远端连接/)
 
-  await store.handle({ action: 'configure', projectId, config: { adapter: 'github', remoteHost: 'github.com', remoteRef: 'acme/docs', assignee: 'owner' } })
   authenticatedUser = 'owner'; postMode = 'ok'
+  await store.handle({ action: 'configure', projectId, config: { adapter: 'github', remoteHost: 'github.com', remoteRef: 'acme/docs', assignee: 'owner' } })
+  const assigneeRaceId = 'assignee-change-during-reconcile'
+  db.prepare("INSERT INTO workTaskComment(id,taskId,author,role,body,syncState,createdAt) VALUES(?,?,?,'human',?,'failed',?)")
+    .run(assigneeRaceId,task.id,'owner',formatTaskComment({role:'human',taskId:task.id,commentId:assigneeRaceId,body:'must stay local'}),Date.now())
+  const postsBeforeAssigneeRace = postCalls.length
+  duringCidLookup = () => db.prepare("UPDATE projectTaskConfig SET assignee='other' WHERE projectId=?").run(projectId)
+  await assert.rejects(()=>store.handle({action:'retryComment',projectId,taskId:task.id,commentId:assigneeRaceId}),/assignee|账号/)
+  duringCidLookup = null
+  assert.equal(postCalls.length,postsBeforeAssigneeRace,'assignee change during CID lookup prevents remote send')
+  db.prepare("UPDATE projectTaskConfig SET assignee='owner',authenticatedUser='owner' WHERE projectId=?").run(projectId)
   db.prepare('INSERT INTO thread(id,projectId,provider,draft,updatedAt) VALUES(?,?,?,?,?)')
     .run('phase2-attention-thread', projectId, 'codex', '', new Date().toISOString())
   db.prepare("UPDATE workTask SET threadId=?,activeTurnId=?,status='running' WHERE id=?")

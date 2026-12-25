@@ -124,6 +124,7 @@
         <button id="reconnect" class="cf-btn is-ghost is-sm" data-i18n="header.reconnect" hidden>重新连接</button>
       </div>
       <section id="conversation" aria-label="工作对话">
+        <div id="taskLinkBar" class="task-link-bar" hidden></div>
         <div id="issuePanel" hidden></div>
         <div id="threadDetails"></div>
         <div id="feed" tabindex="0" aria-label="工作记录">
@@ -279,6 +280,7 @@
   </main>
 </div>
 <footer id="quotaBar" aria-label="用量余量" data-i18n-aria="usage.bar.label" hidden></footer>
+<div id="taskToast" class="task-toast" role="status" aria-live="polite" hidden></div>
 <template id="no-project-icon">
   <svg class="no-project-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H6a4 4 0 0 0-4 4v2m0 4v2m0 4v2.5l4-2.5m4 0h2m4 0h2a4 4 0 0 0 4-4v-2m0-4V7a4 4 0 0 0-4-4h-2m-4 0h-1"/></svg>
 </template>

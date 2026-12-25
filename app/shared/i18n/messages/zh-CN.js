@@ -751,5 +751,18 @@ export default Object.freeze({
   'tasks.openThread': '进入会话', 'tasks.dispatch': '派发给 Agent', 'tasks.retry': '重试', 'tasks.cancel': '取消', 'tasks.approvePr': '验收通过 · 创建 PR', 'tasks.closeTask': '验收关闭',
   'tasks.prTitle': 'PR 标题', 'tasks.prBase': '目标分支', 'tasks.confirm': '确认', 'tasks.delivery': '交付物', 'tasks.commits': '个提交', 'tasks.viewPr': '查看 PR',
   'tasks.agent': 'Agent', 'tasks.human': '本人', 'tasks.issueBody': '任务正文', 'tasks.agentBadge': '[Agent]', 'tasks.humanBadge': '[本人]', 'tasks.reply': '回复', 'tasks.replyHint': '回复会同步到远端，并唤醒关联会话…', 'tasks.sendReply': '发送回复',
-  'tasks.disabled': '任务中心尚未授权。请在插件管理中启用 work.tasks。', 'tasks.hostClosed': '工作台宿主已关闭，请重新打开工作台。', 'tasks.actionFailed': '任务操作失败。', 'tasks.projectEmpty': '暂无任务，可点右侧设置连接项目。', 'tasks.sessions': '会话', 'tasks.defaultBranch': '默认目标分支', 'tasks.olderComments': '加载更早评论', 'tasks.commentSync.pending': '待同步', 'tasks.commentSync.synced': '已同步', 'tasks.commentSync.failed': '同步失败', 'tasks.retryComment': '重试同步'
+  'tasks.disabled': '任务中心尚未授权。请在插件管理中启用 work.tasks。', 'tasks.hostClosed': '工作台宿主已关闭，请重新打开工作台。', 'tasks.actionFailed': '任务操作失败。', 'tasks.projectEmpty': '暂无任务，可点右侧设置连接项目。', 'tasks.sessions': '会话', 'tasks.defaultBranch': '默认目标分支', 'tasks.olderComments': '加载更早评论', 'tasks.commentSync.pending': '待同步', 'tasks.commentSync.synced': '已同步', 'tasks.commentSync.failed': '同步失败', 'tasks.retryComment': '重试同步',
+  'tasks.executionModel': '执行模型', 'tasks.defaultProvider': '默认执行器', 'tasks.defaultModel': '默认模型', 'tasks.defaultEffortLabel': '思考强度',
+  'tasks.followRecentSession': '跟随最近使用的会话', 'tasks.followProjectDefault': '跟随项目默认', 'tasks.providerDefaultModel': '提供方默认模型',
+  'tasks.defaultEffort': '默认强度', 'tasks.modelUnavailable': '不可用', 'tasks.defaultHintConfigured': '默认：{value}', 'tasks.defaultHintRecent': '默认：跟随最近常用会话',
+  'tasks.creating': '创建中…', 'tasks.connecting': '连接中…', 'tasks.savingChanges': '保存中…', 'tasks.openingLogin': '正在打开终端…',
+  'tasks.dispatching': '派发中…', 'tasks.retrying': '重试中…', 'tasks.cancelling': '取消中…', 'tasks.approvingPr': '创建 PR 中…',
+  'tasks.closingTask': '关闭中…', 'tasks.sendingReply': '发送中…', 'tasks.loadingDetail': '正在加载任务…',
+  'tasks.preparingDispatch': '正在准备工作区并派发给智能体…',
+  'tasks.branchRequiredForPr': '当前项目为 Git 仓库，需先关联任务分支后才能创建 PR 并完成验收。',
+  'tasks.lastErrorLabel': '异常',
+  'tasks.commitsToggle': '提交',
+  'tasks.linkBar.label': '关联任务', 'tasks.linkBar.open': '查看任务单', 'tasks.linkBar.review': '去验收',
+  'tasks.toast.inReview': '已完成本轮工作，待验收', 'tasks.toast.needsHuman': '需要你澄清或确认', 'tasks.toast.failed': '执行中断，请查看异常',
+  'tasks.toast.view': '查看', 'tasks.toast.dismiss': '关闭通知'
 })
