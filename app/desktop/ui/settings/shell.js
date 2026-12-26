@@ -9,6 +9,7 @@ const paths = {
   chat: '<path d="M21 15a3 3 0 0 1-3 3H7l-4 3V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3ZM7 8h10M7 13h6"/>',
   providers: '<rect x="3" y="7" width="18" height="14" rx="4"/><path d="M12 7V3H8M8 12v3m8-3v3M3 14H1m22 0h-2"/>',
   agentRoles: '<circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="17" cy="9.5" r="2.2"/><path d="M15.5 14.5a4.5 4.5 0 0 1 5 4.5"/>',
+  monitor: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
   memories: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 1 4 17.5ZM4 5.5v12M8 7h8M8 11h8M8 15h5"/>',
   mcp: '<path d="M9 6v7m6-7v7M6 10h12v4a6 6 0 0 1-12 0v-4ZM12 20v2M9 2v4M15 2v4"/>',
   cua: '<rect x="3" y="4" width="18" height="12" rx="2.2"/><path d="M8 20h8M12 16v4"/><path d="m10.5 8 4.8 2.4-2.1.7-.7 2.1Z"/>',

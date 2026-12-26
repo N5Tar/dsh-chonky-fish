@@ -8,6 +8,7 @@ import vm from 'node:vm'
 import { DESKTOP } from '../../../../../core/contracts/spec.js'
 import { homePageHtml } from '../../../home-page.js'
 import { workWindow } from '../../../work/manifest.js'
+import { monitorView, formatDuration } from '../algorithms/monitor.js'
 import { projectIdentity, sidebarSections, sidebarTime } from '../algorithms/sidebar.js'
 import { buildWorkPage } from '../build.mjs'
 import { createWorkspace } from '../workspace.js'
@@ -1107,4 +1108,21 @@ test('跨平台快捷键与文件管理器文案在 macOS 和 Windows 上均正�
   assert.equal(shortcutLabel('⇧Enter', true), 'Shift+Enter')
   assert.equal(fileManagerLabel(false), '在访达中显示')
   assert.equal(fileManagerLabel(true), '在资源管理器中显示')
+})
+
+test('监控搜索保留总数，未计时排在末尾，技能没有耗时列', () => {
+  const data = { tools: [
+    { name: 'Read', count: 3, timed: 0, total: null, average: null },
+    { name: 'web', count: 1, timed: 1, total: 0, average: 0 },
+  ], skills: [{ name: 'pdf', count: 2 }] }
+  const view = monitorView(data, false, '', 'total', 1)
+  assert.equal(view.rows[0].name, 'web')
+  assert.equal(view.time, 0)
+  const filtered = monitorView(data, false, 'READ', 'count', -1)
+  assert.equal(filtered.rows.length, 1)
+  assert.equal(filtered.calls, 4)
+  assert.deepEqual(monitorView(data, true, '', 'count', -1).rows, [{ name: 'pdf', count: 2, width: '100%' }])
+  assert.equal(formatDuration(null), '—')
+  assert.equal(formatDuration(0), '0 ms')
+  assert.equal(formatDuration(62000, '分', '秒'), '1 分 2 秒')
 })

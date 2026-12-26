@@ -184,7 +184,7 @@ static BOOL ValidWorkMessage(NSDictionary *body) {
         ValidStorageInput(body[@"input"]);
     if ([type isEqual:@"setThreadMemoryMode"]) return body.count == 4 && ValidWorkUUID(body[@"threadId"]) &&
         [@[@"enabled", @"disabled"] containsObject:body[@"mode"]];
-    if (body.count == 2) return [@[@"snapshot", @"loadModels", @"refreshModels", @"chooseProject", @"openScratch", @"openCompanion", @"listWorktrees"] containsObject:type];
+    if (body.count == 2) return [@[@"snapshot", @"callMonitor", @"loadModels", @"refreshModels", @"chooseProject", @"openScratch", @"openCompanion", @"listWorktrees"] containsObject:type];
     if ([type isEqual:@"pinProject"]) return body.count == 4 && ValidWorkUUID(body[@"projectId"]) && ValidWorkFlag(body[@"pinned"]);
     if ([type isEqual:@"cleanWorktrees"]) {
         NSArray *ids = body[@"worktreeIds"];
@@ -1028,7 +1028,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
     BOOL starting = [type isEqual:@"startTurn"] || [type isEqual:@"retryTurn"];
     BOOL delivery = starting || [@[@"followUp", @"cancel", @"stopBackground"] containsObject:type];
     BOOL readAgentRoles = [type isEqual:@"agentRoles"] && [input[@"action"] isEqual:@"read"];
-    BOOL passive = readTasks || readProviders || readStorage || readDetails || scan || memoryStatus || readAgentRoles || [type isEqual:@"snapshot"] || [type isEqual:@"loadRefs"] || [type isEqual:@"loadModels"] || [type isEqual:@"refreshModels"] || [type isEqual:@"saveSessionDraft"] ||
+    BOOL passive = readTasks || readProviders || readStorage || readDetails || scan || [type isEqual:@"callMonitor"] || memoryStatus || readAgentRoles || [type isEqual:@"snapshot"] || [type isEqual:@"loadRefs"] || [type isEqual:@"loadModels"] || [type isEqual:@"refreshModels"] || [type isEqual:@"saveSessionDraft"] ||
         [type isEqual:@"saveDraft"] || [type isEqual:@"history"] || [type isEqual:@"stepOutput"] || [type isEqual:@"agentThread"];
     if ((_disconnected && ![type isEqual:@"snapshot"]) || (!passive && (_quitting || (!delivery && !self.isForeground)))) {
         [self respond:@{@"requestId":identifier, @"ok":@NO, @"error":_disconnected ? @"请先重新连接工作台。" : @"请在工作台前台操作。"}];

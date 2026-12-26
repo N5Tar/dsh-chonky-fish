@@ -1515,6 +1515,35 @@ test('agy 子智能体保存原生会话 ID，运行中即可按需回源读取�
   assert.equal(afterUpgrade.agents[0].messages[0].text, '实现存储层')
 })
 
+test('调用监控按持久步骤计数，技能按轮去重，缺失计时不进入均值', async t => {
+  const { request, create, draft, calls, close, open } = fixture(t)
+  const threadId = create()
+  const monitor = () => request('callMonitor').data
+  const path = '/private/skills/pdf/SKILL.md'
+  request('startTurn', draft(threadId, encodeDraft('使用技能', [{ path, kind: 'skill' }])))
+  await setImmediate()
+  const call = calls[0]
+  const step = { type: 'step', id: 'a', kind: 'read', title: '读取文件', summary: path, status: 'running' }
+  call.onEvent(step)
+  assert.deepEqual(monitor().tools, [])
+  call.onEvent({ ...step, status: 'completed', durationMs: 120 })
+  call.onEvent({ ...step, id: 'b', status: 'failed' })
+  call.onEvent({ ...step, id: 'c', kind: 'mcp', summary: 'server · tool', status: 'completed', durationMs: 0 })
+  call.onEvent({ ...step, id: 'd', kind: 'command', summary: 'Get-Content "C:/private/demo/SKILL.md"' })
+  call.onEvent({ ...step, id: 'd', kind: 'command', summary: 'Get-Content "C:/private/demo/SKILL.md"', status: 'completed' })
+  call.finish()
+  await setImmediate()
+  const data = monitor()
+  assert.deepEqual(data.tools.find(row => row.name === 'read'), { name: 'read', count: 2, timed: 1, total: 120, average: 120 })
+  assert.equal(data.tools.find(row => row.name === 'MCP · server · tool').average, 0)
+  assert.equal(data.tools.find(row => row.name === 'command').timed, 1)
+  assert.deepEqual(data.skills.sort((a,b) => a.name.localeCompare(b.name)), [{ name: 'demo', count: 1 }, { name: 'pdf', count: 1 }])
+  assert(!JSON.stringify(data).includes('private'))
+  await close()
+  open()
+  assert.equal(monitor().tools.length, 3)
+})
+
 test('实时步骤更新同一行，结束后按线程读取长输出，重启保留结果且不把输出交给另一个 CLI', async t => {
   const { request, thread, create, draft, calls, close, open } = fixture(t)
   const threadId = create()
@@ -2248,7 +2277,7 @@ test('长回答跨存储片段、议题页面和工具分页均可完整读取�
   const bridge = await issueBridge(tool)
   t.after(() => bridge.close())
   bridge.bind(turn)
-  const run = async (...args) => JSON.parse((await promisify(execFile)(tool, ['read', ...args], { env: bridge.environment })).stdout)
+  const run = async (...args) => JSON.parse((await promisify(execFile)(process.execPath, [tool, 'read', ...args], { env: bridge.environment })).stdout)
   await assert.rejects(run(String(id + 1)))
   const first = await run(String(id))
   assert.deepEqual(Object.keys(first.notes[0]), ['id', 'text'])

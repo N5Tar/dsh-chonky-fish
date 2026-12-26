@@ -1,3 +1,4 @@
+import { measuredDuration } from './algorithms/call-monitor.js'
 import { decodeDraft, draftSummary } from './algorithms/composer.js'
 import { plainDraftText } from './algorithms/citations.js'
 import { validAnswers } from './algorithms/answers.js'
@@ -320,8 +321,11 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
             assistant = null
             message.run(id, threadId, turnId, 'step', title, detail, status)
           }
-          saveStep.run(id, event.kind || 'tool', summary, Date.now(), exitCode, durationMs, viewedImagePath ?? null, appId ?? null)
-          steps.set(event.id, { id, size, compaction })
+          const now = Date.now()
+          const startedAt = prior ? prior.startedAt : status === 'running' ? now : null
+          const elapsed = measuredDuration(durationMs, startedAt, now, status)
+          saveStep.run(id, event.kind || 'tool', summary, now, exitCode, elapsed, viewedImagePath ?? null, appId ?? null)
+          steps.set(event.id, { id, size, compaction, startedAt })
           task.background?.observe(event, id, { title, summary, detail, exitCode })
         } else if (type === 'diff') {
           const prior = event.id && diffs.get(event.id)

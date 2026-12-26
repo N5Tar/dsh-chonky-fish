@@ -1,0 +1,27 @@
+.call-monitor { padding: 16px 22px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.call-monitor h2 { font-size: 20px; margin: 0 0 4px; }
+.monitor-top, .monitor-totals, .monitor-tabs { display: flex; align-items: center; }
+.monitor-top { justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.monitor-top span, .monitor-totals, .call-monitor p, .call-monitor th { font-size: 12px; color: var(--prefs-muted); }
+.monitor-totals { border: 1px solid var(--cf-ring); border-radius: 12px; padding: 16px 0; margin: 14px 0 24px; }
+.monitor-totals div { flex: 1; padding-inline: 3%; }
+.monitor-totals div + div { border-left: 1px solid var(--cf-ring); }
+.monitor-totals strong { display: block; font-size: 21px; color: var(--cf-ink); margin-top: 4px; }
+.monitor-tabs { padding: 3px; border-radius: 9px; background: var(--prefs-side); }
+.monitor-tabs button, .call-monitor th button { border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; padding: 6px 10px; border-radius: 7px; }
+.monitor-tabs button[aria-pressed=true] { background: var(--pane-bg); box-shadow: 0 1px 4px #0002; font-weight: 600; }
+.monitor-top input { border: 1px solid var(--cf-ring); border-radius: 8px; background: transparent; color: inherit; width: 145px; padding: 7px; }
+.call-monitor table { margin-top: 12px; width: 100%; border-collapse: collapse; }
+.call-monitor td, .call-monitor th { padding: 12px 0; border-bottom: 1px solid var(--cf-ring); text-align: right; }
+.call-monitor th { font-weight: 500; }
+.call-monitor th button { padding: 0; }
+.call-monitor th:not([aria-sort=none]) button { color: var(--cf-ink); font-weight: 650; }
+.call-monitor :is(th, td):first-child { text-align: left; width: 40%; padding-right: 8px; overflow-wrap: anywhere; }
+.call-monitor td:first-child { font-family: ui-monospace, monospace; }
+.call-monitor td i { display: block; margin-top: 7px; height: 4px; border-radius: 6px; background: #5184ed; }
+.call-monitor .is-skills td i { background: #21aa90; }
+.call-monitor .is-skills td:first-child { width: 70%; }
+@media (max-width: 640px) {
+  .call-monitor { padding: 12px; font-size: 12px; }
+  .monitor-totals strong { font-size: 16px; }
+}

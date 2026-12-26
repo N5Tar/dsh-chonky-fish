@@ -1,6 +1,6 @@
 // Keep native message routing and the store's argument checks in sync.
 export const commands = new Map([
-  ['snapshot', []], ['loadModels', []], ['refreshModels', []], ['history', ['threadId', 'before']],
+  ['snapshot', []], ['callMonitor', []], ['loadModels', []], ['refreshModels', []], ['history', ['threadId', 'before']],
   ['historyIndex', ['threadId', 'before']],
   ['stepOutput', ['threadId', 'messageId']], ['agentThread', ['threadId', 'messageId']],
   ['openProject', ['path']], ['removeProject', ['projectId']],

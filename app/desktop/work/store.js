@@ -29,6 +29,7 @@ import { createMemories } from './memories/index.js'
 import { parseMemoryCitations } from './memories/algorithms/citations.js'
 import { defaultAgentRoles, normalizeAgentRole } from './algorithms/agent-routing.js'
 import { createTaskStore } from './tasks/store.js'
+import { monitorCalls } from './algorithms/call-monitor.js'
 import { createWorktree, rollbackCreatedWorktree } from './git-worktrees.js'
 import { formatBranchName } from './algorithms/branch-name.js'
 import { selectTaskExecution } from './algorithms/task-execution.js'
@@ -885,6 +886,16 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
           })
       }
       if (request.type === 'agentThread') return readAgent(request).catch(() => ({ requestId, ok: false }))
+      if (request.type === 'callMonitor') {
+        const steps = db.prepare(`SELECT m.turnId,m.title,m.status,s.kind,s.durationMs,
+          CASE WHEN s.kind IN ('tool','mcp','read','command') THEN s.summary END AS summary
+          FROM stepInfo s JOIN message m ON m.id=s.messageId
+          WHERE m.status IN ('completed','failed','cancelled','unknown')`)
+        const drafts = db.prepare(`SELECT turnId,text FROM message WHERE role='user' AND instr(text,?)>0`)
+        const data = monitorCalls(steps.iterate(), drafts.iterate('"skill"'))
+        if (size(data) > limits.maxResponseBytes - limits.maxRequestBytes) reject('监控记录过多。')
+        return { requestId, ok: true, data }
+      }
       if (request.type === 'stepOutput') {
         const active = turns.background(request.threadId).background?.some(item => item.id === request.messageId)
         const row = db.prepare(`SELECT m.text FROM visibleMessage m JOIN turn t ON t.id=m.turnId

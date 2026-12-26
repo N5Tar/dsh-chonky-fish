@@ -4,6 +4,7 @@ import { createSettingsShell } from '../settings/shell.js'
 import { onLocaleChange, t } from '../i18n.js'
 import { providerPanel } from './provider-panel.jsx'
 import { mountMemorySettings } from './memory-settings.jsx'
+import { mountMonitor } from './monitor.jsx'
 import { mountStorageSettings } from './storage-settings.jsx'
 import { mountAgentRolesSettings } from './agent-roles-settings.js'
 import { mountQuickDecision } from './quick-decision.js'
@@ -27,6 +28,8 @@ export function createWorkSettings(workspace, beforeOpen) {
   const agentRolesPane = dialog.querySelector('[data-panel=agentRoles]')
   const agentRoles = mountAgentRolesSettings(get('agentRolesSettings'), workspace)
   const trees = dialog.querySelector('[data-panel=worktrees]')
+  const monitorPane = dialog.querySelector('[data-panel=monitor]')
+  const monitor = mountMonitor(monitorPane, workspace)
   const storagePane = dialog.querySelector('[data-panel=storage]')
   const mcp = dialog.querySelector('[data-panel=mcp]')
   const bridge = window.webkit?.messageHandlers?.workMcp
@@ -58,6 +61,7 @@ export function createWorkSettings(workspace, beforeOpen) {
     entry, dialog, beforeOpen,
     extraSections: [
       ['agentRoles', 'settings.section.agentRoles', '子智能体 分工 agent roles coding ui review provider model effort 自动 跟随 记忆 固定'],
+      ['monitor', 'settings.section.monitor', '监控 工具 技能 调用 次数 耗时 tools skills duration calls'],
       ['memories', 'settings.section.memories', '记忆 memories 工作台 会话 偏好 memory summaries 记忆提炼 引用'],
     ],
     onSelect(id) {
@@ -65,12 +69,14 @@ export function createWorkSettings(workspace, beforeOpen) {
       agentRoles.show(id === 'agentRoles')
       quick?.show(id === 'quickDecision')
       memorySettings.show(id === 'memories')
+      monitor.show(id === 'monitor')
       storageSettings.show(id === 'storage')
       if (id === 'worktrees') scan()
     },
     afterClose() {
       providers.show(false)
       quick?.show(false)
+      monitor.show(false)
       storageSettings.show(false)
       const target = entry.offsetWidth && !entry.disabled ? entry : get('menu').offsetWidth ? get('menu') : get('new')
       target.focus({ preventScroll: true })
@@ -118,6 +124,7 @@ export function createWorkSettings(workspace, beforeOpen) {
     memoriesPane.dataset.available = String(!!ready)
     agentRolesPane.dataset.available = String(!!ready)
     trees.dataset.available = String(!!state.supportsWorktrees && ready)
+    monitorPane.dataset.available = String(!!ready)
     if (storagePane) storagePane.dataset.available = String(!!ready)
     if (quick) quickPane.dataset.available = String(!!ready)
     providers.sync(ready, state)

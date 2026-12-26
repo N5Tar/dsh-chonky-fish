@@ -777,6 +777,17 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
       }
       return reply.data
     },
+    async callMonitor() {
+      if (!ready) throw new Error('Disconnected')
+      const requestId = prefix + '-' + ++serial
+      const reply = await new Promise(resolve => {
+        reads.set(requestId, { resolve })
+        try { post({ type: 'callMonitor', requestId }) }
+        catch { reads.delete(requestId); resolve(null) }
+      })
+      if (!reply?.ok) throw new Error('Monitor unavailable')
+      return reply.data
+    },
     async storage(input) {
       if (!ready || !input || typeof input.action !== 'string') throw new Error('请重新连接工作台。')
       const requestId = prefix + '-' + ++serial
