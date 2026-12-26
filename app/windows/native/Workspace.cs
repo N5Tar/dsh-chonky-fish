@@ -26,6 +26,7 @@ internal sealed partial class Workspace : Grid, IDisposable
     private readonly WorkbenchBrowser? browser;
     private readonly bool smoke;
     private readonly Appearance? appearance;
+    private readonly Welcome? welcome;
     private Exception? pageError;
     private readonly HashSet<string> starting = new();
     public bool IsActive => IsVisible && Window.GetWindow(this)?.IsActive == true;
@@ -43,6 +44,7 @@ internal sealed partial class Workspace : Grid, IDisposable
     private string? memoryResetRequest;
     public event Action<string>? Notice;
     public event Action<string>? LocaleChanged;
+    public event Action? PageReady;
     private CoreWebView2 Browser => view.CoreWebView2;
 
     public void RefreshLocale()
@@ -51,12 +53,13 @@ internal sealed partial class Workspace : Grid, IDisposable
         outgoing?.Writer.TryWrite(JsonSerializer.Serialize(new { type = "snapshot", requestId = "locale-" + Guid.NewGuid().ToString("N") }));
     }
 
-    public Workspace(string home, string[] activated, string companionOrigin, Action companion, bool smoke, Appearance? appearance)
+    public Workspace(string home, string[] activated, string companionOrigin, Action companion, bool smoke, Appearance? appearance, Welcome? welcome = null)
     {
         this.home = home;
         this.companion = companion;
         this.smoke = smoke;
         this.appearance = appearance;
+        this.welcome = welcome;
         IsVisibleChanged += OnSpeechVisibilityChanged;
         // Program.CreateWorkspace supplies only active work plugins from the host catalog.
         grants = activated.Distinct().ToArray();
@@ -124,12 +127,14 @@ internal sealed partial class Workspace : Grid, IDisposable
         };
         RegisterVisuals(env);
         if (appearance != null) await appearance.Attach(view, env, new[] { Page });
+        if (welcome != null) await welcome.Attach(view, new[] { Page }, "work");
         Browser.NewWindowRequested += (_, e) => e.Handled = true;
         Browser.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
         Browser.DownloadStarting += (_, e) => e.Cancel = true;
         Browser.NavigationCompleted += (_, e) =>
         {
             if (!e.IsSuccess && !stopped && Browser.Source != Page) Fail(new IOException("工作台资源加载失败。"));
+            else if (e.IsSuccess && Browser.Source == Page) PageReady?.Invoke();
         };
         var setup = JsonSerializer.Serialize(new { grants, smoke });
         await Browser.AddScriptToExecuteOnDocumentCreatedAsync(

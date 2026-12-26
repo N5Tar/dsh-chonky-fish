@@ -18,6 +18,9 @@ import { createTurnExecutor } from '../turn-executor.js'
 import { openWorkspace } from '../store.js'
 import { openDatabase } from '../database.js'
 import { backgroundGroup, backgroundQueue } from '../background.js'
+import { evaluateWaitHealth, formatSilentHint } from '../algorithms/background.js'
+import { waitBridge } from '../wait-bridge.js'
+import { connectTool } from '../tool-socket.js'
 
 async function until(test) {
   for (let n = 0; n < 300; n++) {
@@ -527,4 +530,94 @@ test('wake 成功时原 retained turn 保持不可变并与 wake turn 分别完�
   assert.deepEqual(finished,[],'wake ownership means the source background does not settle the task a second time')
   assert.equal(starts.length,1)
   queue.shutdown()
+})
+
+test('evaluateWaitHealth 与 formatSilentHint 准确区分正常、静默告警、退出排空超时和心跳超时', () => {
+  const cfg = { postExitDrainMs: 800, heartbeatTimeoutMs: 60000, silentWarnMs: 60000 }
+  assert.deepEqual(evaluateWaitHealth({ now: 10000, lastHeartbeatAt: 5000, lastOutputAt: 5000 }, cfg),
+    { action: 'ok', reason: null, silent: false, silentMs: 5000 })
+  assert.deepEqual(evaluateWaitHealth({ now: 120000, lastHeartbeatAt: 115000, lastOutputAt: 1000 }, cfg),
+    { action: 'ok', reason: null, silent: true, silentMs: 119000 })
+  assert.equal(formatSilentHint(119000, 60000), '1m 无新输出')
+  assert.equal(formatSilentHint(30000, 60000), '')
+  assert.equal(evaluateWaitHealth({ now: 2000, lastHeartbeatAt: 1900, lastOutputAt: 1900, exitedAt: 1000 }, cfg).action, 'drain_timeout')
+  assert.equal(evaluateWaitHealth({ now: 70000, lastHeartbeatAt: 5000, lastOutputAt: 5000 }, cfg).action, 'timeout')
+})
+
+test('FishWait 主进程退出但孙进程仍占着 stdout 管道时，经短排空宽限自动收口不卡死', async t => {
+  const f = fixture(t, 'codex', true)
+  const started = Date.now()
+  let orphanPid = null
+  t.after(() => {
+    if (orphanPid) {
+      try { process.kill(orphanPid, 'SIGKILL') } catch {}
+    }
+  })
+  await f.start('验证退出排空')
+  // Spawn a short-lived parent that launches a detached grandchild inheriting stdout (sleeping 15s) and immediately exits 0.
+  const script = `
+    const { spawn } = require('node:child_process');
+    const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], {
+      detached: true, windowsHide: true, stdio: ['ignore', process.stdout, process.stderr]
+    });
+    console.log('ORPHAN_PID=' + holder.pid);
+    holder.unref();
+    process.exit(0);
+  `
+  const reply = await f.run('run', process.execPath, '-e', script)
+  assert.ok(reply.taskId)
+  f.end()
+  await until(() => f.prompts.length === 2)
+  const elapsed = Date.now() - started
+  assert.ok(elapsed < 5000, `expected post-exit drain to finish well under 5s, got ${elapsed}ms`)
+  const continuationText = f.prompts[1].params.input[0].text
+  const match = continuationText.match(/ORPHAN_PID=(\d+)/)
+  if (match) orphanPid = Number(match[1])
+  assert.match(continuationText, /"exitCode":0/)
+  assert.match(continuationText, /主进程已退出/)
+})
+
+test('waitBridge 看门狗：保活心跳触发静默提示，心跳中断自动失败收口', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'fish-wait-watchdog-')))
+  const tool = buildWorkWait(root)
+  const events = []
+  const group = backgroundGroup(() => {})
+  const bridge = await waitBridge(tool, {
+    limits: { heartbeatTimeoutMs: 240, silentWarnMs: 70 },
+  })
+  t.after(async () => {
+    bridge.close()
+    await rm(root, { recursive: true, force: true, maxRetries: 6 })
+  })
+  const controller = new AbortController()
+  bridge.bind({
+    signal: controller.signal,
+    background: group,
+    onEvent(event) {
+      events.push(event)
+      group.observe(event, event.id, event)
+    },
+  }, [])
+
+  const socket = connectTool(bridge.environment.CHONKYFISH_WAIT_SOCKET)
+  t.after(() => socket.destroy())
+  let incoming = ''
+  socket.setEncoding('utf8')
+  socket.on('data', chunk => { incoming += chunk })
+  await new Promise(resolve => socket.once('connect', resolve))
+  socket.write(JSON.stringify({ command: 'slow-build' }) + '\n')
+  await until(() => incoming.includes('taskId'))
+
+  // Send heartbeats with no output -> stays alive past heartbeatTimeoutMs and reports silent progress
+  for (let i = 0; i < 4; i++) {
+    await delay(80)
+    socket.write(JSON.stringify({ heartbeat: true }) + '\n')
+  }
+  assert.ok(events.some(e => e.status === 'running' && typeof e.progress === 'string' && e.progress.includes('无新输出')))
+  assert.ok(!events.some(e => e.status === 'failed'), 'heartbeats must keep job alive')
+
+  // Stop sending heartbeats -> watchdog times out and marks job failed
+  await until(() => events.some(e => e.status === 'failed'))
+  const failed = events.find(e => e.status === 'failed')
+  assert.match(failed.detail, /心跳超时/)
 })

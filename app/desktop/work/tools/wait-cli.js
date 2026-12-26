@@ -29,10 +29,15 @@ function start() {
 
 function run() {
   const socket = connect(path)
-  let child, ended = false, stopping = false
+  let child, ended = false, stopping = false, drainTimer = null, heartbeatTimer = null
+  function clearTimers() {
+    if (drainTimer) { clearTimeout(drainTimer); drainTimer = null }
+    if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null }
+  }
   function stop() {
     if (stopping || ended) return
     stopping = true
+    clearTimers()
     if (!child?.pid) return socket.destroy()
     if (process.platform === 'win32') {
       execFile(process.env.SystemRoot + '\\System32\\taskkill.exe', ['/PID', String(child.pid), '/T', '/F'],
@@ -52,6 +57,7 @@ function run() {
   function finish(code) {
     if (ended) return
     ended = true
+    clearTimers()
     if (!socket.destroyed && socket.writable) write({ finished: true, exitCode: code })
     socket.end()
   }
@@ -73,7 +79,27 @@ function run() {
     delete env.CHONKYFISH_WAIT
     child = spawn(args[0], args.slice(1), { detached: true, windowsHide:true, stdio: ['ignore', 'pipe', 'pipe'], env })
     process.send({ taskId })
+    heartbeatTimer = setInterval(() => {
+      if (!ended && !stopping && !socket.destroyed && socket.writable) write({ heartbeat: true })
+    }, __HEARTBEAT_MS__)
+    heartbeatTimer.unref()
     child.once('error', error => { write({ output: error.message }); finish(null) })
+    child.once('exit', code => {
+      if (ended || stopping || drainTimer) return
+      // A descendant daemon (e.g. MSBuild/VBCSCompiler/esbuild service) may inherit
+      // stdout/stderr handles long after the main process exits. Drain briefly, then settle.
+      drainTimer = setTimeout(() => {
+        drainTimer = null
+        if (ended || stopping) return
+        child.stdout?.destroy()
+        child.stderr?.destroy()
+        if (!socket.destroyed && socket.writable) {
+          write({ output: '\n[FishWait] 主进程已退出，已忽略残留子进程占用的输出句柄。\n' })
+        }
+        finish(code)
+      }, __POST_EXIT_DRAIN_MS__)
+      drainTimer.unref()
+    })
     child.once('close', finish)
     for (const stream of [child.stdout, child.stderr]) {
       stream.setEncoding('utf8')

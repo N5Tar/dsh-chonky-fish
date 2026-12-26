@@ -360,6 +360,7 @@ export const DESKTOP = Object.freeze({
       authMs: 180000, refreshMs: 60000, minCheckSeconds: 60, maxCheckSeconds: 86400, accent: '#5377de' }),
     background: Object.freeze({ maxTasks: 20, previewChars: 160, tailChars: 4096, commandChars: 8192,
       maxFrameBytes: 65536, maxContinuationChars: 16384, maxPages: 50, stopTimeoutMs: 10000,
+      postExitDrainMs: 800, heartbeatIntervalMs: 15000, heartbeatTimeoutMs: 60000, silentWarnMs: 60000,
       acpCommandIdleMs: 1800000, acpReplyIdleMs: 120000, acpSettleMs: 3000 }),
     details: Object.freeze({
       maxFiles: 3000, maxPatchBytes: 384 * 1024, maxStatBytes: 8 * 1024 * 1024, maxScripts: 50,
@@ -502,6 +503,12 @@ export const DESKTOP = Object.freeze({
     resources: 'Appearance', script: 'appearance.js', scheme: 'fish-skin', schema: 1,
     maxBytes: 16 * 1024 * 1024, maxPixels: 64 * 1024 * 1024, maxStateBytes: 256 * 1024,
     maxThemes: 32, nameLength: 48, maxBlur: 32, thumbEdge: 384,
+  }),
+  welcome: Object.freeze({
+    directory: '.chonkyfish/welcome', state: 'state.json',
+    resources: 'Welcome', script: 'welcome.js', schema: 1,
+    maxStateBytes: 4096, minLoadingMs: 1150, maxLoadingMs: 3600, fadeOutMs: 280,
+    surfaces: Object.freeze(['companion', 'work']),
   }),
   storage: Object.freeze({
     cacheTtlMs: 5 * 60_000,

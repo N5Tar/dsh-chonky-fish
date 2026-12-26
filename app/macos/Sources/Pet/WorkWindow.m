@@ -13,6 +13,7 @@
 #import "PetBuildConfig.h"
 #import "PetHostProcess.h"
 #import "PanelAppearance.h"
+#import "PanelWelcome.h"
 #import "PetMenu.h"
 #import <WebKit/WebKit.h>
 #import <Intents/Intents.h>
@@ -386,9 +387,11 @@ static void (^NoticeHandler)(WorkNoticeKind);
     // The trusted tab router also runs while the companion occupies the window.
     if (automation) config.preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicyNone;
     [PanelAppearance configure:config window:_window];
+    [PanelWelcome configure:config onChooseWork:^{}];
     _web = [[WKWebView alloc] initWithFrame:_window.contentView.bounds configuration:config];
     NSURL *appearanceDocument = _document;
     [PanelAppearance bind:_web allows:^BOOL(NSURL *url) { return [url isEqual:appearanceDocument]; }];
+    [PanelWelcome bind:_web surface:@"work" allows:^BOOL(NSURL *url) { return [url isEqual:appearanceDocument]; }];
     _web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _web.navigationDelegate = self;
     if (browser) {
@@ -448,6 +451,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
     WKUserContentController *controller = _web.configuration.userContentController;
     [controller removeAllUserScripts];
     [PanelAppearance installScript:controller];
+    [PanelWelcome installScript:controller];
     // Scripted anchor.click() can also look like link activation. Keep the
     // trusted-gesture check and its handler outside the page's script world.
     NSString *links = @"document.addEventListener('click', e => {"
@@ -541,6 +545,7 @@ static void (^NoticeHandler)(WorkNoticeKind);
     [_web.configuration.userContentController removeScriptMessageHandlerForName:@"workVisual"];
     [_web.configuration.userContentController removeScriptMessageHandlerForName:@"work"];
     [_web.configuration.userContentController removeScriptMessageHandlerForName:@"workLink" contentWorld:WKContentWorld.defaultClientWorld];
+    [PanelWelcome detach:_web.configuration.userContentController];
     [_web stopLoading];
     if (_window.contentView == _web) _window.contentView = nil;
     _web = nil; // The web view configuration retains its scheme handler.
@@ -556,6 +561,11 @@ static void (^NoticeHandler)(WorkNoticeKind);
     [_terminals reset]; // Terminal canvases belonged to the terminated document.
     [_browser beginReload];
     [self loadDocument];
+}
+
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+    (void)navigation;
+    if (webView == _web) [PanelWelcome clearPreStageForWindow:_window];
 }
 
 - (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action

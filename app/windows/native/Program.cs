@@ -24,6 +24,7 @@ internal sealed partial class Program : Application
     private Companion? host;
     private Panel? panel;
     private Appearance? appearance;
+    private Welcome? welcome;
     private Workspace? workspace;
     private Pet? pet;
     private QuickChat? quick;
@@ -103,9 +104,13 @@ internal sealed partial class Program : Application
             var webData = Path.Join(home, config.WebDataDir);
             if (new DirectoryInfo(webData).LinkTarget != null) throw new InvalidDataException("浏览器资料目录不可用。");
             if (host.Has("appearance")) appearance = new Appearance(config.Appearance, home, smoke);
-            panel = new Panel(host, OpenWorkspace, appearance);
+            welcome = new Welcome(config.Welcome, home, smoke, startWorkbench && host.Has("work"),
+                () => host.Has("work"), () => host.CurrentLocale, OpenWorkspace);
+            bool openWorkOnLaunch = !smoke && host.Has("work") &&
+                (startWorkbench || (welcome.Completed && welcome.LastSurface == "work"));
+            panel = new Panel(host, OpenWorkspace, appearance, welcome, smoke);
             MainWindow = panel;
-            await panel.Initialize(webData, smoke).WaitAsync(TimeSpan.FromMilliseconds(config.StartupTimeoutMs));
+            await panel.Initialize(webData, smoke, openWorkOnLaunch).WaitAsync(TimeSpan.FromMilliseconds(config.StartupTimeoutMs));
             if (exiting) return;
             if (host.Has("avatar"))
             {
@@ -116,8 +121,8 @@ internal sealed partial class Program : Application
             SetupTray();
             if (!smoke)
             {
-                if (startWorkbench && host.Has("work")) OpenWorkspace();
-                else pet?.Show();
+                if (openWorkOnLaunch) OpenWorkspace();
+                if (!startWorkbench) pet?.Show();
                 return;
             }
             if (pet == null || quick == null || !host.Has("work")) throw new InvalidDataException("默认插件未完整激活。");
@@ -155,7 +160,7 @@ internal sealed partial class Program : Application
     private Workspace CreateWorkspace()
     {
         var active = host!.Activated.Where(id => id.StartsWith("work.", StringComparison.Ordinal)).ToArray();
-        var window = new Workspace(home, active, host.Origin, () => panel!.ShowCompanion(), smoke, appearance);
+        var window = new Workspace(home, active, host.Origin, () => panel!.ShowCompanion(), smoke, appearance, welcome);
         window.Notice += RequestNotice;
         window.LocaleChanged += locale => host.UpdateLocale(locale, "work");
         return window;

@@ -5,6 +5,7 @@
 #import "PetBubbleController.h"
 #import "PetView.h"
 #import "PetMenu.h"
+#import "PanelWelcome.h"
 #import "WorkWindow.h"
 #import "WorkHostProcess.h"
 
@@ -77,6 +78,9 @@ static void PetInstallMainMenu(void) {
     [center addObserver:self selector:@selector(onPluginResult:) name:ChonkyFishPluginResultNotification object:PetHostProcess.shared];
     [center addObserver:self selector:@selector(onLocaleChanged:) name:ChonkyFishLocaleChangedNotification object:PetHostProcess.shared];
     [self buildStatusMenu];
+    if (PetShouldRestorePanelOnLaunch() || [PanelWelcome shouldOpenOnLaunch]) {
+        [PanelWelcome showPreStageOnLaunch:PetPanelWindow()];
+    }
     [PetHostProcess.shared startInBackground];
 }
 
@@ -124,7 +128,7 @@ static void PetInstallMainMenu(void) {
                                                      name:ChonkyFishPreventSleepChangedNotification object:nil];
     }
     [self buildStatusMenu];
-    if (PetShouldRestorePanelOnLaunch()) PetOpenMenu(nil);
+    if (PetShouldRestorePanelOnLaunch() || [PanelWelcome shouldOpenOnLaunch]) PetOpenMenu(nil);
 }
 
 - (void)onHostStopped:(NSNotification *)notification {

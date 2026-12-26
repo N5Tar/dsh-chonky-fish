@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { buildSync } from 'esbuild'
 import { petBuildConfig } from './native-plugin-config.mjs'
 import { buildAppearance } from '../desktop/ui/appearance/build.mjs'
+import { buildWelcome } from '../desktop/ui/welcome/build.mjs'
 import { buildWorkPage } from '../desktop/ui/work/build.mjs'
 import { buildWorkShell } from './build-work-shell.mjs'
 import { buildWorkFiles } from './build-work-files.mjs'
@@ -80,6 +81,7 @@ buildWorkIssue(macos)
 buildWorkTask(macos)
 buildWorkPage(join(resources, 'work.html'))
 buildAppearance(resources)
+buildWelcome(resources)
 
 writeFileSync(join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -123,6 +125,7 @@ const compiled = spawnSync('clang', [
     'WorkTabMenu.m',
     'WorkComposer.m', 'WorkApplicationIcon.m', 'WorkDetails.m',
     'PanelAppearance.m',
+    'PanelWelcome.m',
     'WorkDictation.m',
     'WorkPreviewFiles.m',
     'WorkPreviewOffice.m',

@@ -16,13 +16,18 @@ internal sealed class Panel : Window
 {
     private readonly System.Windows.Controls.Grid pages = new();
     private readonly WebView2 view = new();
+    private readonly FrameworkElement? preStage;
     private Workspace? workspace;
     private readonly Companion host;
     private readonly Action work;
     private readonly Appearance? appearance;
+    private readonly Welcome? welcome;
     private bool pending;
     private bool exiting;
     private bool trusted;
+    private bool companionLoaded;
+    private bool workspaceLoaded;
+    private bool showingWorkspace;
     private CoreWebView2 Browser => view.CoreWebView2;
     private string DefaultView => host.Pages.ContainsKey("chat") ? "chat" : host.Pages.ContainsKey("home") ? "home" : "plugins";
 
@@ -34,25 +39,32 @@ internal sealed class Panel : Window
         if (source == "work" && view.CoreWebView2 != null && !string.IsNullOrEmpty(Browser.Source)) Browser.Reload();
     }
 
-    public Panel(Companion host, Action work, Appearance? appearance)
+    public Panel(Companion host, Action work, Appearance? appearance, Welcome? welcome = null, bool smoke = false)
     {
         this.host = host;
         this.work = work;
         this.appearance = appearance;
+        this.welcome = welcome;
         Title = L("大肥鱼", "ChonkyFish");
         Width = Math.Min(1160, SystemParameters.WorkArea.Width * .88);
         Height = Math.Min(810, SystemParameters.WorkArea.Height * .88);
         MinWidth = 720;
         MinHeight = 520;
-        Background = new SolidColorBrush(Color.FromRgb(248, 251, 254));
+        Background = new SolidColorBrush(Color.FromRgb(243, 249, 255));
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        if (!smoke)
+        {
+            preStage = Welcome.CreatePreStage();
+            pages.Children.Add(preStage);
+            view.Visibility = Visibility.Hidden;
+        }
         pages.Children.Add(view);
         Content = pages;
         Closing += (_, e) => { if (!exiting) { e.Cancel = true; Hide(); } };
         Closed += (_, _) => { host.PluginResult -= PluginResult; view.Dispose(); };
     }
 
-    public async Task Initialize(string dataDirectory, bool smoke)
+    public async Task Initialize(string dataDirectory, bool smoke, bool deferInitialNavigate = false)
     {
         if (smoke)
         {
@@ -74,7 +86,20 @@ internal sealed class Panel : Window
             e.Cancel = !Allowed(e.Uri);
             if (!e.Cancel) trusted = false;
         };
-        Browser.NavigationCompleted += (_, e) => trusted = e.IsSuccess && Allowed(Browser.Source);
+        Browser.NavigationCompleted += (_, e) =>
+        {
+            trusted = e.IsSuccess && Allowed(Browser.Source);
+            if (!smoke && trusted)
+            {
+                companionLoaded = true;
+                if (!showingWorkspace)
+                {
+                    if (preStage != null) preStage.Visibility = Visibility.Collapsed;
+                    view.Visibility = Visibility.Visible;
+                    if (IsActive) view.Focus();
+                }
+            }
+        };
         Browser.FrameNavigationStarting += (_, e) => e.Cancel = true;
         Browser.NewWindowRequested += (_, e) => e.Handled = true;
         Browser.PermissionRequested += (_, e) =>
@@ -86,45 +111,81 @@ internal sealed class Panel : Window
                 !e.Uri.StartsWith(host.Origin + "/", StringComparison.Ordinal))
                 e.State = CoreWebView2PermissionState.Deny;
         };
-        if (appearance != null) await appearance.Attach(view, environment, host.Pages.Values.ToArray());
+        var allowedPages = host.Pages.Values.ToArray();
+        if (appearance != null) await appearance.Attach(view, environment, allowedPages);
+        if (welcome != null) await welcome.Attach(view, allowedPages, "companion");
         Browser.WebMessageReceived += OnMessage;
         host.PluginResult += PluginResult;
         if (smoke) await VerifyPages();
-        else Browser.Navigate(host.Pages[DefaultView]);
+        else if (!deferInitialNavigate) Browser.Navigate(host.Pages[DefaultView]);
     }
 
     public void ShowWorkspace(Workspace page)
     {
         if (exiting) return;
+        showingWorkspace = true;
         if (workspace == null)
         {
             workspace = page;
+            page.PageReady += () =>
+            {
+                workspaceLoaded = true;
+                if (exiting || workspace != page || !showingWorkspace) return;
+                if (preStage != null) preStage.Visibility = Visibility.Collapsed;
+                view.Visibility = Visibility.Hidden;
+                page.Visibility = Visibility.Visible;
+                if (IsActive) page.FocusPage();
+            };
+            if (preStage != null && !workspaceLoaded) page.Visibility = Visibility.Hidden;
             pages.Children.Add(page);
         }
-        view.Visibility = Visibility.Hidden;
-        page.Visibility = Visibility.Visible;
+        welcome?.RecordSurface("work");
+        if (preStage == null || workspaceLoaded)
+        {
+            if (preStage != null) preStage.Visibility = Visibility.Collapsed;
+            view.Visibility = Visibility.Hidden;
+            page.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            view.Visibility = Visibility.Hidden;
+            preStage.Visibility = Visibility.Visible;
+        }
         Title = L("工作台 · 大肥鱼", "Workbench · ChonkyFish");
         Open();
     }
 
-    public void ShowCompanion() => Open(view.Source == null || (Is("home", Browser.Source) && host.Pages.ContainsKey("chat")) ? DefaultView : null, true);
+    public void ShowCompanion()
+    {
+        welcome?.RecordSurface("companion");
+        Open(view.Source == null || (Is("home", Browser.Source) && host.Pages.ContainsKey("chat")) ? DefaultView : null, true);
+    }
 
     public void Open(string? target = null, bool companion = false)
     {
         if (exiting) return;
         if (target != null || companion)
         {
+            showingWorkspace = false;
             if (workspace != null) workspace.Visibility = Visibility.Hidden;
-            view.Visibility = Visibility.Visible;
+            string? navTarget = target ?? (view.CoreWebView2 != null && string.IsNullOrEmpty(Browser.Source) ? DefaultView : null);
+            if (navTarget != null && host.Pages.TryGetValue(navTarget, out var url) && Browser.Source != url)
+            {
+                if (preStage != null && !companionLoaded) preStage.Visibility = Visibility.Visible;
+                Browser.Navigate(url);
+            }
+            if (preStage == null || companionLoaded)
+            {
+                if (preStage != null) preStage.Visibility = Visibility.Collapsed;
+                view.Visibility = Visibility.Visible;
+            }
             Title = L("大肥鱼", "ChonkyFish");
         }
-        if (target != null && host.Pages.TryGetValue(target, out var url) && Browser.Source != url)
-            Browser.Navigate(url);
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         if (ShowActivated) Activate();
         if (workspace is { IsVisible: true }) workspace.FocusPage();
-        else view.Focus();
+        else if (view.IsVisible) view.Focus();
     }
 
     public async Task ReturnToWorkspaceAsync()

@@ -15,8 +15,10 @@ internal record Factory(string Native, string Version, string[] Requires);
 internal record ChatConfig(int MaxBodyBytes);
 internal record AppearanceConfig(string Directory, string State, string Images, string Scheme, string Resources, string Script,
     int MaxBytes, int MaxPixels, int MaxStateBytes);
+internal record WelcomeConfig(string Directory, string State, string Resources, string Script,
+    int Schema, int MaxStateBytes, int MinLoadingMs, int MaxLoadingMs, int FadeOutMs, string[] Surfaces);
 internal record ShellConfig(string DataDir, string WebDataDir, Dictionary<string, string> Pages, Dictionary<string, Factory> Factories,
-    string Turn, ChatConfig Chat, Avatar Avatar, AppearanceConfig Appearance, int StartupTimeoutMs, int ShutdownTimeoutMs, int MaxControlBytes,
+    string Turn, ChatConfig Chat, Avatar Avatar, AppearanceConfig Appearance, WelcomeConfig Welcome, int StartupTimeoutMs, int ShutdownTimeoutMs, int MaxControlBytes,
     int NoticeCooldownMs, int AvailabilityTimeoutMs)
 {
     public static ShellConfig Load() => JsonSerializer.Deserialize<ShellConfig>(

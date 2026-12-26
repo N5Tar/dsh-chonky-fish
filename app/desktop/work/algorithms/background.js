@@ -2,6 +2,26 @@
 // intentionally stay up. Only an explicitly awaited command holds completion.
 export const holdsCompletion = task => task.awaited || task.kind === 'subagent' || task.kind === 'background_task'
 
+export function evaluateWaitHealth({ now, lastHeartbeatAt, lastOutputAt, exitedAt = null }, limits) {
+  const heartbeatTimeoutMs = limits?.heartbeatTimeoutMs ?? 60000
+  const postExitDrainMs = limits?.postExitDrainMs ?? 800
+  const silentWarnMs = limits?.silentWarnMs ?? 60000
+  if (exitedAt != null && now - exitedAt >= postExitDrainMs) {
+    return { action: 'drain_timeout', reason: 'post_exit_pipe_held', silent: false, silentMs: 0 }
+  }
+  if (now - lastHeartbeatAt >= heartbeatTimeoutMs) {
+    return { action: 'timeout', reason: 'heartbeat_timeout', silent: true, silentMs: Math.max(0, now - lastOutputAt) }
+  }
+  const silentMs = Math.max(0, now - lastOutputAt)
+  return { action: 'ok', reason: null, silent: silentMs >= silentWarnMs, silentMs }
+}
+
+export function formatSilentHint(silentMs, silentWarnMs = 60000) {
+  if (!Number.isFinite(silentMs) || silentMs < silentWarnMs) return ''
+  const minutes = Math.max(1, Math.floor(silentMs / 60000))
+  return `${minutes}m 无新输出`
+}
+
 export function continuation(tasks, limits) {
   const results = tasks.map(({ kind, label, status, exitCode, output, agentId, provider, model, truncated }) => ({
     kind, label, status, exitCode, ...(agentId && { agentId }), ...(provider && { provider }), ...(model && { model }),

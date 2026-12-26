@@ -66,7 +66,8 @@ export function createBackgroundView(workspace, timeline) {
       const command = item?.summary || task.label
       if (entry.command && command !== entry.command.textContent) entry.command.textContent = command
       if (name !== entry.name.textContent) entry.name.textContent = name
-      entry.status.textContent = task.awaited || ['subagent', 'background_task'].includes(task.kind) ? '等待中' : '运行中'
+      const baseStatus = task.awaited || ['subagent', 'background_task'].includes(task.kind) ? '等待中' : '运行中'
+      entry.status.textContent = task.kind === 'command' && task.progress ? `${baseStatus} · ${task.progress}` : baseStatus
       if (task.kind === 'subagent') output(entry, task.progress)
       else if (item?.text != null) output(entry, item.text)
       else if (entry.version !== task.updatedAt) {

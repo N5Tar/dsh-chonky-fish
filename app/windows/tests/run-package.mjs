@@ -43,12 +43,12 @@ try {
   assert.deepEqual(dimensions, [16,20,24,32,40,48,64,96,128,256])
   console.log('Desktop icon and embedded application icons OK')
   assert.deepEqual(JSON.parse(readFileSync(join(app, 'shell.json'), 'utf8')), shellConfig(), 'rebuild Windows after configuration changes')
-  for (const path of ['node.exe', 'ChonkyFish.exe', 'resources/app/windows/voice.js', 'resources/app/windows/ui/index.html'])
+  for (const path of ['node.exe', 'ChonkyFish.exe', 'resources/app/windows/voice.js', 'resources/app/windows/ui/index.html', 'resources/Welcome/welcome.js'])
     assert(existsSync(join(app, path)), path)
   const html = readFileSync(join(res, 'app/windows/ui/index.html'), 'utf8')
   for (const id of ['findThread', 'draftHeading', 'startScratch', 'showBrowser', 'modelPicker'])
     assert.ok(html.includes('id="' + id + '"'), '缺少工作台组件 ' + id)
-  for (const path of ['app/macos', 'app/desktop/ui/work/client.js', 'app/desktop/ui/appearance', 'app/dsh/host', 'node_modules/esbuild', 'client.js', '.git']) assert(!existsSync(join(res, path)), path)
+  for (const path of ['app/macos', 'app/desktop/ui/work/client.js', 'app/desktop/ui/appearance', 'app/desktop/ui/welcome', 'app/dsh/host', 'node_modules/esbuild', 'client.js', '.git']) assert(!existsSync(join(res, path)), path)
   assert(!readdirSync(res, { recursive: true }).some(file => /(^|[\\/])(\.env|tests|\.ai)([\\/]|$)|\.(sqlite|pem|key|pfx)$/i.test(file)))
   const env = { ...process.env, PATH: join(process.env.SystemRoot, 'System32'), TEMP: tmp, TMP: tmp, DSH_HOME: join(tmp, 'never-write') }
   for (const name of ['NODE_PATH', 'NODE_OPTIONS', 'DOTNET_ROOT', 'DOTNET_EXE', 'WEBVIEW2_USER_DATA_FOLDER']) delete env[name]

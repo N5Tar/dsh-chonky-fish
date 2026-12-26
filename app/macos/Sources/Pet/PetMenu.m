@@ -1,6 +1,7 @@
 #import "PetMenu.h"
 #import "PetHostProcess.h"
 #import "PanelAppearance.h"
+#import "PanelWelcome.h"
 #import "PetBuildConfig.h"
 #import "WorkWindow.h"
 #import <WebKit/WebKit.h>
@@ -91,6 +92,7 @@ void PetShowPanelPage(NSView *page, BOOL work) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setBool:work forKey:LastPageIsWork];
     [defaults setBool:YES forKey:LastPanelOpen];
+    [PanelWelcome recordSurface:work ? @"work" : @"companion"];
     if (window.isMiniaturized) [window deminiaturize:nil];
     [window makeKeyAndOrderFront:nil];
     [PanelAppearance present:window];
@@ -198,6 +200,11 @@ static NSString *ConfirmationDetails(NSDictionary *plugin, NSArray<NSDictionary 
         [NSUserDefaults.standardUserDefaults setObject:identifier forKey:LastCompanionPage];
 }
 
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+    (void)navigation;
+    if (webView == CompanionWeb) [PanelWelcome clearPreStageForWindow:HomeWindow];
+}
+
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
     self.committedDocument = nil;
     NSInteger port = PetHostProcess.shared.currentPort;
@@ -288,6 +295,8 @@ void PetClosePages(void) {
     }
     [CompanionWeb.configuration.userContentController removeScriptMessageHandlerForName:@"desktopPlugins"];
     [CompanionWeb.configuration.userContentController removeScriptMessageHandlerForName:@"openWork"];
+    [PanelWelcome detach:CompanionWeb.configuration.userContentController];
+    [PanelWelcome clearPreStageForWindow:HomeWindow];
     CompanionWeb.navigationDelegate = nil;
     [CompanionWeb stopLoading];
     CompanionWeb = nil;
@@ -307,8 +316,13 @@ static void openHome(NSInteger port, BOOL plugins, BOOL preferChat) {
         }
         [PanelAppearance configure:config window:PetPanelWindow()];
         [PanelAppearance installScript:config.userContentController];
+        [PanelWelcome configure:config onChooseWork:^{ OpenWorkWindow(); }];
+        [PanelWelcome installScript:config.userContentController];
         CompanionWeb = [[WKWebView alloc] initWithFrame:PetPanelWindow().contentView.bounds configuration:config];
         [PanelAppearance bind:CompanionWeb allows:^BOOL(NSURL *url) {
+            return PageIdentifier(url, PetHostProcess.shared.currentPort) != nil;
+        }];
+        [PanelWelcome bind:CompanionWeb surface:@"companion" allows:^BOOL(NSURL *url) {
             return PageIdentifier(url, PetHostProcess.shared.currentPort) != nil;
         }];
         CompanionWeb.navigationDelegate = bridge;
@@ -341,8 +355,11 @@ static void OpenPanel(PanelDestination destination) {
             ShowNotice(MenuL(@"桌面宿主未启动", @"Desktop host unavailable"), MenuL(@"请从菜单栏再次打开插件管理以重试，或退出大肥鱼。", @"Reopen Plugins from the menu bar to retry, or quit ChonkyFish."));
             return;
         }
-        if (destination == PanelResume && [NSUserDefaults.standardUserDefaults boolForKey:LastPageIsWork] &&
-            [host isPluginActive:@CHONKYFISH_PLUGIN_WORK]) {
+        BOOL preferWork = ![PanelWelcome isFirstLaunch] &&
+            ([NSUserDefaults.standardUserDefaults objectForKey:LastPageIsWork]
+                ? [NSUserDefaults.standardUserDefaults boolForKey:LastPageIsWork]
+                : [[PanelWelcome preferredSurface] isEqualToString:@"work"]);
+        if (destination == PanelResume && preferWork && [host isPluginActive:@CHONKYFISH_PLUGIN_WORK]) {
             OpenWorkWindow();
             return;
         }

@@ -57,6 +57,7 @@ export function backgroundGroup(changed) {
         item.label = preview(fields.summary || fields.title)
         item.exitCode = fields.exitCode
         item.output = fields.detail
+        if (typeof event.progress === 'string') item.progress = preview(event.progress)
       }
       if (event.status === 'running') return
       items.delete(key)

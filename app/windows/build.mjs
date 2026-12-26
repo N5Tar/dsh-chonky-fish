@@ -13,6 +13,7 @@ import { workMcpRoutes } from '../desktop/modules/mcp-routes.js'
 import { buildVoiceBundle } from '../desktop/voice-bundle.js'
 import { windowsPlugins } from './host/plugins.js'
 import { buildAppearance } from '../desktop/ui/appearance/build.mjs'
+import { buildWelcome } from '../desktop/ui/welcome/build.mjs'
 import { visualHead } from '../desktop/ui/work/visual-head.mjs'
 import { commands } from '../desktop/work/commands.js'
 import { buildWorkIssue } from '../desktop/work/tools/build-work-issue.mjs'
@@ -47,7 +48,7 @@ export function shellConfig() {
   }]))
   const avatar = read(join(root, 'assets/avatar/random/manifest.json'))
   return {
-    ...windows, pages, factories, avatar, chat, appearance: DESKTOP.appearance, turn: routes.turn,
+    ...windows, pages, factories, avatar, chat, appearance: DESKTOP.appearance, welcome: DESKTOP.welcome, turn: routes.turn,
     chatSend: routes.chatSend, chatStream: routes.chatStream, chatStop: routes.chatStop,
     noticeCooldownMs: work.noticeCooldownMs, availabilityTimeoutMs: work.availabilityTimeoutMs,
     work: { maxRequestBytes: work.maxRequestBytes, maxResponseBytes: work.maxResponseBytes, maxNoticeBytes: work.maxNoticeBytes,
@@ -113,7 +114,7 @@ export function copyRuntime(stage, config) {
   const copy = (path, dest = path) => cpSync(join(root, path), join(res, dest), {
     recursive: true, filter(src) {
       const item = relative(root, src).replaceAll('\\', '/')
-      if (['app/desktop/ui/work', 'app/desktop/ui/appearance', 'app/desktop/ui/settings', 'app/desktop/work/tools', 'app/desktop/ui/AppIcon.png'].includes(item)) return false
+      if (['app/desktop/ui/work', 'app/desktop/ui/appearance', 'app/desktop/ui/welcome', 'app/desktop/ui/settings', 'app/desktop/work/tools', 'app/desktop/ui/AppIcon.png'].includes(item)) return false
       return !/(^|\/)(?:tests?|\.build|\.git|\.env.*|native|__snapshots__)(\/|$)/.test(item) &&
         !/\.(?:log|pem|key|sqlite|bak|pfx|zip|tgz)$/i.test(item)
     },
@@ -128,6 +129,7 @@ export function copyRuntime(stage, config) {
   for (const build of [buildWorkIssue, buildWorkTask, buildWorkBrowser, buildWorkWait, buildWorkAgent]) build(res)
   writeFileSync(join(res, DESKTOP.files.workVisual), "import './app/windows/work/visual-cli.js'\n")
   buildAppearance(res, readFileSync(join(here, 'ui/appearance.js'), 'utf8'))
+  buildWelcome(res, readFileSync(join(here, 'ui/welcome.js'), 'utf8'))
   buildWindowsWorkPage(join(res, 'app/windows/ui/index.html'))
   // The workspace verifies selected issue excerpts using the same Markdown
   // engine as the page, including the vendored, lockfile-pinned words build.
@@ -164,8 +166,12 @@ async function publish() {
   const stage = mkdtempSync(join(buildDir, 'stage-'))
   try {
     execFileSync(dotnet, ['publish', join(here, 'native/ChonkyFish.csproj'), '-c', 'Release', '-r', 'win-x64',
-      '--self-contained', 'true', '-p:DebugType=None', '-p:ApplicationIcon=' + ico, '-p:Version=' + pkg.version,
-      '--nologo', '-o', stage], { stdio: 'inherit' })
+      '--self-contained', 'true', '--disable-build-servers', '-p:UseSharedCompilation=false',
+      '-p:DebugType=None', '-p:ApplicationIcon=' + ico, '-p:Version=' + pkg.version,
+      '--nologo', '-o', stage], {
+      stdio: 'inherit',
+      env: { ...process.env, DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1', MSBUILDDISABLENODEREUSE: '1' },
+    })
     cpSync(ico, join(stage, 'ChonkyFish.ico'))
     copyRuntime(stage, config)
     const old = join(buildDir, 'previous-' + Date.now())

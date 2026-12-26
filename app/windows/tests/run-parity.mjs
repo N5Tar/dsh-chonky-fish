@@ -9,6 +9,7 @@ import { DESKTOP } from '../../../core/contracts/spec.js'
 import { workPlugins, windowsWorkPlugins } from '../../desktop/work/manifest.js'
 import { windowsPlugins } from '../host/plugins.js'
 import { buildWorkPage } from '../../desktop/ui/work/build.mjs'
+import { buildWelcome } from '../../desktop/ui/welcome/build.mjs'
 import { buildWindowsWorkPage } from '../build-work.mjs'
 import { buildWorkAgent } from '../../desktop/work/tools/build-work-agent.mjs'
 import { buildWorkTask } from '../../desktop/work/tools/build-work-task.mjs'
@@ -98,6 +99,18 @@ try {
   assert.match(macHost, /CHONKYFISH_WORK_TASK_TOOL/)
   assert.match(macHost, /parent\[@"GITHUB_TOKEN"\]/)
   console.log('PASS FishTask 工具构建、双端授权门禁及宿主侧凭据边界')
+
+  const welcomeDir = join(root, 'welcome')
+  const winWelcomeBridge = readFileSync(new URL('../ui/welcome.js', import.meta.url), 'utf8')
+  buildWelcome(welcomeDir, winWelcomeBridge)
+  const welcomeBundle = readFileSync(join(welcomeDir, DESKTOP.welcome.resources, DESKTOP.welcome.script), 'utf8')
+  new Script(welcomeBundle)
+  assert.match(macBuild, /buildWelcome\(resources\)/)
+  assert.match(macBuild, /'PanelWelcome\.m'/)
+  assert.match(winBuild, /buildWelcome\(res,/)
+  assert.match(macNative, /\[PanelWelcome configure:config/)
+  assert.match(winNative, /welcome\.Attach\(view,/)
+  console.log('PASS 启动欢迎与加载幕共享构建及双端主窗口桥接一致')
 
   const mac = await page('macOS', buildWorkPage, 1)
   const win = await page('Windows', buildWindowsWorkPage, 2)

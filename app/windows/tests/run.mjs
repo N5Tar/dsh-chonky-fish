@@ -6,6 +6,7 @@ const options = { cwd: fileURLToPath(new URL('../../../', import.meta.url)), std
 for (const test of [
   'app/windows/tests/run-parity.mjs',
   'app/desktop/ui/appearance/tests/run-theme.mjs',
+  'app/desktop/ui/welcome/tests/run-welcome.mjs',
   'app/desktop/ui/work/tests/run-work.mjs',
   'app/desktop/ui/work/tests/run-visual-blocks.mjs',
   'app/desktop/work/tests/run-mcp.mjs',

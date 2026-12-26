@@ -11,6 +11,7 @@ import { startPageServer } from '../../desktop/page-server.js'
 import { desktopPlugins } from '../../desktop/modules/index.js'
 import { petBuildConfig } from '../native-plugin-config.mjs'
 import { buildAppearance } from '../../desktop/ui/appearance/build.mjs'
+import { buildWelcome } from '../../desktop/ui/welcome/build.mjs'
 import { buildWorkPage } from '../../desktop/ui/work/build.mjs'
 import { buildWorkVisual } from '../build-work-visual.mjs'
 import { buildWorkShell } from '../build-work-shell.mjs'
@@ -47,7 +48,7 @@ function compile(config) {
     ...['Cocoa', 'WebKit', 'IOKit', 'Intents', 'QuartzCore', 'CoreGraphics', 'ImageIO', 'UniformTypeIdentifiers', 'QuickLookUI', 'AVFoundation', 'Speech', 'Accelerate'].flatMap(name => ['-framework', name]),
     '-larchive', join(src, 'WorkPreviewOffice.m'), fileURLToPath(new URL('./appearance-picker.m', import.meta.url)),
     '-o', join(temp, 'work-test'), fileURLToPath(new URL('./work-window.m', import.meta.url)),
-    ...['PetPowerGuard', 'PetHostProcess', 'WorkHostProcess', 'WorkApplicationIcon', 'WorkTerminal', 'WorkTabMenu', 'WorkVisualStore', 'WorkBrowser', 'WorkMiniPlayer', 'WorkComposer', 'WorkDictation', 'WorkFilePanel', 'WorkPreviewFiles', 'PetChatClient', 'PetOverlayLayout',
+    ...['PetPowerGuard', 'PetHostProcess', 'PanelWelcome', 'WorkHostProcess', 'WorkApplicationIcon', 'WorkTerminal', 'WorkTabMenu', 'WorkVisualStore', 'WorkBrowser', 'WorkMiniPlayer', 'WorkComposer', 'WorkDictation', 'WorkFilePanel', 'WorkPreviewFiles', 'PetChatClient', 'PetOverlayLayout',
       'PetQuickInputView', 'PetSpeechBubbleView'].map(name => join(src, name + '.m')),
   ], { stdio: 'inherit' })
 }
@@ -57,6 +58,7 @@ try {
   writeFileSync(selection, JSON.stringify({ schema: DESKTOP.plugins.schema, revision: 'initial', selection: {} }))
   buildWorkPage(join(temp, 'work.html'))
   buildAppearance(temp)
+  buildWelcome(temp)
   buildWorkVisual(temp)
   buildWorkBrowser(temp)
   buildWorkIssue(temp)

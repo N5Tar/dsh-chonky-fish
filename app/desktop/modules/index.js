@@ -24,10 +24,10 @@ import { schedulePlugin, skillsPlugin, migrationPlugin, perceptionPlugin } from 
 import { statePlugin } from './panel-state.js'
 import { homePlugin, absPlugin, diaryPlugin, socialPlugin, eventsPlugin, connectionPlugin } from './desktop-services.js'
 
-function scopedPorts({ registry, active, entry, track, signal }) {
+function scopedPorts({ registry, active, entry, track, signal }, declaredOptional = []) {
   const chat = active.get('companion.chat')
   const has = permission => entry.permissions.includes(permission)
-  const allowedPeers = new Set([...(entry.requires || []), ...(entry.optional || []), ...(entry.notify || [])])
+  const allowedPeers = new Set([...(entry.requires || []), ...(entry.optional || []), ...declaredOptional, ...(entry.notify || [])])
   const peer = id => {
     if (!allowedPeers.has(id)) throw new Error('未声明的插件依赖 ' + id)
     return active.get(id)
@@ -87,12 +87,13 @@ function scopedPorts({ registry, active, entry, track, signal }) {
 }
 
 function plugin(id, title, permissions, install, options = {}) {
+  const declaredOptional = options.optional || []
   return {
     id, title, group: id.split('.')[0], permissions, version: '1.0.0', api: DESKTOP.plugins.api,
     platforms: ['macos'], activation: 'startup', requires: [], optional: [], views: [],
     defaultEnabled: true, required: false, ...contributions(id), ...options,
     async start(host) {
-      const { runtime, ctx, route, peer } = scopedPorts(host)
+      const { runtime, ctx, route, peer } = scopedPorts(host, declaredOptional)
       const { resources, hostMode, logger, active, track, ready, entry } = host
       const context = { resources, hostMode, logger, isActive: key => active.has(key) }
       const ports = {
