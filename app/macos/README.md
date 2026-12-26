@@ -111,7 +111,7 @@ open app/macos/.build/ChonkyFishPet.app
 
 **工作台默认使用当前用户的全权限。** CLI 从所选项目或工作树目录启动。工作树只分开文件副本，不限制访问权限。Codex、agy、Cursor 和 Grok 可以直接执行命令、读写项目外的文件、联网并向云端服务发送内容，通常无需逐次确认。请只打开可信项目。macOS、组织策略与服务本身的限制仍然有效。
 
-工作台为新建、恢复和分叉的 Codex 会话设置 `danger-full-access`。采用 `granular` 策略，仅开放 `mcp_elicitations` 确认请求。启动 agy 时使用 `--dangerously-skip-permissions`，Cursor 使用 `--force --trust acp`，Grok 使用 `agent --always-approve stdio`。DSH 使用 `--profile acp` 并遵循其自身的工具授权设置。子智能体、插件、Hook 和 MCP 沿用 CLI 自身的配置，模型和思考强度可在工作台选择。工作台不修改终端配置或鱼鱼权限。若 CLI 仍请求人工决定，请在工作对话中处理。详见[执行策略](../../docs/desktop-plugins-and-work-design-v1.md#51-执行策略)。
+工作台为新建、恢复和分叉的 Codex 会话设置 `danger-full-access`。采用 `granular` 策略，仅开放 `mcp_elicitations` 确认请求。AGY 会话默认使用全权限（`--dangerously-skip-permissions`），在输入框选择「按需确认」后，下一轮不传此参数，由 AGY 自身策略决定是否询问，Cursor 使用 `--force --trust acp`，Grok 使用 `agent --always-approve stdio`。DSH 使用 `--profile acp` 并遵循其自身的工具授权设置。子智能体、插件、Hook 和 MCP 沿用 CLI 自身的配置，模型和思考强度可在工作台选择。工作台不修改终端配置或鱼鱼权限。若 CLI 仍请求人工决定，请在工作对话中处理。详见[执行策略](../../docs/desktop-plugins-and-work-design-v1.md#51-执行策略)。
 
 工作台不复制、托管或删除本机登录凭证。删除会话或移除项目不会退出 CLI、撤销文件改动或删除 CLI 和服务端的历史。工作库与鱼鱼对话、日记、记忆和迁移包分开。
 

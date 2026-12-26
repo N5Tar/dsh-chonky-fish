@@ -1,33 +1,55 @@
 /** Exercise the actual payload outside the repo, with no global Node or SDK on PATH. */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { cp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { DESKTOP } from '../../../core/contracts/spec.js'
-import { shellConfig } from '../build.mjs'
+import { installerPath, shellConfig } from '../build.mjs'
 
 const root = fileURLToPath(new URL('../.build/', import.meta.url))
 const tmp = mkdtempSync(join(tmpdir(), 'ChonkyFish-package-'))
 const app = join(tmp, '大肥鱼 桌面版')
-const setup = join(tmp, 'Setup.exe')
+const setup = process.argv.includes('--installer') ? installerPath : null
+const { version } = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'))
 try {
-  if (process.argv.includes('--installer')) {
-    const { version } = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'))
-    await cp(join(root, 'ChonkyFish-' + version + '-win-x64-Setup.exe'), setup)
+  if (setup) {
+    // Copying Setup to TEMP can change its Windows integrity label and hide a broken build.
+    const digest = createHash('sha256').update(readFileSync(setup)).digest('hex')
+    console.log('Installer verification', new Date().toISOString(), setup, 'SHA-256', digest)
     // NSIS requires /D as the last, unquoted argument, even for spaces.
-    execFileSync(setup, ['/S', '/PORTABLE', '/D=' + app], {
-      cwd: tmp, windowsVerbatimArguments: true, windowsHide: true, timeout: 90_000,
-    })
+    try {
+      execFileSync(setup, ['/S', '/PORTABLE', '/D=' + app], {
+        cwd: tmp, windowsVerbatimArguments: true, windowsHide: true, timeout: 90_000,
+      })
+    } catch (error) {
+      if (!error.pid && ['EPERM', 'EACCES'].includes(error.code)) {
+        throw new Error('Windows 拒绝启动安装程序，尚未解包。请按上方时间和 SHA-256 核对安全记录。', { cause: error })
+      }
+      throw error
+    }
+    assert.equal(createHash('sha256').update(readFileSync(setup)).digest('hex'), digest, 'Installer changed during verification')
     assert(!existsSync(join(app, 'Uninstall.exe')), 'portable extraction should not register an installation')
   } else await cp(join(root, 'win-x64'), app, { recursive: true })
   const res = join(app, 'resources')
   const icon = readFileSync(join(app, 'ChonkyFish.ico'))
   assert.deepEqual(icon, readFileSync(join(root, 'pet.ico')))
   const exe = readFileSync(join(app, 'ChonkyFish.exe'))
-  const installer = existsSync(setup) && readFileSync(setup)
+  const installer = setup && readFileSync(setup)
+  const artifacts = [join(app, 'ChonkyFish.exe'), join(app, 'ChonkyFish.dll')]
+  if (installer) artifacts.push(setup)
+  const shell = join(process.env.SystemRoot, 'System32', DESKTOP.windows.workTools.shell)
+  for (const artifact of artifacts) {
+    execFileSync(shell, ['-NoProfile', '-NonInteractive', '-Command', `
+      $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($env:ARTIFACT)
+      if ($info.FileVersion -ne $env:EXPECTED_VERSION -or $info.CompanyName -ne 'N5Tar' -or
+          !$info.ProductName -or !$info.FileDescription -or !$info.LegalCopyright) {
+        throw "Invalid version information for $env:ARTIFACT"
+      }`], { windowsHide: true, env: { ...process.env, ARTIFACT: artifact, EXPECTED_VERSION: version + '.0' } })
+  }
   const dimensions = []
   for (let i = 0; i < icon.readUInt16LE(4); i++) {
     const entry = 6 + 16 * i

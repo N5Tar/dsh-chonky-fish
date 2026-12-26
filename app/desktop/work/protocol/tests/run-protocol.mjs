@@ -96,11 +96,13 @@ async function openCodex(t, options = {}, result = codexThread, input = [{ type:
     !String(options.text ?? '测试').trimStart().startsWith('/')
   const expectMemory = !!options.memoryInstructions && (!options.sessionId || options.injectMemory) && options.text !== '/compact' &&
     !String(options.text ?? '测试').trimStart().startsWith('/')
+  const expectPanel = !!options.panelInstructions && !String(options.text ?? '').trimStart().startsWith('/')
   const expectTask = !!options.taskInstructions && options.text !== '/compact' && !String(options.text ?? '测试').trimStart().startsWith('/')
   assert.deepEqual(prompt.params, {
     threadId: sessionId, input, ...(options.effort && { effort: options.effort }),
-    ...((expectWorkbench || options.visualInstructions || options.browserInstructions || expectMemory || expectTask) && { additionalContext: {
+    ...((expectWorkbench || options.visualInstructions || options.browserInstructions || expectMemory || expectTask || expectPanel) && { additionalContext: {
       ...(expectWorkbench && { fish_instructions: { kind: 'application', value: options.workbenchInstructions } }),
+      ...(expectPanel && { fish_panel: { kind: 'application', value: options.panelInstructions } }),
       ...(expectTask && { fish_tasks: { kind: 'application', value: options.taskInstructions } }),
       ...(options.visualInstructions && { fish_visual: { kind: 'application', value: options.visualInstructions } }),
       ...(options.browserInstructions && { fish_browser: { kind: 'application', value: options.browserInstructions } }),
@@ -247,10 +249,11 @@ test('workbench AGENTS.md instructions layer only onto fresh sessions without to
   }
 })
 
-test('FishTask instructions stay available on resumed turns and skip native slash commands', async t => {
+test('FishTask and FishPanel instructions stay available on resumed turns and skip native slash commands', async t => {
+  const panelInstructions = 'FishPanel scripts.list'
   const taskInstructions = 'Use "$CHONKYFISH_TASK" list \'{}\' to inspect tasks.'
   for (const options of [{ taskInstructions }, { taskInstructions, sessionId }, { taskInstructions, text: '/help' }]) {
-    const f = await openCodex(t, options, codexThread, options.text ? [{ type: 'text', text: options.text }] : undefined)
+    const f = await openCodex(t, { ...options, panelInstructions }, codexThread, options.text ? [{ type: 'text', text: options.text }] : undefined)
     const expected = options.text?.startsWith('/') ? undefined : taskInstructions
     assert.equal(f.prompt.params.additionalContext?.fish_tasks?.value, expected)
     f.reply(f.prompt, { turn: { id: turnId } })
@@ -259,9 +262,10 @@ test('FishTask instructions stay available on resumed turns and skip native slas
   }
   const resumeHello = { ...acpHello, agentCapabilities: { sessionCapabilities: { resume: {} } } }
   for (const options of [{ taskInstructions }, { taskInstructions, sessionId }, { taskInstructions, text: '/help' }]) {
-    const a = await openAgy(t, options, resumeHello)
+    const a = await openAgy(t, { ...options, panelInstructions }, resumeHello)
     const chunks = a.prompt.params.prompt.map(part => part.text)
     const expected = options.text?.startsWith('/') ? false : true
+    assert.equal(chunks.includes('<fish_panel>\n' + panelInstructions + '\n</fish_panel>\n\n'), expected)
     assert.equal(chunks.some(chunk => chunk === '<fish_tasks>\n' + taskInstructions + '\n</fish_tasks>\n\n'), expected)
     a.reply(a.prompt, { stopReason: 'end_turn' })
     assert.equal((await a.done).status, 'completed')

@@ -101,6 +101,7 @@ function validField(key, value, request) {
   if (key === 'title') return value.isWellFormed() && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(value)
   if (key === 'mode') return request.type === 'setThreadMemoryMode'
     ? value === 'enabled' || value === 'disabled' : value === 'queue' || value === 'steer'
+  if (key === 'agyPermission') return value === 'full' || value === 'ask'
   if (key === 'locale') return isLocalePreference(value)
   if (key === 'envMode') return value === 'local' || value === 'worktree'
   if (key === 'branch') return value.length <= limits.maxPathChars && value.isWellFormed() &&
@@ -124,7 +125,7 @@ function validate(request) {
   } else if (request.type === 'memories' && request.input?.action === 'reset' && request.nativeConfirmedReset === true) {
     keys = keys.concat('nativeConfirmedReset')
   } else if (['saveSessionDraft', 'saveDraft'].includes(request.type)) {
-    keys = keys.concat(['model', 'effort'].filter(key => Object.hasOwn(request, key)))
+    keys = keys.concat(['model', 'effort', 'agyPermission'].filter(key => Object.hasOwn(request, key)))
     if (request.type === 'saveDraft' && Object.hasOwn(request, 'provider')) keys.push('provider')
   }
   if (!keys || Object.keys(request).length !== keys.length + 2 ||
@@ -250,7 +251,8 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
   }
   const workspaces = checkouts({ ...database, directory, policy, scratch, available, push, runner, generators })
   workspaces.generators = generators
-  const panel = details?.({ db, workspaces, enabled: detailsEnabled, runner })
+  let panelRevision = 0
+  const panel = details?.({ db, workspaces, enabled: detailsEnabled, runner, changed() { panelRevision++; push() } })
   workspaces.details = panel
   const issues = workIssues(db, issuesEnabled)
   const taskDeliveryService = taskDelivery || createTaskDelivery()
@@ -502,7 +504,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     const questions = db.prepare('SELECT body FROM pending WHERE turnId=? ORDER BY rowid')
     const projectThread = workspaces.projectThreads(projects)
     const nextSidebar = new Map()
-    const threads = db.prepare(`SELECT t.id,t.projectId,coalesce(t.instanceId,t.provider) provider,t.draft,t.title,t.updatedAt,t.settledAt,t.model,t.effort,t.turnId,t.unread,t.memoryMode,
+    const threads = db.prepare(`SELECT t.id,t.projectId,coalesce(t.instanceId,t.provider) provider,t.draft,t.title,t.updatedAt,t.settledAt,t.model,t.effort,t.turnId,t.unread,t.memoryMode,t.agyPermission,
       CASE WHEN turn.status IN ('completed','background') THEN coalesce(turn.instanceId,turn.provider)
         WHEN turn.id IS NOT NULL THEN
           (SELECT coalesce(instanceId,provider) FROM visibleTurn WHERE viewId=t.id AND status IN ('completed','background') ORDER BY ordinal DESC LIMIT 1)
@@ -533,7 +535,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
     state.tasksEnabled = !!tasksEnabled()
     state.taskRevision = taskRevision
     state.memoryStatus = memories.status()
-    if (panel) state.details = true
+    if (panel) Object.assign(state, { details: true, panelRevision })
     const issueIndex = issues.index()
     if (issueIndex) state.issues = issueIndex
     if (settings) {
@@ -659,12 +661,12 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         if (!row || row.provider !== provider) checkDestination(projectId)
         const { model, effort } = selectedModel(row, provider, request)
         if (row) {
-          db.prepare('UPDATE thread SET provider=?, instanceId=?, model=?, effort=?, draft=?, updatedAt=? WHERE id=?')
-            .run(driverOf(provider), provider.includes('.') ? provider : null, model, effort, draft, now(), id)
+          db.prepare('UPDATE thread SET provider=?, instanceId=?, model=?, effort=?, draft=?, updatedAt=?, agyPermission=coalesce(?,agyPermission) WHERE id=?')
+            .run(driverOf(provider), provider.includes('.') ? provider : null, model, effort, draft, now(), request.agyPermission ?? null, id)
           return { threadId: id }
         }
-        db.prepare('INSERT INTO thread (id, projectId, provider, instanceId, model, effort, draft, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(id, projectId, driverOf(provider), provider.includes('.') ? provider : null, model, effort, draft ?? '', now())
+        db.prepare('INSERT INTO thread (id, projectId, provider, instanceId, model, effort, draft, updatedAt, agyPermission) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(id, projectId, driverOf(provider), provider.includes('.') ? provider : null, model, effort, draft ?? '', now(), request.agyPermission ?? 'full')
         return { threadId: id }
       }
       case 'saveDraft': {
@@ -674,8 +676,8 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         if (target !== row.provider && (!row.turnId || request.model === undefined)) reject('请明确选择下一轮使用的模型。')
         const { model, effort } = selectedModel(row, target, request)
         if (target !== row.provider || model !== row.model) db.prepare('DELETE FROM contextUsage WHERE threadId=?').run(threadId)
-        db.prepare('UPDATE thread SET provider=?,instanceId=?,model=?,effort=?,draft=?,updatedAt=? WHERE id=?')
-          .run(driverOf(target), target.includes('.') ? target : null, model, effort, draft, now(), threadId)
+        db.prepare('UPDATE thread SET provider=?,instanceId=?,model=?,effort=?,draft=?,updatedAt=?,agyPermission=coalesce(?,agyPermission) WHERE id=?')
+          .run(driverOf(target), target.includes('.') ? target : null, model, effort, draft, now(), request.agyPermission ?? null, threadId)
         return { threadId }
       }
       case 'markRead': {

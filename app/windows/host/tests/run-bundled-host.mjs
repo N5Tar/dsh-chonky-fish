@@ -44,6 +44,7 @@ try {
   const catalog = JSON.parse(await read('PLUGINS'))
   const port = Number(await read('PORT'))
   assert.match(await read('PREF:preventIdleSleep'), /^[01]$/)
+  assert.match(await read('PREF:locale'), /^(zh-CN|en)$/)
   assert.deepEqual(catalog.plugins.filter(p => p.enabled && !catalog.active.includes(p.id)).map(p => p.id), [])
   const origin = 'http://127.0.0.1:' + port
   async function get(path) {

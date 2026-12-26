@@ -17,7 +17,7 @@ import { buildWelcome } from '../desktop/ui/welcome/build.mjs'
 import { visualHead } from '../desktop/ui/work/visual-head.mjs'
 import { commands } from '../desktop/work/commands.js'
 import { buildWorkIssue } from '../desktop/work/tools/build-work-issue.mjs'
-import { buildWorkTask } from '../desktop/work/tools/build-work-task.mjs'
+import { buildWorkTask, buildWorkPanel } from '../desktop/work/tools/build-work-task.mjs'
 import { buildWorkBrowser } from '../desktop/work/tools/build-work-browser.mjs'
 import { buildWorkWait } from '../desktop/work/tools/build-work-wait.mjs'
 import { buildWorkAgent } from '../desktop/work/tools/build-work-agent.mjs'
@@ -35,6 +35,14 @@ const cache = join(process.env.LOCALAPPDATA || buildDir, 'ChonkyFishBuild')
 const nodeVersion = '24.24.0'
 const nodeDigest = '48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e'
 const optionalTool = (path, fallback) => existsSync(path) ? path : fallback
+
+// Build the installer outside the checkout. A low-integrity checkout passes its
+// label on to new executables, preventing Setup from writing to the user's profile.
+export const installerPath = join(cache, 'installers', 'ChonkyFish-' + pkg.version + '-win-x64-Setup.exe')
+export function nsisCompiler() {
+  const programs = process.env['ProgramFiles(x86)'] || process.env.ProgramFiles
+  return process.env.MAKENSIS || (programs && optionalTool(join(programs, 'NSIS', 'makensis.exe'), null)) || 'makensis'
+}
 
 export function shellConfig() {
   const { routes, windows, chat, work } = DESKTOP
@@ -126,7 +134,7 @@ export function copyRuntime(stage, config) {
   copy('app/desktop/ui/work/folder.svg')
   copy('app/desktop/ui/work/T3-LICENSE.txt', 'notices/T3-LICENSE.txt')
   copyJevRuntime(res, cache)
-  for (const build of [buildWorkIssue, buildWorkTask, buildWorkBrowser, buildWorkWait, buildWorkAgent]) build(res)
+  for (const build of [buildWorkIssue, buildWorkTask, buildWorkPanel, buildWorkBrowser, buildWorkWait, buildWorkAgent]) build(res)
   writeFileSync(join(res, DESKTOP.files.workVisual), "import './app/windows/work/visual-cli.js'\n")
   buildAppearance(res, readFileSync(join(here, 'ui/appearance.js'), 'utf8'))
   buildWelcome(res, readFileSync(join(here, 'ui/welcome.js'), 'utf8'))
@@ -184,7 +192,7 @@ async function publish() {
 }
 
 function installer() {
-  const nsis = process.env.MAKENSIS || 'makensis'
+  const nsis = nsisCompiler()
   const bootstrap = process.env.WEBVIEW2_BOOTSTRAPPER || join(cache, 'MicrosoftEdgeWebview2Setup.exe')
   if (!bootstrap || !existsSync(bootstrap)) throw new Error('WEBVIEW2_BOOTSTRAPPER 需指向 Microsoft 官方 Evergreen 引导程序')
   const ps = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0')
@@ -203,9 +211,15 @@ function installer() {
   }
   collect(target)
   writeFileSync(join(buildDir, 'remove-files.nsh'), '\ufeff' + commands.join('\r\n'))
+  mkdirSync(dirname(installerPath), { recursive: true })
   execFileSync(nsis, ['/V2', '/INPUTCHARSET', 'UTF8', '/DVERSION=' + pkg.version, '/DBOOTSTRAP=' + resolve(bootstrap),
+    '/DSETUP_OUT=' + installerPath,
     join(here, 'setup.nsi')], { cwd: here, stdio: 'inherit' })
-  console.log(join(buildDir, 'ChonkyFish-' + pkg.version + '-win-x64-Setup.exe'))
+  console.log(installerPath)
+  const uninstallPath = installerPath.replace(/-Setup\.exe$/, '-Uninstall.exe')
+  execFileSync(nsis, ['/V2', '/INPUTCHARSET', 'UTF8', '/DVERSION=' + pkg.version, '/DUNINSTALL_OUT=' + uninstallPath,
+    join(here, 'uninstall.nsi')], { cwd: here, stdio: 'inherit' })
+  console.log(uninstallPath)
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

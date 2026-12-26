@@ -31,7 +31,7 @@ try {
   opened = openDatabase(directory)
   const migrated = opened.db.prepare('PRAGMA table_info(projectTaskConfig)').all().map(row => row.name)
   assert(migrated.includes('defaultModel') && migrated.includes('defaultEffort'),'v36 migration adds both model default columns')
-  assert.equal(opened.db.prepare('PRAGMA user_version').get().user_version,39)
+  assert.equal(opened.db.prepare('PRAGMA user_version').get().user_version, DESKTOP.work.schema)
   const migratedDb = opened.db
   migratedDb.exec('DROP INDEX work_task_unique_thread')
   migratedDb.prepare('INSERT INTO project(id,name,path,device,inode) VALUES(?,?,?,?,?)').run('migration-project','migration','/tmp/migration-project','1','1')
@@ -56,7 +56,7 @@ try {
     'historical task-session memory staging is removed')
   opened.db.prepare("UPDATE thread SET memoryMode='enabled' WHERE id='migration-thread'").run()
   assert.equal(opened.db.prepare('SELECT memoryEligible FROM turn WHERE id=?').get('migration-turn').memoryEligible,0)
-  assert.equal(opened.db.prepare('PRAGMA user_version').get().user_version,39)
+  assert.equal(opened.db.prepare('PRAGMA user_version').get().user_version, DESKTOP.work.schema)
   assert.equal(opened.db.prepare("SELECT count(*) count FROM sqlite_schema WHERE name='work_task_unique_thread'").get().count,1)
   assert.equal(opened.db.prepare("SELECT threadId FROM workTask WHERE id='migration-task'").get().threadId,null,
     'older duplicate thread owner is detached before the v39 unique index is added')

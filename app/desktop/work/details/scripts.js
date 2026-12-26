@@ -66,8 +66,12 @@ export function projectScripts(db) {
     const windows = process.platform === 'win32'
     const shell = windows ? join(process.env.SystemRoot, 'System32', DESKTOP.windows.workTools.shell) : '/bin/zsh'
     const args = windows ? ['-NoLogo','-NonInteractive','-NoProfile','-Command',spec.command] : ['-lc',spec.command]
+    const env = { ...process.env, CHONKYFISH_WORK_THREAD:threadId, T3_ORIGINAL_PROJECT_ROOT:base,
+      T3_WORKTREE_PATH:cwd, T3_PROJECT_ROOT:base, T3_THREAD_ID:threadId, TERM:'dumb' }
+    delete env.GITHUB_TOKEN
+    for (const key of Object.keys(env)) if (/^CHONKYFISH_.*_SOCKET$/i.test(key)) delete env[key]
     const child = spawn(shell,args,{cwd,detached:!windows,windowsHide:true,stdio:'pipe',
-      env:{...process.env,CHONKYFISH_WORK_THREAD:threadId,T3_ORIGINAL_PROJECT_ROOT:base,T3_WORKTREE_PATH:cwd,T3_PROJECT_ROOT:base,T3_THREAD_ID:threadId,TERM:'dumb'} })
+      env })
     const job = {id:randomUUID(),threadId,spec,child,name:spec.name,log:'',finished:false,code:null}
     jobs.set(job.id,job)
     function append(chunk) {

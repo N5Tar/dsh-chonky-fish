@@ -185,6 +185,9 @@ export async function codex(rpc) {
   if (!compact && !rpc.options.sessionId && rpc.options.workbenchInstructions && !text.trimStart().startsWith('/')) {
     context.fish_instructions = { kind: 'application', value: rpc.options.workbenchInstructions }
   }
+  if (!compact && rpc.options.panelInstructions && !text.trimStart().startsWith('/')) {
+    context.fish_panel = { kind: 'application', value: rpc.options.panelInstructions }
+  }
   if (!compact && rpc.options.taskInstructions && !text.trimStart().startsWith('/')) {
     context.fish_tasks = { kind: 'application', value: rpc.options.taskInstructions }
   }

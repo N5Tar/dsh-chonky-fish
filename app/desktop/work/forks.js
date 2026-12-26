@@ -29,9 +29,9 @@ export function forkThread(db, workspaces, { threadId, messageId }) {
   const id = randomUUID()
   const suffix = ' fork'
   const title = Array.from(source.title || '新会话').slice(0, DESKTOP.work.maxTitleChars - suffix.length).join('') + suffix
-  db.prepare(`INSERT INTO thread(id,projectId,provider,instanceId,model,effort,turnId,title,updatedAt,memoryMode)
-    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(id, source.projectId, source.provider, source.instanceId, source.model,
-      source.effort, source.boundary, title, now(), source.memoryMode)
+  db.prepare(`INSERT INTO thread(id,projectId,provider,instanceId,model,effort,turnId,title,updatedAt,memoryMode,agyPermission)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(id, source.projectId, source.provider, source.instanceId, source.model,
+      source.effort, source.boundary, title, now(), source.memoryMode, source.agyPermission)
   db.prepare('INSERT INTO threadFork(threadId,sourceThreadId,rootThreadId,turnId) VALUES(?,?,?,?)')
     .run(id, threadId, source.rootThreadId || threadId, source.boundary)
   db.prepare(`INSERT INTO forkHistory(threadId,turnId)
@@ -63,9 +63,9 @@ export function correctMessage(db, workspaces, { threadId, messageId }) {
   const title = boundary
     ? Array.from(source.title || '新会话').slice(0, DESKTOP.work.maxTitleChars - suffix.length).join('') + suffix
     : ''
-  db.prepare(`INSERT INTO thread(id,projectId,provider,instanceId,model,effort,turnId,title,draft,updatedAt,memoryMode)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(id, source.projectId, source.provider, source.instanceId, source.model,
-      source.effort, boundary?.id ?? null, title, '', time, source.memoryMode)
+  db.prepare(`INSERT INTO thread(id,projectId,provider,instanceId,model,effort,turnId,title,draft,updatedAt,memoryMode,agyPermission)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, source.projectId, source.provider, source.instanceId, source.model,
+      source.effort, boundary?.id ?? null, title, '', time, source.memoryMode, source.agyPermission)
   if (boundary) {
     db.prepare('INSERT INTO threadFork(threadId,sourceThreadId,rootThreadId,turnId) VALUES(?,?,?,?)')
       .run(id, threadId, source.rootThreadId || threadId, boundary.id)

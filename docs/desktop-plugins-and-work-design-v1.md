@@ -322,7 +322,7 @@ flowchart TD
 | 通信 | `codex app-server`，stdio JSONL，`initialize → initialized` | `agy acp`，stdio [ACP v1](https://agentclientprotocol.com/protocol/v1/initialization)，校验协议与能力 |
 | 建立与继续 | `thread/start`、`thread/resume`，记录返回的线程 ID | `session/new`。依[会话能力](https://agentclientprotocol.com/protocol/v1/session-setup)选择 `session/load` 回放或 `session/resume` 重连 |
 | 输入与增量 | `turn/start`、item 增量、`turn/diff/updated` | [`session/prompt` 与 `session/update`](https://agentclientprotocol.com/protocol/v1/prompt-turn)，按工具调用关联内容与差异 |
-| 默认权限 | 新建、恢复和分叉均传 `sandbox: "danger-full-access"`。使用 `granular` 仅开放 `mcp_elicitations` 确认请求 | 启动 ACP 时传 `--dangerously-skip-permissions`，不强制切换会话模式 |
+| 默认权限 | 新建、恢复和分叉均传 `sandbox: "danger-full-access"`。使用 `granular` 仅开放 `mcp_elicitations` 确认请求 | 默认传 `--dangerously-skip-permissions`。输入框可按会话选择「按需确认」，下一轮启动 ACP 时省略此参数，遵循 AGY 自身审批策略 |
 | 运行中插话 | `turn/steer` 绑定原生轮次，按 `userMessage.clientId` 确认接收 | agy 1.5.0 起在同一会话追加 `session/prompt`，按 `usage_update` 和后续输出分段，等待所有请求结束 |
 | 待决与停止 | 转发当前轮及其子智能体的命令、文件、额外权限和 MCP 确认请求，`turn/interrupt` | `session/request_permission`，`session/cancel`。只在主动停止时取消会话 |
 | 判定结果 | 校验匹配的 `turn/completed` 及其 status，区分失败、中断与完成 | 按 prompt 返回原因、错误与工具状态判定。截断、拒绝、后台仍运行分别显示，不以退出码推断成功 |

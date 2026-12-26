@@ -133,6 +133,7 @@ h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; font-weight: 670; }
 .project-picker:focus-within { outline: 2px solid var(--cf-focus-ring); outline-offset: 4px; border-radius: 6px; }
 /* The popup spans both panes. Keep the selected model and its levels in a single control. */
 .tools { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
+#agyPermission { height: 30px; min-width: 0; border: 1px solid var(--cf-border); border-radius: 8px; background: var(--cf-accent-soft); color: var(--cf-ink-secondary); font: inherit; font-size: 12px; }
 #modelPicker {
   display: flex; align-items: center; min-width: 0; gap: 7px; height: 30px; padding: 0 7px;
   font-size: 14px; font-weight: 540; border: 0; border-radius: var(--cf-radius-xs);

@@ -10,6 +10,10 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>ChonkyFish</AssemblyName>
     <Product>大肥鱼</Product>
+    <Company>N5Tar</Company>
+    <AssemblyTitle>大肥鱼 ChonkyFish</AssemblyTitle>
+    <Description>桌宠陪伴与多智能体本地工作台</Description>
+    <Copyright>Copyright (c) 2026 N5Tar</Copyright>
     <ApplicationIcon Condition="Exists('ChonkyFish.ico')">ChonkyFish.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>

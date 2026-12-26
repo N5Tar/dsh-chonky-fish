@@ -187,7 +187,7 @@ export function backgroundQueue({ db, transaction, live, runner, start, push, no
     if (!group?.active) { group?.close(); return false }
     group.detach()
     task.identity = { sessionId: result.sessionId, provider: task.provider, instanceId: task.instanceId,
-      model: task.model, effort: task.effort }
+      model: task.model, effort: task.effort, agyPermission: task.agyPermission }
     task.settlementTurnId = task.turnId
     waiting.set(task.turnId, task)
     group.verify?.()

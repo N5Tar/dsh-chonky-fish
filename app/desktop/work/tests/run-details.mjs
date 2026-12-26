@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, realpathSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,6 +10,9 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 import { openWorkspace } from '../store.js'
 import { once } from 'node:events'
+import { promisify } from 'node:util'
+import { panelBridge } from '../details/panel-bridge.js'
+import { buildWorkPanel } from '../tools/build-work-task.mjs'
 import { createGit } from '../details/git.js'
 import { createDetails } from '../details/index.js'
 import { quickAction } from '../algorithms/detail-git.js'
@@ -146,6 +149,72 @@ test('details: sending and committing can overlap, switching the active checkout
   await panel({action:'git',op:'commit',files:['file'],message:'second',version:next.version})
   assert.equal(git('log','-1','--format=%s'),'second')
   done.resolve({status:'completed'})
+})
+
+test('FishPanel: CLI shares scripts and jobs, respects project, plugin and turn limits', async t => {
+  const { root, repo, ctx, runner, send, panel, disable } = await fixture(t)
+  const { threadId } = ctx
+  const tool = buildWorkPanel(root)
+  const bridge = await panelBridge(tool)
+  assert.ok(bridge)
+  t.after(() => bridge.close())
+  const ready = Promise.withResolvers(), done = Promise.withResolvers()
+  runner.run = options => {
+    options.signal.addEventListener('abort', () => done.resolve({ status: 'cancelled' }))
+    ready.resolve(options)
+    return done.promise
+  }
+  await send('saveDraft', { threadId, draft: 'panel' })
+  await send('startTurn', { threadId, draft: 'panel', inputId: randomUUID() })
+  const options = await ready.promise
+  assert.equal(options.project.path, repo)
+  bridge.bind({ ...ctx, signal: options.signal, turnId: options.turnId }, options.panelCommand)
+  async function call(command, args = {}) {
+    const result = await promisify(execFile)(process.execPath, [tool, command, JSON.stringify(args)], {
+      env: { ...process.env, ...bridge.environment }, windowsHide: true, timeout: 6000,
+    })
+    return JSON.parse(result.stdout)
+  }
+  const spec = { name: '构建', command: 'echo panel-ok', icon: 'build' }
+  const { id } = await call('scripts.create', spec)
+  assert.equal((await panel({ action: 'shortcuts' })).scripts[0].id, id)
+  assert.ok((await send('snapshot')).state.panelRevision > 0)
+  assert.deepEqual(await call('jobs.list'), [])
+  await assert.rejects(call('scripts.create', spec), /重复/)
+  await assert.rejects(call('scripts.create', { ...spec, projectId: randomUUID() }))
+  await assert.rejects(call('scripts.update', { id, runOnSettle: true }))
+  const otherRoot = join(root, 'other')
+  mkdirSync(otherRoot)
+  const otherProject = await send('openProject', { path: otherRoot })
+  const otherThread = await send('createThread', { projectId: otherProject.projectId, provider: 'codex' })
+  const other = { projectId: otherProject.projectId, threadId: otherThread.threadId }
+  const foreign = await panel({ action: 'saveScript', script: spec }, true, other)
+  await assert.rejects(call('scripts.run', { id: foreign.id }), /没有该脚本/)
+  await assert.rejects(call('scripts.delete', { id: foreign.id }), /没有该脚本/)
+  const otherJob = await panel({ action: 'run', id: foreign.id }, true, other)
+  await assert.rejects(call('jobs.logs', { id: otherJob.id }), /没有该任务/)
+  const hook = await panel({ action: 'saveScript', script: { ...spec, name: 'hook', runOnSettle: true } })
+  await assert.rejects(call('scripts.update', { id: hook.id, command: 'echo changed' }), /自动执行/)
+  await panel({ action: 'deleteScript', id: hook.id })
+  await call('scripts.update', { id, name: '测试' })
+  const [script] = await call('scripts.list')
+  assert.equal(script.name, '测试')
+  assert.equal(script.command, spec.command)
+  const job = await call('scripts.run', { id })
+  const output = await until(() => call('jobs.logs', { id: job.id }), result => result.finished)
+  assert.match(output.log, /panel-ok/)
+  assert.equal(output.code, 0)
+  await call('scripts.update', { id, command: process.platform === 'win32' ? 'Start-Sleep 30' : 'sleep 30' })
+  const second = await call('scripts.run', { id })
+  await call('jobs.stop', { id: second.id })
+  await until(() => call('jobs.list'), jobs => jobs.find(item => item.id === second.id)?.finished)
+  await call('scripts.delete', { id })
+  assert.deepEqual(await call('scripts.list'), [])
+  disable()
+  await assert.rejects(call('scripts.list'), /插件/)
+  bridge.bind(null)
+  await assert.rejects(call('scripts.list'), /面板不可用/)
+  done.resolve({ status: 'completed' })
 })
 
 test('details: reviewed import, isolated script output, lifecycle and bound checkout cwd',async t=>{

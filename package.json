@@ -32,6 +32,7 @@
     "build:windows": "node app/windows/build.mjs",
     "package:windows": "node app/windows/build.mjs --package",
     "test:windows": "node app/windows/tests/run.mjs",
+    "test:windows:signing": "powershell.exe -NoProfile -NonInteractive -File app/windows/tests/check-dev-signing.ps1",
     "test:parity": "node app/windows/tests/run-parity.mjs",
     "test:jev": "node app/desktop/work/jev/tests/run-jev.mjs && node app/desktop/work/jev/tests/run-jev-choice.mjs && node app/desktop/work/jev/tests/run-jev-installer.mjs && node app/desktop/work/jev/tests/run-jev-interact.mjs && node app/desktop/work/jev/tests/run-jev-goal.mjs && node app/desktop/work/jev/tests/run-jev-manager.mjs && node app/desktop/work/jev/tests/run-jev-parallel.mjs",
     "test:voice:aliyun": "node app/shared/storage/voice/tests/run-credentials.mjs && node app/shared/voice/tests/run-aliyun-provider.mjs && node app/dsh/adapters/voice/tests/run-http.mjs && node app/dsh/ui/settings/tests/run-client.mjs && node app/dsh/ui/settings/tests/run-voice-connection.mjs",

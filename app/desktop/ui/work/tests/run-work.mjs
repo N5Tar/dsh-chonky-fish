@@ -121,7 +121,7 @@ test('工作页使用本机资源和严格 CSP，审阅与发送仅经专有桥�
     assert.ok(html.includes(`maxlength="${DESKTOP.work.maxDraftChars}"`))
     assert.match(html, /使用本机 CLI 登录状态/)
     assert.doesNotMatch(html, /暂时不能发送或执行|执行器尚未通过|隔离登录|写入需确认|npm run|navigator\.clipboard\??\.read/)
-    for (const id of ['send', 'cancel', 'notice', 'approvals', 'review', 'refresh']) assert.ok(html.includes('id="' + id + '"'))
+    for (const id of ['send', 'cancel', 'notice', 'approvals', 'review', 'refreshModels', 'agyPermission']) assert.ok(html.includes('id="' + id + '"'), id)
     for (const layout of ['inline', 'split', 'full']) assert.ok(html.includes('data-layout="' + layout + '"'))
     assert.match(html, /window\.flushWorkDrafts/)
     assert.match(html, /本机 CLI · 默认全权限/)
@@ -261,6 +261,21 @@ test('可恢复空白输入页，缓存指向已删除或其他项目的会话�
     assert.equal(fixture(state, { projectId: 'q', threadId }).model.view().thread.id, 'b')
   }
   assert.equal(fixture(state, { projectId: 'missing', threadId: 'b' }).model.view().thread.id, 'a')
+})
+
+test('AGY 权限选择和输入一起保存，保存完成后再发送', () => {
+  const item = { ...thread('a', 'agy'), status: 'idle', agyPermission: 'full' }
+  const { model, sent, reply } = fixture({ projects: [project], threads: [item], providers })
+  model.action('setAgyPermission', 'ask')
+  model.editDraft('hello')
+  assert.equal(model.view().thread.agyPermission, 'ask')
+  model.action('startTurn')
+  const save = sent.shift()
+  assert.equal(save.agyPermission, 'ask')
+  assert.equal(sent.length, 0)
+  Object.assign(item, { draft: save.draft, agyPermission: 'ask' })
+  reply(save)
+  assert.equal(sent.shift().type, 'startTurn')
 })
 
 test('添加项目即进入空白输入，可切换执行器，反复新建不写入空会话', () => {

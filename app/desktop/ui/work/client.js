@@ -215,11 +215,18 @@ function renderHealth({ state, ready, busy, thread, project, running }) {
   if (handoff) hints.push(t('health.handoff', { provider: displayName }))
   get('handoff').hidden = !hints.length
   get('handoff').textContent = hints.join(' ')
+  const picker = get('agyPermission')
+  picker.hidden = !thread || provider.split('.')[0] !== 'agy'
+  picker.disabled = !ready || busy || running || thread?.status === 'background'
+  picker.value = thread?.agyPermission ?? 'full'
+  picker.onchange = () => workspace.action('setAgyPermission', picker.value)
+  const ask = !picker.hidden && picker.value === 'ask'
+  picker.title = t(ask ? 'health.permAskTitle' : 'health.permFullTitle')
   const ownPermissions = provider.split('.')[0] === 'dsh'
   get('permission').textContent = (available || health?.checking) && ready
-    ? ownPermissions ? t('health.permDsh') : t('health.permFull')
+    ? ownPermissions ? t('health.permDsh') : t(ask ? 'health.permAsk' : 'health.permFull')
     : t('health.permDraftOnly')
-  get('permission').title = ownPermissions ? t('health.permDshTitle') : t('health.permFullTitle')
+  get('permission').title = ownPermissions ? t('health.permDshTitle') : picker.title
   let reason = ''
   if (project?.scratch && (project.unavailable || thread?.worktreeUnavailable)) reason = t('health.scratchUnavailable')
   else if (project?.unavailable) reason = t('health.projectUnavailable')

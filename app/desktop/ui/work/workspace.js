@@ -44,7 +44,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
     const item = findThread(threadId)
     const edit = edits.get(threadId)
     if (!item || !edit || (!item.isDraft && !edit.chooseModel)) return item
-    const choice = { ...item, provider: edit.provider, model: edit.model ?? item.model, effort: edit.effort ?? item.effort }
+    const choice = { ...item, agyPermission: edit.agyPermission ?? item.agyPermission, provider: edit.provider, model: edit.model ?? item.model, effort: edit.effort ?? item.effort }
     if (active(item) && (choice.provider !== item.provider || choice.model !== item.model || choice.effort !== item.effort)) choice.canSteer = false
     return choice
   }
@@ -121,6 +121,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
         // 首发等待受理时可以继续输入。上一条转正后，下条文字只更新后续草稿。
         task.type = item.isDraft ? 'saveSessionDraft' : 'saveDraft'
         task.body = { threadId: item.id, draft: task.edit.draft }
+        if (task.edit.agyPermission !== undefined) task.body.agyPermission = task.edit.agyPermission
         if (item.isDraft) Object.assign(task.body, { projectId: item.projectId, provider: task.edit.provider })
         // 只编辑正文时保留已保存的模型和强度。
         if ((item.isDraft || task.edit.chooseModel) && task.edit.model !== undefined) {
@@ -135,6 +136,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
       }
       if (!validControl(task.type, task.body) ||
           (startsTurn(task) && (item.provider !== task.provider || item.projectId !== task.projectId ||
+            (item.agyPermission ?? 'full') !== task.agyPermission ||
             item.workspaceId !== task.workspaceId || (item.model || '') !== task.model || (item.effort || '') !== task.effort))) {
         fail(task.body, '工作状态已变化，请核对当前会话后再操作。')
         continue
@@ -225,7 +227,8 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
     const provider = choice?.provider ?? current.provider
     const model = (current.isDraft || chooseModel) ? (choice?.model ?? current.model ?? '') : undefined
     const effort = model === undefined ? undefined : choice?.effort ?? current.effort ?? ''
-    edits.set(id, { draft, provider, model, effort, chooseModel, timer: setTimeout(() => save(id), 300), error: '' })
+    const agyPermission = choice?.agyPermission ?? previous?.agyPermission
+    edits.set(id, { draft, provider, model, effort, agyPermission, chooseModel, timer: setTimeout(() => save(id), 300), error: '' })
     if (waiters.size) save(id)
     changed('status')
   }
@@ -368,6 +371,13 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
       pump()
       return
     }
+    if (type === 'setAgyPermission') {
+      if (!current || driverOf(current.provider) !== 'agy' || !['ask', 'full'].includes(value) ||
+          active(current) || waitingSend(threadId) || current.status === 'background') return
+      editDraft(textOf(current), { provider: current.provider, agyPermission: value })
+      changed('model')
+      return
+    }
     if (type === 'setModel') {
       const { provider, model, effort = '' } = value || {}
       if (!current || !providerId(provider) || !effective(state.providers?.[provider], projectId) || (state.providerSettings && !state.providers[provider]) || typeof model !== 'string' || typeof effort !== 'string' ||
@@ -423,7 +433,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
     if (!ready && type !== 'snapshot') return
     error = ''
     errors.delete(threadId)
-    queue.push({ type, body, selection, projectId, workspaceId: current?.workspaceId, provider: current?.provider, model: current?.model || '', effort: current?.effort || '',
+    queue.push({ type, body, selection, projectId, workspaceId: current?.workspaceId, agyPermission: current?.agyPermission ?? 'full', provider: current?.provider, model: current?.model || '', effort: current?.effort || '',
       moveOnChoose: type === 'chooseProject' && value === 'move' && current?.isDraft })
     pump()
     changed()
@@ -642,6 +652,7 @@ export function createWorkspace({ post, changed, prefix, maxDraftChars, maxTitle
       const saved = ok && reply.state.threads.find(item => item.id === body.threadId)
       const confirmed = saved && saved.draft === body.draft &&
         (body.provider === undefined || saved.provider === body.provider) &&
+        (body.agyPermission === undefined || saved.agyPermission === body.agyPermission) &&
         (body.effort === undefined || (saved.effort || '') === body.effort) &&
         (body.model === undefined || (saved.model || '') === body.model) && (type !== 'saveSessionDraft' ||
         (saved.isDraft && saved.projectId === body.projectId))

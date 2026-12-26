@@ -14,6 +14,7 @@ import { buildWorkIssue } from '../tools/build-work-issue.mjs'
 import { issueBridge } from '../issue-bridge.js'
 import { petAvailable } from '../../page-server.js'
 import { openWorkspace } from '../store.js'
+import { launchArguments } from '../cli.js'
 import { projectTools } from '../files.js'
 import { encodeDraft, decodeDraft, draftSummary, copyableDraftText } from '../algorithms/composer.js'
 import { matchesIssueSelection } from '../algorithms/issue-selection.js'
@@ -64,6 +65,31 @@ function fixture(t, issuesEnabled) {
     handle: body => workspace.handle({ requestId: randomUUID(), ...body }),
     close: () => workspace.close() }
 }
+
+test('AGY 权限随草稿保存，普通编辑保留选择并传入下一轮', async t => {
+  const { request, create, thread, draft, calls, project } = fixture(t)
+  assert.equal(thread(create(project, 'agy')).agyPermission, 'full')
+  const { projectId } = request('openProject', { path: project })
+  const threadId = randomUUID()
+  const body = { threadId, provider: 'agy', projectId, draft: 'hello' }
+  request('saveSessionDraft', { ...body, agyPermission: 'invalid' }, false)
+  request('saveSessionDraft', { ...body, agyPermission: 'ask' })
+  const input = draft(threadId)
+  assert.equal(thread(threadId).agyPermission, 'ask')
+  request('startTurn', input)
+  await setImmediate()
+  assert.equal(calls[0].agyPermission, 'ask')
+  calls[0].finish()
+  await setImmediate()
+  request('saveDraft', { threadId, draft: '', agyPermission: 'full' })
+  assert.equal(thread(threadId).agyPermission, 'full')
+})
+
+test('AGY 权限默认全权限，按需确认不允许附加参数重复跳过审批', () => {
+  const skip = '--dangerously-skip-permissions'
+  assert.deepEqual(launchArguments('agy'), ['acp', '--stdio', skip])
+  assert.deepEqual(launchArguments('agy', { agyPermission: 'ask', args: [skip, skip + '=true'] }), ['acp', '--stdio'])
+})
 
 test('无项目首次发送才分配独立目录，重开和分叉沿用原目录', async t => {
   const { request, thread, draft, calls, close, open, root } = fixture(t)

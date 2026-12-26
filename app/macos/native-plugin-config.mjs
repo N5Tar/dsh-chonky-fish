@@ -128,6 +128,7 @@ export function petBuildConfig() {
     WORK_AGENT_TOOL: DESKTOP.files.workAgent,
     WORK_BUILTIN_SKILLS: DESKTOP.files.workBuiltinSkills,
     WORK_ISSUE_TOOL: DESKTOP.files.workIssue,
+    WORK_PANEL_TOOL: DESKTOP.files.workPanel,
     WORK_TASK_TOOL: DESKTOP.files.workTask,
     WORK_BROWSER_TOOL: DESKTOP.files.workBrowser,
     WORK_JEV_TOOL: DESKTOP.files.workJev,

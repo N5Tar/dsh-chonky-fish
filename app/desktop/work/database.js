@@ -510,6 +510,9 @@ export function openDatabase(directory) {
         DELETE FROM forkHistory WHERE (threadId,turnId) IN (SELECT threadId,id FROM turn);
       END;
     `)
+    if (version < 40 && !db.prepare('PRAGMA table_info(thread)').all().some(column => column.name === 'agyPermission')) {
+      db.exec("ALTER TABLE thread ADD COLUMN agyPermission TEXT NOT NULL DEFAULT 'full' CHECK(agyPermission IN ('full','ask'))")
+    }
     if (version < DESKTOP.work.schema) db.exec(`PRAGMA user_version = ${DESKTOP.work.schema}`)
     // Crash recovery is a view-only transition. Replaying a prompt or old approval is unsafe.
     db.exec(`

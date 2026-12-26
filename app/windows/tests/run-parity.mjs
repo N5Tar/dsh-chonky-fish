@@ -12,7 +12,7 @@ import { buildWorkPage } from '../../desktop/ui/work/build.mjs'
 import { buildWelcome } from '../../desktop/ui/welcome/build.mjs'
 import { buildWindowsWorkPage } from '../build-work.mjs'
 import { buildWorkAgent } from '../../desktop/work/tools/build-work-agent.mjs'
-import { buildWorkTask } from '../../desktop/work/tools/build-work-task.mjs'
+import { buildWorkTask, buildWorkPanel } from '../../desktop/work/tools/build-work-task.mjs'
 import { shellInstructions } from '../../desktop/work/tool-socket.js'
 
 // Every desktop plugin needs an explicit Windows status, including omissions.
@@ -72,7 +72,7 @@ try {
   const agentPath = buildWorkAgent(agentDir)
   const skill = readFileSync(new URL('../../desktop/work/skills/orchestration/SKILL.md', import.meta.url), 'utf8')
   assert.equal(agentPath, join(agentDir, DESKTOP.files.workAgent))
-  assert.ok(statSync(agentPath).mode & 0o111, 'FishAgent must be executable in the app bundle')
+  if (process.platform !== 'win32') assert.ok(statSync(agentPath).mode & 0o111, 'FishAgent must be executable in the app bundle')
   const guide = execFileSync(process.execPath, [agentPath, 'guide'], { encoding: 'utf8' })
   assert.equal(guide, shellInstructions(skill), 'FishAgent guide must be bundled from the shared orchestration skill with platform syntax')
   const macBuild = readFileSync(new URL('../../macos/build.mjs', import.meta.url), 'utf8')
@@ -87,7 +87,7 @@ try {
   mkdirSync(taskDir)
   const taskPath = buildWorkTask(taskDir)
   assert.equal(taskPath, join(taskDir, DESKTOP.files.workTask))
-  assert.ok(statSync(taskPath).mode & 0o111, 'FishTask must be executable in the app bundle')
+  if (process.platform !== 'win32') assert.ok(statSync(taskPath).mode & 0o111, 'FishTask must be executable in the app bundle')
   assert.match(execFileSync(process.execPath, [taskPath, 'help'], { encoding: 'utf8' }), /list[\s\S]*read[\s\S]*create[\s\S]*comment[\s\S]*report/)
   const macNative = readFileSync(new URL('../../macos/Sources/Pet/WorkWindow.m', import.meta.url), 'utf8')
   const winNative = readFileSync(new URL('../native/Workspace.cs', import.meta.url), 'utf8')
@@ -99,6 +99,19 @@ try {
   assert.match(macHost, /CHONKYFISH_WORK_TASK_TOOL/)
   assert.match(macHost, /parent\[@"GITHUB_TOKEN"\]/)
   console.log('PASS FishTask 工具构建、双端授权门禁及宿主侧凭据边界')
+
+  const panelPath = buildWorkPanel(taskDir)
+  assert.equal(panelPath, join(taskDir, DESKTOP.files.workPanel))
+  if (process.platform !== 'win32') assert.ok(statSync(panelPath).mode & 0o111)
+  const panelGuide = execFileSync(process.execPath, [panelPath, 'guide'], { encoding: 'utf8' })
+  assert.match(panelGuide, /scripts\.create[\s\S]*jobs\.logs/)
+  assert.ok(panelGuide.includes(shellInstructions('"$CHONKYFISH_PANEL" scripts.list')))
+  assert.match(macBuild, /buildWorkPanel\(macos\)/)
+  assert.match(winBuild, /buildWorkPanel,/)
+  assert.match(macHost, /CHONKYFISH_PLUGIN_WORK_DETAILS[\s\S]*CHONKYFISH_WORK_PANEL_TOOL/)
+  const winHost = readFileSync(new URL('../work/host.js', import.meta.url), 'utf8')
+  assert.match(winHost, /includes\('work\.details'\)[\s\S]*CHONKYFISH_WORK_PANEL = panel/)
+  console.log('PASS FishPanel 工具构建、命令帮助与双端插件授权')
 
   const welcomeDir = join(root, 'welcome')
   const winWelcomeBridge = readFileSync(new URL('../ui/welcome.js', import.meta.url), 'utf8')

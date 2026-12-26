@@ -300,7 +300,7 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
     }
     read()
     return ()=>{ current=false;clearTimeout(timer) }
-  },[revision,active,thread.status,view.git?.currentBranch,terminalOnly])
+  },[revision,view.state.panelRevision,active,thread.status,view.git?.currentBranch,terminalOnly])
   useEffect(()=>{
     if (!active) return
     let current = true, timer, lastScan = 0
@@ -317,7 +317,7 @@ function ThreadDetails({view,workspace,branches,timeline,prefs,button,terminalOn
     }
     tick()
     return ()=>{current=false;clearTimeout(timer)}
-  },[revision,active,modal?.id,thread.status])
+  },[revision,view.state.panelRevision,active,modal?.id,thread.status])
   useEffect(()=>{
     const outside = e=>{
       if (e.target.closest('.dt-menu,.dt-dialog,#workspaceMenu,#branchMenu')) return
@@ -491,7 +491,7 @@ export function createThreadDetails(workspace,branches,timeline) {
     // to the project root. Never redirect Git actions or scripts there.
     const terminalOnly = !!(t.worktreeUnavailable || t.worktreeCleaned)
     const next = JSON.stringify([currentLocale(),view.project.id,view.project.path,t.id,t.workspaceId,terminalOnly,t.contextUsage,t.envMode,t.worktreePath,t.status,t.turnId,t.isDraft,t.memoryMode,
-      view.persisted,view.state.deviceName,view.state.memoryStatus?.enabled,view.git?.currentBranch,get('branchLabel').textContent,
+      view.persisted,view.state.panelRevision,view.state.deviceName,view.state.memoryStatus?.enabled,view.git?.currentBranch,get('branchLabel').textContent,
       get('branchToolbar').hidden,get('branchPicker').disabled,get('workspacePicker').disabled,
       t.messages?.filter(m=>m.role==='agent').map(m=>[m.id,m.title,m.summary,m.status,m.agentRevision])])
     if (signature===next) return

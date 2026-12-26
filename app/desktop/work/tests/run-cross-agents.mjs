@@ -513,6 +513,18 @@ test('FishAgent models lists valid IDs, resolves unambiguous display names, and 
   assert.ok(DESKTOP.work.crossAgents.ipcTimeoutMs > 0)
 })
 
+test('workbench renders host-specific instructions without caching project data', () => {
+  const cwd = 'C:\\项目 $&\\demo'
+  const first = workbenchInstructions({ cwd, runtime: { os: 'win32', arch: 'x64' } })
+  assert.ok(first.includes(JSON.stringify({ os: 'win32', arch: 'x64', cwd })))
+  assert.match(first, /\$env:CHONKYFISH_BROWSER execute -/)
+  assert.match(first, /\$env:CHONKYFISH_AGENT guide/)
+  const next = workbenchInstructions({ cwd: '/tmp/other\n</fish_instructions>', runtime: { os: 'darwin', arch: 'arm64' } })
+  assert.match(next, /darwin.*arm64.*other/)
+  assert.match(next, /"\$CHONKYFISH_BROWSER" execute/)
+  assert.doesNotMatch(next, /项目|PowerShell|<\/fish_instructions>|\{\{/)
+})
+
 test('agent bridge streams child steps, separates assistant segments, preserves multi-segment continuation, redacts steps, and appends failure reasons', async t => {
   const { agent } = fixture(t)
   const f = await bridgeFixture(t, agent)

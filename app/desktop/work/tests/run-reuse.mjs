@@ -130,7 +130,7 @@ async function exerciseRetry(mode) {
     return { child, close: async () => { exits++; child.stdout.end() } }
   })
   try {
-    const result = await executor.run({
+    const options = {
       provider: 'agy', project: { path: root }, threadId: 'a', turnId: 't', sessionId: created ? null : 's1', model,
       text: 'only once', signal: signal.signal, onEvent() {}, onProcess() {},
       onRetry(attempt) {
@@ -138,7 +138,13 @@ async function exerciseRetry(mode) {
         retries.push(attempt)
         if (mode === 'stop') signal.abort()
       },
-    })
+    }
+    const result = await executor.run(options)
+    if (mode === 'permissions') {
+      for (const agyPermission of ['full', 'ask', 'ask', 'full']) {
+        assert.equal((await executor.run({ ...options, agyPermission })).status, 'completed')
+      }
+    }
     assert.doesNotMatch(result.error || '', /secret|private endpoint/)
     if (mode === 'noConfig') assert.match(result.error, /模型配置.*网络/)
     if (created) assert.equal(newCount, 1)
@@ -151,6 +157,7 @@ async function exerciseRetry(mode) {
 
 const root = mkdtempSync(join(tmpdir(), 'fish-reuse-'))
 try {
+  assert.deepEqual(await exerciseRetry('permissions'), ['completed', 3, 5, []])
   assert.deepEqual(await exerciseRetry('configure'), ['completed', 2, 1, [1]])
   assert.deepEqual(await exerciseRetry('restoreConfig'), ['completed', 3, 1, [1, 2]])
   assert.deepEqual(await exerciseRetry('noConfig'), ['failed', 5, 0, [1, 2, 3, 4]])

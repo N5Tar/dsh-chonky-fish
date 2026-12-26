@@ -100,7 +100,7 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
     if (!draft.trim() || (!preserveDraft && (thread.draft !== draft || follow.editing(threadId)))) reject('草稿已变化，请核对后重新发送。')
     // A background completion belongs to its original CLI. A new picker
     // selection applies to the next user message, including queued input.
-    const { provider, model, effort } = wake ?? thread
+    const { provider, model, effort, agyPermission } = wake ?? thread
     if (expectedModel !== undefined && model !== expectedModel) reject('模型已变化，请核对后重新发送。')
     if (expectedEffort !== undefined && effort !== expectedEffort) reject('思考强度已变化，请核对后重新发送。')
     const instanceId = wake?.instanceId ?? thread.instanceId ?? provider
@@ -143,7 +143,7 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
       .run(preserveDraft ? thread.draft : '', turnId, time, titleOf(draft), threadId)
     if (!wake) message.run(randomUUID(), threadId, turnId, 'user', '', draft, '')
     return { turnId, threadId, afterCommit() {
-      const task = { threadId, turnId, provider, instanceId, model, effort, sessionId, changeModel, plan, project: plan.target, handoff, fork: fork?.nativeId ? fork : null, text: draft,
+      const task = { threadId, turnId, provider, instanceId, model, effort, agyPermission, sessionId, changeModel, plan, project: plan.target, handoff, fork: fork?.nativeId ? fork : null, text: draft,
         deferHistory: deferred, handoffError, issueIds: new Map(issueId ? [[inputId, issueId]] : []),
         forkPoint: fork && handoff ? thread.turnId : null,
         nameThread: !thread.turnId && !thread.title && !draft.trimStart().startsWith('/'), projectId: thread.projectId,
@@ -407,6 +407,7 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
         const memory = memories?.readForTurn({ threadId, newSession: memoryFirstTurn, wake: task.wake, text })
         task.memoryThreadIds = memory?.threadIds ?? memories?.readForTurn?.citableIds?.(threadId) ?? []
         result = await runner.run({
+          agyPermission: task.agyPermission,
           background: task.background, wake: task.wake, onBackgroundChange: push,
           agentContext: { db, transaction, runner, inspect, providerRoster: () => agentProviders(task.projectId),
             agentRoles, memories, roleSettingsAllowed: !task.wake && !text.trimStart().startsWith('/'),
@@ -416,6 +417,8 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
           provider, instanceId: task.instanceId, project, threadId, turnId, model, effort, sessionId, changeModel: task.changeModel, handoff: task.handoff, text, signal, onEvent, approve, ask,
           memoryInstructions: memory?.instructions,
           taskContext: taskCtx,
+          ...(workspaces.details?.command && { panelCommand: (command, args) =>
+            workspaces.details.command({ threadId, projectId: task.projectId, cwd: project.path, signal }, command, args) }),
           ...(taskCtx && taskCommand && { taskCommand: (command,args,ctx) => {
             if (ctx && typeof ctx === 'object' && ctx !== taskCtx) taskCtx = Object.assign(ctx,taskCtx)
             Object.assign(taskCtx,{threadId,turnId,projectId:task.projectId})

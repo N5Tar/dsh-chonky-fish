@@ -1,10 +1,11 @@
 import { reject, WorkError } from '../database.js'
 import { checkWorktree } from '../git-worktrees.js'
+import { panelCommand } from './panel-command.js'
 import { projectScripts } from './scripts.js'
 import { createGit } from './git.js'
 import { listeners, stopListener } from './servers.js'
 
-export function createDetails({db,workspaces,enabled}) {
+export function createDetails({db,workspaces,enabled,changed}) {
   const git = createGit(), scripts = projectScripts(db)
   const usage = new Map()
   db.exec(`CREATE TABLE IF NOT EXISTS threadRepository(
@@ -76,6 +77,16 @@ export function createDetails({db,workspaces,enabled}) {
     }
   }
   return {handle,
+    async command(turn, command, args) {
+      check()
+      const binding = bound.get(turn.threadId)
+      if (!binding || binding.projectId !== turn.projectId || turn.signal.aborted) reject('会话已失效。')
+      const ctx = workspaces.detailsContext(binding)
+      if (ctx.cwd !== turn.cwd) reject('会话工作目录已变更。')
+      const result = panelCommand(scripts, ctx, command, args)
+      if (!['scripts.list','jobs.list','jobs.logs'].includes(command)) changed?.()
+      return result
+    },
     record(threadId,value) {
       if (!closed && enabled()) usage.set(threadId,{...usage.get(threadId),...value})
     },

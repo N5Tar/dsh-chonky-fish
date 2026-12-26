@@ -170,6 +170,7 @@ test('Windows parent pipe, pet animation, approval, shutdown and EOF cleanup', w
       const catalog = JSON.parse(await read('PLUGINS'))
       assert.ok(Number(await read('PORT')) > 0)
       assert.match(await read('PREF:preventIdleSleep'), /^[01]$/)
+      assert.match(await read('PREF:locale'), /^(zh-CN|en)$/)
       if (eof) {
         assert.ok(!catalog.active.includes('pet.quick-chat'))
         child.stdin.end()

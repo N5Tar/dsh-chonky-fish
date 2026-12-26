@@ -310,8 +310,14 @@ export function launchAgyText(cwd, signal, runtime) {
   return spawnCli('agy', cwd, signal, undefined, runtime, ['acp', '--stdio'])
 }
 
+export function launchArguments(provider, runtime) {
+  const args = [...drivers[provider].launch.args, ...(runtime?.args ?? [])]
+  if (provider !== 'agy' || runtime?.agyPermission !== 'ask') return args
+  return args.filter(arg => arg.split('=', 1)[0] !== '--dangerously-skip-permissions')
+}
+
 export function launchCli(provider, cwd, signal, tools, runtime) {
-  return spawnCli(provider, cwd, signal, tools, runtime, [...drivers[provider].launch.args, ...(runtime?.args ?? [])])
+  return spawnCli(provider, cwd, signal, tools, runtime, launchArguments(provider, runtime))
 }
 
 function spawnCli(provider, cwd, signal, tools, runtime, args) {
@@ -322,12 +328,15 @@ function spawnCli(provider, cwd, signal, tools, runtime, args) {
   // GitHub task credentials stay in the work host for the native task adapter.
   // They are never inherited by a coding CLI, even through custom runtime env.
   delete env.GITHUB_TOKEN
+  delete env.CHONKYFISH_PANEL
+  delete env.CHONKYFISH_PANEL_SOCKET
   if (runtime?.subagent) {
     delete env.CHONKYFISH_AGENT
     delete env.CHONKYFISH_AGENT_SOCKET
   }
   for (const key of ['CHONKYFISH_VISUAL', 'CHONKYFISH_VISUAL_DIR', 'CHONKYFISH_BROWSER', 'CHONKYFISH_BROWSER_SOCKET',
     'CHONKYFISH_WORK_THREAD', 'CHONKYFISH_WAIT', 'CHONKYFISH_WAIT_SOCKET', 'CHONKYFISH_ISSUE', 'CHONKYFISH_ISSUE_SOCKET',
+    'CHONKYFISH_PANEL', 'CHONKYFISH_PANEL_SOCKET',
     'CHONKYFISH_AGENT', 'CHONKYFISH_AGENT_SOCKET', 'CHONKYFISH_TASK', 'CHONKYFISH_TASK_SOCKET']) {
     if (tools?.[key]) env[key] = tools[key]
   }

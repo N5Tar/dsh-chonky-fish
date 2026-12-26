@@ -251,6 +251,7 @@ export const DESKTOP = Object.freeze({
     workJev: 'FishJev',
     workWait: 'FishWait', waitTempPrefix: 'fish-wait-', waitSocket: 'wait.sock',
     workIssue: 'FishIssue', issueTempPrefix: 'fish-issue-', issueSocket: 'i.sock',
+    workPanel: 'FishPanel', panelTempPrefix: 'fish-panel-', panelSocket: 'panel.sock',
     workTask: 'FishTask', taskTempPrefix: 'fish-task-', taskSocket: 'task.sock',
     browserTempPrefix: 'fish-browser-',
     browserSocket: 'control.sock',
@@ -291,7 +292,7 @@ export const DESKTOP = Object.freeze({
     fallback: 'zh-CN',
   }),
   work: Object.freeze({
-    schema: 39,
+    schema: 40,
     tasks: Object.freeze({
       statuses: Object.freeze(['inbox', 'running', 'needs_human', 'in_review', 'done', 'failed']),
       remoteStates: Object.freeze(['open', 'closed']),
