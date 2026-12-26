@@ -22,6 +22,7 @@ function failure(code, message) {
 }
 function connectionFailure(error) {
   const code = error?.code
+  if (code === 'GH_NOT_INSTALLED') return failure(code, '未检测到 GitHub CLI (gh)，请先安装或重新检查。')
   if (code === 'AUTH_REQUIRED') return failure(code, 'GitHub 授权缺失或已失效，请先登录 GitHub CLI 或配置访问令牌。')
   if (code === 'NOT_FOUND') return failure(code, '仓库不存在，或当前账号没有访问权限。')
   if (code === 'TIMEOUT') return failure(code, '连接超时，请检查网络后重试。')
@@ -48,7 +49,7 @@ function executionOverride(input) {
 }
 
 export function createTaskStore({ db, transaction, adapters, enabled = () => false, push = () => {},
-  projectPath, workspaces, dispatchTask = async () => { throw new Error('dispatch unavailable') }, cancelTask = () => {}, notice = () => {},
+  projectPath, workspaces, taskEnvironment, dispatchTask = async () => { throw new Error('dispatch unavailable') }, cancelTask = () => {}, notice = () => {},
   reportDelivery = async () => ({ commits: [], changed: false }), startGitHubLogin = async () => { throw failure('TERMINAL_UNAVAILABLE', '无法打开交互式终端。') }, nowMs = Date.now }) {
   const registry = adapters?.get ? adapters : createTaskAdapterRegistry(adapters || [])
   const queues = new Map(), active = new Map(), prLocks = new Map(), syncFlights = new Map(), projectLockTails = new Map(), commentRetries = new Map(), turnReports = new Map(), cancelledTurns = new Set(), settledTurns = new Set(), turnCommandTails = new Map(), uncertainDispatchlessCreates = new Map()
@@ -676,10 +677,15 @@ export function createTaskStore({ db, transaction, adapters, enabled = () => fal
     if (action !== 'list') requireString(projectId,200)
     switch (action) {
       case 'list': return list(input)
+      case 'environment':
+      case 'installGh':
+      case 'openGhDownload':
+        if (!taskEnvironment || !projectPath(projectId) || Object.keys(input).length !== 2) reject('当前项目无法管理工具。')
+        return taskEnvironment(action)
       case 'detect': {
         const path = projectPath(projectId); if (!path) reject('项目目录不可用。')
         const found = await Promise.all(registry.list().map(async adapter => ({ adapter:adapter.id, ...(await adapter.detectFromProject?.(path) || {}) })))
-        return { detections:found }
+        return { detections:found, ...(taskEnvironment && registry.get('github') && { environment: await taskEnvironment('environment') }) }
       }
       case 'testConnection': {
         const candidate = validateConfig(input.config), adapter = adapterFor(candidate)
@@ -1028,7 +1034,24 @@ export function createTaskStore({ db, transaction, adapters, enabled = () => fal
     }
     reject('FishTask 命令无效。')
   }
-  function handleAgent(input, context) {
+  async function environmentCommand(input, context, approve) {
+    if (!taskEnvironment || !context || !input.args || Object.keys(input.args).length) reject('工具参数无效。','INVALID_ARGS')
+    assertLiveContext(context)
+    const status = await handle({ action:'environment', projectId:context.projectId })
+    if (input.command === 'env.check' || status.gh || status.running) {
+      const { expectedPath, ...summary } = status
+      return summary
+    }
+    if (!approve || !status.command || context.unboundInTurn || context.dispatchLocked) reject('安装不可用。','INSTALL_UNAVAILABLE')
+    const started = nowMs()
+    const choice = await approve({ title:'安装 GitHub CLI', detail:status.command,
+      options:[{id:'cancel',label:'取消'}, {id:'install',label:'确认安装'}] })
+    if (choice !== 'install' || nowMs() - started >= DESKTOP.work.setupTimeoutMs) return { started:false }
+    assertLiveContext(context)
+    return handle({ action:'installGh', projectId:context.projectId })
+  }
+  function handleAgent(input, context, approve) {
+    if (['env.check','env.install'].includes(input?.command)) return environmentCommand(input, context, approve)
     if (!['bind','unbind','dispatch','retry','cancel','report','create','comment'].includes(input?.command) || typeof context?.turnId !== 'string') return runAgentCommand(input,context)
     const key = context.turnId, previous = turnCommandTails.get(key) || Promise.resolve()
     const job = previous.then(() => runAgentCommand(input,context), () => runAgentCommand(input,context))

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { DESKTOP } from '../../../../core/contracts/spec.js'
 
 export function buildWorkTask(directory) {
+  buildTurnTool(directory, DESKTOP.files.workEnv, './env-cli.js')
   return buildTurnTool(directory, DESKTOP.files.workTask, './task-cli.js')
 }
 

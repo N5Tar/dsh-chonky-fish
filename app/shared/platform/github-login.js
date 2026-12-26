@@ -1,6 +1,6 @@
-import { chmod, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { execFile as nodeExecFile, spawn as nodeSpawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { resolvePosixTool } from './posix-tool.js'
@@ -8,7 +8,7 @@ import { resolvePosixTool } from './posix-tool.js'
 const HOST = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i
 const SECRET_ENV = new Set(['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'])
 
-function cleanEnvironment(source) {
+export function cleanEnvironment(source) {
   const result = {}
   for (const key of Object.keys(source)) {
     if (!SECRET_ENV.has(key.toUpperCase())) result[key] = source[key]
@@ -43,33 +43,29 @@ export function createGitHubLoginLauncher({ platform = process.platform, resolve
       throw Object.assign(new Error('GitHub 站点地址无效。'), { code: 'INVALID_HOST' })
     const gh = await resolveGh(platform, resolveProgram, env)
     if (platform === 'win32') {
-      const localAppData = process.env.LOCALAPPDATA || ''
-      const systemRoot = process.env.SystemRoot || ''
-      let terminal, powershell
-      try {
-        if (!/^[A-Za-z]:[\\/]/.test(localAppData) || !/^[A-Za-z]:[\\/]/.test(systemRoot)) throw new Error()
-        const terminalPath = join(localAppData, 'Microsoft', 'WindowsApps', 'wt.exe')
-        const shellPath = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-        const [terminalReal, shellReal, terminalInfo, shellInfo] = await Promise.all([
-          realpath(terminalPath), realpath(shellPath), stat(terminalPath), stat(shellPath),
-        ])
-        if (!terminalInfo.isFile() || !shellInfo.isFile() || !isAbsolute(terminalReal) || !isAbsolute(shellReal)) throw new Error()
-        terminal = terminalReal
-        powershell = shellReal
-      } catch { /* Windows Terminal supplies an interactive console */ }
-      if (!terminal) throw Object.assign(new Error('未找到 Windows Terminal，无法启动交互式 GitHub 登录。'), { code: 'TERMINAL_UNAVAILABLE' })
+      const localAppData = env.LOCALAPPDATA || ''
+      const systemRoot = env.SystemRoot || env.SYSTEMROOT || ''
+      const unavailable = cause => Object.assign(new Error('无法打开 Windows Terminal。', { cause }), { code: 'TERMINAL_UNAVAILABLE' })
+      if (!/^[A-Za-z]:[\\/]/.test(localAppData) || !/^[A-Za-z]:[\\/]/.test(systemRoot)) throw unavailable()
+      // WindowsApps execution aliases can reject stat/realpath even when CreateProcess succeeds.
+      const terminal = win32.join(localAppData, 'Microsoft', 'WindowsApps', 'wt.exe')
+      const powershell = win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
       const payload = Buffer.from(JSON.stringify({ path: gh, host }), 'utf8').toString('base64')
       const script = `$d=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}'))|ConvertFrom-Json; Remove-Item Env:GH_TOKEN,Env:GITHUB_TOKEN,Env:GH_ENTERPRISE_TOKEN,Env:GITHUB_ENTERPRISE_TOKEN -ErrorAction SilentlyContinue; & $d.path auth login --hostname $d.host --web`
       const encoded = Buffer.from(script, 'utf16le').toString('base64')
-      const child = spawn(terminal, ['-w', 'new', 'new-tab', '--', powershell, '-NoLogo', '-NoProfile', '-EncodedCommand', encoded], {
-        detached: true, windowsHide: false, stdio: 'ignore',
-        env: cleanEnvironment(process.env),
-      })
-      await new Promise((resolve, reject) => {
-        child.once('error', reject)
-        child.once('spawn', resolve)
-      })
-      child.unref()
+      try {
+        const child = spawn(terminal, ['-w', 'new', 'new-tab', '--', powershell, '-NoLogo', '-NoProfile', '-EncodedCommand', encoded], {
+          detached: true, windowsHide: false, stdio: 'ignore',
+          env: cleanEnvironment(env),
+        })
+        await new Promise((resolve, reject) => {
+          child.once('error', reject)
+          child.once('spawn', resolve)
+        })
+        child.unref()
+      } catch (cause) {
+        throw unavailable(cause)
+      }
       return { started: true }
     }
 
@@ -80,7 +76,7 @@ export function createGitHubLoginLauncher({ platform = process.platform, resolve
       await writeFile(scriptPath, script, { mode: 0o700, flag: 'wx' })
       await chmod(scriptPath, 0o700)
       await run('/usr/bin/open', ['-a', 'Terminal', scriptPath], {
-        timeout: 10000, maxBuffer: 8192, env: cleanEnvironment(process.env),
+        timeout: 10000, maxBuffer: 8192, env: cleanEnvironment(env),
       })
       return { started: true }
     } catch (error) {

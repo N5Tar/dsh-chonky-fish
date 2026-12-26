@@ -422,7 +422,7 @@ export function timeline({ db, transaction, available, runner, inspect = runner.
           ...(taskCtx && taskCommand && { taskCommand: (command,args,ctx) => {
             if (ctx && typeof ctx === 'object' && ctx !== taskCtx) taskCtx = Object.assign(ctx,taskCtx)
             Object.assign(taskCtx,{threadId,turnId,projectId:task.projectId})
-            return taskCommand({command,args},taskCtx)
+            return taskCommand({command,args},taskCtx,approve)
           } }),
           ...(taskCtx && taskInstructions && !text.trimStart().startsWith('/') && { taskInstructions: taskInstructions(taskCtx) }),
           ...(memory?.instructions && sessionId && { injectMemory: true }),

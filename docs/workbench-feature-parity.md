@@ -32,7 +32,7 @@
 | `work.details` | 环境、打开方式、终端、脚本、Git、改动、服务器、子智能体、用量与上下文 | 部分 | 共用 Git、脚本、服务、上下文和用量。启用插件后，主会话可用 FishPanel 管理当前项目脚本、启动脚本、查看本会话任务和日志或停止任务。保存脚本不会运行命令，自动执行规则由面板管理。Windows 侧接入资源管理器、PowerShell 和会话进程树。尚未发现已脱离父进程的服务，远端 PR 依赖本机工具和账号 |
 | `work.terminal` | 工作目录中的交互式登录 Shell、独立终端标签、输入输出、调整大小和结束进程 | 共用 | 共用 Ghostty 界面和标签生命周期。Windows 通过 ConPTY 运行 PowerShell |
 | `work.issues` | 新建与关联议题、发布回答或选段、浏览共享内容、返回会话、输入 `#` 引用 | 共用 | 共用 FishIssue、授权检查和按需分页。只传议题编号和查询方法，读取权限随本轮结束失效 |
-| `work.tasks` | 按项目同步与管理任务、关联会话、评论续跑及显式验收 | 共用 | 共用 FishTask per-turn socket。GitHub 凭据只在获授权的工作宿主中读取；Agent 不获得凭据或 PR/push 命令 |
+| `work.tasks` | GitHub 连接检查、环境与工具、按项目同步与管理任务、关联会话、评论续跑及显式验收 | 共用 | FishEnv 与 FishTask 共用当前轮次的授权通道。安装 GitHub CLI 需用户确认，Windows 使用 WinGet，macOS 使用 Homebrew，均可前往官网下载。GitHub 凭据只在获授权的工作宿主中读取；Agent 不获得凭据或 PR/push 命令 |
 
 ## 工作台内的操作
 

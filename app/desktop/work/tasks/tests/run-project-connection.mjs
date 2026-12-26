@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -64,8 +65,37 @@ try {
   assert.equal(launched.options.env.GITHUB_TOKEN, undefined, 'ambient GitHub token is not forwarded to the interactive login')
   rmSync(dirname(launched.args[2]), { recursive: true, force: true })
 
+  const windows = {
+    platform: 'win32',
+    env: { LOCALAPPDATA: 'C:\\Test User\\Local', SystemRoot: 'C:\\Windows', Gh_Token: 'fixture' },
+    resolveProgram: async () => 'C:\\Program Files\\GitHub CLI\\gh.exe',
+  }
+  const launchWindows = createGitHubLoginLauncher({ ...windows, spawn(command, args, options) {
+    launched = { command, args, options }
+    const child = new EventEmitter()
+    child.unref = () => {}
+    queueMicrotask(() => child.emit('spawn'))
+    return child
+  } })
+  assert.deepEqual(await launchWindows({ host: 'github.enterprise.test' }), { started: true })
+  assert.equal(launched.command, 'C:\\Test User\\Local\\Microsoft\\WindowsApps\\wt.exe')
+  assert.deepEqual(launched.args.slice(0, 4), ['-w', 'new', 'new-tab', '--'])
+  assert.equal(launched.options.windowsHide, false)
+  assert.equal(launched.options.env.Gh_Token, undefined)
+  for (const synchronous of [true, false]) {
+    const failed = createGitHubLoginLauncher({ ...windows, spawn() {
+      const error = Object.assign(new Error('missing alias'), { code: 'ENOENT' })
+      if (synchronous) throw error
+      const child = new EventEmitter()
+      queueMicrotask(() => child.emit('error', error))
+      return child
+    } })
+    await assert.rejects(failed({ host: 'github.com' }), { code: 'TERMINAL_UNAVAILABLE' })
+  }
+
   const rpcDir = mkdtempSync(join(tmpdir(), 'chonkyfish-project-login-rpc-'))
   const rpcWorkspace = openWorkspace({ directory: rpcDir, protectedRoots: [], tasksEnabled: () => true, taskAdapters: [adapter],
+    taskEnvironment: async action => ({ action, gh:false, manager:'winget' }),
     startGitHubLogin: async ({ host }) => {
       assert.equal(host, 'github.enterprise.test', 'openWorkspace forwards the selected site to the login launcher stub')
       throw Object.assign(new Error('未检测到 GitHub CLI (gh)，请安装 GitHub CLI 后再试。'), { code: 'GH_NOT_INSTALLED' })
@@ -74,6 +104,8 @@ try {
   try {
     const opened = rpcWorkspace.handle({ requestId: 'open-login-project', type: 'openProject', path: projectPath })
     assert.equal(opened.ok, true)
+    const envReply = await rpcWorkspace.handle({ requestId:'env', type:'tasks', input:{action:'environment',projectId:opened.projectId} })
+    assert.equal(envReply.data.manager,'winget')
     const reply = await rpcWorkspace.handle({ requestId: 'login-github', type: 'tasks', input: {
       action: 'login', projectId: opened.projectId, adapter: 'github', repositoryUrl: 'https://github.enterprise.test/octo/manual',
     } })

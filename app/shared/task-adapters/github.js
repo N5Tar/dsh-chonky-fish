@@ -74,7 +74,12 @@ export function createGitHubTaskAdapter({ env = process.env, execFile: exec = no
   const invoke = promisify(exec)
   const program = async tool => {
     if (typeof resolveProgram === 'function') {
-      const resolved = await resolveProgram(tool)
+      let resolved
+      try { resolved = await resolveProgram(tool) }
+      catch (error) {
+        if (tool !== 'gh' || !['ENOENT', 'GH_NOT_INSTALLED'].includes(error?.code)) throw error
+        throw new TaskAdapterError('GH_NOT_INSTALLED')
+      }
       if (!resolved) throw new TaskAdapterError(tool === 'gh' ? 'GH_NOT_INSTALLED' : 'REMOTE_ERROR')
       return resolved
     }
@@ -158,7 +163,7 @@ export function createGitHubTaskAdapter({ env = process.env, execFile: exec = no
     } catch (error) {
       if (!['ENOENT', 'AUTH_REQUIRED', 'GH_NOT_INSTALLED'].includes(error?.code)) throw error
       const token = tokenFor(host)
-      if (!token) throw error?.code === 'ENOENT' ? new TaskAdapterError('AUTH_REQUIRED') : error
+      if (!token) throw error?.code === 'ENOENT' ? new TaskAdapterError('GH_NOT_INSTALLED') : error
       const user = await request(host, '/user', { token })
       if (!user?.login) throw new TaskAdapterError('AUTH_REQUIRED')
       return Object.freeze({ mode: 'rest', user: text(user.login, limits.maxAuthorChars), token })

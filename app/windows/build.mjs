@@ -2,7 +2,7 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { ASSETS, DESKTOP } from '../../core/contracts/spec.js'
@@ -39,6 +39,17 @@ const optionalTool = (path, fallback) => existsSync(path) ? path : fallback
 // Build the installer outside the checkout. A low-integrity checkout passes its
 // label on to new executables, preventing Setup from writing to the user's profile.
 export const installerPath = join(cache, 'installers', 'ChonkyFish-' + pkg.version + '-win-x64-Setup.exe')
+const uninstallPath = installerPath.replace(/-Setup\.exe$/, '-Uninstall.exe')
+
+function showInstallers() {
+  const folder = dirname(installerPath)
+  if (!existsSync(folder)) throw new Error('尚未生成安装包，请先运行「生成 Windows 安装包」。')
+  const target = existsSync(installerPath) ? '/select,' + installerPath : folder
+  console.log('安装包目录  ' + folder)
+  const explorer = spawn(join(process.env.SystemRoot, 'explorer.exe'), [target], { stdio: 'ignore', detached: true })
+  explorer.once('error', () => console.warn('无法打开资源管理器，请手动打开 ' + folder))
+  explorer.unref()
+}
 export function nsisCompiler() {
   const programs = process.env['ProgramFiles(x86)'] || process.env.ProgramFiles
   return process.env.MAKENSIS || (programs && optionalTool(join(programs, 'NSIS', 'makensis.exe'), null)) || 'makensis'
@@ -188,7 +199,7 @@ async function publish() {
     catch (error) { if (existsSync(old)) renameSync(old, target); throw error }
     await rm(old, { recursive: true, force: true, maxRetries: 6 })
   } finally { await rm(stage, { recursive: true, force: true, maxRetries: 6 }) }
-  console.log(join(target, 'ChonkyFish.exe'))
+  console.log('主程序（供本地调试）  ' + join(target, 'ChonkyFish.exe'))
 }
 
 function installer() {
@@ -215,14 +226,17 @@ function installer() {
   execFileSync(nsis, ['/V2', '/INPUTCHARSET', 'UTF8', '/DVERSION=' + pkg.version, '/DBOOTSTRAP=' + resolve(bootstrap),
     '/DSETUP_OUT=' + installerPath,
     join(here, 'setup.nsi')], { cwd: here, stdio: 'inherit' })
-  console.log(installerPath)
-  const uninstallPath = installerPath.replace(/-Setup\.exe$/, '-Uninstall.exe')
+  console.log('安装包（双击安装或升级）  ' + installerPath)
   execFileSync(nsis, ['/V2', '/INPUTCHARSET', 'UTF8', '/DVERSION=' + pkg.version, '/DUNINSTALL_OUT=' + uninstallPath,
     join(here, 'uninstall.nsi')], { cwd: here, stdio: 'inherit' })
-  console.log(uninstallPath)
+  console.log('卸载助手（仅卸载时使用）  ' + uninstallPath)
+  console.log('打包完成，文件夹  ' + dirname(installerPath))
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await publish()
-  if (process.argv.includes('--package')) installer()
+  const reveal = process.argv.includes('--show-installers')
+  const packaging = process.argv.includes('--package')
+  if (packaging || !reveal) await publish()
+  if (packaging) installer()
+  if (reveal) showInstallers()
 }

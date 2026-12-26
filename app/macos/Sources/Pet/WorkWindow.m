@@ -155,7 +155,7 @@ static BOOL ValidTaskMessage(NSDictionary *body) {
     if (body.count != 3 || ![body[@"input"] isKindOfClass:NSDictionary.class]) return NO;
     NSDictionary *input = body[@"input"];
     NSString *action = input[@"action"];
-    if (![action isKindOfClass:NSString.class] || ![@[@"list", @"read", @"detect", @"testConnection", @"configure", @"login", @"sync", @"create", @"dispatch", @"retry", @"retryComment", @"cancel", @"comment", @"approve"] containsObject:action]) return NO;
+    if (![action isKindOfClass:NSString.class] || ![@[@"list", @"read", @"detect", @"environment", @"installGh", @"openGhDownload", @"testConnection", @"configure", @"login", @"sync", @"create", @"dispatch", @"retry", @"retryComment", @"cancel", @"comment", @"approve"] containsObject:action]) return NO;
     return input.count >= 1 && input.count <= 12;
 }
 

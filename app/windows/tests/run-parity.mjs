@@ -86,6 +86,8 @@ try {
   const taskDir = join(root, 'task')
   mkdirSync(taskDir)
   const taskPath = buildWorkTask(taskDir)
+  const envPath = join(taskDir, DESKTOP.files.workEnv)
+  assert.match(execFileSync(process.execPath, [envPath, 'guide'], { encoding:'utf8' }), /install gh/)
   assert.equal(taskPath, join(taskDir, DESKTOP.files.workTask))
   if (process.platform !== 'win32') assert.ok(statSync(taskPath).mode & 0o111, 'FishTask must be executable in the app bundle')
   assert.match(execFileSync(process.execPath, [taskPath, 'help'], { encoding: 'utf8' }), /list[\s\S]*read[\s\S]*create[\s\S]*comment[\s\S]*report/)

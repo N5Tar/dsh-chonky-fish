@@ -1,3 +1,4 @@
+import { connectionEnvironment } from './environment.js'
 import { currentLocale, t } from '../../i18n.js'
 import { mountMessage } from '../markdown/message.jsx'
 import { driverOf } from '../../../work/algorithms/provider-settings.js'
@@ -75,6 +76,7 @@ export function createTasks(workspace, request) {
   const linkBar = document.getElementById('taskLinkBar'), toastEl = document.getElementById('taskToast')
   let enabled = false, active = false, scope = 'open', data = { projects: [], tasks: [] }, selected = null
   let error = '', errorCode = '', lastRevision, loadedRevision = -1, listLoadedRevision = -1, syncGeneration = 0, lastLocale = currentLocale()
+  let environment
   let form = '', configProject = '', detail = null, commitsOpenFor = ''
   let newDraft = { projectId: '', title: '', body: '', dispatch: true, provider: '', model: '', effort: '' }
   let configDraft = { adapter: '', repositoryUrl: '', assignee: '', defaultBranch: '', autoDispatch: false, defaultProvider: '', defaultModel: '', defaultEffort: '', editingRepository: false, connected: null }
@@ -326,6 +328,7 @@ export function createTasks(workspace, request) {
   }
   function setActive(value) {
     closeDrawer()
+    if (!value) environment?.close()
     active = value
     nav.classList.toggle('is-active', value)
     nav.setAttribute('aria-pressed', String(value))
@@ -492,7 +495,7 @@ export function createTasks(workspace, request) {
     } catch (cause) {
       if (createResult) return createResult
       errorCode = cause?.code || ''
-      const connectionErrors = { AUTH_REQUIRED: 'tasks.errorAuth', NOT_FOUND: 'tasks.errorNotFound', TIMEOUT: 'tasks.errorTimeout', INVALID_REPOSITORY_URL: 'tasks.errorRepositoryUrl', INVALID_ASSIGNEE: 'tasks.errorAssignee', REMOTE_ERROR: 'tasks.errorRemote' }
+      const connectionErrors = { GH_NOT_INSTALLED: 'tasks.errorGhMissing', AUTH_REQUIRED: 'tasks.errorAuth', NOT_FOUND: 'tasks.errorNotFound', TIMEOUT: 'tasks.errorTimeout', INVALID_REPOSITORY_URL: 'tasks.errorRepositoryUrl', INVALID_ASSIGNEE: 'tasks.errorAssignee', REMOTE_ERROR: 'tasks.errorRemote' }
       const loginErrors = { GH_NOT_INSTALLED: 'tasks.errorGhMissing', TERMINAL_UNAVAILABLE: 'tasks.errorTerminal' }
       error = action === 'configure' && connectionErrors[errorCode] ? t(connectionErrors[errorCode])
         : action === 'login' && loginErrors[errorCode] ? t(loginErrors[errorCode])
@@ -1019,6 +1022,8 @@ export function createTasks(workspace, request) {
   }
   const adapterLabel = value => value === 'github' ? 'GitHub' : value
   async function openConfig(projectId) {
+    environment?.close()
+    environment = null
     closeDrawer()
     ++detailReadSerial
     pendingOpen = null
@@ -1053,9 +1058,20 @@ export function createTasks(workspace, request) {
       configDraft = {
         adapter, repositoryUrl: url, assignee: saved.assignee || '', defaultBranch: saved.defaultBranch || '',
         autoDispatch: !!saved.autoDispatch, defaultProvider: savedExec.provider, defaultModel: savedExec.model, defaultEffort: savedExec.effort,
-        editingRepository: !url, connected: null, detecting: false, detections: options,
-        existing: !!savedUrl || !!saved.remoteRef,
+        editingRepository: !url, detecting: false, detections: options,
+        existing: !!savedUrl || !!saved.remoteRef, connected: saved.authenticatedUser ? saved : null,
       }
+      if (detected.environment) environment = connectionEnvironment({
+        request, projectId, initial: detected.environment, draft: configDraft,
+        current: () => active && enabled && serial === configReadSerial && form === 'config' && configProject === projectId,
+        login: loginGitHub,
+        verified(result) {
+          configDraft.connected = result
+          errorCode = ''
+          error = ''
+          renderAll()
+        },
+      })
     } catch (cause) {
       if (serial !== configReadSerial || form !== 'config' || configProject !== projectId) return
       configDraft.detecting = false
@@ -1063,6 +1079,16 @@ export function createTasks(workspace, request) {
       error = cause?.message || String(cause)
     }
     renderAll()
+  }
+  async function loginGitHub() {
+    const serial = configReadSerial, url = configDraft.repositoryUrl.trim()
+    if (!url || loggingIn || configuring) return
+    const result = await invoke('login', { projectId: configProject, adapter: configDraft.adapter, repositoryUrl: url })
+    if (serial !== configReadSerial || form !== 'config' || url !== configDraft.repositoryUrl.trim()) return
+    if (result?.started) {
+      if (environment) environment.loginStarted()
+      else { error = t('tasks.loginStarted'); errorCode = ''; renderAll() }
+    }
   }
   function renderConfig() {
     const project = taskProject(configProject), config = detail?.config || {}, wrap = node('div', '', 'task-content task-form')
@@ -1082,6 +1108,7 @@ export function createTasks(workspace, request) {
     adapter.addEventListener('change', () => {
       if (adapter.value !== configDraft.adapter) {
         configDraft.adapter = adapter.value
+        environment?.reset()
         configDraft.assignee = ''
         configDraft.defaultBranch = ''
         configDraft.repositoryUrl = ''
@@ -1103,6 +1130,7 @@ export function createTasks(workspace, request) {
       const summary = node('div', '', 'task-repository-summary')
       summary.append(node('strong', adapterLabel(configDraft.adapter)), node('span', configDraft.repositoryUrl, 'truncate'))
       const changeBtn = button(t('tasks.changeRepository'), () => {
+        environment?.reset()
         configDraft.editingRepository = true
         configDraft.repositoryUrl = ''
         configDraft.assignee = ''
@@ -1123,10 +1151,17 @@ export function createTasks(workspace, request) {
       url.addEventListener('input', () => {
         configDraft.repositoryUrl = url.value
         configDraft.connected = null
+        environment?.reset()
         if (errorCode === 'INVALID_REPOSITORY_URL') { errorCode = ''; error = '' }
         if (submitControl) submitControl.disabled = configuring || loggingIn || !adapter.value || !url.value.trim()
       })
       card.append(field(t('tasks.repositoryUrl'), url))
+    }
+    if (environment && configDraft.adapter === 'github') {
+      const region = node('section', '', 'task-env')
+      region.setAttribute('aria-live', 'polite')
+      environment.mount(region, errorCode, wrap)
+      card.append(region)
     }
     const advanced = node('details', '', 'task-connection-advanced')
     advanced.append(node('summary', t('tasks.advancedSettings')))
@@ -1194,10 +1229,11 @@ export function createTasks(workspace, request) {
       const confirmed = result.config || result
       const confirmedExec = normalizeExecutionDraft({ provider: confirmed.defaultProvider, model: confirmed.defaultModel, effort: confirmed.defaultEffort })
       detail = { config: confirmed }
-      configDraft = { ...configDraft, adapter: confirmed.adapter || input.adapter, repositoryUrl: repositoryUrl(confirmed) || input.repositoryUrl || configDraft.repositoryUrl,
+      environment?.reset()
+      Object.assign(configDraft, { adapter: confirmed.adapter || input.adapter, repositoryUrl: repositoryUrl(confirmed) || input.repositoryUrl || configDraft.repositoryUrl,
         assignee: confirmed.assignee || '', defaultBranch: confirmed.defaultBranch || '', autoDispatch: !!confirmed.autoDispatch,
         defaultProvider: confirmedExec.provider, defaultModel: confirmedExec.model, defaultEffort: confirmedExec.effort,
-        existing: true, editingRepository: false, connected: confirmed }
+        existing: true, editingRepository: false, connected: confirmed })
       error = ''
       errorCode = ''
       renderAll()
@@ -1208,19 +1244,11 @@ export function createTasks(workspace, request) {
     })
     actions.append(submitControl)
     bodyWrap.append(card)
-    if (error) {
+    if (error && !(environment && errorCode === 'GH_NOT_INSTALLED')) {
       const errorBox = node('div', '', 'task-error')
       errorBox.append(node('p', error))
       if (errorCode === 'AUTH_REQUIRED' && configDraft.adapter === 'github' && configDraft.repositoryUrl.trim()) {
-        const login = actionButton(t('tasks.loginGitHub'), async () => {
-          const result = await invoke('login', { projectId: configProject, adapter: configDraft.adapter,
-            repositoryUrl: configDraft.repositoryUrl.trim() })
-          if (result?.started) {
-            error = t('tasks.loginStarted')
-            errorCode = ''
-            renderAll()
-          }
-        }, 'cf-btn is-sm is-ghost', { loading: loggingIn, loadingLabel: t('tasks.openingLogin'), disabled: configuring })
+        const login = actionButton(t('tasks.loginGitHub'), loginGitHub, 'cf-btn is-sm is-ghost', { loading: loggingIn, loadingLabel: t('tasks.openingLogin'), disabled: configuring })
         errorBox.append(login)
       }
       bodyWrap.append(errorBox)

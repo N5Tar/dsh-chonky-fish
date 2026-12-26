@@ -202,7 +202,8 @@ export function createTurnExecutor(enabled, broker, launch = launchCli, mcpFile,
         ...(!options.subagent && { workbenchInstructions: workbenchInstructions({ cwd }) }),
         ...(agentInstructions && { agentInstructions }),
         ...(panelTool && { panelInstructions: shellInstructions(panelInstructions) }),
-        ...(taskTool && options.taskInstructions && { taskInstructions: shellInstructions(options.taskInstructions) }),
+        ...(taskTool && options.taskInstructions && { taskInstructions: shellInstructions(options.taskInstructions +
+          (taskTool.environment.CHONKYFISH_ENV ? '\nFishEnv: "$CHONKYFISH_ENV" check for Git and GitHub CLI status. "$CHONKYFISH_ENV" install gh only on request, with owner confirmation.' : '')) }),
         browserInstructions: browser?.instructions ?? turn.browserTool?.instructions,
         onEvent(event) {
           emit(event)

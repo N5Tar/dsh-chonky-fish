@@ -252,6 +252,7 @@ export const DESKTOP = Object.freeze({
     workWait: 'FishWait', waitTempPrefix: 'fish-wait-', waitSocket: 'wait.sock',
     workIssue: 'FishIssue', issueTempPrefix: 'fish-issue-', issueSocket: 'i.sock',
     workPanel: 'FishPanel', panelTempPrefix: 'fish-panel-', panelSocket: 'panel.sock',
+    workEnv: 'FishEnv',
     workTask: 'FishTask', taskTempPrefix: 'fish-task-', taskSocket: 'task.sock',
     browserTempPrefix: 'fish-browser-',
     browserSocket: 'control.sock',
@@ -294,6 +295,11 @@ export const DESKTOP = Object.freeze({
   work: Object.freeze({
     schema: 40,
     tasks: Object.freeze({
+      environment: Object.freeze({
+        pollMs: 3000, timeoutMs: 120000, download: 'https://cli.github.com/',
+        winget: 'Microsoft/WindowsApps/winget.exe',
+        installArgs: Object.freeze(['install','--id','GitHub.cli','--exact','--source','winget']),
+      }),
       statuses: Object.freeze(['inbox', 'running', 'needs_human', 'in_review', 'done', 'failed']),
       remoteStates: Object.freeze(['open', 'closed']),
       commentRoles: Object.freeze(['agent', 'human']),

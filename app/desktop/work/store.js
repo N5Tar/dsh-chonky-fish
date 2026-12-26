@@ -142,7 +142,7 @@ function validate(request) {
 
 export function openWorkspace({ directory, protectedRoots, runner = disabled, details, detailsEnabled, issuesEnabled = () => false,
   memoriesEnabled = () => false, providerDrivers, allowTextGeneration = true, quick, storage,
-  tasksEnabled = () => false, taskAdapters, taskDispatch, taskCancel, taskDelivery, startGitHubLogin }) {
+  tasksEnabled = () => false, taskAdapters, taskDispatch, taskCancel, taskDelivery, startGitHubLogin, taskEnvironment }) {
   const database = openDatabase(directory)
   const { db, transaction } = database
   installHistoryViews(db)
@@ -365,7 +365,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
       throw error
     }
   }
-  taskService = createTaskStore({ ...database, db, transaction, adapters:taskAdapters, enabled:tasksEnabled, push:taskPush, startGitHubLogin,
+  taskService = createTaskStore({ ...database, db, transaction, adapters:taskAdapters, enabled:tasksEnabled, push:taskPush, startGitHubLogin, taskEnvironment,
     notice,
     workspaces,
     projectPath: id => { const project = db.prepare('SELECT * FROM project WHERE id=?').get(id); return project && available(project) ? project.path : null },
@@ -755,7 +755,7 @@ export function openWorkspace({ directory, protectedRoots, runner = disabled, de
         validate(request)
         const result = taskService.handle(request.input)
         const taskFailure = error => {
-          const codes = new Set(['INVALID_REPOSITORY_URL','INVALID_ADAPTER','INVALID_ASSIGNEE','AUTH_REQUIRED','GH_NOT_INSTALLED','TERMINAL_UNAVAILABLE','NOT_FOUND','TIMEOUT','REMOTE_ERROR'])
+          const codes = new Set(['INVALID_REPOSITORY_URL','INVALID_ADAPTER','INVALID_ASSIGNEE','AUTH_REQUIRED','GH_NOT_INSTALLED','INSTALL_UNAVAILABLE','TERMINAL_UNAVAILABLE','NOT_FOUND','TIMEOUT','REMOTE_ERROR'])
           if (codes.has(error?.code)) return { requestId, ok:false, code:error.code, error:error.message }
           return { requestId,ok:false,error:error instanceof WorkError ? error.message : '任务操作失败，请检查连接和项目状态。' }
         }

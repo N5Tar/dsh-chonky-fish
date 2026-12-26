@@ -106,6 +106,8 @@ await assert.rejects(()=>mismatch.postComment({remoteRef:'acme/app',assignee:'co
 await assert.rejects(()=>mismatch.closeTask({remoteRef:'acme/app',assignee:'configured-user'},'1'),error=>error.code==='AUTH_REQUIRED')
 await assert.rejects(()=>mismatch.createPullRequest({remoteRef:'acme/app',assignee:'configured-user'},{head:'x',base:'main',title:'T',body:'B'}),error=>error.code==='AUTH_REQUIRED')
 assert.equal(mismatchWrites.filter(item=>item.method==='POST'||item.method==='PATCH').length,0,'assignee mismatch blocks every independent write before POST/PATCH')
+const missingProgram = createGitHubTaskAdapter({env:{},resolveProgram:async()=>{throw Object.assign(new Error('missing'),{code:'ENOENT'})}})
+await assert.rejects(()=>missingProgram.authenticate({remoteRef:'acme/app'}),error=>error.code==='GH_NOT_INSTALLED')
 const missingGh = createGitHubTaskAdapter({env:{},resolveProgram:async()=>null,execFile:noGh,fetch:async()=>{throw new Error('must not use fetch')}})
 await assert.rejects(()=>missingGh.authenticate({remoteRef:'acme/app'}),error=>error.code==='GH_NOT_INSTALLED')
 const mismatchedPr = createGitHubTaskAdapter({env:{GITHUB_TOKEN:'token'},execFile:noGh,fetch:async url=>{

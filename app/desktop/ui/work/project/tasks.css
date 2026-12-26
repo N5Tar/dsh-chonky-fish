@@ -1117,6 +1117,34 @@
 }
 .task-repository-summary strong { color: var(--cf-ink); font-weight: 620; }
 .task-repository-summary > span { min-width: 0; }
+.task-manage-env .task-connection-card > :not(.task-env),
+.task-manage-env .task-form-actions { display: none; }
+.task-env > code { overflow-wrap: anywhere; }
+.task-env {
+  display: grid;
+  gap: 9px;
+  padding: 12px 14px;
+  border-radius: var(--cf-radius-sm);
+  border: 1px solid var(--cf-ring);
+  font-size: 13px;
+}
+.task-env-line, .task-env-actions, .task-env-guide {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.task-env-line { justify-content: space-between; overflow-wrap: anywhere; }
+.task-env-guide {
+  padding: 12px;
+  border-radius: var(--cf-radius-sm);
+  background: var(--cf-accent-soft);
+}
+.task-env-guide code, .task-env p { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
+.task-env-guide code { padding: 8px; background: var(--cf-surface); border-radius: 6px; }
+.task-env-ok { color: var(--cf-accent); font-weight: 550; }
+.task-env-notice { color: var(--cf-ink-secondary); }
+.task-env-actions { justify-content: flex-end; }
 .task-connection-advanced {
   display: flex;
   flex-direction: column;

@@ -341,7 +341,7 @@ internal sealed partial class Workspace : Grid, IDisposable
             !message.TryGetProperty("input", out var input) || input.ValueKind != JsonValueKind.Object ||
             !input.TryGetProperty("action", out var actionValue) || actionValue.ValueKind != JsonValueKind.String) return false;
         string? action = actionValue.GetString();
-        return (action is "list" or "read" or "detect" or "testConnection" or "configure" or "login" or "sync" or "create" or
+        return (action is "list" or "read" or "detect" or "environment" or "installGh" or "openGhDownload" or "testConnection" or "configure" or "login" or "sync" or "create" or
             "dispatch" or "retry" or "retryComment" or "cancel" or "comment" or "approve") && input.EnumerateObject().Count() is >= 1 and <= 12;
     }
 

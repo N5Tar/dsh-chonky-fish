@@ -11,6 +11,7 @@ import { workRunner } from './runner.js'
 import { createPluginGrantReader } from '../plugin-host.js'
 import { workAutomation, workCua, workDetails, workIssues, workMemories, workMcp, workPlugins, workTasks, workWindow } from './manifest.js'
 import { createGitHubTaskAdapter } from '../../shared/task-adapters/github.js'
+import { createTaskEnvironment } from '../../shared/platform/task-environment.js'
 import { createGitHubLoginLauncher } from '../../shared/platform/github-login.js'
 import { createQuickDecisions, withQuickDecisions } from './jev/index.js'
 import { createStorageService } from '../storage/service.js'
@@ -122,6 +123,7 @@ export async function startWorkHost(platform = {}) {
       issuesEnabled: () => enabled(workIssues),
       tasksEnabled: () => enabled(workWindow) && enabled(workTasks),
       taskAdapters: enabled(workTasks) ? [createGitHubTaskAdapter({ resolveProgram: platform.gitProgramResolver })] : [],
+      taskEnvironment: createTaskEnvironment({ resolveProgram: platform.gitProgramResolver }),
       startGitHubLogin: createGitHubLoginLauncher({ resolveProgram: platform.gitProgramResolver }),
       memoriesEnabled: () => enabled(workMemories),
       directory, runner, quick, storage,
